@@ -94,6 +94,10 @@ else {
       window.once("closed", () => modes?.dispose());
       for (const [channel, count, handler] of [
         ["momo:get-window-state", 0, () => modes!.getState()],
+        ["momo:choose-minecraft-instance", 0, async () => {
+          const result = await dialog.showOpenDialog(window!, {properties: ["openDirectory"]});
+          return result.canceled ? null : result.filePaths[0] ?? null;
+        }],
         [
           "momo:request-system-permission",
           1,

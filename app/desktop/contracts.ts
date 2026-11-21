@@ -19,6 +19,7 @@ export interface PermissionGuideCopy {
   revealLabel?: string;
 }
 export interface DesktopBridge {
+  chooseMinecraftInstance(): Promise<string | null>;
   requestSystemPermission(kind: DesktopPermissionKind): Promise<void>;
   openPermissionGuide(
     kind: DesktopPermissionKind,

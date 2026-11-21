@@ -5,6 +5,7 @@ import type {
   PermissionGuideCopy,
 } from "../contracts.ts";
 const bridge: DesktopBridge = Object.freeze({
+  chooseMinecraftInstance: () => ipcRenderer.invoke("momo:choose-minecraft-instance"),
   requestSystemPermission: (kind: DesktopPermissionKind) =>
     ipcRenderer.invoke("momo:request-system-permission", kind),
   openPermissionGuide: (
