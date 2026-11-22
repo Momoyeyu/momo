@@ -1,8 +1,16 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { escortPosition } from "./permission-guide-placement.ts";
-import { app, BrowserWindow, type IpcMainEvent, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  type IpcMainEvent,
+  nativeImage,
+  screen,
+  shell,
+} from "electron";
 import type { Rectangle } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -155,7 +163,11 @@ export function createPermissionGuide(owner: BrowserWindow) {
       try {
         const [icon] = await Promise.all([
           bundle
-            ? app.getFileIcon(bundle, { size: "normal" }).catch(() => undefined)
+            ? readFile(path.join(app.getAppPath(), "desktop/assets/icon.png"))
+                .then((bytes) =>
+                  nativeImage.createFromBuffer(bytes).resize({ width: 96 }),
+                )
+                .catch(() => app.getFileIcon(bundle, { size: "normal" }))
             : undefined,
           guide.loadURL(documentUrl),
         ]);
