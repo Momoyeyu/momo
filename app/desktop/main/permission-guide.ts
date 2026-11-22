@@ -1,4 +1,9 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { escortPosition } from "./permission-guide-placement.ts";
 import { app, BrowserWindow, type IpcMainEvent, screen, shell } from "electron";
+import type { Rectangle } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -7,13 +12,49 @@ import {
   permissionSettingsUrl,
 } from "./permission-guide-config.ts";
 
+const run = promisify(execFile);
+async function settingsFrame(): Promise<Rectangle | undefined> {
+  if (!app.isPackaged) return;
+  try {
+    const file = path.join(
+      process.resourcesPath,
+      "helpers/momo-permission-settings-frame",
+    );
+    const { stdout } = await run(file, [], { timeout: 550, maxBuffer: 256 });
+    const [x, y, width, height] = JSON.parse(stdout);
+    if (
+      [x, y, width, height].every(Number.isSafeInteger) &&
+      width > 0 &&
+      height > 0
+    )
+      return { x, y, width, height };
+  } catch {
+    /* System Settings can still be launching. */
+  }
+}
+
 export function createPermissionGuide(owner: BrowserWindow) {
-  let active: { window: BrowserWindow; granted: boolean } | undefined;
+  let active:
+    | { window: BrowserWindow; wasVisible: boolean; throttled: boolean }
+    | undefined;
+
+  function restore(session: NonNullable<typeof active>, notify: boolean) {
+    if (owner.isDestroyed() || owner.webContents.isDestroyed()) return;
+    owner.webContents.setBackgroundThrottling(session.throttled);
+    if (notify) owner.webContents.send("momo:permission-guide-closed");
+    if (session.wasVisible) {
+      owner.show();
+      owner.focus();
+    }
+  }
 
   function close() {
     const guide = active;
     active = undefined;
-    guide?.window.destroy();
+    if (guide) {
+      guide.window.destroy();
+      restore(guide, false);
+    }
   }
 
   owner.once("closed", close);
@@ -26,9 +67,7 @@ export function createPermissionGuide(owner: BrowserWindow) {
     close,
     setGranted(value: unknown) {
       if (typeof value !== "boolean") throw Error("Invalid permission status");
-      if (!active || active.granted === value) return;
-      active.granted = value;
-      active.window.webContents.send("momo:permission-guide:status", value);
+      if (value === true) active?.window.destroy();
     },
     async open(kind: unknown, value: unknown): Promise<void> {
       if (process.platform !== "darwin") {
@@ -39,7 +78,7 @@ export function createPermissionGuide(owner: BrowserWindow) {
       close();
 
       const width = 340;
-      const height = 222;
+      const height = 132;
       const area = screen.getDisplayMatching(owner.getBounds()).workArea;
       const guide = new BrowserWindow({
         width,
@@ -48,7 +87,8 @@ export function createPermissionGuide(owner: BrowserWindow) {
         y: Math.max(area.y, area.y + area.height - height - 24),
         show: false,
         frame: false,
-        backgroundColor: "#302639",
+        transparent: true,
+        backgroundColor: "#00000000",
         title: copy.title,
         alwaysOnTop: true,
         acceptFirstMouse: true,
@@ -67,16 +107,16 @@ export function createPermissionGuide(owner: BrowserWindow) {
       });
       // Follow a change of desktop without changing the owning app's Dock state.
       guide.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
-      const session = { window: guide, granted: false };
+      const session = {
+        window: guide,
+        wasVisible: owner.isVisible(),
+        throttled: owner.webContents.getBackgroundThrottling(),
+      };
       active = session;
       guide.on("closed", () => {
         if (active !== session) return;
         active = undefined;
-        if (owner.isDestroyed()) return;
-        owner.webContents.send("momo:permission-guide-closed");
-        if (owner.isMinimized()) owner.restore();
-        owner.show();
-        owner.focus();
+        restore(session, true);
       });
 
       const contents = guide.webContents;
@@ -91,7 +131,9 @@ export function createPermissionGuide(owner: BrowserWindow) {
       contents.session.setPermissionRequestHandler(
         (_contents, _permission, respond) => respond(false),
       );
-      contents.once("render-process-gone", () => guide.destroy());
+      contents.once("render-process-gone", () => {
+        if (!guide.isDestroyed()) guide.destroy();
+      });
 
       const bundle = momoAppBundle(
         app.isPackaged,
@@ -120,30 +162,46 @@ export function createPermissionGuide(owner: BrowserWindow) {
         if (active !== session) return;
         const canDrag = Boolean(bundle && icon && !icon.isEmpty());
         listen("momo:permission-guide:drag", () => {
-          if (bundle && icon && canDrag && !session.granted) {
+          if (bundle && icon && canDrag) {
             contents.startDrag({ file: bundle, icon });
           }
         });
         listen("momo:permission-guide:reveal", () => {
-          if (bundle && !session.granted) shell.showItemInFolder(bundle);
-        });
-        listen("momo:permission-guide:open-settings", () => {
-          if (!session.granted) {
-            void shell
-              .openExternal(settingsUrl)
-              .catch(() => console.warn("System Settings unavailable"));
-          }
+          if (bundle) shell.showItemInFolder(bundle);
         });
         listen("momo:permission-guide:close", () => guide.destroy());
+        owner.webContents.setBackgroundThrottling(false);
+        if (session.wasVisible) owner.hide();
+        await shell.openExternal(settingsUrl);
+        let settings: Rectangle | undefined;
+        for (
+          let attempt = 0;
+          attempt < 18 && active === session && !settings;
+          attempt++
+        ) {
+          settings = await settingsFrame();
+          if (!settings && app.isPackaged) await delay(120);
+          if (!app.isPackaged) break;
+        }
+        if (active !== session) return;
+        if (!settings && app.isPackaged)
+          throw Error("System Settings window unavailable");
+        const position = settings
+          ? escortPosition(
+              settings,
+              screen.getDisplayMatching(settings).workArea,
+              width,
+              height,
+            )
+          : { x: guide.getBounds().x, y: guide.getBounds().y, arrow: "up" };
+        guide.setPosition(position.x, position.y);
         contents.send("momo:permission-guide:init", {
           copy,
           canDrag,
-          hasBundle: Boolean(bundle),
           icon: canDrag ? icon?.toDataURL() : undefined,
-          granted: session.granted,
+          arrow: position.arrow,
         });
         guide.showInactive();
-        await shell.openExternal(settingsUrl);
       } catch (error) {
         if (active !== session) return;
         close();

@@ -49,20 +49,19 @@ async function main() {
     throw new Error("Ad-hoc candidates cannot be installed");
   const { sign } = await import("@electron/osx-sign");
   // The OS-facing helper also keeps its identity across rebuilds.
-  const helper = path.join(
-    app,
-    "Contents/Resources/helpers/momo-native-control",
-  );
-  if (existsSync(helper))
-    run([
-      "--force",
-      "--sign",
-      options.identity,
-      "--timestamp=none",
-      "--identifier",
-      "dev.momo.native-control",
-      helper,
-    ]);
+  for (const name of ["native-control", "permission-settings-frame"]) {
+    const helper = path.join(app, "Contents/Resources/helpers/momo-" + name);
+    if (existsSync(helper))
+      run([
+        "--force",
+        "--sign",
+        options.identity,
+        "--timestamp=none",
+        "--identifier",
+        "dev.momo." + name,
+        helper,
+      ]);
+  }
   await sign({ app, ...options });
   run(["--verify", "--deep", "--strict", app]);
   const next = requirement(app);
