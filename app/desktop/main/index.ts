@@ -12,7 +12,7 @@ import {
 } from "electron";
 import { WindowModeController } from "./window-mode.ts";
 import { createDialogTexts } from "./dialog-locale.ts";
-import type { RuntimeConnection } from "../contracts.ts";
+import type { RuntimeConnection, WindowState } from "../contracts.ts";
 import path from "node:path";
 import { BackendProcess } from "./backend.ts";
 import { resourcePaths } from "./resources.ts";
@@ -85,12 +85,17 @@ else {
         : path.join(app.getAppPath(), "resources");
       window = createWindow(getTexts);
       const permissionGuide = createPermissionGuide(window);
+      const publishWindowState = (state: WindowState) =>
+        window?.webContents.send("momo:window-state", state);
       modes = new WindowModeController(
         window,
         () => screen.getDisplayMatching(window!.getBounds()).workArea,
-        (state) => window?.webContents.send("momo:window-state", state),
+        publishWindowState,
         () => screen.getCursorScreenPoint(),
       );
+      const syncFullscreen = () => publishWindowState(modes!.getState());
+      window.on("enter-full-screen", syncFullscreen);
+      window.on("leave-full-screen", syncFullscreen);
       window.once("closed", () => modes?.dispose());
       for (const [channel, count, handler] of [
         ["momo:get-window-state", 0, () => modes!.getState()],

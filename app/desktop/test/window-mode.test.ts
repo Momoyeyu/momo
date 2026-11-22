@@ -46,7 +46,11 @@ test("pet uses same window, reduces bounds and restores chat with input enabled"
   assert.equal(c.getState().clickThrough, true);
   c.setMode("chat");
   assert.deepEqual(win.getBounds(), original);
-  assert.deepEqual(c.getState(), { mode: "chat", clickThrough: false });
+  assert.deepEqual(c.getState(), {
+    mode: "chat",
+    clickThrough: false,
+    fullscreen: false,
+  });
   assert.ok(calls.some((a) => a[0] === "ignore" && a[1] === false));
 });
 test("invalid inputs rejected and chat cannot be made click through", () => {
@@ -108,16 +112,27 @@ test("recovery clears pet pass-through and emits state", () => {
   c.setMode("pet");
   c.setClickThrough(true);
   c.recover();
-  assert.deepEqual(states.at(-1), { mode: "chat", clickThrough: false });
+  assert.deepEqual(states.at(-1), {
+    mode: "chat",
+    clickThrough: false,
+    fullscreen: false,
+  });
 });
 
-test("fullscreen pet entry is rejected without changing state", () => {
+test("fullscreen is reported without allowing pet mode", () => {
   const { controller, win } = fixture();
   win.isFullScreen = () => true;
   assert.throws(() => controller.setMode("pet"));
   assert.deepEqual(controller.getState(), {
     mode: "chat",
     clickThrough: false,
+    fullscreen: true,
+  });
+  win.isFullScreen = () => false;
+  assert.deepEqual(controller.getState(), {
+    mode: "chat",
+    clickThrough: false,
+    fullscreen: false,
   });
 });
 test("repeated pet toggle keeps original chat bounds", () => {

@@ -20,7 +20,10 @@ type ModeWindow = Pick<
   | "restore"
 >;
 export class WindowModeController {
-  private state: WindowState = { mode: "chat", clickThrough: false };
+  private state: Omit<WindowState, "fullscreen"> = {
+    mode: "chat",
+    clickThrough: false,
+  };
   private regions: Rectangle[] = [];
   private regionsAt = 0;
   private ignored = false;
@@ -38,7 +41,7 @@ export class WindowModeController {
     private now: () => number = Date.now,
   ) {}
   getState(): WindowState {
-    return { ...this.state };
+    return { ...this.state, fullscreen: this.window.isFullScreen() };
   }
   setMode(mode: unknown): WindowState {
     if (mode !== "chat" && mode !== "pet") throw Error("Invalid window mode");

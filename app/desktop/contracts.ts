@@ -5,6 +5,7 @@ export interface RuntimeConnection {
 export interface WindowState {
   mode: "chat" | "pet";
   clickThrough: boolean;
+  fullscreen: boolean;
   panel?: { width: number; petWidth: number };
 }
 export type DesktopPermissionKind = "screen" | "input";
