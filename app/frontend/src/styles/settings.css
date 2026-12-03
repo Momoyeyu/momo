@@ -6,12 +6,36 @@
   flex-direction: column;
 }
 
-.extension-settings {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
+.customize-library, .extension-settings {min-width: 0;}
+.config-card .customize-library > .opt-row {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 50px;
+}
+.customize-library > .opt-row + .opt-row {border-block-start: 1px solid var(--line-soft);}
+.config-card .customize-library .opt-ctl {justify-content: flex-end;}
+.customize-library .config-value {overflow: hidden; white-space: nowrap; text-overflow: ellipsis;}
+.extension-settings .mcp-section {display: flex; flex-direction: column; min-width: 0;}
+.mcp-heading {display: flex; align-items: center; gap: 8px; min-height: 50px;}
+.mcp-heading h3 {margin: 0; color: var(--text-dim); font-size: 14px; font-weight: 500; letter-spacing: .06em;}
+.mcp-search {position: relative; margin-inline-start: auto; flex: 0 1 156px; min-width: 0;}
+.mcp-search svg {position: absolute; inset-inline-start: 10px; top: 50%; translate: 0 -50%; color: var(--text-dim); pointer-events: none;}
+.mcp-search .list-search {box-sizing: border-box; display: block; width: 100%; min-width: 0; height: 34px; padding-inline: 30px 8px;}
+.mcp-section .mcp-items {min-height: 0; flex: none; border-block-start: 1px solid var(--line-soft);}
+.mcp-row {display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 12px; min-height: 50px;}
+.mcp-row + .mcp-row {border-top: 1px solid var(--line-soft);}
+.mcp-items p {display: flex; align-items: center; min-height: 50px; margin: 0; font-size: 13px;}
+.mcp-section .list-pager {align-self: flex-end; align-items: center; gap: 8px; border: none; overflow: visible; margin-top: auto;}
+.mcp-section .pager-btn {width: 32px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm);}
+.mcp-section .pager-text {padding: 0;}
+
+.asr-status > p {
+  margin: 0;
+  padding-bottom: 8px;
+  font-size: 12px;
+}
+.asr-status .opt-ctl {
+  flex-wrap: wrap;
 }
 
 .settings-col {
@@ -128,39 +152,10 @@
   box-shadow: 0 0 0 1px var(--accent-soft), 0 2px 14px var(--accent-glow);
 }
 
-/* 导入弹窗里的拖放区：虚线框，可拖入也可点击（沿用原「导入模型」那格的观感） */
-.avatar-drop {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 108px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px dashed var(--line);
+.avatar-library.is-dragging {
+  outline: 1px dashed var(--accent);
+  outline-offset: 6px;
   border-radius: var(--r-md);
-  background: var(--input-bg);
-  color: var(--text-dim);
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
-}
-
-.avatar-drop:hover,
-.avatar-drop.dragging {
-  border-color: var(--accent);
-  color: var(--accent-strong);
-  background: var(--accent-soft);
-}
-
-.avatar-drop-plus {
-  font-size: 22px;
-  line-height: 1;
-}
-
-.avatar-drop-label {
-  font-size: 13px;
-  text-align: center;
 }
 
 /* 导入弹窗里的多 manifest 选择行 */
@@ -195,11 +190,6 @@
 
 .avatar-res-modal .modal-meta { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.4; }
 .avatar-res-modal .avatar-hint { margin: 0; font-size: 13px; line-height: 1.7; }
-.avatar-res-modal .modal-foot { flex: none; padding-top: 16px; border-top: 1px solid var(--line-soft); }
-.avatar-res-modal .modal-foot button { min-width: 88px; height: 40px; }
-.resource-sections { display: flex; flex: none; gap: 24px; border-bottom: 1px solid var(--line); }
-.resource-sections button.ghost { display: flex; align-items: center; gap: 10px; padding: 8px 0 12px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 14px; background: transparent; }
-.resource-sections button[aria-pressed="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .resource-sections button > span { color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .resource-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 24px; flex: 1; min-height: 0; }
 .resource-editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 8px; }
@@ -258,14 +248,6 @@
   font-size: 12px;
 }
 
-/* 模型页同一列的行内动作按钮（「测试」与「显示」）**共用同一个定宽**：
-   各自调宽度就会像之前那样按下一个又忘了另一个，同列按钮始终对不齐。
-   70px = 最坏一档的自然宽度 + 余量。实测（12px 字体）：
-     ✓ 999ms 66.5   ✗ 未入力 60.9   ✗ failed 57.9   ✗ no URL 68.5   ✗ 404 46.5
-   失败/未配置文案已按「只留值」精简（失败/失敗/fail、未填/なし/none），
-   故最坏一档是 ✓ 999ms = 66.5px；70px 保证结果出现时宽度不变。
-   注意别用 scrollWidth 判定是否溢出：<button> 溢出时内容被居中裁掉，scrollWidth 不变大；
-   要量得把 width 设 auto 量自然宽度。 */
 .row-btn {
   flex: none;
   width: 70px;
@@ -275,24 +257,33 @@
   white-space: nowrap;
 }
 
-/* .probe-btn 只作标记（状态色见 .probe-ok / .probe-err，宽度走 .row-btn），
-   同时供选择器与用例定位「探测按钮」。 */
-
-.probe-ok,
-.probe-err,
-.probe-info {
+.probe-err {
   flex: none;
   font-size: 12px;
-  white-space: nowrap;
-}
-.probe-ok {
-  color: var(--ok);
-}
-.probe-err {
   color: var(--danger);
 }
-.probe-info {
-  opacity: 0.6;
+button.audio-preview-failed,
+button.audio-preview-failed:hover:not(:disabled) {color: var(--danger-text);}
+.probe-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+button.probe-btn[data-probe-state="passed"] {--probe-result: var(--ok);}
+button.probe-btn:is([data-probe-state="failed"], [data-probe-state="unavailable"]) {--probe-result: var(--danger-text);}
+button.probe-btn[aria-disabled="true"] {cursor: default;}
+button.probe-btn[data-probe-state="running"] {--probe-result: var(--accent);}
+button.probe-btn:not([data-probe-state="idle"]),
+button.probe-btn:not([data-probe-state="idle"]):hover {color: var(--probe-result);}
+button.probe-btn[data-probe-state="running"] svg {animation: model-probe-spin .85s linear infinite;}
+@keyframes model-probe-spin {to {transform: rotate(360deg);}}
+@media (prefers-reduced-motion: reduce) {
+  button.probe-btn[data-probe-state="running"] svg {animation: none;}
 }
 
 /* --- 对话框透明度预览（复用 chat 的 dialog-box 外观） --- */
@@ -354,45 +345,6 @@
   font-weight: 600;
 }
 
-/* transport 徽标：小描边 chip。 */
-.ext-badge {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  font-family: monospace;
-  font-size: 11px;
-  color: var(--text-dim);
-  letter-spacing: 0.04em;
-}
-
-/* 连接状态点：●成功(n tools) / ✗失败 / ○未启用 / …探测中。 */
-.ext-dot {
-  flex: none;
-  min-width: 84px;
-  font-size: 12px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.ext-dot.ok {
-  color: var(--ok);
-}
-
-.ext-dot.err {
-  color: var(--danger);
-}
-
-.ext-dot.off {
-  color: var(--text-faint);
-}
-
-.ext-dot.wait {
-  color: var(--text-dim);
-  opacity: 0.6;
-}
-
-/* 底部两行：第一行 [+ 添加] 通宽、第二行独立翻页器（行内居中窄控件）。 */
 /* 弹窗底部操作行：右对齐。 */
 .ext-actions {
   display: flex;
@@ -414,18 +366,14 @@
   font-size: 13px;
 }
 
-.ext-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
-}
+.ext-modal-head {margin-bottom: 8px;}
 
 .ext-modal-head .opt-group {
   margin: 0 4px;
 }
 
+.ext-json {min-width: 0;}
+.ext-json-preview {overflow-wrap: anywhere;}
 .ext-json textarea {
   width: 100%;
   resize: vertical;
@@ -475,16 +423,6 @@
   min-width: 0;
   font-family: monospace;
   font-size: 12px;
-}
-
-/* URL 有问题时，测试按钮变成警示图标：禁用态默认会降到 45% 透明，
-   那样图标几乎看不见——这里保持不透明并用警示色。 */
-.probe-btn.probe-warn,
-.probe-btn.probe-warn:disabled {
-  opacity: 1;
-  color: var(--danger-text, #e8756a);
-  border-color: var(--danger-line, rgba(232, 117, 106, 0.45));
-  cursor: default;
 }
 
 /* 参考音频：文件名占一行（超长省略），右侧上传按钮 */

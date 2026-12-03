@@ -3,7 +3,7 @@
 // 用自定义 UI 而不是浏览器弹窗：文案换行、字距、按钮顺序都可控，i18n 长度差异也好排。
 // Esc / 点遮罩 = 取消；busy 时确认键置灰防重复提交。
 
-import { useEffect } from "react";
+import { useId } from "react";
 import Modal from "./Modal";
 import Button from "./Button";
 import { t } from "../i18n";
@@ -11,7 +11,9 @@ import "../styles/modal.css";
 
 export default function Confirm({
   title,
+  subject,
   message,
+  error,
   confirmLabel,
   danger = false,
   busy = false,
@@ -19,7 +21,9 @@ export default function Confirm({
   onCancel,
 }: {
   title: string;
+  subject?: string;
   message: string;
+  error?: string;
   /** 确认键文案：写清楚会发生什么（「覆盖」「读取」「删除」），不用「确定」。 */
   confirmLabel: string;
   danger?: boolean;
@@ -27,20 +31,16 @@ export default function Confirm({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
+  const descriptionId = useId();
+  const close = () => {if (!busy) onCancel();};
   return (
-    <Modal onClose={onCancel} className="confirm-box">
+    <Modal onClose={close} label={title} describedBy={subject ? descriptionId + "-subject " + descriptionId : descriptionId} className="confirm-box">
       <h2 className="confirm-title">{title}</h2>
-      <p className="confirm-text">{message}</p>
+      {subject && <p id={descriptionId + "-subject"} className="confirm-subject">{subject}</p>}
+      <p id={descriptionId} className="confirm-text">{message}</p>
+      {error && <p className="probe-err" role="alert">{error}</p>}
       <div className="modal-foot">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" disabled={busy} onClick={close}>
           {t("common.cancel")}
         </Button>
         <Button

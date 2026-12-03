@@ -707,6 +707,15 @@
           "granted": {
             "title": "Granted",
             "type": "boolean"
+          },
+          "plugin": {
+            "default": "computer",
+            "enum": [
+              "computer",
+              "browser"
+            ],
+            "title": "Plugin",
+            "type": "string"
           }
         },
         "required": [
@@ -1111,6 +1120,19 @@
         "title": "MemoryPatch",
         "type": "object"
       },
+      "ObservationPreference": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ObservationPreference",
+        "type": "object"
+      },
       "Open": {
         "properties": {
           "clientId": {
@@ -1326,6 +1348,44 @@
           }
         },
         "title": "PermissionIn",
+        "type": "object"
+      },
+      "PermissionPrecheck": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "targets",
+              "observe",
+              "control"
+            ],
+            "title": "Operation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "title": "PermissionPrecheck",
+        "type": "object"
+      },
+      "PermissionPrecheckResult": {
+        "properties": {
+          "missing": {
+            "items": {
+              "enum": [
+                "screen",
+                "input"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "missing"
+        ],
+        "title": "PermissionPrecheckResult",
         "type": "object"
       },
       "PresentationAckIn": {
@@ -1959,6 +2019,21 @@
           "at"
         ],
         "title": "StoredMessage",
+        "type": "object"
+      },
+      "TargetQuery": {
+        "properties": {
+          "plugin": {
+            "default": "computer",
+            "enum": [
+              "computer",
+              "browser"
+            ],
+            "title": "Plugin",
+            "type": "string"
+          }
+        },
+        "title": "TargetQuery",
         "type": "object"
       },
       "TaskCommand": {
@@ -3230,6 +3305,44 @@
         "summary": "Consent"
       }
     },
+    "/api/computer/access/precheck": {
+      "post": {
+        "operationId": "precheck_api_computer_access_precheck_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionPrecheck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionPrecheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Precheck"
+      }
+    },
     "/api/computer/access/system": {
       "get": {
         "operationId": "system_api_computer_access_system_get",
@@ -3360,6 +3473,40 @@
       }
     },
     "/api/computer/desktop/observation": {
+      "patch": {
+        "operationId": "desktop_observation_preference_api_computer_desktop_observation_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObservationPreference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Desktop Observation Preference"
+      },
       "post": {
         "operationId": "desktop_observation_api_computer_desktop_observation_post",
         "requestBody": {
@@ -3542,7 +3689,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Owner"
+                "$ref": "#/components/schemas/TargetQuery"
               }
             }
           },
@@ -3807,142 +3954,6 @@
           }
         },
         "summary": "Update"
-      }
-    },
-    "/api/extensions/plugins": {
-      "get": {
-        "operationId": "list_plugins_api_extensions_plugins_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Plugins"
-      },
-      "post": {
-        "operationId": "install_plugin_api_extensions_plugins_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Bundle",
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Install Plugin"
-      }
-    },
-    "/api/extensions/plugins/{plugin_id}": {
-      "delete": {
-        "operationId": "remove_plugin_api_extensions_plugins__plugin_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "plugin_id",
-            "required": true,
-            "schema": {
-              "title": "Plugin Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Plugin"
-      },
-      "patch": {
-        "operationId": "toggle_plugin_api_extensions_plugins__plugin_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "plugin_id",
-            "required": true,
-            "schema": {
-              "title": "Plugin Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Payload",
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Toggle Plugin"
       }
     },
     "/api/extensions/probe": {
@@ -4922,6 +4933,22 @@
           }
         },
         "summary": "Install"
+      }
+    },
+    "/api/mods/official": {
+      "get": {
+        "operationId": "official_catalog_api_mods_official_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Official Catalog"
       }
     },
     "/api/mods/official/{ident}": {

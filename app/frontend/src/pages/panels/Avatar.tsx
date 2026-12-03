@@ -26,6 +26,7 @@ import { checkManifest, listManifests } from "../../live2d/avatarZip";
 import { getStage } from "../../live2d/stage";
 import { useT } from "../../i18n";
 import Button from "../../ui/Button";
+import DialogBackButton from "../../ui/DialogBackButton";
 import IconButton from "../../ui/IconButton";
 import Modal from "../../ui/Modal";
 import Pager from "../../ui/Pager";
@@ -98,6 +99,8 @@ export default function AvatarPanel() {
   const activeId = useSyncExternalStore(subscribe, getAvatarId);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const importTrigger = useRef<HTMLButtonElement | null>(null);
+  const importing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 多 manifest zip 待确认导入
@@ -107,8 +110,6 @@ export default function AvatarPanel() {
     manifests: string[];
   } | null>(null);
   const [manifest, setManifest] = useState("");
-  // 两个弹窗：导入 / 表情与动作（后者记录目标模型 id）
-  const [importOpen, setImportOpen] = useState(false);
   const [resId, setResId] = useState<string | null>(null);
   const [resKind, setResKind] = useState<keyof AvatarResources>("expressions");
   const [previewCatalog, setPreviewCatalog] = useState<PresentationSnapshot | null>(null);
@@ -123,6 +124,12 @@ export default function AvatarPanel() {
       update({ avatars: getAvatars().map(a => a.id === avatar.id ? { ...a, resources } : a) });
     }
   }, []);
+  function returnToImportTrigger() {
+    const trigger = importTrigger.current;
+    if (trigger) requestAnimationFrame(() => {
+      if (trigger.isConnected) trigger.focus();
+    });
+  }
   const [selection, setSelection] = useState<ResourceSelection | null>(null);
   useEffect(() => { setSelection(null); setPreviewCatalog(null); }, [resId]);
   /** 拖放区高亮（拖入中）。 */
@@ -241,18 +248,19 @@ export default function AvatarPanel() {
     });
     setPending(null);
     setError(null);
-    setImportOpen(false);
+    if (pending?.file === file) returnToImportTrigger();
     reloadStage();
   };
 
   const onPick = async (file: File | undefined): Promise<void> => {
+    if (!file || importing.current) return;
     setError(null);
     setPending(null);
-    if (!file) return;
     if (!file.name.toLowerCase().endsWith(".zip")) {
       setError(t("avatar.errZip"));
       return;
     }
+    importing.current = true;
     setBusy(true);
     try {
       const zip = await JSZip.loadAsync(file);
@@ -270,6 +278,7 @@ export default function AvatarPanel() {
     } catch {
       setError(t("avatar.errZip"));
     } finally {
+      importing.current = false;
       setBusy(false);
     }
   };
@@ -359,13 +368,29 @@ export default function AvatarPanel() {
       avatar.resources.motions.length > 0);
 
   const closeImport = (): void => {
-    setImportOpen(false);
+    if (importing.current) return;
     setPending(null);
     setError(null);
+    returnToImportTrigger();
   };
 
   return (
-    <>
+    <div className={`avatar-library${dragging ? " is-dragging" : ""}`}
+      onDragOver={event=>{
+        if (!event.currentTarget.contains(event.target as Node) || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={event=>{
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+      }}
+      onDrop={event=>{
+        if (!event.currentTarget.contains(event.target as Node) || !event.dataTransfer.files.length) return;
+        event.preventDefault();
+        setDragging(false);
+        importTrigger.current = null;
+        void onPick(event.dataTransfer.files[0]);
+      }}>
       <div className="list-toolbar">
         <input
           className="list-search"
@@ -379,13 +404,16 @@ export default function AvatarPanel() {
         <IconButton
           icon="plus"
           label={t("avatar.importLabel")}
-          onClick={() => {
-            setError(null);
-            setPending(null);
-            setImportOpen(true);
+          tip={t("avatar.dropHint")}
+          disabled={busy}
+          onClick={event => {
+            importTrigger.current = event.currentTarget;
+            fileRef.current?.click();
           }}
         />
       </div>
+      {busy&&!pending&&<p className="muted" role="status">{t("avatar.importing")}</p>}
+      {error&&!pending&&<p className="avatar-error" role="alert">{error}</p>}
 
       <div className="list-body">
         {slice.map((a) => (
@@ -463,7 +491,6 @@ export default function AvatarPanel() {
         </div>
       </div>
 
-      {/* 导入走弹窗：加号不再是列表里的一格 */}
       <input
         ref={fileRef}
         type="file"
@@ -474,13 +501,14 @@ export default function AvatarPanel() {
           e.target.value = "";
         }}
       />
-      {importOpen && (
-        <Modal onClose={closeImport}>
-          <div className="modal-meta muted">{t("avatar.importBtn")}</div>
-          <p className="muted avatar-hint">{t("avatar.importHint")}</p>
-          {pending && (
+      {pending && (
+        <Modal label={t("avatar.pickManifest")} onClose={closeImport}>
+          <header className="settings-dialog-heading">
+            <DialogBackButton onClick={closeImport} disabled={busy}/>
+            <h3>{t("avatar.pickManifest")}</h3>
+          </header>
+          <p className="muted">{pending.file.name}</p>
             <div className="avatar-pending">
-              <span className="muted">{t("avatar.pickManifest")}</span>
               <Select
                 value={manifest}
                 options={pending.manifests.map((m) => ({
@@ -492,44 +520,22 @@ export default function AvatarPanel() {
               <Button
                 disabled={busy}
                 onClick={() => {
+                  if (importing.current) return;
+                  importing.current = true;
+                  setError(null);
                   setBusy(true);
-                  void doImport(pending.zip, pending.file, manifest).finally(
-                    () => setBusy(false),
-                  );
+                  void doImport(pending.zip, pending.file, manifest).catch(() => {
+                    setError(t("avatar.errZip"));
+                  }).finally(() => {
+                    importing.current = false;
+                    setBusy(false);
+                  });
                 }}
               >
-                {t("avatar.confirmImport")}
+                {t(busy ? "avatar.importing" : "avatar.confirmImport")}
               </Button>
             </div>
-          )}
-          {error && <p className="avatar-error">{error}</p>}
-          {/* 拖放区：拖入 zip 或点击选文件（原来那格虚线「导入模型」的观感） */}
-          <div
-            className={`avatar-drop${dragging ? " dragging" : ""}`}
-            onClick={() => {
-              if (!busy) fileRef.current?.click();
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragging(false);
-              void onPick(e.dataTransfer.files?.[0]);
-            }}
-          >
-            <span className="avatar-drop-plus">＋</span>
-            <span className="avatar-drop-label">
-              {busy ? t("avatar.importing") : t("avatar.dropHint")}
-            </span>
-          </div>
-          <div className="modal-foot">
-            <Button variant="ghost" onClick={closeImport}>
-              {t("common.cancel")}
-            </Button>
-          </div>
+          {error && <p className="avatar-error" role="alert">{error}</p>}
         </Modal>
       )}
 
@@ -540,16 +546,19 @@ export default function AvatarPanel() {
           label={`${t("avatar.resources")} · ${resAvatar.name || BUILTIN_NAME}`}
           onClose={() => setResId(null)}
         >
-          <h2 className="modal-meta">
-            {t("avatar.resources")} · {resAvatar.name || BUILTIN_NAME}
-          </h2>
+          <header className="settings-dialog-heading">
+            <DialogBackButton onClick={() => setResId(null)}/>
+            <h2 className="modal-meta">
+              {t("avatar.resources")} · {resAvatar.name || BUILTIN_NAME}
+            </h2>
+          </header>
           <p className="muted avatar-hint">{t("avatar.resHint")}</p>
           <div className="resource-layout">
           <section className="resource-editor">
           {hasRes(resAvatar) ? (
             <>
-              <div className="resource-sections" role="group" aria-label={t("avatar.resources")}>
-                {(["expressions", "motions"] as const).map((kind) => <Button variant="ghost" key={kind} aria-pressed={resKind === kind} onClick={() => setResKind(kind)}>
+              <div className="settings-view-tabs resource-sections" role="group" aria-label={t("avatar.resources")}>
+                {(["expressions", "motions"] as const).map((kind) => <Button key={kind} aria-pressed={resKind === kind} onClick={() => setResKind(kind)}>
                   {t(kind === "expressions" ? "avatar.expList" : "avatar.motionList")}
                   <span>{resAvatar.resources?.[kind].length ?? 0}</span>
                 </Button>)}
@@ -564,11 +573,8 @@ export default function AvatarPanel() {
           </section>
           <ResourcePreview key={resAvatar.id} avatarId={resAvatar.id} selection={selection} onReady={onPreviewReady} />
           </div>
-          <div className="modal-foot">
-            <Button onClick={() => setResId(null)}>{t("common.close")}</Button>
-          </div>
         </Modal>
       )}
-    </>
+    </div>
   );
 }

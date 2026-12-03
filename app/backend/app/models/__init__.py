@@ -18,7 +18,7 @@ from typing_extensions import NotRequired, TypedDict
 
 # ==================== 配置层（data/momo.yaml） ====================
 
-Transport = Literal["stdio", "http"]
+Transport = Literal["stdio", "http", "sse"]
 
 
 class LlmConfig(TypedDict):
@@ -32,14 +32,13 @@ class LlmConfig(TypedDict):
 
 
 class TtsConfig(TypedDict):
-    """TTS 端点（GPT-SoVITS api_v2 的地址）。
+    """语音引擎配置。两种端点独立保存，共用已上传的参考音频。"""
 
-    voice = 参考音频的**服务端路径**（音色来源）；prompt = 那段音频的文本，
-    留空则以 ref_free 模式合成（音色相似度会降一点）。
-    """
-
+    engine: NotRequired[Literal["gpt-sovits", "index-tts"]]
     url: str
     key: str
+    indexUrl: NotRequired[str]
+    indexKey: NotRequired[str]
     voice: str
     prompt: str
 
@@ -66,6 +65,9 @@ class GeneralSettings(TypedDict):
     voiceVolume: int
     sfxVolume: NotRequired[int]
     musicVolume: NotRequired[int]
+    voiceMuted: NotRequired[bool]
+    sfxMuted: NotRequired[bool]
+    musicMuted: NotRequired[bool]
     soundPalette: NotRequired[Literal["warm", "glass"]]
     showStatus: bool
     voiceInput: bool
@@ -289,6 +291,13 @@ class SentenceEvent(TypedDict):
     text: str
     cues: list[PerformanceCue]
     at: str
+    startsSegment: NotRequired[bool]
+
+
+class ReplyBoundaryFallback(TypedDict):
+    """Private QQ event. A malformed model marker invalidates the grouping hints."""
+
+    t: Literal["reply_boundary_fallback"]
 
 
 class ErrorEvent(TypedDict):
@@ -302,5 +311,5 @@ class DoneEvent(TypedDict):
 
 
 #: agent 层产出的事件（done 由 api 层在回合成功后追加）。
-TurnEvent = SentenceEvent | ErrorEvent
+TurnEvent = SentenceEvent | ErrorEvent | ReplyBoundaryFallback
 SseEvent = SentenceEvent | ErrorEvent | DoneEvent

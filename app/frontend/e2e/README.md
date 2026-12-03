@@ -28,4 +28,4 @@ node scripts/browser-e2e.mjs
 
 当前整个 v3 阶段只推进 Web。最终同步与桌面验收等维护者明确要求后再做，不属于本轮浏览器回归。
 
-`21-runtime-meeting.spec.ts` 需要额外设置 `MOMO_RUNTIME_SMOKE=1`，直接使用真实 Python / Cordis，不由页面拦截模拟见面接口。分别准备未配置的新资料和已有合成对话的资料，覆盖错误 API 拦截、多窗口独占、设置 / 历史刷新续接。默认的合成套件通过不能替代这组运行时检查。
+`21-runtime-meeting.spec.ts` 需要额外设置 `MOMO_RUNTIME_SMOKE=1`，直接使用真实 Python 协调器，不由页面拦截模拟见面接口。分别准备未配置的新资料和已有合成对话的资料，覆盖错误 API 拦截、多窗口独占、设置 / 历史刷新续接。默认的合成套件通过不能替代这组运行时检查。

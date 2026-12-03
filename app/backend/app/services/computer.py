@@ -9,7 +9,10 @@ import time
 
 from ..core import state, db
 from . import vision
-from .app_permissions import DesktopPermissionError, native_desktop, permissions
+from .app_permissions import (
+    DesktopPermissionError, SystemPermissionRequired, native_desktop, permissions,
+    read_system_permissions, require_system_permissions,
+)
 from .coordinator import runtime
 
 class ComputerError(ValueError):
@@ -140,7 +143,7 @@ class Computer:
         with self.capture_lock:
             with self.lock:
                 self.gate()
-                if not self.desktop_allowed: raise ComputerError('computer.paused')
+                if not native_desktop() and not self.desktop_allowed: raise ComputerError('computer.paused')
                 if self.observing and self.shared_source and not native_desktop():
                     if self.frame and time.monotonic()-self.last < 15:
                         return self.snapshot()
@@ -150,6 +153,13 @@ class Computer:
                 except DesktopPermissionError as error:
                     raise ComputerError(str(error)) from None
                 if not self.observing:
+                    if native_desktop():
+                        try:
+                            require_system_permissions('observe', read_system_permissions(runtime.host))
+                        except SystemPermissionRequired:
+                            self.desktop_error = 'screen-permission'
+                            raise
+                        permissions.before_action(version=policy_version)
                     self.start('Desktop',self.proactive,self.reactions,shared=False)
                 generation = self.generation
                 if self.shared_source:
@@ -162,7 +172,7 @@ class Computer:
                 raw = base64.b64decode(result['data'],validate=True)
                 with self.lock:
                     self.gate()
-                    if generation != self.generation or not self.desktop_allowed:
+                    if generation != self.generation or (not native_desktop() and not self.desktop_allowed):
                         raise ComputerError('computer.revoked')
                     self.capture(raw,generation,continuous=True,policy_version=policy_version)
                     self.desktop_error = ''

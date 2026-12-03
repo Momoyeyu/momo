@@ -102,12 +102,12 @@ def test_phone_draft_is_private_and_only_current_remote_run(monkeypatch):
     from app.services.coordinator import Coordinator
     core=Coordinator()
     core.active='one';core.activity={'runId':'one','source':'qq'}
-    core.append_phone_draft('other','secret')
+    core.set_phone_draft('other',0,'secret','typing')
     assert core.phone_draft is None
-    core.append_phone_draft('one','hello ');core.append_phone_draft('one','world')
+    core.set_phone_draft('one',0,'hello','typing');core.set_phone_draft('one',1,'hello world','sending')
     assert core.phone_draft['text']=='hello world'
     core.activity={'runId':'one','source':'meeting'}
-    core.append_phone_draft('one','not a phone message')
+    core.set_phone_draft('one',0,'not a phone message','typing')
     assert core.phone_draft['text']=='hello world'
 
 def test_phone_and_log_show_original_text_not_generated_image_notes(monkeypatch):

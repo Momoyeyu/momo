@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from .performance import ActStream
+from .reply_boundaries import Boundary, ReplyBoundaries
 
 #: 强边界：遇即断句（英文句点单独判定）。
 STRONG = set("。！？!?\n")
@@ -54,6 +55,8 @@ class Sentence:
 
     text: str
     cues: list[Cue] = field(default_factory=list)
+    raw: str = field(default="", compare=False)
+    starts_segment: bool = False
 
 
 def _period_breaks(acc: str, i: int) -> bool | None:
@@ -84,11 +87,16 @@ class SentenceStream:
     """增量喂入原始文本（含指令），产出成句。"""
 
     def __init__(
-        self, weak_min_len: int = WEAK_MIN_LEN, hard_max_len: int = HARD_MAX_LEN
+        self, weak_min_len: int = WEAK_MIN_LEN, hard_max_len: int = HARD_MAX_LEN,
+        *, model_boundaries: bool = False
     ) -> None:
         self.weak_min_len = weak_min_len
         self.hard_max_len = hard_max_len
         self._act = ActStream()
+        self._boundaries = ReplyBoundaries() if model_boundaries else None
+        self.invalid_boundaries = False
+        self._started = False
+        self._starts_segment = False
         self._acc = ""  # 已剥离指令、尚未成句的正文
         self._cues: list[Cue] = []  # 正文上的指令（offset 相对 _acc 起点）
         self._stack: list[str] = []  # 成对符号嵌套状态
@@ -103,13 +111,40 @@ class SentenceStream:
         out = []
         for token in tokens:
             if isinstance(token, str):
-                out.extend(self._feed(token))
+                out.extend(self._consume_boundaries(self._boundaries.push(token)) if self._boundaries else self._feed(token))
             else:
                 self._cues.append(Cue(offset=len(self._acc), payload=token))
         return out
 
-    def flush(self) -> list[Sentence]:
+    def _consume_boundaries(self, tokens: list[str | Boundary]) -> list[Sentence]:
+        out = []
+        for token in tokens:
+            if isinstance(token, str):
+                out.extend(self._feed(token))
+            elif token == Boundary.INVALID:
+                self.invalid_boundaries = True
+            else:
+                out.extend(self._drain(final=True))
+                self._starts_segment = self._started
+        return out
+
+    @property
+    def preview_starts_segment(self) -> bool:
+        return self._starts_segment
+
+    def preview(self) -> str:
+        """Unsealed visible text, with partial action tags still held by ActStream."""
+        return self._acc
+
+    def finish_model_output(self) -> list[Sentence]:
+        """Close control tokens at a provider round boundary without sealing prose."""
         out = self._consume(self._act.flush())
+        if self._boundaries:
+            out.extend(self._consume_boundaries(self._boundaries.push("", final=True)))
+        return out
+
+    def flush(self) -> list[Sentence]:
+        out = self.finish_model_output()
         out.extend(self._drain(final=True))
         if self._cues:
             out.append(Sentence(text='', cues=[replace(c, offset=0) for c in self._cues]))
@@ -209,7 +244,10 @@ class SentenceStream:
         self._star = False
         if not text:
             return Sentence(text="", cues=[replace(c, offset=0) for c in mine]) if mine else None
-        return Sentence(text=text, cues=[d for d in mine if d.offset <= len(text)])
+        start = self._starts_segment
+        self._starts_segment = False
+        self._started = True
+        return Sentence(text=text, cues=[d for d in mine if d.offset <= len(text)], raw=head, starts_segment=start)
 
 
 def split_sentences(text: str) -> list[Sentence]:

@@ -2,8 +2,8 @@ import {bootChat} from './helpers';
 import {test,expect,type Page,type TestInfo} from './fixtures';
 import {writeFile} from 'node:fs/promises';
 
-type Frame = {time:number;route:string;startup:boolean;cover:boolean;ink:boolean;opacity:number;
-  animation:string;toolbar:number;interactive:boolean;setup:boolean};
+type Frame = {time:number;route:string;startup:boolean;cover:boolean;ink:boolean;drop:boolean;opacity:number;
+  animation:string;toolbar:number;interactive:boolean;setup:boolean;burn:string;outgoingBurn:string};
 type Audit = {frames:Frame[];done:boolean};
 
 async function fixture(page:Page, configured=true) {
@@ -32,9 +32,11 @@ async function fixture(page:Page, configured=true) {
           const input=zone.querySelector<HTMLInputElement>('input')!;
           const frame:Frame={time:performance.now()-start,route:location.hash,startup:!!document.querySelector('#startup'),
             cover:wrap.classList.contains('is-front'),ink:!!document.querySelector('.chat-entry-canvas'),
+            drop:!!document.querySelector('.app-stage.tx-active .tx-drop'),
             opacity:Number(getComputedStyle(zone).opacity),animation:getComputedStyle(zone).animationName,
             toolbar:Number(getComputedStyle(toolbar).opacity),interactive:!input.closest('[inert]'),
-            setup:!!document.querySelector('.first-meeting-setup')};
+            setup:!!document.querySelector('.first-meeting-setup'),burn:getComputedStyle(wrap).animationName,
+            outgoingBurn:[...document.querySelectorAll('.page-wrap.is-back')].map(page=>getComputedStyle(page).animationName).join(',')};
           audit.frames.push(frame);
           settled=!frame.startup&&!frame.cover&&!frame.ink&&frame.opacity>.999&&frame.interactive?settled+1:0;
           if(settled>=2){audit.done=true;return;}
@@ -68,24 +70,33 @@ function expectSequenced(frames:Frame[]) {
 }
 
 for(const destination of ['设置','记录']){
-  test(`dialog waits for the scene when returning from ${destination}`,async({page},info)=>{
+  test(`dialog resumes with the correct presentation when returning from ${destination}`,async({page},info)=>{
     await fixture(page);
     await bootChat(page);
     await finishAudit(page,info);
     await page.getByRole('button',{name:destination,exact:true}).click();
     await expect(page.locator('.page-wrap')).toHaveCount(1);
     await page.evaluate(()=>(window as unknown as {__startDialogAudit:()=>void}).__startDialogAudit());
-    await page.getByRole('button',{name:'返回对话',exact:true}).click();
+    await page.getByRole('button',{name:destination==='设置'?'返回':'返回对话',exact:true}).click();
     const frames=await finishAudit(page,info);
-    expectSequenced(frames);
-    expect(frames.some(frame=>frame.ink)).toBe(false);
+    const covered=frames.filter(frame=>frame.cover);
+    expect(covered.length).toBeGreaterThan(0);
+    expect(covered.every(frame=>frame.burn==='page-chat-burn-in'&&frame.outgoingBurn==='page-burn-away')).toBe(true);
+    expect(covered.every(frame=>frame.opacity===1&&frame.toolbar===1)).toBe(true);
+    expect(covered.filter(frame=>frame.interactive||frame.setup)).toEqual([]);
+    expect(frames.filter(frame=>frame.animation==='dialog-rise'||frame.ink||frame.drop)).toEqual([]);
+    expect(frames.at(-1)?.interactive).toBe(true);
   });
 }
 
-test('direct chat waits for startup before its dialog rises',async({page},info)=>{
+test('reloading an owned chat waits for startup and restores dialogue in place',async({page},info)=>{
   await fixture(page);
   await bootChat(page);
-  expectSequenced(await finishAudit(page,info));
+  await page.reload();
+  const frames=await finishAudit(page,info);
+  expect(frames.filter(frame=>frame.startup&&frame.interactive)).toEqual([]);
+  expect(frames.filter(frame=>frame.ink||frame.animation==='dialog-rise')).toEqual([]);
+  expect(frames.at(-1)?.interactive).toBe(true);
 });
 
 test('title ASCII finishes before the dialog rises and input unlocks',async({page},info)=>{
@@ -116,46 +127,57 @@ test('reduced motion releases dialogue and input without replaying the rise',asy
   await expect(page.locator('.input-row input')).toBeEditable();
   expect(await page.locator('.dialog-zone').evaluate(element=>getComputedStyle(element).animationName)).toBe('none');
   await page.getByRole('button',{name:'设置',exact:true}).click();
-  await page.getByRole('button',{name:'返回对话',exact:true}).click();
+  await page.getByRole('button',{name:'返回',exact:true}).click();
   await expect(page.locator('.input-row input')).toBeEditable();
   await expect(page.locator('.page-wrap')).toHaveCount(1);
   expect(await page.locator('.dialog-zone').evaluate(element=>getComputedStyle(element).opacity)).toBe('1');
 });
 
-test('cancelling during the rise cannot unlock a later page or duplicate chat',async({page},info)=>{
+test('cancelling a return transition cannot unlock a later page or duplicate chat',async({page},info)=>{
   await fixture(page);
   await bootChat(page);
   await finishAudit(page,info);
-  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await page.getByRole('button',{name:'记录',exact:true}).click();
   await expect(page.locator('.page-wrap')).toHaveCount(1);
   await page.getByRole('button',{name:'返回对话',exact:true}).click();
-  await page.waitForFunction(()=>{
-    const zone=document.querySelector('.dialog-zone');
-    return zone && !zone.closest('.is-front') && Number(getComputedStyle(zone).opacity)>.05 && Number(getComputedStyle(zone).opacity)<.9;
-  });
-  await page.evaluate(()=>{location.hash='/backlog';});
-  await expect(page.locator('.backlog-page')).toBeVisible();
+  await expect(page.locator('.page-wrap.is-chat.is-front')).toBeAttached();
+  await page.evaluate(()=>{location.hash='/settings';});
+  await expect(page.locator('.settings-page')).toBeVisible();
   await expect(page.locator('.page-wrap')).toHaveCount(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.evaluate(()=>(window as unknown as {__startDialogAudit:()=>void}).__startDialogAudit());
-  await page.getByRole('button',{name:'返回对话',exact:true}).click();
-  expectSequenced(await finishAudit(page,info));
+  await page.getByRole('button',{name:'返回',exact:true}).click();
+  const frames=await finishAudit(page,info);
+  expect(frames.every(frame=>!frame.ink&&frame.animation!=='dialog-rise')).toBe(true);
   await expect(page.locator('.chat-page')).toHaveCount(1);
 });
 
-test('input follows a paused or cancelled visual animation instead of a timer',async({page},info)=>{
+test('the center-out burn reveals dialogue in place and unlocks it on completion',async({page},info)=>{
   await fixture(page);
   await bootChat(page);
   await finishAudit(page,info);
   await page.getByRole('button',{name:'设置',exact:true}).click();
   await expect(page.locator('.page-wrap')).toHaveCount(1);
-  const style=await page.addStyleTag({content:'.dialog-zone { animation-play-state: paused !important; }'});
-  await page.getByRole('button',{name:'返回对话',exact:true}).click();
-  await expect(page.locator('.page-wrap.is-front')).toHaveCount(0);
-  await page.waitForTimeout(550); // Longer than the normal rise; the visual clock is deliberately paused.
-  expect(await page.locator('.input-row input').evaluate(element=>!!element.closest('[inert]'))).toBe(true);
+  const style=await page.addStyleTag({content:'.page-wrap.is-chat.is-front, .page-wrap.is-burning-away { animation-play-state: paused !important; }'});
+  await page.getByRole('button',{name:'返回',exact:true}).click();
+  const incoming=page.locator('.page-wrap.is-chat.is-front');
+  const outgoing=page.locator('.page-wrap.is-burning-away');
+  await expect(incoming).toHaveCSS('animation-name','page-chat-burn-in');
+  await expect(outgoing).toHaveCSS('animation-name','page-burn-away');
+  const initial = await incoming.evaluate(element=>getComputedStyle(element).clipPath);
+  expect(initial).toMatch(/^polygon\(/);
+  await expect(outgoing).toHaveCSS('clip-path', /^polygon\(evenodd,/);
+  await expect(incoming.locator('.dialog-zone')).toHaveCSS('opacity','1');
+  await expect(incoming.locator('.dialog-zone')).toHaveCSS('animation-name','none');
+  await page.evaluate(()=>{
+    for (const element of document.querySelectorAll('.page-wrap.is-front, .page-wrap.is-burning-away')) {
+      for (const animation of element.getAnimations()) animation.currentTime=180;
+    }
+  });
+  expect(await incoming.evaluate(element=>getComputedStyle(element).clipPath)).not.toBe(initial);
+  await page.screenshot({path:info.outputPath('return-with-burn-in-progress.png')});
+  await expect(incoming).toHaveAttribute('inert','');
   await style.evaluate(element=>element.remove());
-  await page.emulateMedia({reducedMotion:'reduce'}); // Cancels the CSS rise; readiness must still resolve.
-  await expect.poll(()=>page.locator('.input-row input').evaluate(element=>!!element.closest('[inert]'))).toBe(false);
-  expect(await page.locator('.dialog-zone').evaluate(element=>getComputedStyle(element).opacity)).toBe('1');
+  await expect(page.locator('.page-wrap')).toHaveCount(1);
+  await expect(page.locator('.input-row input')).toBeEditable();
 });

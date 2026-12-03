@@ -72,7 +72,7 @@ test("TTS 请求的 lang = 对话语言（日语/英语/auto 三种）", async (
   }
 });
 
-test("保存音色配置后静默预热，点击试听复用在途音频", async ({page,request}) => {
+test("标题页设置保持语音休眠，主动试听才请求合成", async ({page,request}) => {
   const state = await readState(request);
   const { tts } = state.settings as {tts: {url:string; voice:string}};
   Object.assign(tts, {url:"http://tts.test", voice:"ref.wav"});
@@ -90,12 +90,47 @@ test("保存音色配置后静默预热，点击试听复用在途音频", async
   await page.getByRole('button',{name:'配置语音'}).click();
   const card = page.locator('[data-intro="tts"]');
   const prompt = card.locator("input").last();
+  const automaticSpeech = page.waitForRequest("**/api/tts/speech", {timeout:900})
+    .then(() => true, () => false);
   await prompt.fill("试听参考文本");
   await prompt.press("Tab");
   try {
-    await expect.poll(() => requests).toBe(1);
+    expect(await automaticSpeech).toBe(false);
+    expect(requests).toBe(0);
     await card.getByRole("button",{name:"试听",exact:true}).click();
+    await expect.poll(() => requests).toBe(1);
   } finally {release();}
-  await expect(card.locator(".probe-btn")).toHaveText("✓");
+  await expect(card.locator(".probe-btn")).toHaveAttribute("data-probe-state", "passed");
   expect(requests).toBe(1);
+});
+
+test("切换语音引擎后各自保留地址与密钥", async ({page, request}) => {
+  const state = await readState(request);
+  const {tts} = state.settings as {tts: object};
+  Object.assign(tts, {engine:"gpt-sovits", url:"http://gpt.test", key:"gpt-key", prompt:"原有参考文本"});
+  await writeState(request, state);
+  await gotoRoute(page, "settings");
+  await page.getByRole("button", {name:"配置语音"}).click();
+  const card = page.locator('[data-intro="tts"]');
+  const engine = card.getByRole("button", {name:/合成引擎/});
+  const endpoint = card.locator("input").first();
+  const key = card.locator('input[type="password"]');
+
+  await engine.click();
+  await card.getByRole("option", {name:"IndexTTS"}).click();
+  await expect(endpoint).toHaveValue("");
+  await expect(card.getByPlaceholder("参考音频里说的话，可留空")).toHaveCount(0);
+  await endpoint.fill("http://index.test");
+  await key.fill("index-key");
+  await engine.click();
+  await card.getByRole("option", {name:"GPT-SoVITS"}).click();
+  await expect(endpoint).toHaveValue("http://gpt.test");
+  await expect(key).toHaveValue("gpt-key");
+  await engine.click();
+  await card.getByRole("option", {name:"IndexTTS"}).click();
+  await expect(endpoint).toHaveValue("http://index.test");
+  await expect(key).toHaveValue("index-key");
+  await expect.poll(async () => (await readState(request)).settings).toMatchObject({
+    tts: {engine:"index-tts", indexUrl:"http://index.test", indexKey:"index-key", url:"http://gpt.test", key:"gpt-key"},
+  });
 });

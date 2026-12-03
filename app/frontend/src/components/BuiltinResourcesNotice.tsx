@@ -1,29 +1,28 @@
-// Quiet when bundled capabilities are healthy; no extra model configuration.
+// Built-in recall needs attention only when its resources or index are unavailable.
 import { useEffect, useState } from "react";
 import { apiJson } from "../services/http";
 import { useT } from "../i18n";
 
 interface ResourceStatus {
-  asr: { ready: boolean };
   embedding: { state: string };
   index: { state: string };
 }
+
 export default function BuiltinResourcesNotice() {
   const t = useT();
-  const [status, setStatus] = useState<ResourceStatus | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
-    const ctl = new AbortController();
-    void apiJson<ResourceStatus>("/api/resources/status", {signal: ctl.signal})
-      .then(value => { if (!ctl.signal.aborted && value?.asr && value.embedding && value.index) setStatus(value); })
-      .catch(() => {}); // Connection errors are reported by the service controls.
-    return () => ctl.abort();
+    const controller = new AbortController();
+    void apiJson<ResourceStatus>("/api/resources/status", {signal: controller.signal})
+      .then(status => {
+        if (!controller.signal.aborted && status?.embedding && status.index) {
+          setUnavailable(["missing", "error"].includes(status.embedding.state) || status.index.state === "degraded");
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, []);
-  if (!status) return null;
-  const messages = [];
-  if (!status.asr.ready) messages.push(t("settings.builtinSpeechUnavailable"));
-  if (["missing", "error"].includes(status.embedding.state) || status.index.state === "degraded") {
-    messages.push(t("settings.builtinRecallUnavailable"));
-  }
-  if (!messages.length) return null;
-  return <div className="builtin-resource-notice" role="status">{messages.map(text => <p key={text}>{text}</p>)}</div>;
+  return unavailable ? <div className="builtin-resource-notice" role="status">
+    <p>{t("settings.builtinRecallUnavailable")}</p>
+  </div> : null;
 }

@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "0f0b6291514ca17c3819e75bfc1a1fc48e7ef592",
+  "revision": "596934097bbeff0514c8f6d0d2ae098e736262a5",
   "checks": [
-    "Browser suite reconciled; native preflight regression and 46 restore tests passed"
+    "Web CI 47142767756 passed; macOS signed snapshot verified locally"
   ],
   "files": {
     "app/.env.example": {
@@ -38,7 +38,7 @@
     },
     "app/backend/app/api/app_permissions.py": {
       "source": "backend/app/api/app_permissions.py",
-      "sha256": "cd60e11e7ffffb1f3f7a8bfea82e1e1dafe1d1071270562b8cb82911ebda2bd5",
+      "sha256": "17e53ad32f0582b550c79619750b706ec1c846308f8e91c6a459b9fd8c2bd160",
       "mode": 33188
     },
     "app/backend/app/api/archive.py": {
@@ -68,12 +68,12 @@
     },
     "app/backend/app/api/computer.py": {
       "source": "backend/app/api/computer.py",
-      "sha256": "783bb0d79e9497994d4f38d4c24cc207ba24692771a0210a8bf7cba66b1fb1b8",
+      "sha256": "0e1643979b17f9c9a5c2bb43273e6876d63400d758d2da183d7ac80bee0662ff",
       "mode": 33188
     },
     "app/backend/app/api/extensions.py": {
       "source": "backend/app/api/extensions.py",
-      "sha256": "4fcbf4ba8c142b4a07b6acf19f4a2f2d5ed9b4838453edad313f5ebb13e761aa",
+      "sha256": "d40d3e4c0334ef293ac8be96fbe8447990d786e94f0d02d4d7c7492e9dad5099",
       "mode": 33188
     },
     "app/backend/app/api/intro.py": {
@@ -88,7 +88,7 @@
     },
     "app/backend/app/api/meeting.py": {
       "source": "backend/app/api/meeting.py",
-      "sha256": "356cb5a0c1ac407e1fb659b64d558c744013ec6c07a8da487481eac043205117",
+      "sha256": "2faae220009cefc46d2809319dd20474f3b009e5d9fb42449e5f4a2e7d275ebf",
       "mode": 33188
     },
     "app/backend/app/api/memories.py": {
@@ -103,12 +103,12 @@
     },
     "app/backend/app/api/mods.py": {
       "source": "backend/app/api/mods.py",
-      "sha256": "8b27e7b251923ed7d37b89f0bf0af8181afff4c7c9ab4216c3b74bb421acbf19",
+      "sha256": "98d23d5a10d2207024a4d7d998e70be31552a43020618f5515badd95309b9858",
       "mode": 33188
     },
     "app/backend/app/api/native_control.py": {
       "source": "backend/app/api/native_control.py",
-      "sha256": "a404388ecad252c1a2445bae874a6ce9163d79b908495fb27b4e1ab846e38cd8",
+      "sha256": "399be8a9047c249dc290de6b97172fb29f4ad5510f85fe543a6a04aceddb5f12",
       "mode": 33188
     },
     "app/backend/app/api/onboarding.py": {
@@ -143,7 +143,7 @@
     },
     "app/backend/app/api/tts.py": {
       "source": "backend/app/api/tts.py",
-      "sha256": "9f8dcd705d1de727db91d6819cbbffa0ee64f2c8ccd9cb42fed19601a8dff063",
+      "sha256": "9291030889b6c70097da1eab05635f118dcd9f2f6b126bc4aa5117297f9d596d",
       "mode": 33188
     },
     "app/backend/app/api/vision.py": {
@@ -211,14 +211,19 @@
       "sha256": "6feacf7be749fa9709929ca01addcc0fea065235f73055acc8050f8b19f82b92",
       "mode": 33188
     },
+    "app/backend/app/core/reply_boundaries.py": {
+      "source": "backend/app/core/reply_boundaries.py",
+      "sha256": "eed3d46cf5a4f05de42198d247c5fd8affce956b694a27b6c8c63fb389ffbf4a",
+      "mode": 33188
+    },
     "app/backend/app/core/sentences.py": {
       "source": "backend/app/core/sentences.py",
-      "sha256": "b674a5fd4810ca8d72c8b5ffd0b5a8174a85fbfa1689e28dfe19fc12a38e7c68",
+      "sha256": "abe524426fb1f4c896017d9df05cdf9572eeef6ca1ef3fe40b5c526c7e69099a",
       "mode": 33188
     },
     "app/backend/app/core/state.py": {
       "source": "backend/app/core/state.py",
-      "sha256": "f892433f2c659b83d7415abb378c39e0b7077dec7804333af22cbf1e1f322c40",
+      "sha256": "bfebfc7515de00f1c71dc0e381e343bcf63462112246398cd75c3c1966e6446e",
       "mode": 33188
     },
     "app/backend/app/core/text.py": {
@@ -233,12 +238,12 @@
     },
     "app/backend/app/main.py": {
       "source": "backend/app/main.py",
-      "sha256": "c3ce993969d3838f22fc23d3fefebb5559dbfab09e2243605e09ef97f6c8191e",
+      "sha256": "a9c395728fd7918ffc05f2efa2b3d569c07f3eee32109b4dc6af110eb0fa4cd3",
       "mode": 33188
     },
     "app/backend/app/models/__init__.py": {
       "source": "backend/app/models/__init__.py",
-      "sha256": "80fa8ee2efead98ef5063d6d4cbf392b1f67cabdea5ef1ee1dd0dbe41bdbe114",
+      "sha256": "6a46e3356ed0f2583d5d21508e29c40ada08993e75164e5ab5471dec823b5be5",
       "mode": 33188
     },
     "app/backend/app/models/memories.py": {
@@ -253,12 +258,12 @@
     },
     "app/backend/app/services/activities.py": {
       "source": "backend/app/services/activities.py",
-      "sha256": "7fca974b9cfa1bf00c142f57e8528846957e823fe965cfb855ff035520681a66",
+      "sha256": "75634c2a2f12858de5e2751c5ded84e6aa0893d35374ec2eb9fbda1849f769ab",
       "mode": 33188
     },
     "app/backend/app/services/app_permissions.py": {
       "source": "backend/app/services/app_permissions.py",
-      "sha256": "2583bb2294c63431fd143f5fa0b390019de5b767c60ae3001a2f6d80f8f01ce5",
+      "sha256": "84f69f3e5a3aeea53a0857ca2d9124010e1ab43c1ad0ca1343e7b72825d0d1ad",
       "mode": 33188
     },
     "app/backend/app/services/archive.py": {
@@ -288,7 +293,7 @@
     },
     "app/backend/app/services/checkpoint.py": {
       "source": "backend/app/services/checkpoint.py",
-      "sha256": "d40cdd91d3d78242337e275121b3029937a71fff2ea121215293ab0a55b6cfb3",
+      "sha256": "1a2b87d1ab6b124598ebd76ef93d15b343caa90d00b4a884c84051f284bf2875",
       "mode": 33188
     },
     "app/backend/app/services/compress.py": {
@@ -298,12 +303,12 @@
     },
     "app/backend/app/services/computer.py": {
       "source": "backend/app/services/computer.py",
-      "sha256": "58cee8642d9e38f68f90e1cf100f2b0469a13744979144adcd1ece429ef1195e",
+      "sha256": "563696b88370462643d7981c5ab0e130008a81451828c9d8f745c59626716618",
       "mode": 33188
     },
     "app/backend/app/services/computer_tools.py": {
       "source": "backend/app/services/computer_tools.py",
-      "sha256": "14581e1264e954ef2f40af0babb16150fa2ca103bcc365efc1f8be30d907241d",
+      "sha256": "118988bf545848d1a45a8533c3a984138cdff4901b7b2417ca77bb450e951753",
       "mode": 33188
     },
     "app/backend/app/services/context_policy.py": {
@@ -313,7 +318,7 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "7d77361a453fd859205609d50593067760165b9d09981308496f53f1540478a0",
+      "sha256": "2430b641d6da41013eb49fb126147c4633745fc15bb499c22fb78e4f98e29fc3",
       "mode": 33188
     },
     "app/backend/app/services/dialogue_input.py": {
@@ -323,7 +328,7 @@
     },
     "app/backend/app/services/extend.py": {
       "source": "backend/app/services/extend.py",
-      "sha256": "3466c4af1c2b3e93cc59231d609a7e70f3434b4597daafab735b5ba2c762304c",
+      "sha256": "67b70325491fed5fc01eb7319e16ab2ade81eeb70e25ee6b00b4c103dc17d8d7",
       "mode": 33188
     },
     "app/backend/app/services/intro.py": {
@@ -368,12 +373,12 @@
     },
     "app/backend/app/services/mods.py": {
       "source": "backend/app/services/mods.py",
-      "sha256": "883671eb7088ee6c039c4911c3a2f2e38807a8b7252d5cb9facdb364bc33b0b4",
+      "sha256": "41441c09a0e9ec87bda870396f857cc37cb340ff54f9afc067694b8d62f6b3c5",
       "mode": 33188
     },
     "app/backend/app/services/native_control.py": {
       "source": "backend/app/services/native_control.py",
-      "sha256": "9af731bb0b555c5542482ca70f48e0827efd614cdd1b07d4c32fb46c6e8a99f5",
+      "sha256": "318b1568dd5782c48f85d903deca04e119386606e614a96eb03a9425feb19a1c",
       "mode": 33188
     },
     "app/backend/app/services/onboarding.py": {
@@ -383,12 +388,7 @@
     },
     "app/backend/app/services/phone.py": {
       "source": "backend/app/services/phone.py",
-      "sha256": "36f8a7c5fc3fd76f1f6076ab8c276316c034c41fbd578764e6ca536d911ecfe2",
-      "mode": 33188
-    },
-    "app/backend/app/services/plugins.py": {
-      "source": "backend/app/services/plugins.py",
-      "sha256": "76098798f781d7bcf34c4aa8592eda5f49babf85d800ff166a13715a27d946c4",
+      "sha256": "f793f45b2f777ee415590fd0c08e2ce7d87890c00933a67edd71bfe694ee1cbe",
       "mode": 33188
     },
     "app/backend/app/services/prefix_budget.py": {
@@ -399,6 +399,11 @@
     "app/backend/app/services/prompt.py": {
       "source": "backend/app/services/prompt.py",
       "sha256": "59467110709577716b3b203ed9ca8505a4aed61e599005352bbae413541ae0ba",
+      "mode": 33188
+    },
+    "app/backend/app/services/qq_reply.py": {
+      "source": "backend/app/services/qq_reply.py",
+      "sha256": "7e629c128a649b97a5420ea78aae2b82135bdd4b3374dead02df50429cefc8a0",
       "mode": 33188
     },
     "app/backend/app/services/resources.py": {
@@ -428,17 +433,22 @@
     },
     "app/backend/app/services/state.py": {
       "source": "backend/app/services/state.py",
-      "sha256": "4f95a91cba25d6766040b2c1cb9613c227d692477ceb7f381b811a2ecd9031d5",
+      "sha256": "bf9f77532eb8ad7e526a1a75b3992e3e3a18257cee45d06fbb119c640c8ab1c6",
       "mode": 33188
     },
     "app/backend/app/services/tts.py": {
       "source": "backend/app/services/tts.py",
-      "sha256": "64250dbe417381d5a6155385606ab4433cc5d897dcbf89ee9590f72c73649b5b",
+      "sha256": "1a58ebb73a7794dd656f68fed2eb940fc717d85755e28069db223c3c27178cbe",
+      "mode": 33188
+    },
+    "app/backend/app/services/tts_sessions.py": {
+      "source": "backend/app/services/tts_sessions.py",
+      "sha256": "a601b9b9a10b9e47022dec16809e58f411e8ebfda56af60e6ebf169559f3ee4e",
       "mode": 33188
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "5b3e0dbc8614a072e8dda6714983aeb0bc3e05a4c98da265a15ff4e4be245015",
+      "sha256": "abed39bf37bedf7c23df978d9c21121aff757d65eae68fcc0b290d41d77570cc",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
@@ -458,7 +468,7 @@
     },
     "app/backend/openapi.json": {
       "source": "backend/openapi.json",
-      "sha256": "1231867ad1f6e628c1162adb91e0834769180723c62374a9e0bd6b4a7e5e0642",
+      "sha256": "0247b0a5c8fdb6254cb3279bb64151881fa8d289892505ca9ca03fe96de0b849",
       "mode": 33188
     },
     "app/backend/pyproject.toml": {
@@ -578,12 +588,12 @@
     },
     "app/backend/tests/test_activities.py": {
       "source": "backend/tests/test_activities.py",
-      "sha256": "95212606483ff5c74a69147d2574cfc91183fe32b7c1d8bfc65e860ab25b6312",
+      "sha256": "a5b15af2dd902463f4359014f67b471f11fef2ffb08a706b9fada03c68a7ca81",
       "mode": 33188
     },
     "app/backend/tests/test_app_permissions.py": {
       "source": "backend/tests/test_app_permissions.py",
-      "sha256": "7110045b22158a7ed1b088c72d28b946513e3b341b95d933944c047b61171190",
+      "sha256": "258f451fed222275d3079e3d9a1563a110cf7077c1babb8dc43a2d02b249c404",
       "mode": 33188
     },
     "app/backend/tests/test_asr.py": {
@@ -608,7 +618,7 @@
     },
     "app/backend/tests/test_computer.py": {
       "source": "backend/tests/test_computer.py",
-      "sha256": "5d6c9cdd016fc86308f328bd1c8b64f80de3f29b4587c6057cfa7e154dbcf7ba",
+      "sha256": "5793673ba55d9d07067cd8a0263a6e9d377930ac68c208791c8e8f36745f527d",
       "mode": 33188
     },
     "app/backend/tests/test_computer_tools.py": {
@@ -658,7 +668,7 @@
     },
     "app/backend/tests/test_desktop.py": {
       "source": "backend/tests/test_desktop.py",
-      "sha256": "5b7e88d8cdf63c1d9d5e1d025f6030ff28516e55c2ae83fffde868505e4700a4",
+      "sha256": "77fc3ba65326e22964ffedf60adbafd613cd956c3f692383357bb3c5eac34bab",
       "mode": 33188
     },
     "app/backend/tests/test_embedding_model.py": {
@@ -668,7 +678,7 @@
     },
     "app/backend/tests/test_extend.py": {
       "source": "backend/tests/test_extend.py",
-      "sha256": "ce3fc51895db0cf6b0bdc46c52a566de55635df428d73ebac25fea3257fadd89",
+      "sha256": "e2b98538ec4d487a5d8efe6ac7f715392c59f0080f238cfe64a3612306095f20",
       "mode": 33188
     },
     "app/backend/tests/test_game_origin.py": {
@@ -698,7 +708,7 @@
     },
     "app/backend/tests/test_local_computer_attention.py": {
       "source": "backend/tests/test_local_computer_attention.py",
-      "sha256": "5399efa50f833ad66d630dee2675139e6364393148635a54320524818e2b230f",
+      "sha256": "5505e2b0fc4b7defb14e07dded9213c9df17850503123dc2908a5f4bb79d3962",
       "mode": 33188
     },
     "app/backend/tests/test_local_embedding.py": {
@@ -713,7 +723,7 @@
     },
     "app/backend/tests/test_loop.py": {
       "source": "backend/tests/test_loop.py",
-      "sha256": "518e825fb72a31ce36e99344c40ad2eb0e4f5f38ac01bcd30d99d0ad88aa453a",
+      "sha256": "d4e728c90a498213f19040f2b27fbe624a9461b702852680bab1c62c4a0fd172",
       "mode": 33188
     },
     "app/backend/tests/test_memory.py": {
@@ -768,12 +778,12 @@
     },
     "app/backend/tests/test_mods.py": {
       "source": "backend/tests/test_mods.py",
-      "sha256": "39692e8dd421109e50ae49c552cb4d1d22d52e4cb4d85151b3c3a038cba3b065",
+      "sha256": "1b268bb51493cb39c6a84b53ff41f6d8f03c82fb8b282ab8eda305cd90edcba9",
       "mode": 33188
     },
     "app/backend/tests/test_native_control.py": {
       "source": "backend/tests/test_native_control.py",
-      "sha256": "701e44cd055c3f1ac870ae8781c2ad52f484ae44a21d5450d138e287fd34ab86",
+      "sha256": "78b57d39270e8d4b0cee6f6fa33dc00bae2690b615f223645ba8792f3ca474ea",
       "mode": 33188
     },
     "app/backend/tests/test_native_thinking.py": {
@@ -803,17 +813,12 @@
     },
     "app/backend/tests/test_phone.py": {
       "source": "backend/tests/test_phone.py",
-      "sha256": "70afd8b3cf4d577c0f830b06dfc57c2ef16677af6632493ba75f47d8b2b5183a",
+      "sha256": "2888470493c1cbdb8002040ed3daf20b48df7640e5eb10f00a3bb424b23f6bfa",
       "mode": 33188
     },
     "app/backend/tests/test_platform_capabilities.py": {
       "source": "backend/tests/test_platform_capabilities.py",
       "sha256": "7f019422a1e0341c1cd511ea53e85087a55891ea44d2c52e9d22d366100c49d9",
-      "mode": 33188
-    },
-    "app/backend/tests/test_plugins.py": {
-      "source": "backend/tests/test_plugins.py",
-      "sha256": "571cfb9d441f7e113dbec8c9adf11c6ffb988c3534f45780890c347f1dcba87c",
       "mode": 33188
     },
     "app/backend/tests/test_prefix_budget.py": {
@@ -908,7 +913,7 @@
     },
     "app/backend/tests/test_sentences.py": {
       "source": "backend/tests/test_sentences.py",
-      "sha256": "fd2aadcfc4e40eaaddb459623860b62fb2d715ecdbd30569ff90d97f6352c000",
+      "sha256": "46b8b4658e888fbb3308968fb3f1ce989a190e9e90aebcd462c9b4090282f713",
       "mode": 33188
     },
     "app/backend/tests/test_social_accounts.py": {
@@ -923,7 +928,7 @@
     },
     "app/backend/tests/test_social_attention.py": {
       "source": "backend/tests/test_social_attention.py",
-      "sha256": "8f2d9a2be3b7432159d8bddc90137c896e6a847660d4f2a41abb2c74a311a443",
+      "sha256": "53bdf4c9ad6c06409028417ada7b8bc699ec352af5be4e6db9845892169ddc6a",
       "mode": 33188
     },
     "app/backend/tests/test_social_media.py": {
@@ -943,12 +948,17 @@
     },
     "app/backend/tests/test_tts.py": {
       "source": "backend/tests/test_tts.py",
-      "sha256": "37c33e99ba1ab27547d7c46587ac9f230e4ba807ccf8c099ecd4f7cb7e6a014f",
+      "sha256": "b2fc5a5b479f2217197c6da78f4a9773a391744e92cbc8dfd5b7208bbf7020db",
       "mode": 33188
     },
     "app/backend/tests/test_tts_readiness.py": {
       "source": "backend/tests/test_tts_readiness.py",
-      "sha256": "cd78403a2abc4a5f5dca56bf9c12527059c66362bd93bb1752e0b8d1636382b8",
+      "sha256": "dafd5f267f95d2514a40526d0b59d17422af844bf1e42aa87ce139653b1b8d52",
+      "mode": 33188
+    },
+    "app/backend/tests/test_tts_sessions.py": {
+      "source": "backend/tests/test_tts_sessions.py",
+      "sha256": "fd2ee1107f59217cf9eb75f36c50855e3e7df8aab193cce9aeefe128f3f7ab1a",
       "mode": 33188
     },
     "app/backend/tests/test_turn_context.py": {
@@ -993,22 +1003,22 @@
     },
     "app/frontend/e2e/01-smoke.spec.ts": {
       "source": "frontend/e2e/01-smoke.spec.ts",
-      "sha256": "57a8c4b450fd0950110a52acd4bb47174b00b0c27b9604337767d8d13f4eb3bc",
+      "sha256": "68b61ed460c931650748d1ca764655426f569f6710f6236bd8e0aeee93a0bf69",
       "mode": 33188
     },
     "app/frontend/e2e/02-settings.spec.ts": {
       "source": "frontend/e2e/02-settings.spec.ts",
-      "sha256": "99514a8973bd6cf1bab4cf5d494fe0e6772e32cc2ff2fe0da96ff22e57aec498",
+      "sha256": "2d0ec7733af835fab6409be966e9a4a1efe1a7a8c944a83ebc5c97c8d560b4b5",
       "mode": 33188
     },
     "app/frontend/e2e/03-memory.spec.ts": {
       "source": "frontend/e2e/03-memory.spec.ts",
-      "sha256": "116bc0fe27f81cb8a21404a0bfa97b3ff99302e099c7f4983f969e09581bc552",
+      "sha256": "b9f35eda2df229bb74b2da203e020012cd030a661d567c1df2f427eb41aa4b3a",
       "mode": 33188
     },
     "app/frontend/e2e/05-continuous-life.spec.ts": {
       "source": "frontend/e2e/05-continuous-life.spec.ts",
-      "sha256": "51b791f3c1d091fcc72b70dd76addf3c0d43b19ba9604b2f20af7e256d6ffccc",
+      "sha256": "7657a671f4a4c7f82f03fff96f03c2541e58a82cf459280e8687312fd3660404",
       "mode": 33188
     },
     "app/frontend/e2e/06-chat.spec.ts": {
@@ -1018,7 +1028,7 @@
     },
     "app/frontend/e2e/07-tts.spec.ts": {
       "source": "frontend/e2e/07-tts.spec.ts",
-      "sha256": "d8595a973f7dfed96d583b09943c52aab5547d7dfc694c304b32f95218ddaf63",
+      "sha256": "7ace0882dded2ed401cb6f9395ed22d24d980ee085fd5cf0c7150ab7af90be34",
       "mode": 33188
     },
     "app/frontend/e2e/08-performance.spec.ts": {
@@ -1038,12 +1048,12 @@
     },
     "app/frontend/e2e/11-resource-preview.spec.ts": {
       "source": "frontend/e2e/11-resource-preview.spec.ts",
-      "sha256": "773fb9714fefd4d0dd5013452d1e0efcf02ddee0b8a81e9bbc3ee87239fd8c14",
+      "sha256": "7cc256d98f5ebc39fb3f239a9959c3ba14a9d929ff706d9201218eb5bbf8458e",
       "mode": 33188
     },
     "app/frontend/e2e/12-overlay-layout.spec.ts": {
       "source": "frontend/e2e/12-overlay-layout.spec.ts",
-      "sha256": "b21cbebf51f3b18217682cbf0afda661bde49014123583f390bb5e17dc6e7369",
+      "sha256": "da677d808e8f73bcdeec54917ff21658c7cbae1646b74ec213aac36404f84c6f",
       "mode": 33188
     },
     "app/frontend/e2e/13-real-performance.spec.ts": {
@@ -1063,52 +1073,52 @@
     },
     "app/frontend/e2e/16-builtin-models.spec.ts": {
       "source": "frontend/e2e/16-builtin-models.spec.ts",
-      "sha256": "38d76372bf3d5e5ddc65137e3a88ec3b80426e997a2c55e0c96d93ba08d86e37",
+      "sha256": "5edea3189332debe7ec47e568d39b3ebeae02703d48938f16cd4f48035364168",
       "mode": 33188
     },
     "app/frontend/e2e/17-data-roundtrip.spec.ts": {
       "source": "frontend/e2e/17-data-roundtrip.spec.ts",
-      "sha256": "9c909f37db737f72bbe011db22368c36f6c5de55be0c9028f584a9bb8d5836d3",
+      "sha256": "66cfede3d23e5ce008a6a5ae1655fa7e22cc3aa389bf00f64b3f3dfa87f1bc12",
       "mode": 33188
     },
     "app/frontend/e2e/18-startup-presence.spec.ts": {
       "source": "frontend/e2e/18-startup-presence.spec.ts",
-      "sha256": "82e9a4562db6c4552e1fa87c81b4849ca8738270380c44606c10627b68e930f9",
+      "sha256": "48cb6ad8e832b868c04549fcac9b9ea45ebb808a29d09e4d76bceb9e933b98d8",
       "mode": 33188
     },
     "app/frontend/e2e/19-presence-entry.spec.ts": {
       "source": "frontend/e2e/19-presence-entry.spec.ts",
-      "sha256": "91f951dc8404b30a2a24225f6fa03c117963b95c0014430d596de5f598e3f9c3",
+      "sha256": "eea94c5a1ac4154af9081481d6679fe7a6b8cb93426091d99e4c7e4856b03b78",
       "mode": 33188
     },
     "app/frontend/e2e/20-dialog-entry.spec.ts": {
       "source": "frontend/e2e/20-dialog-entry.spec.ts",
-      "sha256": "1220d652ad88b108c20aa396b34e9fa00531326c08c284984b9d3a31f1623c7d",
+      "sha256": "aa4f1e451ebe3c16d1f528e687f8bf78894173bd0b7e770c927d4fe3149f7a7a",
       "mode": 33188
     },
     "app/frontend/e2e/21-runtime-meeting.spec.ts": {
       "source": "frontend/e2e/21-runtime-meeting.spec.ts",
-      "sha256": "edf656c18b4f8885b9ba59b203c8f13b72b3bbbedf1d3d1b2f19bd7a7e64d422",
+      "sha256": "ee81fc1a0dbde771758c2f4ac9b2584711b4f98f335f6cea05b1d2f09547d22f",
       "mode": 33188
     },
     "app/frontend/e2e/22-social-ui.spec.ts": {
       "source": "frontend/e2e/22-social-ui.spec.ts",
-      "sha256": "6f9f34956455da0778c30212885a0e72b8a6d1e820ee4b4a024c6580148120f7",
+      "sha256": "4e67d1f38291d3b4b0b649ffada2975e307dce807baacc0f36df3c86ebd3c202",
       "mode": 33188
     },
     "app/frontend/e2e/25-qq-managed-login.spec.ts": {
       "source": "frontend/e2e/25-qq-managed-login.spec.ts",
-      "sha256": "e7a75bb73dc3118149aaab92dcb3ebc7c4abd1308206962cbc494763039c40fe",
+      "sha256": "6a2a0eba6f6421f7781d358f95c775779454d94166f04f5f4623bb5729912147",
       "mode": 33188
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "c150022fdfaef8529aa6ed91067dad0bd7cbe4d7b9d5385adcfe44cf6cdb10a4",
+      "sha256": "2a3f71598c503fcdd7a65fe45702388b7a6b9918b61771936b4a4cd450c4519c",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
       "source": "frontend/e2e/28-intro-guide.spec.ts",
-      "sha256": "7f47561792a7bf2e6ac767d72b635d57333362d9f2b695be5f084a21df1bea89",
+      "sha256": "35e91a53abbc8b3c62c0be0f1575106c46c86eccce1ff6e49c09592946d5db25",
       "mode": 33188
     },
     "app/frontend/e2e/29-chat-side-rail.spec.ts": {
@@ -1123,67 +1133,62 @@
     },
     "app/frontend/e2e/33-phone-blur.spec.ts": {
       "source": "frontend/e2e/33-phone-blur.spec.ts",
-      "sha256": "e2d5f4f3f1f5df351cbbb40a32f3fc14a063415d47c2cce6b572174157fe4756",
+      "sha256": "0d3c1793c2499a5b863d968baed3c012ff4922857fd869e707cdb1818f86cd68",
       "mode": 33188
     },
     "app/frontend/e2e/34-glass-return.spec.ts": {
       "source": "frontend/e2e/34-glass-return.spec.ts",
-      "sha256": "921298c5bd59834714422fa16859c74e4666a77860300d1caa1a03f9a79ac888",
-      "mode": 33188
-    },
-    "app/frontend/e2e/35-plugin-library.spec.ts": {
-      "source": "frontend/e2e/35-plugin-library.spec.ts",
-      "sha256": "7a4bf7cad39398a53cadd3d26bf2d4f99374af952dd1b955eb73be87327b61fe",
+      "sha256": "ba065aa6c7626305b86183738e18f0006504151f02fa92952ba45ed5938ba7df",
       "mode": 33188
     },
     "app/frontend/e2e/35-scene-layers.spec.ts": {
       "source": "frontend/e2e/35-scene-layers.spec.ts",
-      "sha256": "a43dd9c2ea2c53d33f2d09bba978a1fabe69d336183d8f734b09e72155425f0e",
+      "sha256": "4027af5cbd1660fc9e303db1533a5d3441d2281ba0216211a6884b0a2b710144",
       "mode": 33188
     },
     "app/frontend/e2e/36-terminal-dialog.spec.ts": {
       "source": "frontend/e2e/36-terminal-dialog.spec.ts",
-      "sha256": "c329f04fc266d9658f91d9469482e6855b01f44a75490d83a7ed181c8603823c",
+      "sha256": "f9427ae52be1169efac682284113e77d0b61e7bfa46f2df510b6cc9076429a18",
       "mode": 33188
     },
     "app/frontend/e2e/37-image-understanding.spec.ts": {
       "source": "frontend/e2e/37-image-understanding.spec.ts",
-      "sha256": "54acdb63a97d66d77394eceac4ac67abdb9ad4a53f1a2910e1271b16fc3a0bdb",
+      "sha256": "133ef780e819688a38dd90b83d53e4e447e011c6ff9b4e8c7584bad9dc5c61b8",
       "mode": 33188
     },
     "app/frontend/e2e/37-mcp-pagination.spec.ts": {
       "source": "frontend/e2e/37-mcp-pagination.spec.ts",
-      "sha256": "d101fac512b8d7e9862b55b9dbbe9250af9714e4495aee671e42f6f53ad65aa8",
+      "sha256": "f0d81669cb7d24ad620638695240afb96bca9cc19094b72d7d16a84ee77a0e50",
       "mode": 33188
     },
     "app/frontend/e2e/38-browser-settings.spec.ts": {
       "source": "frontend/e2e/38-browser-settings.spec.ts",
-      "sha256": "1d3c09e3ad1c0f4450fd10a4f27738d9378660d8e98eaff783f13b21a7245204",
+      "sha256": "ad5de95b76f0ba0411d069b6c03ff8b47af803d40f97edc21f1d79b81364f8ea",
       "mode": 33188
     },
     "app/frontend/e2e/39-screen-companion.spec.ts": {
       "source": "frontend/e2e/39-screen-companion.spec.ts",
-      "sha256": "a2e1f12db7fa84b695ea12a681410d5141df2a2d6585f2524984ddea40b9db5d",
+      "sha256": "e7fd821c6a00c58c286643e1955e93a8fbe0f0a52123c01afeb0ef0b8917c1f3",
       "mode": 33188
     },
     "app/frontend/e2e/40-minecraft-settings.spec.ts": {
       "source": "frontend/e2e/40-minecraft-settings.spec.ts",
-      "sha256": "c9081e2184e3434eba26a6ae8eda7d44bf4c568652932dd8be7cd1a16f142eaf",
+      "sha256": "91d11f316bc69c3d4bcf8a1a50085c12fcb11f71a826e9d3f801e09f111e0049",
       "mode": 33188
     },
     "app/frontend/e2e/41-extension-entry.spec.ts": {
       "source": "frontend/e2e/41-extension-entry.spec.ts",
-      "sha256": "2f8c848a62f0ffcd6cbee62ef703a7fe0fd41c67d6bda804ffeccf2db539a8d7",
+      "sha256": "e61f23d07edd8b5ac8b75c1b30c2b07ca6ded8252cd57631c28eb149e4bc8997",
       "mode": 33188
     },
     "app/frontend/e2e/42-extension-layout.spec.ts": {
       "source": "frontend/e2e/42-extension-layout.spec.ts",
-      "sha256": "20064aa1881c5001a61c6db54ec44da649d859bf9bd04b7c437b5718fc2b6e60",
+      "sha256": "5b9959bfaf4b84a2a9e3d9f27a7106d23cd13ebeee55edf28f8c67a28c5cf83f",
       "mode": 33188
     },
     "app/frontend/e2e/43-environment-audio.spec.ts": {
       "source": "frontend/e2e/43-environment-audio.spec.ts",
-      "sha256": "dd326d22c8ca033c6e9143067bb4a538c151888f55f6796a03ce527bec71377e",
+      "sha256": "3eb5039a3d6cf7d35cc643d23481cbe1b57121cebfdb02f76a28b45a247ff2d0",
       "mode": 33188
     },
     "app/frontend/e2e/44-room-time.spec.ts": {
@@ -1193,12 +1198,12 @@
     },
     "app/frontend/e2e/46-desktop-pet.spec.ts": {
       "source": "frontend/e2e/46-desktop-pet.spec.ts",
-      "sha256": "0242a974587f463f7717d50772d30e085bb50f0e7e0dee692a84da91c1b9c771",
+      "sha256": "d7fb0e950e38816f104d2db87bb2a1483513f24114d99edf45df1fcb8a7c3aaa",
       "mode": 33188
     },
     "app/frontend/e2e/47-sound-inline.spec.ts": {
       "source": "frontend/e2e/47-sound-inline.spec.ts",
-      "sha256": "44770ae1dc8d1d9cafaa8530877727d1861da041febe79b60fe3f41a125d2593",
+      "sha256": "ee7c0e508218c9302d9642b43341ec874160a887076fbe448ce29b860d0f8972",
       "mode": 33188
     },
     "app/frontend/e2e/48-desktop-access.spec.ts": {
@@ -1208,27 +1213,57 @@
     },
     "app/frontend/e2e/49-content-mod.spec.ts": {
       "source": "frontend/e2e/49-content-mod.spec.ts",
-      "sha256": "5da2b58d140356c9e12874223f421a702e47f75bda88e3d63cad3844fa6088ce",
+      "sha256": "20ea54b0d8a035ec91892817bd8298fe104fd01fd47afa86afe9b5bc35866a1e",
       "mode": 33188
     },
     "app/frontend/e2e/49-mod-background.spec.ts": {
       "source": "frontend/e2e/49-mod-background.spec.ts",
-      "sha256": "42c6c496702831536b85c92f42639baae2256093113fd9eb87bfa934c06c1304",
+      "sha256": "038a53c29adc0b36bfe690cc71d9e7c71dc0f4dd55f5d52144e217f1523c0af9",
       "mode": 33188
     },
     "app/frontend/e2e/50-official-mod-download.spec.ts": {
       "source": "frontend/e2e/50-official-mod-download.spec.ts",
-      "sha256": "ced2062765b2f5bf4bdb32a50975748855df91f9cfb84b8d8d88fbc49a5b69e5",
+      "sha256": "26c0d1414aee7bdf6a4b6aab1da9a934a2709ed85c0e99355c565c6a336da9ee",
       "mode": 33188
     },
     "app/frontend/e2e/51-settings-locales.spec.ts": {
       "source": "frontend/e2e/51-settings-locales.spec.ts",
-      "sha256": "c9d2bb117baf32f5156b0186e84d3a1ad077c83188e5d9b3de70076b706b8c94",
+      "sha256": "855009d756752b0a793f0e2065c361dc1114a536f5526b7e632a1deeb07baf5f",
+      "mode": 33188
+    },
+    "app/frontend/e2e/52-settings-reading-line.spec.ts": {
+      "source": "frontend/e2e/52-settings-reading-line.spec.ts",
+      "sha256": "fe06d256e0cc53b0974fc459ce298c9c06aba12019cee594bd00eb416bd617af",
+      "mode": 33188
+    },
+    "app/frontend/e2e/53-settings-inline.spec.ts": {
+      "source": "frontend/e2e/53-settings-inline.spec.ts",
+      "sha256": "2baac6b712f3682d8d152e3067974f587e33d79e34bd10b8d8a04affbdbf6060",
+      "mode": 33188
+    },
+    "app/frontend/e2e/54-desktop-permissions.spec.ts": {
+      "source": "frontend/e2e/54-desktop-permissions.spec.ts",
+      "sha256": "9750a1c9fb2fd1a66ffee86ddfaf866add0c5118fa0a3ce239f2536773a379cc",
+      "mode": 33188
+    },
+    "app/frontend/e2e/55-desktop-titlebar.spec.ts": {
+      "source": "frontend/e2e/55-desktop-titlebar.spec.ts",
+      "sha256": "254bc9cd07ff5878224683f5b3c629809a60bd8bf9bdcbb37ea9ecd07e8c18fb",
+      "mode": 33188
+    },
+    "app/frontend/e2e/56-phone-builtins.spec.ts": {
+      "source": "frontend/e2e/56-phone-builtins.spec.ts",
+      "sha256": "0ecb9d84f3a12617be37481fc4bbc9d97c87fe50c9c982ade24d46be7f349e2c",
+      "mode": 33188
+    },
+    "app/frontend/e2e/57-qq-composer.spec.ts": {
+      "source": "frontend/e2e/57-qq-composer.spec.ts",
+      "sha256": "14e7273959f1b9cc75d3c23d2418f545ba2151737fb6ca2ff0356a9674cd6dc4",
       "mode": 33188
     },
     "app/frontend/e2e/README.md": {
       "source": "frontend/e2e/README.md",
-      "sha256": "9cab9b73ff6b274ac595427b4bff15097de8fcc620aa6082ce929a1a6ad40d2a",
+      "sha256": "cccdb96db5a15cd801f4905520b607224a2730fa1c2fd5015ffb461fc8bc734c",
       "mode": 33188
     },
     "app/frontend/e2e/fixtures.ts": {
@@ -1243,7 +1278,7 @@
     },
     "app/frontend/e2e/helpers.ts": {
       "source": "frontend/e2e/helpers.ts",
-      "sha256": "94c73eecf5922268894e3efa1277d724909e0192b892fdcb3119ab77cfb2117b",
+      "sha256": "67a730454922518ca6fd6f0face878de41548a43299bdeab6c3c73bf414a07a7",
       "mode": 33188
     },
     "app/frontend/e2e/helpers/runtime.ts": {
@@ -1253,7 +1288,7 @@
     },
     "app/frontend/e2e/mod-fixtures.ts": {
       "source": "frontend/e2e/mod-fixtures.ts",
-      "sha256": "06e518cdcbf461c36133cbea9234023a9557acdbc72c578100d1dd502fcca070",
+      "sha256": "6d40eb99ddd71a61623c670b6ec5d6285f965719ffd2c1dc4bb94a493f9eca37",
       "mode": 33188
     },
     "app/frontend/index.html": {
@@ -1263,7 +1298,7 @@
     },
     "app/frontend/package.json": {
       "source": "frontend/package.json",
-      "sha256": "ffd074e4d5f04d6cc531217ca98176b9da7906a68383e8d6a94f333ad7a109aa",
+      "sha256": "d8518423305c765ed2abfbd97fc4f42efe0f7db309df3384835e1fb1468102bf",
       "mode": 33188
     },
     "app/frontend/playwright.config.ts": {
@@ -1273,7 +1308,7 @@
     },
     "app/frontend/pnpm-lock.yaml": {
       "source": "frontend/pnpm-lock.yaml",
-      "sha256": "a3b607d5c777b8bad88d1e986142bb6030791a60963ea9d69d4f912786a4d48e",
+      "sha256": "b7d3b3a3d0a76f8bb038f58a257395180990044df5c1b0ca8f8d2260177785e5",
       "mode": 33188
     },
     "app/frontend/pnpm-workspace.yaml": {
@@ -2858,17 +2893,17 @@
     },
     "app/frontend/src/App.tsx": {
       "source": "frontend/src/App.tsx",
-      "sha256": "0daec52e397dfc66e48f0b7f929355e7bd586f5d3804fef3d3471a0c7d602671",
+      "sha256": "c5bcf5fca8bdfcdd73b340ef64be6b2b899801e1676e7fe13babac3349904af5",
       "mode": 33188
     },
     "app/frontend/src/api/schema.d.ts": {
       "source": "frontend/src/api/schema.d.ts",
-      "sha256": "ecc0d4e95293cedd4e5887fed58b68794dd17f316a927ee34c3c5db213d11b7b",
+      "sha256": "52f89e79d38bff15b3d9d5f891966c5dca48153b4a262e238c4241cf2ac4e67d",
       "mode": 33188
     },
     "app/frontend/src/api/schema.sha256": {
       "source": "frontend/src/api/schema.sha256",
-      "sha256": "8f2958faad0cdf83e32ea035a4d53ac603fe2ad13d744a36657a34fc96331480",
+      "sha256": "3720ba861856c8d68de80ba2e414d3d334a748b22e6023ed78a0b6d7c08fd50a",
       "mode": 33188
     },
     "app/frontend/src/api/schema.test.ts": {
@@ -2883,12 +2918,12 @@
     },
     "app/frontend/src/audio/ambient.test.ts": {
       "source": "frontend/src/audio/ambient.test.ts",
-      "sha256": "f366912c742f9217effa644494efb031d4b169f6c69a99253f51da960adc42aa",
+      "sha256": "152499770c8ff7530d14a695a8494684fa577fb002b08648b6b794d6e3530358",
       "mode": 33188
     },
     "app/frontend/src/audio/ambient.ts": {
       "source": "frontend/src/audio/ambient.ts",
-      "sha256": "22a392e709760c743a06d1c6bd9fed458f65c02e6f2b4c341b1c5808f3bdafa3",
+      "sha256": "0888b577aab940c9fc45f690d313b85396737af3e6006e32392b1067f543d027",
       "mode": 33188
     },
     "app/frontend/src/audio/capture.ts": {
@@ -2938,12 +2973,12 @@
     },
     "app/frontend/src/chat/chatEngine.test.ts": {
       "source": "frontend/src/chat/chatEngine.test.ts",
-      "sha256": "3c9f33e47513424d6f48b70b7ac0606e21c935dc30b6ad5cea40ee773f886cf6",
+      "sha256": "ca2b75c916595e11ef6df6b4c985ae3290edc506ac234a144435d6c44d318aba",
       "mode": 33188
     },
     "app/frontend/src/chat/chatEngine.ts": {
       "source": "frontend/src/chat/chatEngine.ts",
-      "sha256": "e798ea4cd720f201e6877bacff2fa3b59c3fa1441a88e416333ec2966551d5e8",
+      "sha256": "e79b61d6544e447f60b52c7633f856e06f8cb2657ad279c1f205ac94b73d30bf",
       "mode": 33188
     },
     "app/frontend/src/chat/cueScheduler.test.ts": {
@@ -2988,12 +3023,12 @@
     },
     "app/frontend/src/components/AppPermissions.tsx": {
       "source": "frontend/src/components/AppPermissions.tsx",
-      "sha256": "deb710e35dea2d6310369a5e066bec9d1b12bf5ef028a89b916800c43501e7b9",
+      "sha256": "119ceeb280e41623a4650bbd7184795296c25dd424486fa403654aa4b8fe26db",
       "mode": 33188
     },
     "app/frontend/src/components/BuiltinResourcesNotice.tsx": {
       "source": "frontend/src/components/BuiltinResourcesNotice.tsx",
-      "sha256": "e818eadabca5db5bb0c16829693e5dfe493ce7c9d4ff8a44fd6334863a511315",
+      "sha256": "460cb9ca59646db7f0d3aae02c0c243ef167e10534eeba000bf20894ee757c36",
       "mode": 33188
     },
     "app/frontend/src/components/ChatEntryTransition.tsx": {
@@ -3001,24 +3036,29 @@
       "sha256": "47ebe84ae94c4795a099f317c9313b42ad19630a6bebc8ceab03fdf938dc0a1a",
       "mode": 33188
     },
-    "app/frontend/src/components/DesktopObservation.tsx": {
-      "source": "frontend/src/components/DesktopObservation.tsx",
-      "sha256": "bf7f6a1d7ccf9ae058918f1abc22e7fd8143d14878bad6cd3bd099dc2de74500",
+    "app/frontend/src/components/DesktopPetActivities.tsx": {
+      "source": "frontend/src/components/DesktopPetActivities.tsx",
+      "sha256": "56a8be76e3b004557a7472aa7386058296c719481d75f9285a9c3a655fc9db63",
       "mode": 33188
     },
     "app/frontend/src/components/DesktopPetControls.tsx": {
       "source": "frontend/src/components/DesktopPetControls.tsx",
-      "sha256": "866ed36c25a54de81b0ad8c0b97b8476ff01d8ab15ad53756bc7387e507c9c07",
+      "sha256": "078a55dc4ad951fb373f9f45cf145328d892b8f215922b91a2c14f24aebcf2c0",
+      "mode": 33188
+    },
+    "app/frontend/src/components/DesktopStageMatte.tsx": {
+      "source": "frontend/src/components/DesktopStageMatte.tsx",
+      "sha256": "8e1cdb0b36778724b18843f078db0a4d64aa9562de95a5d78ce310ada760c84a",
       "mode": 33188
     },
     "app/frontend/src/components/DetailModal.test.tsx": {
       "source": "frontend/src/components/DetailModal.test.tsx",
-      "sha256": "46341bb40bd972c8f849160df80fe239f89503043249027df199bc1945ac679d",
+      "sha256": "4b1653b1a08ca1cb54d8a474a7f4080944589deb4a5b0e5d71b5b990bda7d67a",
       "mode": 33188
     },
     "app/frontend/src/components/DetailModal.tsx": {
       "source": "frontend/src/components/DetailModal.tsx",
-      "sha256": "7ea939b525859779caf5912ebd5da2b63b20d0429a73d6ef97e3a08e7576d78b",
+      "sha256": "f8a681ac5a9d8d83c315289e0dba41c841812795b0415865da56f03491b6b95d",
       "mode": 33188
     },
     "app/frontend/src/components/DialogBox.tsx": {
@@ -3048,7 +3088,7 @@
     },
     "app/frontend/src/components/IntroGuide.tsx": {
       "source": "frontend/src/components/IntroGuide.tsx",
-      "sha256": "b7d0c3363b6805e1769ef6865bfce83106441786de538c3e6bb2bb0ee415f52c",
+      "sha256": "e5fd15149043dbfb294f76045b22585710f0fa8312620134f2307b5b635663f2",
       "mode": 33188
     },
     "app/frontend/src/components/MessageMedia.tsx": {
@@ -3058,12 +3098,12 @@
     },
     "app/frontend/src/components/PhoneSurface.tsx": {
       "source": "frontend/src/components/PhoneSurface.tsx",
-      "sha256": "0f7e4024d45f3074c097035ad829b3c8e782157eaef2b4d3e9a084be28a168a6",
+      "sha256": "3209e3812e758e20a4c8db17f18ddd70263ffcdb67928d073f4cd92496675359",
       "mode": 33188
     },
     "app/frontend/src/components/ProactiveResponseToggle.tsx": {
       "source": "frontend/src/components/ProactiveResponseToggle.tsx",
-      "sha256": "71b2541d2b23d8234bbd1650fab8380483640635d73e8f34f2c965bd728709bc",
+      "sha256": "0022013d422bfa254b3cbcfd3ab2c87146e7fd019707a5e69ea1591eecdb5514",
       "mode": 33188
     },
     "app/frontend/src/components/ResourcePreview.tsx": {
@@ -3113,7 +3153,7 @@
     },
     "app/frontend/src/i18n/en.ts": {
       "source": "frontend/src/i18n/en.ts",
-      "sha256": "d452b79d202855a0b344da2aec9ae038bfbabfa6af73c0b2075803ebd7f6a1cd",
+      "sha256": "b46602fc0dd1512c7392762ee1e464c9f86280447a65a61f1df6ad060c01cb97",
       "mode": 33188
     },
     "app/frontend/src/i18n/index.ts": {
@@ -3123,7 +3163,7 @@
     },
     "app/frontend/src/i18n/ja.ts": {
       "source": "frontend/src/i18n/ja.ts",
-      "sha256": "9d7c33bb06cdd7d9ab43a53be3356620b7dbfd63b5afe6268d1ce52c47adb11c",
+      "sha256": "4ff28474293ebc0d9ff6e262233a4e5856b35f413146b825dff3d97cd37a8b87",
       "mode": 33188
     },
     "app/frontend/src/i18n/lang.test.ts": {
@@ -3133,17 +3173,17 @@
     },
     "app/frontend/src/i18n/zh.ts": {
       "source": "frontend/src/i18n/zh.ts",
-      "sha256": "5876014c028d21814e7cc72659d1a2518bab49e93afa5185c65a9661cd5d1253",
+      "sha256": "ed3b8c7eee8065e7ac221f49ab67e88c0399de269f9f0bdad2fe4e25127026fa",
       "mode": 33188
     },
     "app/frontend/src/lib/asr.ts": {
       "source": "frontend/src/lib/asr.ts",
-      "sha256": "e75fd759828530c3f37beba835a9e7d92978374165b7300b918f7033968a50b3",
+      "sha256": "8fffebed76a029e4c8f1cadc5bb3de5235a18a36555ca0f58eac6623b136857d",
       "mode": 33188
     },
     "app/frontend/src/lib/blobMask.ts": {
       "source": "frontend/src/lib/blobMask.ts",
-      "sha256": "279965c5f2dfdbd7e0697f1214c6cfcf75677f1fea48d1f8ba8c8c29c387704a",
+      "sha256": "14a5266ca4cf228185f4a840aa5d6ac5c7839eb8a66acd9dd7b7ab4144a96005",
       "mode": 33188
     },
     "app/frontend/src/lib/builtinSettings.test.ts": {
@@ -3186,24 +3226,29 @@
       "sha256": "fe512aae9ba31b2f30c4a95a76b3a3a8a7bc4f5149a182323ed5bf1ebb29c4bf",
       "mode": 33188
     },
+    "app/frontend/src/lib/mcpArguments.ts": {
+      "source": "frontend/src/lib/mcpArguments.ts",
+      "sha256": "fa0e68e734f8cea7d65d42c6ff38a556e526c790fb72d3ccbb0f6f567532e25b",
+      "mode": 33188
+    },
     "app/frontend/src/lib/mcpForm.test.ts": {
       "source": "frontend/src/lib/mcpForm.test.ts",
-      "sha256": "493435a4c33d63adcd3d62a840c39c023177c330f6dcae68c349106118b4298a",
+      "sha256": "2bd97b0493a4abc5475c17875b93b4403394558fc37ffff1cfee3aa1e76af9c0",
       "mode": 33188
     },
     "app/frontend/src/lib/mcpForm.ts": {
       "source": "frontend/src/lib/mcpForm.ts",
-      "sha256": "dc0678f4b7a089d65410950f6824a452b3d65e97ec021b1bb91c0be8b1d390df",
+      "sha256": "4310d0a014a4846e088bd0ac069b4a8703521089fa9e6d0c3f4528e27ef03c45",
       "mode": 33188
     },
     "app/frontend/src/lib/mcpJson.test.ts": {
       "source": "frontend/src/lib/mcpJson.test.ts",
-      "sha256": "84605eef6a5de0bcbb738466c88ad3f992281a53978bbe6503c1ab468096e9a6",
+      "sha256": "97e2277844e242a8b7be5523ea1d6291a2a85661f33b583528125012ca1cd164",
       "mode": 33188
     },
     "app/frontend/src/lib/mcpJson.ts": {
       "source": "frontend/src/lib/mcpJson.ts",
-      "sha256": "9e81cbac07205734e8dc0ecd537f74976aebeb90fc4236a34c182513b00d3e0b",
+      "sha256": "b43bbdee9da673dec4cdd284976f927b9cff25a28ad2ae5f5c30d2489da3b389",
       "mode": 33188
     },
     "app/frontend/src/lib/mcpPermissions.ts": {
@@ -3218,7 +3263,7 @@
     },
     "app/frontend/src/lib/paging.ts": {
       "source": "frontend/src/lib/paging.ts",
-      "sha256": "2909ad929d8fde333801827b69ea01aece7dd12ed121d14ca0599c8d1105a1f9",
+      "sha256": "f9323d0813b10b9cf3752c1cb3eafca0144dca2b33fb17f6e34263294ef5ba8d",
       "mode": 33188
     },
     "app/frontend/src/lib/presenceTransition.test.ts": {
@@ -3248,7 +3293,7 @@
     },
     "app/frontend/src/lib/store.ts": {
       "source": "frontend/src/lib/store.ts",
-      "sha256": "2978e4532445567aa09c9bb857260fe3cd2d0a646653fd8554824b76d4c668af",
+      "sha256": "07531f7210c047bf9951698f2f03207ff5875ef28b0999ce5886aea0554982bf",
       "mode": 33188
     },
     "app/frontend/src/lib/thinking.ts": {
@@ -3258,7 +3303,7 @@
     },
     "app/frontend/src/lib/types.ts": {
       "source": "frontend/src/lib/types.ts",
-      "sha256": "d90b2ade35bc8292d3a856cecf349c6528e7285c6cf8363d4ab6a068a900dc35",
+      "sha256": "b8c17ad9f118e0aaec7a1358e1d0b6971dd04728e203ac500e819fc600500407",
       "mode": 33188
     },
     "app/frontend/src/live2d/RoomBackground.tsx": {
@@ -3358,17 +3403,17 @@
     },
     "app/frontend/src/main.tsx": {
       "source": "frontend/src/main.tsx",
-      "sha256": "493b7a423e0c30b279b79094926d7e29b19553d673707b2a3264d7b509f38b07",
+      "sha256": "397037360739160189f978604befe5555996631b7908b901adc995506c16d886",
       "mode": 33188
     },
     "app/frontend/src/pages/Backlog.tsx": {
       "source": "frontend/src/pages/Backlog.tsx",
-      "sha256": "5fd1a5609b9c3017b570c9a08a5b5e372c5d78cccb23fb1d1cbdfc5557e4176d",
+      "sha256": "47d761dd906688d07e281dbdb1a659bfb833045e3aa98f3405a8763fb19b1333",
       "mode": 33188
     },
     "app/frontend/src/pages/Chat.tsx": {
       "source": "frontend/src/pages/Chat.tsx",
-      "sha256": "a3616bd6755997dcde7d89d997536ea95194894acaf4c774f36bb1f797c9548a",
+      "sha256": "3b63177ef4f2274eafeb9245d91d3b6e3c38ad54d717cb393d18f815a4c688c6",
       "mode": 33188
     },
     "app/frontend/src/pages/ExtensionActivities.test.tsx": {
@@ -3383,12 +3428,12 @@
     },
     "app/frontend/src/pages/Settings.tsx": {
       "source": "frontend/src/pages/Settings.tsx",
-      "sha256": "6e6326f53cfa9ad51b93e0ce925e99cfc33b8eb57bec0aeced8259256fe4d24c",
+      "sha256": "a7b941d8fa5bba998994a80cb445db7506b5b452a4c9efdb6a2a065575e0e917",
       "mode": 33188
     },
     "app/frontend/src/pages/Title.tsx": {
       "source": "frontend/src/pages/Title.tsx",
-      "sha256": "4dfde85d6a3cb18cfd1becaa466fd5d4ce77c391e545e5e8795c583d1d45be85",
+      "sha256": "2582c7af3d271948c491c75156f8bf4c672800ed7e8ed3d438e5821b29023278",
       "mode": 33188
     },
     "app/frontend/src/pages/dialogPreviewSplit.test.ts": {
@@ -3403,47 +3448,27 @@
     },
     "app/frontend/src/pages/panels/Avatar.tsx": {
       "source": "frontend/src/pages/panels/Avatar.tsx",
-      "sha256": "460cce6fe6f400cef9df626bec5fef6f90690ba41fdd73f59af75c1e9a0753d9",
+      "sha256": "a4b02a0aa472eff5f33e954c45ebbf1aad5433bf30916969d27fa63d0b426a81",
       "mode": 33188
     },
     "app/frontend/src/pages/panels/Memory.tsx": {
       "source": "frontend/src/pages/panels/Memory.tsx",
-      "sha256": "4dd2c130828faa512e6172401871b5585101d9f3e82e562dd57b29b6f54e9b60",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/ArchivePanel.tsx": {
-      "source": "frontend/src/pages/settings/ArchivePanel.tsx",
-      "sha256": "da4806eddb262b91285497801e816ad5046c6ba36a021f3a3bc348feb98d357e",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/AsrStatus.tsx": {
-      "source": "frontend/src/pages/settings/AsrStatus.tsx",
-      "sha256": "bb02f71d72e951fd615881f49fcf72f6b88f9283f3fc781309e896c898dc0558",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/BrowserCompanion.tsx": {
-      "source": "frontend/src/pages/settings/BrowserCompanion.tsx",
-      "sha256": "96a974930759d7eb3b39f124f553fc17e72ecd08d48853796ca5e30f2bd8393f",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/ComputerCompanion.tsx": {
-      "source": "frontend/src/pages/settings/ComputerCompanion.tsx",
-      "sha256": "5bb746517284fc39dfe2dd5e12434e32eba135f1d6d6f70ca23fc71184b86bf8",
+      "sha256": "b2fe469789edffc254b6ebadd3d10256ead0400103b725a7e96ab35d70e8231d",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/ConfigAction.tsx": {
       "source": "frontend/src/pages/settings/ConfigAction.tsx",
-      "sha256": "573f42102ac7ccd6c91618db9a80820a4f43ef054625f8fe6ff131347b784305",
+      "sha256": "e8bc2a5e6c5e17fb3bc8365816803dbb68908fecde31464c3bcd5243843001f1",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/DataTransfer.tsx": {
       "source": "frontend/src/pages/settings/DataTransfer.tsx",
-      "sha256": "810aa1fb51e3d325f5ecc024fb49763a068491a2c01dc69311016a9c9d6aafca",
+      "sha256": "ea26305f4ba492ffed5cbdf74e19fdb92f036538853c5e735416c2c99b5af61a",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/DesktopSettings.tsx": {
       "source": "frontend/src/pages/settings/DesktopSettings.tsx",
-      "sha256": "aafb8c75614bb596d89525710c6e9641294f9e29b37694d95ab3843800bf83c2",
+      "sha256": "ab2be339483e8f43dd0689feeccca1a1eb72ef9e3944949ccfd51754f979f541",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/DialogPreview.tsx": {
@@ -3453,62 +3478,42 @@
     },
     "app/frontend/src/pages/settings/ExtConfigModal.tsx": {
       "source": "frontend/src/pages/settings/ExtConfigModal.tsx",
-      "sha256": "84bf5a8f793549f6cfce75242896be59c5d71eb3a298035f194dbaeb44d57a79",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/ExtensionCard.tsx": {
-      "source": "frontend/src/pages/settings/ExtensionCard.tsx",
-      "sha256": "458e769091c3be17168754a5d3ecc4ff22340b951f798d565f384eb7ef3d86e6",
+      "sha256": "ed5f8402a2a01367db71f13106ab2f20a3eb3a6d3913a3da6fed8497b4b8ff64",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/ExtensionsTab.tsx": {
       "source": "frontend/src/pages/settings/ExtensionsTab.tsx",
-      "sha256": "a3e12a271a0979ca6d25aeb7ff5ee85b40f9a21b4ac63dbccf123da3f55d5b31",
+      "sha256": "260bc674b5ec224d0c16c92a94df92b59ee2d4d6ba019b13f105972be5e21009",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/GeneralTab.tsx": {
       "source": "frontend/src/pages/settings/GeneralTab.tsx",
-      "sha256": "f3f176bf023178a8c4f39eeabc6d5efbb5567c039dbf1688f228260fe4dad25d",
+      "sha256": "b0f69af7ebe96cabaf9e65248560a9038b3708dabb7de4b6e7365ba2af43d701",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/MinecraftCompanion.tsx": {
       "source": "frontend/src/pages/settings/MinecraftCompanion.tsx",
-      "sha256": "b52744d4d391dab7c0084f095d454709e960ab15c9fb4d8ffb23445121d0eab2",
+      "sha256": "5a5b30e08b1d686db83d14b1ae4db7f4a314e76543269844185115ccbf52be32",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/ModelsTab.tsx": {
       "source": "frontend/src/pages/settings/ModelsTab.tsx",
-      "sha256": "48336406e9a2c8ef5a9dcf47eab13c4a7ff183db164dcc2ef27446b758b297e9",
+      "sha256": "f7fa11b0ae88676aa2613cbbe8ac60f41390d4bd0a51301337c713bf8e44a76d",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/ModsPanel.tsx": {
       "source": "frontend/src/pages/settings/ModsPanel.tsx",
-      "sha256": "b91efb4f3d209443857b75dc5db287b53fff9b57a2c457c8df5b2ded045e404e",
+      "sha256": "091aecfc90666e1c759f8201416755c3d707b306d7f6ead04f988f65dc88a19b",
       "mode": 33188
     },
-    "app/frontend/src/pages/settings/NativeCompanion.tsx": {
-      "source": "frontend/src/pages/settings/NativeCompanion.tsx",
-      "sha256": "ed4ad25ab486f7952766a08d4cffe235111aa5b94f991930904915bd3bccdf93",
+    "app/frontend/src/pages/settings/ProbeButton.tsx": {
+      "source": "frontend/src/pages/settings/ProbeButton.tsx",
+      "sha256": "e6b559968b28676d2dfb1844fb08be286328b309feb7ae0b6b7db0d71c4cb65b",
       "mode": 33188
     },
-    "app/frontend/src/pages/settings/NativeWindowNotice.test.tsx": {
-      "source": "frontend/src/pages/settings/NativeWindowNotice.test.tsx",
-      "sha256": "457a53cac7f8c8b7b9d7cbea11956600ad7468a7f832460ad7c1c81a32fe5627",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/NativeWindowNotice.tsx": {
-      "source": "frontend/src/pages/settings/NativeWindowNotice.tsx",
-      "sha256": "2d82d351d006f32b61611f7f0e4ac1f9722ac1644156271f0ab178d473118f51",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/OfficialPlugins.tsx": {
-      "source": "frontend/src/pages/settings/OfficialPlugins.tsx",
-      "sha256": "4c6fc8a22ea908fd966851511d876f2585014a9e3e5a996143be5470f014dbee",
-      "mode": 33188
-    },
-    "app/frontend/src/pages/settings/PluginLibrary.tsx": {
-      "source": "frontend/src/pages/settings/PluginLibrary.tsx",
-      "sha256": "7bac64ff37122d00f3a173859d029401b63b07d8e6e0acc39d6741a8ad182c48",
+    "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
+      "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
+      "sha256": "cebd3a26aa3cbb80a9f2e01061dcb14bf369ef896a7df2f4abc97564a9ebcbf5",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
@@ -3531,14 +3536,24 @@
       "sha256": "07cfaac1acb57bbd59a708571854b02b908011169e500dcc84d5bf8600487651",
       "mode": 33188
     },
-    "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
-      "source": "frontend/src/pages/settings/RetiredSocialRecords.tsx",
-      "sha256": "613a8828cfe92c8a3dd1897e9b27e84d84012171d42c100456389bd276f23c33",
+    "app/frontend/src/pages/settings/QQSettings.tsx": {
+      "source": "frontend/src/pages/settings/QQSettings.tsx",
+      "sha256": "cd93f1440656d3246cdd4356e10680562561656bf784dc1b21d8cd5cce471073",
       "mode": 33188
     },
-    "app/frontend/src/pages/settings/SocialConfigModal.tsx": {
-      "source": "frontend/src/pages/settings/SocialConfigModal.tsx",
-      "sha256": "83109a9ef988987b4972601083c60dc8d40eb82cd267992faa30793f23fda8b3",
+    "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
+      "source": "frontend/src/pages/settings/RetiredSocialRecords.tsx",
+      "sha256": "2c2db7c7b92f9e80724f2e74f346b808ab6e284a600076bd7933aa319fb81ae6",
+      "mode": 33188
+    },
+    "app/frontend/src/pages/settings/SoundSettings.tsx": {
+      "source": "frontend/src/pages/settings/SoundSettings.tsx",
+      "sha256": "df69a6ec2d845075380accb1756d760fceb4fa39667d1819bee04feff4968191",
+      "mode": 33188
+    },
+    "app/frontend/src/pages/settings/VisionSettings.tsx": {
+      "source": "frontend/src/pages/settings/VisionSettings.tsx",
+      "sha256": "a4e050391e4c7ad62be92841c6ba4282995140db265f631116769e13c846cda1",
       "mode": 33188
     },
     "app/frontend/src/phone/DialogDrawer.tsx": {
@@ -3558,7 +3573,17 @@
     },
     "app/frontend/src/phone/QQPhoneView.tsx": {
       "source": "frontend/src/phone/QQPhoneView.tsx",
-      "sha256": "fdcddac5df869fd866a488b06c395fd3fbe1a4c577e1db2fa889314755f9b876",
+      "sha256": "07e5a9e835ea65b1390d7a95dd56a742b42dafe45d74d1487fa342b4f35096f0",
+      "mode": 33188
+    },
+    "app/frontend/src/phone/builtinApps.tsx": {
+      "source": "frontend/src/phone/builtinApps.tsx",
+      "sha256": "71bf6459cffc2642370dfdf8951d0160288d5e958f455260d9cf7a666ef8e587",
+      "mode": 33188
+    },
+    "app/frontend/src/phone/phoneTime.ts": {
+      "source": "frontend/src/phone/phoneTime.ts",
+      "sha256": "2736631669ac837354cb346219001424bf5ee440039b21453d9edeab99f512c3",
       "mode": 33188
     },
     "app/frontend/src/phone/projection.test.ts": {
@@ -3583,12 +3608,12 @@
     },
     "app/frontend/src/phone/registry.tsx": {
       "source": "frontend/src/phone/registry.tsx",
-      "sha256": "7de24fddcd9cdbe5db44e3ae960f2b87cae63ae946d4d430ef6a1924bd1e7831",
+      "sha256": "548621f7cbd0dfbcf34d8886f36ceff0e5e4ee909d2ba435f704d75b86467f45",
       "mode": 33188
     },
     "app/frontend/src/phone/usePhoneTyping.ts": {
       "source": "frontend/src/phone/usePhoneTyping.ts",
-      "sha256": "4a1ee2e1c1c42ae81cfe53d7565a886c0ead204bf439a31da4723c24694031e3",
+      "sha256": "b03c2b09c8aeccdb5d8aea9aefd2faa910e857043ee2401d0fc05db5e85f6b02",
       "mode": 33188
     },
     "app/frontend/src/phone/visibility.ts": {
@@ -3598,7 +3623,7 @@
     },
     "app/frontend/src/router.ts": {
       "source": "frontend/src/router.ts",
-      "sha256": "55461ab37f578e6162f4358203188408ba3b5c575a52475a93267a5043a625e6",
+      "sha256": "487ff41fce108b33eb9d3c34eaa4d3536d5a5eba388e220583ee3ed4976f80a3",
       "mode": 33188
     },
     "app/frontend/src/services/asrClient.test.ts": {
@@ -3628,7 +3653,7 @@
     },
     "app/frontend/src/services/computerClient.ts": {
       "source": "frontend/src/services/computerClient.ts",
-      "sha256": "ccc716367dbb3f7c2eb7a4aac196c46d6b7d7e07269c55ac578d3b7fc3685804",
+      "sha256": "bd2412bab07ee7ad611d92ac0db5f124076d4c58f4c34e3454f1880ee7b4c92f",
       "mode": 33188
     },
     "app/frontend/src/services/dataTransfer.test.ts": {
@@ -3641,9 +3666,14 @@
       "sha256": "60591a71cff219aee2ca675813b31ae45eb1faaab77da4866bae11e228eebdff",
       "mode": 33188
     },
+    "app/frontend/src/services/desktopPermissionGate.ts": {
+      "source": "frontend/src/services/desktopPermissionGate.ts",
+      "sha256": "4bb4685c9dd947e5cd028daac541b2ce1e6b19e0d71f1f5615bcfebd7bb589c1",
+      "mode": 33188
+    },
     "app/frontend/src/services/desktopWindow.ts": {
       "source": "frontend/src/services/desktopWindow.ts",
-      "sha256": "398cd7d014567a8b9cf21e4af389c1ec80b0500648ef77479410dce3263c61ca",
+      "sha256": "2f21c6815085ed8649453a64bbe75952fd0115dd338d7bda30d837682d886334",
       "mode": 33188
     },
     "app/frontend/src/services/extClient.ts": {
@@ -3683,7 +3713,7 @@
     },
     "app/frontend/src/services/memoryClient.ts": {
       "source": "frontend/src/services/memoryClient.ts",
-      "sha256": "0e4b8208736effe5a614bf851336eef2c0ba62a109cbb1eb10808d9b8c342e24",
+      "sha256": "15b4ce497a949657303629e42044009c271ca7a6dd4624a07b45e0aee4ab6564",
       "mode": 33188
     },
     "app/frontend/src/services/minecraftClient.test.ts": {
@@ -3723,12 +3753,12 @@
     },
     "app/frontend/src/services/phoneClient.ts": {
       "source": "frontend/src/services/phoneClient.ts",
-      "sha256": "910da78b139d490a060396a1c9da86340c7207ba58c3adeba2ff2167f5a26454",
+      "sha256": "c447f3b413e74795bf85498ebb0bb66d4ceb51d5d73f63b601f70c6d906ae5b2",
       "mode": 33188
     },
     "app/frontend/src/services/probe.ts": {
       "source": "frontend/src/services/probe.ts",
-      "sha256": "1bb35c9d7fa2d7bdef92249314f487e4d011777e84ebbb0d2024313118d1d816",
+      "sha256": "3cb977bb387bcd44e815ff67bf897ba31c76565228053607d8efc3759ae4e151",
       "mode": 33188
     },
     "app/frontend/src/services/qqAllowlist.test.ts": {
@@ -3803,17 +3833,12 @@
     },
     "app/frontend/src/services/ttsWarmup.test.ts": {
       "source": "frontend/src/services/ttsWarmup.test.ts",
-      "sha256": "a4f989084c1ad5c1394bd9185a5b1fb5334226f9e834bfeb2ffbeb02eab81536",
+      "sha256": "95a82bc5852cbc0b58b6dfba2d63788e70e8727e5496b0c7bdc2aa2ecfb7a263",
       "mode": 33188
     },
     "app/frontend/src/services/ttsWarmup.ts": {
       "source": "frontend/src/services/ttsWarmup.ts",
-      "sha256": "03699b89d049d7e1a963b8b441b76ebb84aa571b94327a81a01d1247fb39117a",
-      "mode": 33188
-    },
-    "app/frontend/src/services/useComputerReactions.ts": {
-      "source": "frontend/src/services/useComputerReactions.ts",
-      "sha256": "9bad0c738bdf517a184c85b2568ea81b7019330420235159286be14cfe9c3131",
+      "sha256": "8636d7536f95e39c3a14cf978190b36acc8a36ac543302b7bda98986f4e31d42",
       "mode": 33188
     },
     "app/frontend/src/services/useMinecraftDecisions.ts": {
@@ -3828,7 +3853,7 @@
     },
     "app/frontend/src/startup/presence.ts": {
       "source": "frontend/src/startup/presence.ts",
-      "sha256": "54fecbfe6c1b0d267f418996045ed79ee9597245fd5a2d3a8ab7294097acd1c8",
+      "sha256": "7de90c5c7c56de2f07d957eebf73cffea4ad654e97f7c29d4a182d125eff05aa",
       "mode": 33188
     },
     "app/frontend/src/styles/backlog.css": {
@@ -3838,32 +3863,37 @@
     },
     "app/frontend/src/styles/base.css": {
       "source": "frontend/src/styles/base.css",
-      "sha256": "f03937a0ceb1bfc3bf58ae3694c797f13da5756cb92e7e8421ed4aef457658f0",
+      "sha256": "e5d2a6a87abd6ca881fb980286b0140e3f617c2dfc2f800fa35cdcecbe74028c",
       "mode": 33188
     },
     "app/frontend/src/styles/chat.css": {
       "source": "frontend/src/styles/chat.css",
-      "sha256": "57f68cbf1197d2fcede743340b7483a8a38dda4b79f89f384b74f8077380a7f3",
+      "sha256": "5b60c4d7b837557458372c590cc5d3b2cf8a901998f98d99587fddaf02610dff",
       "mode": 33188
     },
     "app/frontend/src/styles/config-document.css": {
       "source": "frontend/src/styles/config-document.css",
-      "sha256": "d6a1e183abcd9c8cdd39b78a1b1092fbe47741177ffd7986eeabf6240b515c10",
+      "sha256": "e89597173b25c9c1a1e5badcf446e2127bdd713daae78327900ad19a01d77797",
       "mode": 33188
     },
     "app/frontend/src/styles/controls.css": {
       "source": "frontend/src/styles/controls.css",
-      "sha256": "608ea70669eaf416d0a4f55b776d3e135e85f24cc307b366591384d6985fcc60",
+      "sha256": "875e56ae2fd49ce6e7f60de94742f5e0ff0baae8551bde9ccbf6cb79afcdc074",
       "mode": 33188
     },
     "app/frontend/src/styles/data-transfer.css": {
       "source": "frontend/src/styles/data-transfer.css",
-      "sha256": "0d47e3f31bf85e08620d73337488c7e5c5d462172d09c86c006eff960bdcc2bb",
+      "sha256": "75159b3545db2f2ac195d11a78a4342e6db7f2c271e84e305134aa1129df6c65",
+      "mode": 33188
+    },
+    "app/frontend/src/styles/desktop-permissions.css": {
+      "source": "frontend/src/styles/desktop-permissions.css",
+      "sha256": "86c25440244f0d662ff05fea6c11139f72ffecc3b3003d9dd8aec7f931812348",
       "mode": 33188
     },
     "app/frontend/src/styles/desktop-pet.css": {
       "source": "frontend/src/styles/desktop-pet.css",
-      "sha256": "86a1b847c3f40bde0c6be23dd121eca7408174796fcd6858a80a669bd9670cd3",
+      "sha256": "9a647b1456ad0e4e32ede21c31493ea0c54ecaa373914b9846b7c5d942016cfa",
       "mode": 33188
     },
     "app/frontend/src/styles/images.css": {
@@ -3878,7 +3908,7 @@
     },
     "app/frontend/src/styles/modal.css": {
       "source": "frontend/src/styles/modal.css",
-      "sha256": "f55b54b1c0628574b4ac12aebf9d75dbb8e2cbfa13202a801a252db6aabffb9e",
+      "sha256": "94eaec7e9db7dc29dc93d7765e33b7ed5e3c2b11f4d261cd1f863149d5d7de68",
       "mode": 33188
     },
     "app/frontend/src/styles/onboarding.css": {
@@ -3893,12 +3923,12 @@
     },
     "app/frontend/src/styles/phone.css": {
       "source": "frontend/src/styles/phone.css",
-      "sha256": "0541a14ef6fcbbd1289685e4097330a5f6f3889f84ffd8b750a70a5e00627bdf",
+      "sha256": "fa0e57c6d3ffeac09aa6ed2b21bebf83913a9e285aa345b9c3aec261cd3081d8",
       "mode": 33188
     },
     "app/frontend/src/styles/plugin-library.css": {
       "source": "frontend/src/styles/plugin-library.css",
-      "sha256": "83a38d8cc6283422b9244996e2ad5fad3ebea444cc08638933381d87b8117dcc",
+      "sha256": "8efa39f19ead42c049971d3ea69f1215eeca73c6a2e6e8bdb7b6f5536e77eec3",
       "mode": 33188
     },
     "app/frontend/src/styles/presence-entry.css": {
@@ -3908,17 +3938,17 @@
     },
     "app/frontend/src/styles/settings.css": {
       "source": "frontend/src/styles/settings.css",
-      "sha256": "6420d592e0573bf693d134d51cfc8fe0484a90ec87cc1d68f4217d1c7a7c008f",
+      "sha256": "73dd8d9e29c10e9a485dfbec2b9e4c27ce006e71f338c1859bee8db376e2bd98",
       "mode": 33188
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "f4d88be856b9f5488ec3b38036a394ec09b26d51be0e94baa6b9c47bebbccf56",
+      "sha256": "3caf1c7ab5c9cde35b9f2bdf201dcd876fe7a7ca1445ef2202d73c63be3d51e3",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {
       "source": "frontend/src/styles/title.css",
-      "sha256": "e9bd48bf9d63d8c61dc0b19207e828e233f020b634b81dd493b513611dcddafe",
+      "sha256": "0e2c6aa7dbe25d1c957b9926cc4034e92176857890aa4c00560b775b50ffe48b",
       "mode": 33188
     },
     "app/frontend/src/ui/AddItemModal.tsx": {
@@ -3943,7 +3973,12 @@
     },
     "app/frontend/src/ui/Confirm.tsx": {
       "source": "frontend/src/ui/Confirm.tsx",
-      "sha256": "d60581277e00b1028eb6fd98133c28264a54aadeae2225e7c1310ffc1da109c7",
+      "sha256": "06365ba2dd634f735b36ee499d1db426d07884c812f75e60036f9e00a56f9180",
+      "mode": 33188
+    },
+    "app/frontend/src/ui/DialogBackButton.tsx": {
+      "source": "frontend/src/ui/DialogBackButton.tsx",
+      "sha256": "0ffd55eb95c6b096a3edacaff7673837b665bff52f1cd79394c3cac784cff931",
       "mode": 33188
     },
     "app/frontend/src/ui/EditableItem.test.tsx": {
@@ -3978,12 +4013,12 @@
     },
     "app/frontend/src/ui/IconButton.tsx": {
       "source": "frontend/src/ui/IconButton.tsx",
-      "sha256": "729a29f52604578bef748e29c0cc03beb4875b2b3d91c2129f053c42edfe0a9e",
+      "sha256": "4fb64f79f5ea8f64e322bd51d254ba78d17f8dc1960d1666cc9d96416280ccd6",
       "mode": 33188
     },
     "app/frontend/src/ui/Modal.tsx": {
       "source": "frontend/src/ui/Modal.tsx",
-      "sha256": "2df8ea3be8ccba476a25626110fc5a10f916f2ca9cf970851538c40e816f5f6f",
+      "sha256": "07ccd4fa3ee34a98533c9ce1dc492339aa679791e9e4d6e5ff2c7059af20916f",
       "mode": 33188
     },
     "app/frontend/src/ui/PageHeader.tsx": {
@@ -3998,7 +4033,7 @@
     },
     "app/frontend/src/ui/Select.tsx": {
       "source": "frontend/src/ui/Select.tsx",
-      "sha256": "20757aa2112d7dc530884a15ec3ab439734d85216ba179996d9de02a7b930235",
+      "sha256": "ab09f56665c6b11389f7edfb4b5b5fae2456821803b5dd5f40cf82abfde6c047",
       "mode": 33188
     },
     "app/frontend/src/ui/Slider.tsx": {
@@ -4018,12 +4053,12 @@
     },
     "app/frontend/src/ui/TooltipLayer.tsx": {
       "source": "frontend/src/ui/TooltipLayer.tsx",
-      "sha256": "54e0c172c9bec13e391cd8b66cd8357531aa0eb4d82b3e5b464631a32bb9e713",
+      "sha256": "6a3969316ac47a2e03219a6b062c400c8464f1e11b6a3eb68572eddbd5127601",
       "mode": 33188
     },
     "app/frontend/src/ui/icons.ts": {
       "source": "frontend/src/ui/icons.ts",
-      "sha256": "a2223e2008e8d2af651c12f6cbd854af5e40f1b7180d513a10a3e4f2a60ffa26",
+      "sha256": "669c82ef33e194419841b9f00b349bdce5db037a596a9d8dcf1ab1ce7cf01fd0",
       "mode": 33188
     },
     "app/frontend/tsconfig.json": {
@@ -4041,19 +4076,9 @@
       "sha256": "19029d129a917f657e4e12f47cec52a86cb35b9ccf0c08adc3c84fcb4b93181f",
       "mode": 33188
     },
-    "app/plugin-host/PLUGIN-FORMAT.md": {
-      "source": "plugin-host/PLUGIN-FORMAT.md",
-      "sha256": "1e356c20b99061d2c415123811ca46d0b74426f37ce17caaaeac60b0788573eb",
-      "mode": 33188
-    },
     "app/plugin-host/README.md": {
       "source": "plugin-host/README.md",
       "sha256": "0465e49e2b1c31e5e200a74937763f9f150ade6139c18c49c342aef04236a51e",
-      "mode": 33188
-    },
-    "app/plugin-host/examples/hello-plugin.json": {
-      "source": "plugin-host/examples/hello-plugin.json",
-      "sha256": "327774b22be32d5b0adcc914bc15abc180e871667bfc59cb160aae17b4d56990",
       "mode": 33188
     },
     "app/plugin-host/minecraft-fabric/.gitignore": {
@@ -5047,6 +5072,25 @@
       "mode": 33188
     }
   },
-  "deleted": [],
+  "deleted": [
+    "app/backend/app/services/plugins.py",
+    "app/backend/tests/test_plugins.py",
+    "app/frontend/e2e/35-plugin-library.spec.ts",
+    "app/frontend/src/components/DesktopObservation.tsx",
+    "app/frontend/src/pages/settings/ArchivePanel.tsx",
+    "app/frontend/src/pages/settings/AsrStatus.tsx",
+    "app/frontend/src/pages/settings/BrowserCompanion.tsx",
+    "app/frontend/src/pages/settings/ComputerCompanion.tsx",
+    "app/frontend/src/pages/settings/ExtensionCard.tsx",
+    "app/frontend/src/pages/settings/NativeCompanion.tsx",
+    "app/frontend/src/pages/settings/NativeWindowNotice.test.tsx",
+    "app/frontend/src/pages/settings/NativeWindowNotice.tsx",
+    "app/frontend/src/pages/settings/OfficialPlugins.tsx",
+    "app/frontend/src/pages/settings/PluginLibrary.tsx",
+    "app/frontend/src/pages/settings/SocialConfigModal.tsx",
+    "app/frontend/src/services/useComputerReactions.ts",
+    "app/plugin-host/PLUGIN-FORMAT.md",
+    "app/plugin-host/examples/hello-plugin.json"
+  ],
   "bootstrapRevision": "13022fbf859dda454258b299e96b81284b3d3d59"
 }

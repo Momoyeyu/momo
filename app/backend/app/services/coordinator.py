@@ -414,9 +414,11 @@ class Coordinator:
             # Late started/unknown receipts never downgrade a terminal fact.
             if old not in {"completed", "delivered", "failed", "closed_unknown"} or receipt["status"] in {"completed", "delivered"}:
                 c.execute("UPDATE outbox SET status=?,receipt=? WHERE command_id=?", (receipt["status"], encoded, receipt["commandId"]))
-        if payload.get("method") == "channels.send" and receipt["status"] in {"completed", "delivered"}:
-            from . import checkpoint
-            checkpoint.acknowledge_external(row["run_id"], checkpoint.generated_reply(row["run_id"]), receipt["commandId"])
+            if payload.get("method") == "channels.send" and receipt["status"] in {"completed", "delivered"}:
+                from . import checkpoint
+                if checkpoint.record_external_reply(c, row, payload) and payload.get("segment") is not None:
+                    payload["segment"]["presented"] = True
+                    c.execute("UPDATE outbox SET payload=? WHERE command_id=?", (json.dumps(payload), row["command_id"]))
         params = payload.get("params", payload)
         if payload.get("method") == "channels.action" and params.get("proactive") is True and receipt["status"] in {"completed","unknown"}:
             from .social import social
@@ -697,13 +699,11 @@ class Coordinator:
         finally:
             self.transition.release()
 
-    def append_phone_draft(self, run_id, delta):
+    def set_phone_draft(self, run_id, index, text, phase):
         with self.condition:
-            if self.active != run_id or not self.activity or self.activity['source'] != 'qq':
-                return
-            if not self.phone_draft or self.phone_draft['runId'] != run_id:
-                self.phone_draft={'runId':run_id,'text':'','startedAt':time.monotonic()}
-            self.phone_draft['text'] += delta
+            if self.active == run_id and self.activity and self.activity['source'] == 'qq':
+                self.phone_draft = {'runId': run_id, 'segmentId': f'out:{run_id}:{index}',
+                                    'text': text, 'phase': phase}
 
     def _note_phone_activity(self):
         """Retain a presentation hint for short work between UI polls, per Boot."""
@@ -789,6 +789,14 @@ class Coordinator:
             with self.condition:
                 self.mode = "paused"
             raise CoordinationError("Executor stop or permission could not be confirmed") from error
+
+    def active_meeting_id(self) -> str | None:
+        """Read active ownership without triggering an attention transition."""
+        with self.condition:
+            if (self.started and self.mode == "meeting" and not self.restoring
+                    and self.owner and self.owner["expiresAt"] > time.monotonic()):
+                return self.owner["leaseId"]
+            return None
 
     def require_meeting(self, client, lease):
         with self.condition:
@@ -1071,6 +1079,9 @@ class Coordinator:
 
     def command(self, method, params, run_id=None):
         run_id = run_id or current_run.get()
+        segment = params.get("_segment") if method == "channels.send" else None
+        if segment is not None:
+            params = {key: value for key, value in params.items() if key != "_segment"}
         with self.condition:
             if not self.valid_run(run_id): raise CoordinationError("Stale execution")
             from . import intro
@@ -1081,6 +1092,10 @@ class Coordinator:
                 if self.phone_paused or self.interrupt_hold:
                     raise CoordinationError("Phone activity is paused")
                 authorized_account = social.authorize_send(params["accountId"], params["peerId"], params["policyRevision"], audience=params.get("audience"))
+                if segment is not None:
+                    from . import checkpoint
+                    if segment["generation"] != checkpoint.generation() or params.get("selfId") != authorized_account["expectedSelfId"]:
+                        raise CoordinationError("QQ reply authority changed")
                 params = {**params, "selfId": authorized_account["expectedSelfId"]}
             permit = self.host.permit(run_id)
             if method == "channels.action":
@@ -1100,7 +1115,14 @@ class Coordinator:
                 # Keep submitted text in the private command ledger. Phone views
                 # expose it only after an actual successful provider receipt.
                 payload["displayText"] = params.get("arguments", {}).get("text", "")
+            if segment is not None:
+                payload["segment"] = segment
             with db.tx() as c:
+                if segment is not None and c.execute(
+                    "SELECT 1 FROM outbox WHERE run_id=? AND json_extract(payload,'$.segment.id')=?",
+                    (run_id, segment["id"]),
+                ).fetchone():
+                    raise CoordinationError("This reply segment was already submitted")
                 c.execute("INSERT INTO outbox(command_id,run_id,epoch,status,payload,at) VALUES(?,?,?,?,?,?)", (permit["commandId"], run_id, permit["activityEpoch"], "pending", json.dumps(payload), db.now_iso()))
             if self.activity: self.activity["phase"] = "sending" if method == "channels.send" else "tool"
             if self.activity and method == "channels.action": self.activity["toolSource"] = "qq"
@@ -1236,33 +1258,67 @@ class Coordinator:
                     finally:
                         current_run.reset(token)
                     reply = "".join(e.get("text", "") for e in events if e["t"] == "sentence")
-                    # Pace actual dispatch too; a phone draft does not claim delivery.
-                    if reply and first['source']=='qq' and self.phone_draft:
-                        from ..core import state
-                        speed=max(0,min(100,state.get_state().get('settings',{}).get('general',{}).get('textSpeed',60)))
-                        duration=0 if speed>=100 else len(reply)/(15*8**(speed/100))
-                        until=self.phone_draft['startedAt']+duration
-                        while not self.closed.is_set() and time.monotonic()<until and self.valid_run(rid) and not self.focus and not self.phone_paused:
-                            self.closed.wait(min(.05,max(0,until-time.monotonic())))
-                    if reply and self.valid_run(rid):
-                        method = "channels.send" if first["source"] in {"qq"} else "virtual.deliver"
-                        params = {"text": reply, "accountId": first["account_id"]}
-                        if method == "channels.send": params.update(pluginId="momo-" + first["source"], peerId=first["peer_id"], policyRevision=int(first["policy_revision"] or 0), audience=first["audience"])
-                        result = self.command(method, params, rid)
-                        receipt = result.get("receipt", result)
-                        if receipt.get("status") in {"delivered", "completed"}:
-                            gen = next(e["generation"] for e in events if e["t"] == "sentence")
-                            if first["source"] in {"qq"}:
-                                checkpoint.acknowledge_external(rid, reply, receipt["commandId"])
-                            else:
+                    if first["source"] == "qq" and any(e["t"] == "error" for e in events):
+                        self.inbox_status(first["id"], "failed")
+                    elif reply.strip() and self.valid_run(rid):
+                        if first["source"] == "qq":
+                            sentences = [e for e in events if e["t"] == "sentence" and e.get("text")]
+                            starts = {index for index, e in enumerate(sentences) if index and e.get("startsSegment")}
+                            if any(e["t"] == "reply_boundary_fallback" for e in events):
+                                starts.clear()
+                            self._deliver_qq_reply(first, [e["text"] for e in sentences], run_generation, starts)
+                        else:
+                            result = self.command("virtual.deliver", {"text": reply, "accountId": first["account_id"]}, rid)
+                            receipt = result.get("receipt", result)
+                            delivered = receipt.get("status") in {"completed", "delivered"}
+                            if delivered:
+                                gen = next(e["generation"] for e in events if e["t"] == "sentence")
                                 checkpoint.acknowledge(rid, reply, gen)
-                        self.inbox_status(first["id"], "completed" if receipt.get("status") in {"completed", "delivered"} else "unknown" if receipt.get("status") == "unknown" else "failed")
+                            self.inbox_status(first["id"], "completed" if delivered else "unknown" if receipt.get("status") == "unknown" else "failed")
                     else:
                         if not self._hold_unstarted_reply(first):
                             self.inbox_status(first["id"], "failed" if not reply else "interrupted")
             except Exception:
                 if not self._hold_unstarted_reply(first):
                     self.inbox_status(first["id"], "interrupted")
+
+    def _deliver_qq_reply(self, incoming, sentences, generation, segment_starts):
+        from .qq_reply import group_reply
+
+        rid = incoming["run_id"]
+        try:
+            segments = group_reply(sentences, segment_starts=segment_starts)
+        except ValueError:
+            self.inbox_status(incoming["id"], "failed")
+            return
+        for index, segment in enumerate(segments):
+            self.set_phone_draft(rid, index, segment.text, "sending")
+            segment_id = f"out:{rid}:{index}"
+            params = {
+                "text": segment.text, "accountId": incoming["account_id"], "selfId": incoming["self_id"],
+                "pluginId": "momo-qq", "peerId": incoming["peer_id"],
+                "policyRevision": int(incoming["policy_revision"] or 0), "audience": incoming["audience"],
+                "_segment": {"id": segment_id, "index": index, "start": segment.start,
+                             "end": segment.end, "text": segment.text, "generation": generation},
+            }
+            try:
+                result = self.command("channels.send", params, rid)
+            except HostError:
+                latest = db.query(
+                    "SELECT status FROM outbox WHERE run_id=? AND json_extract(payload,'$.segment.id')=?",
+                    (rid, segment_id),
+                )
+                self.inbox_status(incoming["id"], latest[0]["status"] if latest and latest[0]["status"] in {"failed", "unknown"} else "interrupted")
+                return
+            receipt = result.get("receipt", result)
+            shown = db.query(
+                "SELECT 1 FROM outbox WHERE command_id=? AND run_id=? AND json_extract(payload,'$.segment.id')=? AND json_extract(payload,'$.segment.presented')=1",
+                (receipt.get("commandId"), rid, segment_id),
+            )
+            if receipt.get("status") not in {"completed", "delivered"} or not shown:
+                self.inbox_status(incoming["id"], "unknown" if receipt.get("status") == "unknown" else "failed")
+                return
+        self.inbox_status(incoming["id"], "completed" if segments else "failed")
 
 
 runtime = Coordinator()

@@ -18,6 +18,16 @@ beforeEach(()=>{
 });
 afterEach(()=>vi.unstubAllGlobals());
 describe('ambient audio',()=>{
+ it('applies independent mute flags while retaining channel levels',async()=>{
+  const a=new AmbientAudio();await a.unlock();await tick();
+  a.configure({musicVolume:47,sfxVolume:63,musicMuted:true,sfxMuted:true});
+  expect(gains[0].gain.setTargetAtTime).toHaveBeenLastCalledWith(0,0,.18/3);
+  expect(gains[1].gain.setTargetAtTime).toHaveBeenLastCalledWith(0,0,.18/3);
+  a.sound('confirm');expect(sources.filter(s=>!s.loop)).toHaveLength(0);
+  a.configure({musicVolume:47,sfxVolume:63});await tick();
+  expect(gains[0].gain.setTargetAtTime).toHaveBeenLastCalledWith(.47,0,.18/3);
+  expect(gains[1].gain.setTargetAtTime).toHaveBeenLastCalledWith(.63,0,.18/3);
+ });
  it('does not queue pre-gesture sound and starts only one loop',async()=>{
   const a=new AmbientAudio();a.sound('confirm');expect(sources).toHaveLength(0);await a.unlock();await tick();
   expect(sources.filter(s=>s.loop)).toHaveLength(1);a.scene('title');a.configure({musicVolume:22});await tick();expect(sources.filter(s=>s.loop)).toHaveLength(1);
@@ -91,4 +101,39 @@ it('revokes an old daily loop while the next scene is still loading',async()=>{
  a.dailyTrack(null);expect(custom.stop).toHaveBeenCalledTimes(1);
  finish({ok:true,arrayBuffer:async()=>new ArrayBuffer(8)} as Response);await tick();
  expect(sources.filter(s=>s.loop).at(-1)).not.toBe(custom);
+});
+
+it('schedules two complete effect cues and holds the preview through the last cue', async () => {
+ const a = new AmbientAudio();
+ await a.unlock(); await tick();
+ const controller = new AbortController();
+ const done = vi.fn();
+ const playing = a.preview('sfx',controller.signal).then(done);
+ await tick();
+ const cues = sources.filter(s=>!s.loop);
+ expect(cues).toHaveLength(2);
+ expect(cues[0].start).toHaveBeenCalledWith(0);
+ expect(cues[1].start).toHaveBeenCalledWith(48.16);
+ cues[0].onended?.();
+ expect(done).not.toHaveBeenCalled();
+ cues[1].onended?.();
+ await playing;
+ expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('silences the background before starting music preview and restores it on stop', async () => {
+ const a = new AmbientAudio();
+ await a.unlock(); await tick();
+ const controller = new AbortController();
+ const playing = a.preview('music',controller.signal);
+ await tick();
+ const sample = sources.find(s=>!s.loop)!;
+ const background = gains[2].gain;
+ expect(background.linearRampToValueAtTime).toHaveBeenLastCalledWith(0,.06);
+ expect(sample.start).toHaveBeenCalledWith(.06,0,4);
+ expect(sources.find(s=>s.loop)?.stop).not.toHaveBeenCalled();
+ controller.abort();
+ await playing;
+ expect(sample.stop).toHaveBeenCalled();
+ expect(background.setTargetAtTime).toHaveBeenLastCalledWith(1,0,.18/3);
 });

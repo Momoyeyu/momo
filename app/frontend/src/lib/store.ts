@@ -43,6 +43,8 @@ const DEFAULT_SETTINGS: Settings = {
     voiceVolume: 100,
     sfxVolume: 35,
     musicVolume: 22,
+    sfxMuted: false,
+    musicMuted: false,
     soundPalette: "warm",
     showStatus: true,
     voiceInput: true,
@@ -57,12 +59,13 @@ const DEFAULT_SETTINGS: Settings = {
     minecraftChat: false,
     minecraftMove: false,
     phonePresentation: "auto",
+    phoneTimeZone: "",
   },
   // 服务地址与模型一律留空：新用户按输入框里的灰色提示自己填。
   // 这里曾经预填过 deepseek / 本机端口 / 某台内网 embedding 服务器的地址 ——
   // 那些是开发者的环境，不该随仓库发给每个 clone 的人。
   llm: { url: "", key: "", model: "", thinking: false },
-  tts: { url: "", key: "", voice: "", prompt: "" },
+  tts: { engine: "gpt-sovits", url: "", key: "", voice: "", prompt: "" },
   extensions: [],
 };
 
@@ -173,9 +176,9 @@ function normalizeExtensions(raw: unknown): McpExtension[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
-    .map((o) => ({
+    .map((o): McpExtension => ({
       name: typeof o.name === "string" ? o.name : "",
-      transport: o.transport === "stdio" ? ("stdio" as const) : ("http" as const),
+      transport: o.transport === "stdio" || o.transport === "sse" ? o.transport : "http",
       enabled: o.enabled !== false,
       command: typeof o.command === "string" ? o.command : "",
       args: strArr(o.args),

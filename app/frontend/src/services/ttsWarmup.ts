@@ -2,13 +2,15 @@ import {ambient} from '../audio/ambient';
 // One short synthesis per effective voice. Keep PCM only while a listener is
 // waiting: a silent warmup never enters playback, history or persistent state.
 import { s16leToFloat32 } from "../audio/pcm";
-import { resolveChatLang, tFor } from "../i18n";
-import { getState, flushPendingState } from "../lib/store";
-import { ttsConfigured } from "../lib/asr";
+import { getState, flushPendingState, subscribe } from "../lib/store";
+import { ttsConfigured, ttsEndpoint } from "../lib/asr";
 import { streamSpeech } from "./ttsClient";
 
 const freshnessMs = 5 * 60_000;
 const retryMs = 15_000;
+const auditionText = "Hi，我是 momo";
+// Match the backend speech budget so an idle GPU has time to load the model.
+const synthesisTimeoutMs = 120_000;
 type Listener = (chunk: Uint8Array, rate: number) => void;
 type Sample = { rate: number; chunks: Uint8Array[]; listener?: Listener };
 let flight: { key: string; controller: AbortController; sample: Sample; result: Promise<Sample> } | undefined;
@@ -25,10 +27,9 @@ export function invalidateWarmup() {
 }
 
 function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
-  const { general, tts } = getState().settings;
+  const { tts } = getState().settings;
   if (!ttsConfigured(tts)) return Promise.resolve(undefined);
-  const lang = resolveChatLang(general);
-  const key = JSON.stringify([tts.url, tts.key, tts.voice, tts.prompt, lang]);
+  const key = JSON.stringify([tts.engine, ttsEndpoint(tts), tts.voice, tts.prompt]);
   if (flight?.key === key) {
     if (listener) {
       flight.sample.listener = listener;
@@ -39,13 +40,13 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   cancelWarmup();
   if (!listener && recent.key === key && Date.now() < recent.until) return Promise.resolve(undefined);
   const controller = new AbortController();
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(synthesisTimeoutMs)]);
   const sample: Sample = { rate: 0, chunks: [], listener };
   const result = (async () => {
     await flushPendingState(); // speech reads the committed configuration on the server
     signal.throwIfAborted();
-    await streamSpeech(tFor(lang, "title.tagline"), {
-      lang, signal,
+    await streamSpeech(auditionText, {
+      lang: "zh", signal,
       onSampleRate: rate => { sample.rate = rate; },
       onChunk: chunk => { sample.chunks.push(chunk); sample.listener?.(chunk, sample.rate); },
     });
@@ -63,16 +64,25 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   return result;
 }
 
-export function warmVoice() {
-  void prepareVoice().catch(() => {}); // optional background work
+export function warmVoice(): Promise<void> {
+  return prepareVoice().then(() => {}, () => {}); // Voice is optional at startup.
 }
 
 export async function auditionVoice(signal: AbortSignal) {
-  const { tts, general } = getState().settings;
-  if (!tts.url.trim()) return { ok: false, detail: "unconfigured" };
+  const { tts } = getState().settings;
+  if (!ttsEndpoint(tts).url.trim()) return { ok: false, detail: "unconfigured" };
   if (!tts.voice) return { ok: false, detail: "未上传参考音频" };
   signal.throwIfAborted();
   const audio = new AudioContext();
+  const gain = audio.createGain();
+  gain.connect(audio.destination);
+  const syncVolume = () => {
+    const preferences = getState().settings.general;
+    gain.gain.value = preferences.voiceMuted ? 0 : preferences.voiceVolume / 100;
+    if (!gain.gain.value) ambient.speech(audio,false);
+  };
+  syncVolume();
+  const unsubscribe = subscribe(syncVolume);
   let ownedFlight: typeof flight;
   let rejectAbort: (reason: unknown) => void = () => {};
   const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
@@ -87,9 +97,6 @@ export async function auditionVoice(signal: AbortSignal) {
   };
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    const gain = audio.createGain();
-    gain.gain.value = general.voiceVolume / 100;
-    gain.connect(audio.destination);
     let endAt = 0;
     let lastSource: AudioBufferSourceNode | undefined;
     const play = (chunk: Uint8Array, rate: number) => {
@@ -101,7 +108,7 @@ export async function auditionVoice(signal: AbortSignal) {
       source.connect(gain);
       const start = Math.max(audio.currentTime, endAt);
       source.start(start);
-      if(audio.state==="running" && general.voiceVolume>0)ambient.speech(audio,true);
+      if(audio.state==="running" && gain.gain.value>0)ambient.speech(audio,true);
       endAt = start + buffer.duration;
       lastSource = source;
     };
@@ -119,6 +126,7 @@ export async function auditionVoice(signal: AbortSignal) {
     }
     return { ok: !signal.aborted, detail: "" };
   } finally {
+    unsubscribe();
     signal.removeEventListener("abort", onAbort);
     if (ownedFlight) ownedFlight.sample.listener = undefined;
     stop();

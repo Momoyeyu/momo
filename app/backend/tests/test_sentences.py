@@ -191,3 +191,73 @@ def test_push_empty_is_noop():
     st = SentenceStream()
     assert st.push("") == []
     assert st.flush() == []
+
+
+def test_qq_segments_keep_short_replies_and_preserve_paragraph_text():
+    from app.services.qq_reply import group_reply
+
+    assert [part.text for part in group_reply(["Hi.", " How are you?"])] == ["Hi. How are you?"]
+    text = [
+        "Here's the first paragraph with enough context for a standalone message.",
+        "\n\nThe second paragraph is a separate thought and keeps its spacing.",
+        " It ends here.",
+    ]
+    segments = group_reply(text)
+    assert [p.text for p in segments] == [text[0], (text[1] + text[2]).strip()]
+    assert "".join("".join(text)[p.start:p.end] for p in segments) == "".join(text)
+
+
+def test_qq_segments_do_not_split_code_fence_even_after_sentence_boundaries():
+    from app.services.qq_reply import group_reply
+
+    parts = ["Start here.\n\n", "```python\n", "x = 3.14\n", "print(x)\n", "```\n", "End."]
+    expected = "```python\nx = 3.14\nprint(x)\n```"
+    assert any(expected in p.text for p in group_reply(parts))
+
+
+@pytest.mark.parametrize("first,second", [
+    ("这次我想先把书桌上的材料整理一下，把资料放回手边的盒子里。", "第二件事是把明天要用的笔记单独放在包里。"),
+    ("最初に、机の上にある資料を分類して、取り出しやすい順番に並べてみよう。", "それから、明日使うノートだけ別にまとめておくね。"),
+])
+def test_qq_paragraph_boundaries_survive_arbitrary_model_chunks(first, second):
+    from app.services.qq_reply import group_reply
+
+    original = first + "\n\n" + second
+    for width in (1, 5, len(original)):
+        stream = SentenceStream()
+        sentences = [part for n in range(0, len(original), width) for part in stream.push(original[n:n + width])]
+        sentences += stream.flush()
+        assert [part.text for part in group_reply([sent.raw for sent in sentences])] == [first, second]
+
+
+@pytest.mark.parametrize("width", [1, 3, 16, 500])
+def test_model_boundaries_cut_spoken_text_and_keep_act_offsets(width):
+    raw = '先说第一件<momo-break/><|ACT {"expression":null}|>再说第二件。'
+    stream = SentenceStream(model_boundaries=True)
+    sentences = [part for n in range(0, len(raw), width) for part in stream.push(raw[n:n+width])]
+    sentences += stream.flush()
+    assert [(part.text, part.starts_segment) for part in sentences] == [
+        ("先说第一件", False), ("再说第二件。", True),
+    ]
+    assert sentences[1].cues[0].offset == 0
+    assert sentences[1].cues[0].payload == {"expression":None}
+    assert not stream.invalid_boundaries
+
+
+def test_model_boundaries_preserve_literals_and_ignore_bad_controls():
+    stream = SentenceStream(model_boundaries=True)
+    raw = '示例 `<momo-break/>`，引用「<momo-break/>」，转义 \\<momo-break/>。<momo-break />接着说。<momo-brea'
+    result = [part for char in raw for part in stream.push(char)] + stream.flush()
+    rich = "".join(part.raw for part in result)
+    assert rich.count("<momo-break/>") == 3
+    assert "\\<momo-break/>" not in rich and "<momo-break />" not in rich
+    assert rich.endswith("接着说。")
+    assert stream.invalid_boundaries
+    assert not any(part.starts_segment for part in result)
+
+
+def test_qq_prefers_model_boundaries_to_heuristics_and_keeps_a_fallback():
+    from app.services.qq_reply import group_reply
+    parts = ["好。", "晚点见。", "慢慢来。"]
+    assert [p.text for p in group_reply(parts, segment_starts={1})] == ["好。", "晚点见。慢慢来。"]
+    assert [p.text for p in group_reply(parts)] == ["好。晚点见。慢慢来。"]

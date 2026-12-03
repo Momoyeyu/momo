@@ -6,15 +6,26 @@ for(const lang of ['zh','en','ja'])for(const size of [{width:1280,height:720},{w
  const builtin=state.avatars.find((a:{id:string})=>a.id==='builtin');state.avatars=[builtin,...Array.from({length:16},(_,i)=>({...builtin,id:`fixture-${i}`,builtin:false,name:`Model ${i} 長い名前 测试 name`}))];
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.goto('/#/settings');
- for(const [section, row] of [['display', 'avatar'], ['tools', 'mcp']]){
-  await page.locator('[aria-controls="config-'+section+'"]').click();
-  await page.locator('#config-'+section+' .config-action').click();
-  const panel=page.locator('.config-modal'),pager=panel.locator('.list-pager');
+ const section=page.locator('#config-customize');
+ await page.locator('[aria-controls="config-customize"]').click();
+ for(const row of ['avatar','mcp']){
+  if(row==='avatar')await section.locator('.customize-library .icon-btn').first().click();
+  const panel=row==='avatar'?page.locator('.config-modal'):section.locator('.ext-panel');
+  const pager=panel.locator('.list-pager');
   await expect(pager).toBeVisible();
   await pager.scrollIntoViewIfNeeded();
   await expect(pager).toBeInViewport();
   expect(await panel.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(await panel.evaluate(el=>el.clientWidth)+2);
+  if(row==='mcp'){
+   const search=panel.getByRole('searchbox');
+   await expect(search).toHaveCount(1);
+   await expect(panel.getByRole('heading',{name:'MCP',exact:true})).toBeVisible();
+   await expect(panel.locator('.mcp-heading button')).toHaveCount(2);
+   const box=(await search.boundingBox())!;
+   expect(box.width).toBeLessThanOrEqual(156);
+   expect(box.height).toBeLessThan(42);
+  }
   await page.screenshot({path:info.outputPath(row+'.png')});
-  await page.keyboard.press('Escape');
+  if(row==='avatar')await page.keyboard.press('Escape');
  }
 });

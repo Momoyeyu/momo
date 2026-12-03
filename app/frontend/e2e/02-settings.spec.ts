@@ -3,6 +3,7 @@
 // 打的是真实实例，故：配置改动由 useStateRestore 整体快照还原；
 // 拓展记录只做「建 → 断言 → 删」。
 import { expect, test } from "./fixtures";
+import JSZip from "jszip";
 import {
   fieldRow,
   openApp,
@@ -18,16 +19,16 @@ import {
 const restore = useStateRestore();
 test.afterEach(restore);
 
-test("目录的十章与正文顺序一致，最后一章可以定位到阅读线", async ({ page }) => {
+test("目录章节与正文顺序一致，最后一章可以定位到阅读线", async ({ page }) => {
   await openApp(page, "settings");
   const index = page.locator(".config-index button");
   expect(await index.allTextContents()).toEqual(await page.locator(".config-scroll h2").allTextContents());
-  await expect(index).toHaveCount(10);
+  await expect(index).toHaveCount(7);
   for (const link of await index.all()) {
     await link.click();
     await expect(link).toHaveAttribute("aria-current", "location");
   }
-  await expect.poll(() => page.locator('#config-mods').evaluate(el =>
+  await expect.poll(() => page.locator('#config-customize').evaluate(el =>
     Math.abs(el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top - 24))).toBeLessThan(2);
 });
 
@@ -42,16 +43,8 @@ test("界面语言即时生效，且写回后端", async ({ page, request }) => 
 });
 
 test("滑块拖动即时反映数值并写盘", async ({ page, request }) => {
-  // 音量滑杆受 TTS 可用性门控：先配好 url 与参考音频，否则它是禁用的
-  const st = await readState(request);
-  const tts = (st.settings as { tts: { url: string; voice: string } }).tts;
-  tts.url = "http://tts.test";
-  tts.voice = "ref.wav";
-  await writeState(request, st);
-  await page.reload();
-  await openTab(page, "语言");
   await openTab(page, "声音");
-  const field = fieldRow(page, "语音音量");
+  const field = fieldRow(page, "语音");
   await field.locator("input.ux-range").fill("42");
   await expect(field.locator(".slider-val")).toHaveText("42%");
   await waitSaved(page);
@@ -64,7 +57,7 @@ test("滑块拖动即时反映数值并写盘", async ({ page, request }) => {
 
 test("开关点击切换并写盘", async ({ page, request }) => {
   await openTab(page, "语言");
-  await openTab(page, "显示");
+  await openTab(page, "对话");
   const read = async () =>
     (await readState(request)).settings as { general: { showStatus: boolean } };
   const sw = fieldRow(page, "显示对话状态").locator(".switch");
@@ -77,17 +70,53 @@ test("开关点击切换并写盘", async ({ page, request }) => {
   expect((await read()).general.showStatus).toBe(!before);
 });
 
-test("端点探测：可点、出结果、2.5s 后自动复原", async ({ page }) => {
+test("端点探测在原位显示等待、失败和成功，修改地址清除结果", async ({page}) => {
+  const reply = Promise.withResolvers<void>();
+  let calls = 0;
+  await page.route('**/api/probe/llm', async route => {
+    if (++calls === 1) {
+      await reply.promise;
+      await route.fulfill({json: {ok:false, detail:'HTTP 503'}});
+    } else {
+      await route.fulfill({json: {ok:true, detail:'1234ms'}});
+    }
+  });
   await openTab(page, "模型");
-  await page.getByRole("button", {name: "配置模型"}).click();
-  const btn = page.locator(".probe-btn").first(); // 首行是 LLM
-  await expect(btn).toHaveText("测试");
-  await btn.click();
-  await expect(btn).toHaveClass(/probe-ok|probe-err/, { timeout: 25_000 });
-  await expect(btn).toHaveText("测试", { timeout: 10_000 });
+  await page.getByRole("button", {name:"配置模型"}).click();
+  const dialog = page.getByRole("dialog");
+  const testButton = dialog.getByRole('button', {name:'测试', exact:true});
+  const eye = dialog.getByRole('button', {name:'显示', exact:true});
+  const geometry = async () => {
+    const button = await testButton.boundingBox();
+    const row = await testButton.locator('xpath=ancestor::*[contains(@class,"opt-row")]').boundingBox();
+    return {button,row};
+  };
+  await expect(testButton).toHaveAttribute('data-probe-state','idle');
+  await expect(testButton).toHaveText('');
+  const before = await geometry();
+  expect(before.button).toMatchObject({width:34,height:34});
+  expect((await eye.boundingBox())?.x).toBe(before.button?.x);
+  await testButton.press('Enter');
+  await expect(testButton).toHaveAttribute('data-probe-state','running');
+  await expect(testButton).toBeFocused();
+  expect(await geometry()).toEqual(before);
+  await testButton.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('测试中');
+  reply.resolve();
+  await expect(testButton).toHaveAttribute('data-probe-state','failed');
+  await expect(testButton).toHaveAttribute('data-tip', /HTTP 503/);
+  await expect(page.getByRole('tooltip')).toContainText('HTTP 503');
+  expect(await geometry()).toEqual(before);
+  await testButton.click();
+  await expect(testButton).toHaveAttribute('data-probe-state','passed');
+  await expect(testButton).toHaveText('');
+  await expect(testButton).toHaveAttribute('data-tip', /1234 ms/);
+  expect(await geometry()).toEqual(before);
+  await dialog.locator('[data-intro=llm] input').nth(2).fill('different-model');
+  await expect(testButton).toHaveAttribute('data-probe-state','idle');
 });
 
-test("设置弹窗：登记 stdio MCP server → 出现在列表 → 删除", async ({ page }) => {
+test("工具章节：登记、停用并删除一条 MCP 连接", async ({ page }) => {
   await openExtensionTab(page, "MCP");
   // 「说明书」性质的说明收进了问号浮窗：正文里不该再有那段长句，
   // 但说明本身要能在浮窗里拿到（鼠标走 data-tip，读屏走 aria-label）。
@@ -98,54 +127,60 @@ test("设置弹窗：登记 stdio MCP server → 出现在列表 → 删除", as
   await expect(hint).toHaveAttribute("aria-label", /MCP/);
   await expect(page.locator(".ext-panel .list-body")).toBeVisible();
 
-  await page.locator(".ext-panel .list-toolbar .icon-btn").click();
-  await expect(page.locator(".modal-box:not(.config-modal)")).toBeVisible();
+  await page.locator(".ext-panel").getByRole("button",{name:"添加 MCP server",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
 
   await fieldRow(page, "名称", ".ext-modal").locator("input").fill("e2e-echo");
   await pickSelect(page, "连接方式", "stdio", ".ext-modal");
   await fieldRow(page, "命令", ".ext-modal").locator("input").fill("echo");
   await page.locator(".ext-actions").getByText("保存").click();
 
-  await expect(page.locator(".modal-box:not(.config-modal)")).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   const created = page.locator(".ext-row").filter({ hasText: "e2e-echo" });
   await expect(created).toBeVisible();
+  const enabled = created.getByRole("switch", {name: "e2e-echo"});
+  await expect(enabled).toHaveAttribute("aria-checked", "true");
+  await enabled.click();
+  await expect(enabled).toHaveAttribute("aria-checked", "false");
 
   // 用完即删（配置随后还会被 afterEach 整体还原）
-  await created.locator(".danger").click();
+  await created.getByRole("button", { name: "删除", exact:true }).click();
+  await page.getByRole("dialog",{name:"删除",exact:true}).getByRole("button", { name: "删除", exact:true }).click();
   await expect(page.locator(".ext-row").filter({ hasText: "e2e-echo" })).toHaveCount(0);
 });
 
 test('adapter permission policy survives JSON import, metadata edit and document reload',async({page,request})=>{
   await openExtensionTab(page,'MCP');
-  await page.locator('.ext-panel .list-toolbar .icon-btn').click();
-  await page.locator('.ext-modal-head').getByRole('button',{name:'⇩ 从 JSON 填入',exact:true}).click();
+  await page.locator('.ext-panel').getByRole('button',{name:'导入 JSON',exact:true}).click();
   const policy={declaredPermissions:['mcp.tools','activities.game'],grantedPermissions:['mcp.tools','activities.game']};
   await page.locator('.ext-json textarea').fill(JSON.stringify({name:'e2e-scoped-game',command:'echo',enabled:false,...policy}));
-  await page.locator('.ext-json-ops').getByRole('button',{name:'填入',exact:true}).click();
+  await page.locator('.ext-json-ops').getByRole('button',{name:'填入表单',exact:true}).click();
   await page.locator('.ext-actions').getByText('保存',{exact:true}).click();
   const row=page.locator('.ext-row').filter({hasText:'e2e-scoped-game'});
   await row.getByRole('button',{name:'编辑',exact:true}).click();
-  await page.locator('.ext-modal-head').getByRole('button',{name:'⇩ 从 JSON 填入',exact:true}).click();
-  await page.locator('.ext-json textarea').fill(JSON.stringify({command:'echo',enabled:false}));
-  await page.locator('.ext-json-ops').getByRole('button',{name:'填入',exact:true}).click();
+  const editor=page.getByRole('dialog');
+  await expect(editor.getByRole('switch')).toHaveCount(0);
+  await editor.getByRole('button',{name:'导入 JSON',exact:true}).click();
+  await page.locator('.ext-json textarea').fill(JSON.stringify({command:'echo',enabled:true}));
+  await page.locator('.ext-json-ops').getByRole('button',{name:'填入表单',exact:true}).click();
   await fieldRow(page,'名称','.ext-modal').locator('input').fill('e2e-scoped-renamed');
   await page.locator('.ext-actions').getByText('保存',{exact:true}).click();
   const persisted=async()=>((await readState(request)).settings as {extensions:{name:string}[]}).extensions.find(ext=>ext.name==='e2e-scoped-renamed');
-  await expect.poll(persisted).toMatchObject(policy);
+  await expect.poll(persisted).toMatchObject({...policy,enabled:false});
   await page.reload();
-  await openTab(page,'显示'); // An unrelated update sends the complete normalized state.
+  await openTab(page,'对话'); // An unrelated update sends the complete normalized state.
   const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/state'&&response.request().method()==='PUT'&&response.status()===204);
   await fieldRow(page,'显示对话状态').locator('.switch').click();
   await saved;
-  await expect.poll(persisted).toMatchObject(policy);
+  await expect.poll(persisted).toMatchObject({...policy,enabled:false});
 });
 
-test("显示设置：预览跟随对话状态开关", async ({
+test("对话设置：预览默认可见并跟随对话状态开关", async ({
   page,
 }) => {
-  await openTab(page, "显示");
-  await page.locator(".config-preview summary").click();
-  const dialogPanel = page.locator("#config-display");
+  await openTab(page, "对话");
+  await expect(page.getByRole("region", {name: "对话框预览"}).locator(".dialog-box")).toBeVisible();
+  const dialogPanel = page.locator("#config-dialogue");
   await expect(page.getByText("语义检索", {exact:true})).toHaveCount(0);
   const preview = page.locator(".dialog-preview .chat-status");
   const sw = dialogPanel.locator(".opt-row", { hasText: "显示对话状态" }).locator(".switch");
@@ -161,67 +196,26 @@ test("显示设置：预览跟随对话状态开关", async ({
   await expect(page.locator(".dialog-preview .chat-status")).toHaveCount(0);
 });
 
-test("设置操作按钮对齐，键盘关闭后焦点回到入口", async ({page}) => {
+test("模型配置图标对齐，键盘关闭后焦点回到入口", async ({page}) => {
   await openTab(page, "模型");
-  const actions = page.locator(".config-card .config-action");
-  const boxes = await actions.evaluateAll(buttons => buttons.map(b => {
-    const r = b.getBoundingClientRect();
-    return {x:r.x, w:r.width, h:r.height};
-  }));
-  expect(boxes.length).toBeGreaterThanOrEqual(18);
-  for (const box of boxes) expect(box).toEqual({x:boxes[0]!.x, w:112, h:34});
-  const entry = page.getByRole("button", {name:"验证能力"});
+  const section = page.locator("#config-models");
+  const entry = section.getByRole("button", {name:"配置模型",exact:true});
+  const speech = section.getByRole("button", {name:"配置语音",exact:true});
+  const modelBox = await entry.boundingBox();
+  const speechBox = await speech.boundingBox();
+  expect(modelBox).toMatchObject({width:34,height:34});
+  expect(speechBox).toMatchObject({x:modelBox!.x,width:34,height:34});
+  for (const button of [entry, speech]) {
+    await expect(button).toHaveText("");
+    await expect(button).toHaveAttribute("data-tip", /\S/);
+    await expect(button.locator("svg")).toBeVisible();
+  }
   await entry.focus(); await entry.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape"); await expect(entry).toBeFocused();
 });
 
-test("探测按钮定宽：出结果不变宽，且与同列「显示」同宽", async ({ page }) => {
-  await openTab(page, "模型");
-  await page.getByRole("button", {name: "配置模型"}).click();
-  const probe = page.locator(".probe-btn").first();
-  // 同列的「显示」按钮：两者共用 .row-btn 的定宽，必须完全等宽
-  const show = page.locator(".key-toggle.row-btn:not(.probe-btn)").first();
-
-  const idle = await probe.boundingBox();
-  const showBox = await show.boundingBox();
-  expect(Math.abs((idle?.width ?? 0) - (showBox?.width ?? 0))).toBeLessThan(0.5);
-
-  // 定宽的直接证据：把文案换成长度超过空闲态的结果，宽度必须纹丝不动。
-  // （用 min-width + 自适应就会在这里变宽 → 同列输入框缩放、上下行按钮错位）
-  const forced = await probe.evaluate((el) => {
-    const prev = el.textContent;
-    el.textContent = "✗ 999ms";
-    const w = el.getBoundingClientRect().width;
-    el.textContent = prev;
-    return w;
-  });
-  expect(Math.abs(forced - (idle?.width ?? 0))).toBeLessThan(0.5);
-
-  await probe.click();
-  await expect(probe).toHaveClass(/probe-ok|probe-err/, { timeout: 25_000 });
-
-  // 真跑一轮后：宽度仍与空闲态一致，且结果文字放得下（Range 实测）
-  const m = await probe.evaluate((el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return {
-      text: range.getBoundingClientRect().width,
-      client: el.clientWidth,
-      box: el.getBoundingClientRect().width,
-    };
-  });
-  expect(Math.abs(m.box - (idle?.width ?? 0))).toBeLessThan(0.5);
-  // 出结果后仍与「显示」等宽（这正是之前「改了测试忘了显示」的地方）
-  expect(Math.abs(m.box - (showBox?.width ?? 0))).toBeLessThan(0.5);
-  expect(m.text).toBeLessThanOrEqual(m.client + 0.5);
-  expect(m.box).toBeGreaterThanOrEqual(60);
-  expect(m.box).toBeLessThan(90);
-
-  await expect(probe).toHaveText("测试", { timeout: 10_000 });
-});
-
-test("设置弹窗：Live2D 与「记忆」同构（检索 + 加号 + 翻页），加号开导入弹窗", async ({
+test("形象库直接选择压缩包，仅有多个模型入口时弹出选择", async ({
   page,
 }) => {
   await openExtensionTab(page, "Live2D");
@@ -233,23 +227,32 @@ test("设置弹窗：Live2D 与「记忆」同构（检索 + 加号 + 翻页）�
   await expect(panel.locator(".list-pager")).toBeVisible();
   await expect(panel.locator(".list-item").first()).toBeVisible();
 
-  await panel.locator(".list-toolbar .icon-btn").click();
-  await expect(page.locator(".modal-box:not(.config-modal)")).toBeVisible();
-  await expect(page.locator(".modal-meta")).toHaveText("导入模型 (.zip)");
-  await expect(page.locator(".avatar-drop")).toContainText("拖入");
+  const choose = page.waitForEvent("filechooser");
+  await panel.getByRole("button", {name:"导入模型", exact:true}).click();
+  const picker = await choose;
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await picker.setFiles({name:"invalid.zip", mimeType:"application/zip", buffer:Buffer.from("invalid")});
+  await expect(panel.getByRole("alert")).toHaveText("不是有效的 zip 文件");
 
-  // 真拖一个文件进去：用非 zip 触发拒绝分支即可验证 onDrop 接上了，
-  // 且不会写入任何持久状态（错误只留在弹窗内）。
   const dt = await page.evaluateHandle(() => {
     const d = new DataTransfer();
     d.items.add(new File(["x"], "a.txt", { type: "text/plain" }));
     return d;
   });
-  await page.locator(".avatar-drop").dispatchEvent("drop", { dataTransfer: dt });
-  await expect(page.locator(".avatar-error")).toHaveText("不是有效的 zip 文件");
+  await panel.locator(".avatar-library").dispatchEvent("drop", { dataTransfer: dt });
+  await expect(panel.getByRole("alert")).toHaveText("不是有效的 zip 文件");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
 
-  await page.locator(".modal-foot").getByText("取消").click();
-  await expect(page.locator(".modal-box:not(.config-modal)")).toBeHidden();
+  const multiModel = new JSZip();
+  multiModel.file("a/a.model3.json", "{}");
+  multiModel.file("b/b.model3.json", "{}");
+  const chooseAgain = page.waitForEvent("filechooser");
+  await panel.getByRole("button", {name:"导入模型", exact:true}).click();
+  await (await chooseAgain).setFiles({name:"choose.zip",mimeType:"application/zip",buffer:await multiModel.generateAsync({type:"nodebuffer"})});
+  const selectModel=page.getByRole("dialog",{name:/检测到多个模型描述文件/});
+  await expect(selectModel.getByText("choose.zip", {exact:true})).toBeVisible();
+  await selectModel.getByRole("button",{name:"返回",exact:true}).click();
+  await expect(panel.getByRole("button",{name:"导入模型",exact:true})).toBeFocused();
 });
 
 test("设置弹窗：点模型卡片弹出「表情与动作」，并可按名检索", async ({ page }) => {
@@ -274,7 +277,7 @@ test("设置弹窗：点模型卡片弹出「表情与动作」，并可按名�
   await expect(desc).toHaveValue("e2e-描述");
   await desc.fill(before); // 还原
 
-  await page.locator(".modal-foot").getByText("关闭").click();
+  await page.locator(".avatar-res-modal .settings-dialog-heading").getByRole("button",{name:"返回",exact:true}).click();
   await expect(page.locator(".modal-box:not(.config-modal)")).toBeHidden();
 });
 
@@ -302,7 +305,7 @@ test("语言设置：下拉选项可见且可点", async ({ page }) => {
   await expect(page.locator(".config-index button").first()).toHaveText("语言"); // 界面语言未变
 });
 
-test("十章都不产生横向溢出", async ({ page }) => {
+test("所有章节都不产生横向溢出", async ({ page }) => {
   await openApp(page, "settings");
   for (const tab of await page.locator(".config-index button").allTextContents()) {
     await page.locator(".config-index").getByRole("button", {name:tab, exact:true}).click();
@@ -335,7 +338,7 @@ test('RoPE uses actual scroll distance and stays fixed under reduced motion', as
   await page.emulateMedia({reducedMotion:'reduce'});
   await scroll.evaluate(el => el.scrollTop = 500);
   await expect.poll(angle).toBeCloseTo(25);
-  await page.locator('[data-intro=tab-mods]').click();
-  await expect(page.locator('[data-intro=tab-mods]')).toHaveAttribute('aria-current','location');
+  await page.locator('[data-intro=tab-customize]').click();
+  await expect(page.locator('[data-intro=tab-customize]')).toHaveAttribute('aria-current','location');
   expect(await angle()).toBeCloseTo(25);
 });

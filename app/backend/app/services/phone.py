@@ -9,6 +9,22 @@ from .coordinator import runtime
 PENDING = ('queued','held_focus','held_inactive','held_paused','held_interrupt','processing')
 
 
+
+def _replies(run_id, account, identity, peer):
+    segments = db.query("""SELECT payload,at FROM outbox WHERE run_id=? AND status IN ('completed','delivered')
+        AND json_extract(payload,'$.segment.presented')=1 AND json_extract(payload,'$.accountId')=?
+        AND json_extract(payload,'$.selfId')=? AND json_extract(payload,'$.peerId')=?
+        ORDER BY json_extract(payload,'$.segment.index')""", (run_id, account, identity, peer))
+    if segments:
+        return [
+            {'id': segment['id'], 'text': segment['text'], 'at': row['at']}
+            for row in segments for segment in [json.loads(row['payload'])['segment']]
+        ]
+    replies = db.query("SELECT text,display_text,at FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq", (run_id,))
+    return [{'id': 'out:' + run_id, 'text': ''.join(r['display_text'] or r['text'] for r in replies),
+             'at': replies[-1]['at']}] if replies else []
+
+
 def qq_snapshot(peer=None, before=None):
     runtime.schema()
     account = social.get('qq') if mods.integration_root('momo.qq') else None
@@ -24,9 +40,9 @@ def qq_snapshot(peer=None, before=None):
         row = db.query('SELECT * FROM inbox WHERE seq=?',(c['newest'],))[0]
         key=c['peer_id']
         latest_reply=db.query("SELECT m.run_id FROM messages m JOIN inbox i ON i.run_id=m.run_id WHERE i.source='qq' AND i.account_id=? AND i.self_id=? AND i.peer_id=? AND m.role='assistant' AND m.visible=1 ORDER BY m.seq DESC LIMIT 1",(*params,key))
-        reply=db.query("SELECT text,display_text,at FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq",(latest_reply[0]['run_id'],)) if latest_reply else []
+        reply=_replies(latest_reply[0]['run_id'], *params, key) if latest_reply else []
         if reply and reply[-1]['at']<row['at']:reply=[]
-        preview=''.join(r['display_text'] or r['text'] for r in reply) if reply else message_display.incoming(row)
+        preview=reply[-1]['text'] if reply else message_display.incoming(row)
         conversations[key]={'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':int(c['pending']),'preview':preview[:120], '_at':reply[-1]['at'] if reply else row['at']}
     outgoing=[]
     if identity:
@@ -46,17 +62,18 @@ def qq_snapshot(peer=None, before=None):
     messages=[]
     for row in reversed(page):
         messages.append({'id':row['id'],'text':message_display.incoming(row),'direction':'in','speaker':row['sender_id'] or row['peer_id'],'status':row['status'],'at':row['at'],**dialogue_input.media_for_run(row['run_id'])})
-        outs=db.query("SELECT * FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq",(row['run_id'],))
-        if outs:
-            messages.append({'id':'out:'+row['run_id'],'text':''.join(out['display_text'] or out['text'] for out in outs),'direction':'out','speaker':'momo','status':'delivered','at':outs[-1]['at']})
+        messages.extend({**reply,'direction':'out','speaker':'momo','status':'delivered'}
+                        for reply in _replies(row['run_id'], *params, row['peer_id']))
     messages.extend(reversed(outgoing))
     messages.sort(key=lambda m:m["at"])
     operations=[]
     if peer:
-        for row in db.query('SELECT command_id,status,payload FROM outbox ORDER BY at DESC LIMIT 100'):
+        for row in db.query('SELECT command_id,run_id,status,payload FROM outbox ORDER BY at DESC LIMIT 100'):
             payload=json.loads(row['payload'])
             if payload.get('accountId')==account['accountId'] and payload.get('peerId')==peer and payload.get('selfId')==identity:
-                operations.append({'id':row['command_id'],'status':row['status'],'action':payload.get('action',payload.get('method',''))})
+                segment=payload.get('segment')
+                operations.append({'id':row['command_id'],'status':row['status'],'action':payload.get('action',payload.get('method','')),
+                                   **({'segmentId':segment['id'],'runId':row['run_id']} if segment else {})})
     return {'apps':[{'id':'momo-qq','provider':'qq','name':'QQ','enabled':account['enabled'],'pending':int(pending)}],
             'accountKey':identity,'pending':int(pending),
             'conversations':[{k:v for k,v in c.items() if k!='_at'} for c in sorted(conversations.values(),key=lambda c:c['_at'],reverse=True)][:100], 'messages':messages,
@@ -101,8 +118,10 @@ def snapshot(peer=None, before=None, app='momo-qq'):
     draft=None
     with runtime.condition:
         current=runtime.phone_draft
-        if current and any(a['provider']=='qq' and a['enabled'] for a in apps):
-            rows=db.query("SELECT peer_id,self_id FROM inbox WHERE run_id=?",(current['runId'],))
+        if current and before is None and app=='momo-qq' and any(a['provider']=='qq' and a['enabled'] for a in apps):
+            rows=db.query("SELECT peer_id,self_id,account_id FROM inbox WHERE run_id=?",(current['runId'],))
             if rows and rows[0]['peer_id']==peer and rows[0]['self_id']==selected['accountKey']:
-                draft={'runId':current['runId'],'text':current['text']}
+                qq = social.get('qq')
+                if qq and qq['enabled'] and rows[0]['account_id']==qq['accountId'] and rows[0]['self_id']==qq.get('expectedSelfId'):
+                    draft=dict(current)
     return {**selected,'apps':apps,'pending':total,'activity':activity,'lastActivity':last,'draft':draft}

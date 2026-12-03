@@ -380,6 +380,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/computer/access/precheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Precheck */
+        post: operations["precheck_api_computer_access_precheck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/computer/access/system": {
         parameters: {
             query?: never;
@@ -462,7 +479,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Desktop Observation Preference */
+        patch: operations["desktop_observation_preference_api_computer_desktop_observation_patch"];
         trace?: never;
     };
     "/api/computer/frames": {
@@ -719,42 +737,6 @@ export interface paths {
         head?: never;
         /** Update */
         patch: operations["update_api_extensions_activities_patch"];
-        trace?: never;
-    };
-    "/api/extensions/plugins": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Plugins */
-        get: operations["list_plugins_api_extensions_plugins_get"];
-        put?: never;
-        /** Install Plugin */
-        post: operations["install_plugin_api_extensions_plugins_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/extensions/plugins/{plugin_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove Plugin */
-        delete: operations["remove_plugin_api_extensions_plugins__plugin_id__delete"];
-        options?: never;
-        head?: never;
-        /** Toggle Plugin */
-        patch: operations["toggle_plugin_api_extensions_plugins__plugin_id__patch"];
         trace?: never;
     };
     "/api/extensions/probe": {
@@ -1290,6 +1272,23 @@ export interface paths {
         put?: never;
         /** Install */
         post: operations["install_api_mods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mods/official": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Official Catalog */
+        get: operations["official_catalog_api_mods_official_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2135,6 +2134,12 @@ export interface components {
         Consent: {
             /** Granted */
             granted: boolean;
+            /**
+             * Plugin
+             * @default computer
+             * @enum {string}
+             */
+            plugin: "computer" | "browser";
         };
         /** ContactIn */
         ContactIn: {
@@ -2287,6 +2292,11 @@ export interface components {
             /** Pinned */
             pinned?: boolean | null;
         };
+        /** ObservationPreference */
+        ObservationPreference: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** Open */
         Open: {
             /** Clientid */
@@ -2344,6 +2354,19 @@ export interface components {
             receive?: boolean | null;
             /** Reply */
             reply?: boolean | null;
+        };
+        /** PermissionPrecheck */
+        PermissionPrecheck: {
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "targets" | "observe" | "control";
+        };
+        /** PermissionPrecheckResult */
+        PermissionPrecheckResult: {
+            /** Missing */
+            missing: ("screen" | "input")[];
         };
         /** PresentationAckIn */
         PresentationAckIn: {
@@ -2575,6 +2598,15 @@ export interface components {
             text: string;
             /** Voices */
             voices?: string[];
+        };
+        /** TargetQuery */
+        TargetQuery: {
+            /**
+             * Plugin
+             * @default computer
+             * @enum {string}
+             */
+            plugin: "computer" | "browser";
         };
         /** TaskCommand */
         TaskCommand: {
@@ -3470,6 +3502,39 @@ export interface operations {
             };
         };
     };
+    precheck_api_computer_access_precheck_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PermissionPrecheck"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionPrecheckResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     system_api_computer_access_system_get: {
         parameters: {
             query?: never;
@@ -3597,6 +3662,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DesktopObservation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    desktop_observation_preference_api_computer_desktop_observation_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObservationPreference"];
             };
         };
         responses: {
@@ -3768,7 +3866,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Owner"];
+                "application/json": components["schemas"]["TargetQuery"];
             };
         };
         responses: {
@@ -4021,129 +4119,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Update"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_plugins_api_extensions_plugins_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    install_plugin_api_extensions_plugins_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_plugin_api_extensions_plugins__plugin_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plugin_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    toggle_plugin_api_extensions_plugins__plugin_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plugin_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
             };
         };
         responses: {
@@ -5102,6 +5077,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    official_catalog_api_mods_official_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

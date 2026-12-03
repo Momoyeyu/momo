@@ -3,15 +3,17 @@ import {runtimeFetch} from '../services/runtime';
 export type Sound = 'tap'|'confirm'|'cancel'|'on'|'off'|'phone-in'|'phone-out'|'boot'|'home'|'complete'|'notify';
 export type Music = 'title'|'connection'|'daily'|'night'|'uplift'|'comfort';
 const tempo:Record<Music,number>={title:76,connection:76,daily:84,night:64,uplift:96,comfort:68};
-type Config = {sfxVolume?:number;musicVolume?:number;soundPalette?:'warm'|'glass'};
+type Config = {sfxVolume?:number;musicVolume?:number;sfxMuted?:boolean;musicMuted?:boolean};
 export class AmbientAudio {
  private ctx:AudioContext|null=null;
  private musicBus:GainNode|null=null;
+ private backgroundBus:GainNode|null=null;
  private sfxBus:GainNode|null=null;
  private cache=new Map<string,AudioBuffer>();
  private loads=new Map<string,Promise<AudioBuffer>>();
  private loadRequests=new Map<string,AbortController>();
  private effects=new Set<AudioBufferSourceNode>();
+ private stopPreview:(()=>void)|undefined;
  private cooldown=new Map<string,number>();
  private lastSound=-Infinity;
  private voices=new Set<object>();
@@ -26,10 +28,12 @@ export class AmbientAudio {
  private owned=false;
  private lockPending=false;
  private release:(()=>void)|null=null;
- configure(config:Config){this.config=config;this.mix();if((config.musicVolume??22)===0){this.revision++;this.stopMusic();}else void this.syncMusic();}
+ configure(config:Config){this.config=config;this.mix();if(!this.musicLevel()){this.revision++;this.stopMusic();}else void this.syncMusic();}
  private level(value:number|undefined,fallback:number){return Math.min(100,Math.max(0,Number.isFinite(value)?value!:fallback))/100;}
+ private musicLevel(){return this.config.musicMuted ? 0 : this.level(this.config.musicVolume,22);}
+ private effectsLevel(){return this.config.sfxMuted ? 0 : this.level(this.config.sfxVolume,35);}
  private ramp(node:GainNode|null,value:number,time=.18){if(!node||!this.ctx)return;node.gain.cancelScheduledValues(this.ctx.currentTime);node.gain.setTargetAtTime(value,this.ctx.currentTime,time/3);}
- private mix(){const mic=this.mics.size>0;const voice=this.voices.size>0;this.ramp(this.sfxBus,mic?0:this.level(this.config.sfxVolume,35)*(voice?.4:1));this.ramp(this.musicBus,mic?0:this.level(this.config.musicVolume,22)*(voice?.25:1));}
+ private mix(){const mic=this.mics.size>0;const voice=this.voices.size>0;this.ramp(this.sfxBus,mic?0:this.effectsLevel()*(voice?.4:1));this.ramp(this.musicBus,mic?0:this.musicLevel()*(voice?.25:1));}
  speech(key:object,active:boolean){
   if(active){clearTimeout(this.voiceRelease.get(key));this.voiceRelease.delete(key);this.voices.add(key);this.mix();}
   else if(this.voices.has(key)&&!this.voiceRelease.has(key))this.voiceRelease.set(key,setTimeout(()=>{this.voiceRelease.delete(key);this.voices.delete(key);this.mix();},350));
@@ -76,7 +80,7 @@ export class AmbientAudio {
  }
  async unlock(){
   try{
-   if(!this.ctx){this.ctx=new AudioContext();this.musicBus=this.ctx.createGain();this.sfxBus=this.ctx.createGain();this.musicBus.connect(this.ctx.destination);this.sfxBus.connect(this.ctx.destination);this.mix();}
+   if(!this.ctx){this.ctx=new AudioContext();this.musicBus=this.ctx.createGain();this.sfxBus=this.ctx.createGain();this.backgroundBus=this.ctx.createGain();this.backgroundBus.connect(this.musicBus);this.musicBus.connect(this.ctx.destination);this.sfxBus.connect(this.ctx.destination);this.mix();}
    if(document.hidden||!document.hasFocus())return;
    if(!this.owned&&!this.lockPending){
     if(navigator.locks){this.lockPending=true;void navigator.locks.request('momo-environment-audio',{ifAvailable:true},async lock=>{this.lockPending=false;if(!lock||document.hidden||!document.hasFocus())return;this.owned=true;const held=new Promise<void>(resolve=>{this.release=resolve;});try{await this.ctx?.resume();if(!this.owned||document.hidden||!document.hasFocus()){this.release?.();await this.ctx?.suspend();}else void this.syncMusic();await held;}finally{this.owned=false;this.release=null;}}).catch(()=>{this.lockPending=false;});}
@@ -84,22 +88,72 @@ export class AmbientAudio {
    }
    if(this.owned){await this.ctx.resume();void this.syncMusic();}
    // Preload only common UI sounds. A missing sound is skipped, never queued.
-   for(const id of ['tap','confirm','cancel','on','off','phone-in','phone-out','boot','home','complete','notify'])void this.load(`${this.config.soundPalette??'warm'}-${id}`).catch(()=>{});
+   for(const id of ['tap','confirm','cancel','on','off','phone-in','phone-out','boot','home','complete','notify'])void this.load(`warm-${id}`).catch(()=>{});
   }catch{/* Autoplay denial never blocks interaction. */}
  }
  sound(id:Sound){
-  const ctx=this.ctx;const now=performance.now();if(!ctx||ctx.state!=='running'||!this.owned||this.mics.size||!this.level(this.config.sfxVolume,35)||this.effects.size>=4||now-(this.cooldown.get(id)??-Infinity)<90)return;
+  const ctx=this.ctx;const now=performance.now();if(!ctx||ctx.state!=='running'||!this.owned||this.mics.size||!this.effectsLevel()||this.effects.size>=4||now-(this.cooldown.get(id)??-Infinity)<90)return;
   if(id==='tap'&&now-this.lastSound<50)return;
-  const name=`${this.config.soundPalette??'warm'}-${id}`;const buffer=this.cache.get(name);
+  const name=`warm-${id}`;const buffer=this.cache.get(name);
   if(!buffer){void this.load(name).catch(()=>{});return;}
   this.cooldown.set(id,now);this.lastSound=now;const source=ctx.createBufferSource();source.buffer=buffer;source.connect(this.sfxBus!);this.effects.add(source);source.onended=()=>{source.disconnect();this.effects.delete(source);};source.start();
  }
+ /** Complete effect cues or a short excerpt of the current music. */
+ async preview(channel:'sfx'|'music',signal:AbortSignal){
+  await this.unlock();
+  signal.throwIfAborted();
+  const music=channel==='music';
+  const buffers=await Promise.all((music?[this.desired]:['warm-phone-in','warm-complete']).map(name=>this.load(name)));
+  signal.throwIfAborted();
+  const ctx=this.ctx;
+  if(!ctx||ctx.state!=='running'||!this.owned)throw Error('Preview audio is unavailable');
+  if(!(music?this.musicLevel():this.effectsLevel()))return;
+
+  this.stopPreview?.();
+  const sources=buffers.map(buffer=>{
+   const source=ctx.createBufferSource();
+   source.buffer=buffer;
+   source.connect(music?this.musicBus!:this.sfxBus!);
+   return source;
+  });
+  let at=ctx.currentTime;
+  if(music){
+   const background=this.backgroundBus!.gain;
+   background.cancelScheduledValues(at);
+   background.setValueAtTime(background.value,at);
+   at+=.06;
+   background.linearRampToValueAtTime(0,at);
+  }
+  await new Promise<void>(resolve=>{
+   const last=sources[sources.length-1];
+   const finish=()=>{
+    signal.removeEventListener('abort',stop);
+    last.onended=null;
+    sources.forEach(source=>source.disconnect());
+    if(this.stopPreview===stop)this.stopPreview=undefined;
+    if(music)this.ramp(this.backgroundBus,1);
+    resolve();
+   };
+   const stop=()=>{
+    sources.forEach(source=>source.stop());
+    finish();
+   };
+   this.stopPreview=stop;
+   last.onended=finish;
+   signal.addEventListener('abort',stop,{once:true});
+   if(music)last.start(at,0,Math.min(buffers[0].duration,4));
+   else sources.forEach((source,index)=>{
+    source.start(at);
+    at+=buffers[index].duration+.16;
+   });
+  });
+ }
  private async syncMusic(){
-  const ctx=this.ctx;if(!ctx||ctx.state!=='running'||!this.owned||!this.level(this.config.musicVolume,22)||this.music?.id===this.desired)return;
+  const ctx=this.ctx;if(!ctx||ctx.state!=='running'||!this.owned||!this.musicLevel()||this.music?.id===this.desired)return;
   const revision=this.revision;const id=this.desired;
-  try{const buffer=await this.load(id);if(revision!==this.revision||!this.owned||ctx.state!=='running'||!this.level(this.config.musicVolume,22)||this.music?.id===id)return;
+  try{const buffer=await this.load(id);if(revision!==this.revision||!this.owned||ctx.state!=='running'||!this.musicLevel()||this.music?.id===id)return;
    const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.loopStart=0;source.loopEnd=buffer.duration;
-   const gain=ctx.createGain();gain.gain.value=0;source.connect(gain);gain.connect(this.musicBus!);
+   const gain=ctx.createGain();gain.gain.value=0;source.connect(gain);gain.connect(this.backgroundBus!);
    const previous=this.music;
    const bar=previous?240/tempo[previous.id]:0;
    const untilBar=previous?(bar-((ctx.currentTime-previous.started)%bar))%bar:0;
@@ -112,7 +166,7 @@ export class AmbientAudio {
   }catch{/* Keep the previous track on load failure. */}
  }
  private stopMusic(){for(const source of this.musicSources.keys())source.stop();this.musicSources.clear();this.music=null;}
- private hide=()=>{if(!document.hidden&&document.hasFocus()){if(this.ctx)void this.unlock();return;}this.revision++;for(const s of this.effects)s.stop();this.effects.clear();void this.ctx?.suspend();this.release?.();this.release=null;this.owned=false;};
- install(){const gesture=()=>void this.unlock();document.addEventListener('pointerdown',gesture,{capture:true});document.addEventListener('keydown',gesture,{capture:true});document.addEventListener('visibilitychange',this.hide);window.addEventListener('blur',this.hide);window.addEventListener('focus',this.hide);return()=>{document.removeEventListener('pointerdown',gesture,true);document.removeEventListener('keydown',gesture,true);document.removeEventListener('visibilitychange',this.hide);window.removeEventListener('blur',this.hide);window.removeEventListener('focus',this.hide);this.release?.();this.release=null;this.owned=false;this.revision++;void this.ctx?.suspend();};}
+ private hide=()=>{if(!document.hidden&&document.hasFocus()){if(this.ctx)void this.unlock();return;}this.revision++;this.stopPreview?.();for(const s of this.effects)s.stop();this.effects.clear();void this.ctx?.suspend();this.release?.();this.release=null;this.owned=false;};
+ install(){const gesture=()=>void this.unlock();document.addEventListener('pointerdown',gesture,{capture:true});document.addEventListener('keydown',gesture,{capture:true});document.addEventListener('visibilitychange',this.hide);window.addEventListener('blur',this.hide);window.addEventListener('focus',this.hide);return()=>{document.removeEventListener('pointerdown',gesture,true);document.removeEventListener('keydown',gesture,true);document.removeEventListener('visibilitychange',this.hide);window.removeEventListener('blur',this.hide);window.removeEventListener('focus',this.hide);this.stopPreview?.();this.release?.();this.release=null;this.owned=false;this.revision++;void this.ctx?.suspend();};}
 }
 export const ambient=new AmbientAudio();

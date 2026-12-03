@@ -11,7 +11,7 @@ test('many MCP entries page, search, and remove the original indexed record', as
   await writeState(request, seeded);
   try {
     await openExtensionTab(page, 'MCP');
-    const panel = page.locator('.config-modal .ext-panel');
+    const panel = page.locator('#config-customize .ext-panel');
     const rows = panel.locator('.ext-row');
     const firstPageNames = await rows.locator('.ext-name').allTextContents();
     expect(firstPageNames.length).toBeGreaterThan(0);
@@ -22,6 +22,9 @@ test('many MCP entries page, search, and remove the original indexed record', as
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Pagination MCP 16');
     await rows.getByRole('button', {name:'删除', exact:true}).click();
+    const confirm=page.getByRole('dialog',{name:'删除',exact:true});
+    await expect(confirm).toHaveAccessibleDescription(/Pagination MCP 16/);
+    await confirm.getByRole('button', {name:'删除', exact:true}).click();
     await expect(rows).toHaveCount(0);
     await expect.poll(async () => (await readState(request)).settings.extensions.length).toBe(16);
     const remaining = (await readState(request)).settings.extensions;
@@ -29,6 +32,55 @@ test('many MCP entries page, search, and remove the original indexed record', as
     expect(remaining.some((entry: {name: string}) => entry.name === 'Pagination MCP 16')).toBe(false);
     await panel.locator('.list-search').clear();
     await expect(rows.first()).toContainText('Pagination MCP 00');
+  } finally {
+    await writeState(request, original);
+  }
+});
+
+test('a connection file can populate an SSE draft and persists through reload', async ({page, request}) => {
+  const original = await readState(request);
+  try {
+    await openExtensionTab(page, 'MCP');
+    const panel = page.locator('#config-customize .ext-panel');
+    await panel.getByRole('button',{name:'导入 JSON',exact:true}).click();
+    const editor = page.getByRole('dialog');
+    await editor.locator('input[type=file]').setInputFiles({
+      name:'service.json', mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({mcpServers:{'SSE fixture':{
+        type:'sse',url:'https://example.invalid/events',headers:{'X-Client':'fixture'},enabled:false
+      }}}))
+    });
+    await expect(editor.locator('.sel-face')).toHaveText(/SSE/);
+    await editor.getByRole('button',{name:'保存',exact:true}).click();
+    await expect.poll(async () => (await readState(request)).settings.extensions.find(
+      (record:{name:string}) => record.name === 'SSE fixture')).toMatchObject({
+        transport:'sse', endpoint:'https://example.invalid/events', headers:{'X-Client':'fixture'}, enabled:false
+      });
+    await page.reload();
+    await openExtensionTab(page,'MCP');
+    await panel.getByRole('searchbox').fill('SSE fixture');
+    await panel.getByRole('button',{name:'编辑',exact:true}).click();
+    await expect(editor.locator('.sel-face')).toHaveText(/SSE/);
+  } finally {
+    await writeState(request, original);
+  }
+});
+
+test('importing one stdio connection keeps each argument intact when saving the draft', async ({page, request}) => {
+  const original = await readState(request);
+  const args = ["--root", "/Users/Test User/Documents", "", `"quoted" and 'single'`, "a\nb"];
+  try {
+    await openExtensionTab(page, 'MCP');
+    await page.locator('#config-customize .ext-panel').getByRole('button',{name:'导入 JSON',exact:true}).click();
+    const editor = page.getByRole('dialog');
+    await editor.locator('input[type=file]').setInputFiles({
+      name:'stdio.json', mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({mcpServers:{'Args fixture':{command:'node',args,enabled:false}}}))
+    });
+    await expect(editor.locator('.sel-face')).toHaveText(/stdio/);
+    await editor.getByRole('button',{name:'保存',exact:true}).click();
+    await expect.poll(async () => (await readState(request)).settings.extensions.find(
+      (record:{name:string}) => record.name === 'Args fixture')?.args).toEqual(args);
   } finally {
     await writeState(request, original);
   }

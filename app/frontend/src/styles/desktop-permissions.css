@@ -1,0 +1,64 @@
+.desktop-config {container-type: inline-size;}
+.desktop-config > :not(:first-child) {border-top: 1px solid var(--line-soft);}
+.config-card .desktop-config .opt-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  min-height: 50px;
+}
+.config-card .desktop-config-column > .opt-row + .opt-row {border-top: 1px solid var(--line-soft);}
+.desktop-permission-action {
+  width: var(--action-width, 112px);
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 14px;
+  white-space: nowrap;
+  letter-spacing: normal;
+}
+.desktop-permission-action.is-granted:disabled {
+  color: var(--text-dim);
+  background: var(--panel);
+  border-color: var(--line-soft);
+  opacity: 1;
+}
+.desktop-config .desktop-permission-action {padding-inline: 6px;}
+.desktop-permission-modal {
+  box-sizing: border-box;
+  width: min(430px, 92cqw);
+  max-height: 90cqh;
+  padding: 0;
+  gap: 0;
+  overflow: auto;
+  box-shadow: 0 16px 48px #09060c99;
+}
+.desktop-permission-header, .desktop-permission-footer {
+  display: flex;
+  gap: 12px;
+  padding: 15px 20px;
+}
+.desktop-permission-header {align-items: center; border-bottom: 1px solid var(--line-soft);}
+.desktop-permission-header img {flex: none;}
+.desktop-permission-header h2 {margin: 0; font-size: 19px; line-height: 1.35;}
+.desktop-permission-header .icon-btn {margin-inline-start: auto;}
+.desktop-permission-rows {padding: 5px 20px;}
+.desktop-permission-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 0;
+}
+.desktop-permission-row + .desktop-permission-row {border-top: 1px solid var(--line-soft);}
+.desktop-permission-row strong {font-size: 14px;}
+.desktop-permission-row .desktop-permission-action.is-granted {color: var(--accent);}
+.desktop-permission-footer {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+.desktop-permission-buttons {display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto;}
+.desktop-permission-buttons button {min-height: 34px; padding: 5px 12px; font-size: 14px;}
+.desktop-permission-error {color: var(--danger-text); font-size: 13px; margin: 4px 20px 12px;}
