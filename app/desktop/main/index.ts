@@ -12,13 +12,14 @@ import {
 } from "electron";
 import { WindowModeController } from "./window-mode.ts";
 import { createDialogTexts } from "./dialog-locale.ts";
-import type { RuntimeConnection } from "../contracts.ts";
+import type { RuntimeConnection, WindowState } from "../contracts.ts";
 import path from "node:path";
 import { BackendProcess } from "./backend.ts";
 import { resourcePaths } from "./resources.ts";
 import { createWindow, requestSystemPermission } from "./window.ts";
 import { registerProtocol } from "./protocol.ts";
 import { trustedFrame } from "./security.ts";
+import { createPermissionGuide } from "./permission-guide.ts";
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -83,20 +84,39 @@ else {
         ? process.resourcesPath
         : path.join(app.getAppPath(), "resources");
       window = createWindow(getTexts);
+      const permissionGuide = createPermissionGuide(window);
+      const publishWindowState = (state: WindowState) =>
+        window?.webContents.send("momo:window-state", state);
       modes = new WindowModeController(
         window,
         () => screen.getDisplayMatching(window!.getBounds()).workArea,
-        (state) => window?.webContents.send("momo:window-state", state),
+        publishWindowState,
         () => screen.getCursorScreenPoint(),
       );
+      const syncFullscreen = () => publishWindowState(modes!.getState());
+      window.on("enter-full-screen", syncFullscreen);
+      window.on("leave-full-screen", syncFullscreen);
       window.once("closed", () => modes?.dispose());
       for (const [channel, count, handler] of [
         ["momo:get-window-state", 0, () => modes!.getState()],
+        [
+          "momo:choose-minecraft-instance",
+          0,
+          async () => {
+            const result = await dialog.showOpenDialog(window!, {
+              properties: ["openDirectory"],
+            });
+            return result.canceled ? null : (result.filePaths[0] ?? null);
+          },
+        ],
         [
           "momo:request-system-permission",
           1,
           (kind: unknown) => requestSystemPermission(kind),
         ],
+        ["momo:open-permission-guide", 2, permissionGuide.open],
+        ["momo:close-permission-guide", 0, permissionGuide.close],
+        ["momo:set-permission-guide-granted", 1, permissionGuide.setGranted],
         [
           "momo:set-game-overlay",
           1,
@@ -128,7 +148,7 @@ else {
             )
           )
             throw Error("Window access denied");
-          return handler(args[0]);
+          return handler(args[0], args[1]);
         });
       const icon = nativeImage.createEmpty();
       tray = new Tray(icon);

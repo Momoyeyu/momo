@@ -1,40 +1,57 @@
 import {test,expect} from './fixtures';
-import {bootChat,openExtensionTab} from './helpers';
-for(const decision of ['once','always','deny'])test(`existing browser requires ${decision} decision before starting`,async({page},info)=>{
- let active=false,allowed=false,pending=false;const decisions:string[]=[];
- await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:true,browser:true,minecraft:true}}}));
- await page.route('**/api/computer/**',async r=>{
-  const path=new URL(r.request().url()).pathname;
-  if(path.endsWith('/targets')){await r.fulfill({json:{targets:[{windowId:7,ownerPid:9,bundleId:'test.browser',name:'Test browser',path:'/fixture'}]}});return;}
-  if(path.endsWith('/decision')){const d=r.request().postDataJSON().decision;decisions.push(d);allowed=d!=='deny';pending=false;await r.fulfill({json:{status:d}});return;}
-  if(path.endsWith('/approvals')){await r.fulfill({json:{pending:pending?[{id:'request',appId:'test',appName:'Test browser',bundleId:'test.browser',reason:'Read this window',capabilities:['observe'],status:'pending'}]:[],allowlist:[]}});return;}
-  if(path.endsWith('/resume')){expect(r.request().postDataJSON().requestId).toBe('request');expect(allowed).toBe(true);active=true;}
-  if(path.endsWith('/start')){if(!allowed){pending=true;await r.fulfill({json:{approvalRequired:true,requestId:'request',status:'pending'}});return;}active=true;}
-  if(path.endsWith('/stop'))active=false;
-  await r.fulfill({json:{active,plugin:'browser'}});
+import {bootChat,openTab} from './helpers';
+
+test('desktop and browser have independent consent switches without window setup or background capture',async({page,baseURL})=>{
+ await page.setViewportSize({width:1280,height:720});
+ await page.addInitScript(base=>{
+  window.momoDesktop={getRuntime:async()=>({baseUrl:base,token:'operations-fixture'})};
+ },baseURL!);
+ let granted=false,browserGranted=false,reads=0;
+ const policy=()=>({available:true,granted,browserGranted,blocked:[]});
+ await page.route('**/api/computer/access',r=>r.fulfill({json:policy()}));
+ await page.route('**/api/computer/access/consent',r=>{
+  const body=r.request().postDataJSON();
+  if(body.plugin==='browser')browserGranted=body.granted;
+  else granted=body.granted;
+  return r.fulfill({json:policy()});
  });
- await bootChat(page);await openExtensionTab(page,'插件');
- await page.locator('.extension-card').filter({hasText:'浏览器'}).getByRole('button',{name:'配置',exact:true}).click();
- const config=page.getByRole('dialog',{name:'浏览器',exact:true});
- await config.getByRole('button',{name:'查找窗口'}).click();await config.getByRole('combobox').selectOption('7');await config.getByRole('button',{name:'开启',exact:true}).click();
- const approval=page.getByRole('dialog',{name:'应用授权',exact:true});await expect(approval).toBeVisible();expect(active).toBe(false);
- await page.screenshot({path:info.outputPath('permission.png')});
- await approval.getByRole('button',{name:decision==='once'?'仅允许本次':decision==='always'?'始终允许':'拒绝',exact:true}).click();
- await expect.poll(()=>decisions).toEqual([decision]);
- if(decision!=='deny'){await expect.poll(()=>active).toBe(true);await config.getByRole('button',{name:'关闭',exact:true}).click();await expect.poll(()=>active).toBe(false);}else await expect(config.getByRole('button',{name:'开启',exact:true})).toBeEnabled();
-});
-test('model-origin approval resumes server request after explicit waiting only',async({page})=>{
- let pending=false,resumes=0;
- await page.route('**/api/computer/**',async r=>{
-  const path=new URL(r.request().url()).pathname;
-  if(path.endsWith('/approvals')){await r.fulfill({json:{pending:pending?[{id:'model-request',appId:'test',appName:'Test app',bundleId:'test.app',reason:'Observe for reply',capabilities:['observe'],status:'pending'}]:[],allowlist:[]}});return;}
-  if(path.endsWith('/decision')){pending=false;await r.fulfill({json:{status:'allowed'}});return;}
-  if(path.endsWith('/resume')){expect(r.request().postDataJSON().requestId).toBe('model-request');resumes++;await r.fulfill({json:resumes===1?{waiting:true}:{active:true}});return;}
-  await r.fulfill({json:{active:false}});
+ await page.route('**/api/computer/access/system',r=>r.fulfill({json:{screenPermission:true,inputPermission:true,applications:[]}}));
+ await page.route('**/api/computer/status',r=>r.fulfill({json:{proactive:true,reactions:true,desktopAccessGranted:granted}}));
+ await page.route(/\/api\/computer\/(native\/(targets|start|frame)|desktop\/frame)$/,r=>{
+  reads++;
+  return r.fulfill({json:{}});
  });
- await bootChat(page);pending=true;
- const approval=page.getByRole('dialog',{name:'应用授权',exact:true});await expect(approval).toBeVisible();
- await approval.getByRole('button',{name:'仅允许本次',exact:true}).click();
- await expect.poll(()=>resumes).toBe(2);
- await expect(approval).toHaveCount(0);
+ await openTab(page,'操作');
+ const panel=page.locator('#config-operations');
+ const desktop=panel.getByRole('switch',{name:'桌面访问',exact:true});
+ const browser=panel.getByRole('switch',{name:'浏览器访问',exact:true});
+ const rows=panel.locator('.opt-row');
+ await expect(rows).toHaveCount(4,{timeout:2000});
+ await expect(panel.getByText('应用黑名单',{exact:true})).toHaveCount(0);
+ const [desktopRow,browserRow,recordingRow,accessibilityRow]=await Promise.all((await rows.all()).map(row=>row.boundingBox()));
+ expect(desktopRow!.x).toBeCloseTo(browserRow!.x,0);
+ expect(recordingRow!.x).toBeCloseTo(accessibilityRow!.x,0);
+ expect(desktopRow!.x+desktopRow!.width).toBeLessThan(recordingRow!.x);
+ expect(desktopRow!.y).toBeCloseTo(recordingRow!.y,0);
+ expect(browserRow!.y).toBeCloseTo(accessibilityRow!.y,0);
+ await expect(panel.getByRole('switch')).toHaveCount(2);
+ await expect(panel.locator('.sel-face')).toHaveCount(0);
+ await expect(panel.getByRole('button',{name:'桌面陪伴'})).toHaveCount(0);
+ await expect(panel).not.toContainText('未连接');
+ await expect(desktop).toHaveAttribute('aria-checked','false');
+ await browser.click();
+ await expect(browser).toHaveAttribute('aria-checked','true');
+ await expect(desktop).toHaveAttribute('aria-checked','false');
+ await desktop.click();
+ await browser.click();
+ await expect(browser).toHaveAttribute('aria-checked','false');
+ await expect(desktop).toHaveAttribute('aria-checked','true');
+ await page.reload();
+ await openTab(page,'操作');
+ await expect(desktop).toHaveAttribute('aria-checked','true');
+ await expect(browser).toHaveAttribute('aria-checked','false');
+ await bootChat(page);
+ await expect(page.getByRole('button',{name:'主动回应',exact:true})).toHaveAttribute('aria-pressed','true');
+ await page.waitForTimeout(2800);
+ expect(reads).toBe(0);
 });

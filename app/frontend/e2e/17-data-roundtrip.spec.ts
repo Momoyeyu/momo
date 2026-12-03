@@ -32,8 +32,10 @@ async function blobs(page: import('@playwright/test').Page) {
 
 test('backup round-trips imported model ZIP, YAML and SQLite through actual controls', async ({page,request}, info) => {
   test.setTimeout(120_000);
+  await page.emulateMedia({reducedMotion:'reduce'});
   const model = await publicModelZip();
-  await openTab(page,'拓展');
+  await openTab(page,'定制');
+  await page.getByRole('button',{name:'管理形象'}).click();
   await page.getByRole('button',{name:'导入模型',exact:true}).click();
   await page.locator('input[type=file][accept=".zip,application/zip"]').setInputFiles({name:'public-Hiyori.zip',mimeType:'application/zip',buffer:model});
   await expect.poll(async () => (await readState(request)).avatarId).not.toBe('builtin');
@@ -48,9 +50,18 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
     store.update({settings:{...state.settings,llm:{...state.settings.llm,key:'synthetic-backup-marker'}}});
   });
   const savedMemory = await (await request.post('/api/memories',{data:{content:'three-store preserved memory'}})).json();
-  await page.getByRole('button',{name:'通用',exact:true}).click();
+  await page.keyboard.press('Escape');
+  await openTab(page,'数据');
+  const backupRow = page.locator('#config-data .opt-row').filter({has:page.getByText('备份',{exact:true})});
+  await expect(backupRow.getByRole('button')).toHaveCount(2);
+  await expect(backupRow.getByRole('button',{name:'导出备份',exact:true})).toHaveAttribute('data-tip','导出');
+  await expect(backupRow.getByRole('button',{name:'导入备份',exact:true})).toHaveAttribute('data-tip','导入');
+  await expect(backupRow).not.toContainText('备份包含聊天');
+  const backupHint = backupRow.getByRole('img',{name:/备份包含聊天.*恢复会替换当前数据/});
+  await backupHint.hover();
+  await expect(page.locator('.tooltip-bubble')).toContainText('恢复会替换当前数据');
   const download = page.waitForEvent('download');
-  await page.getByRole('button',{name:'导出备份',exact:true}).click();
+  await backupRow.getByRole('button',{name:'导出备份',exact:true}).click();
   const file = await download;
   const path = info.outputPath('synthetic-backup.zip'); await file.saveAs(path);
   const archive = await JSZip.loadAsync(await readFile(path));
@@ -70,9 +81,16 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
     await route.continue();
   });
   const pendingPut=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/state' && req.method()==='PUT');
-  await page.reload(); await openTab(page,'通用'); await pendingPut;
-  page.once('dialog',dialog=>void dialog.accept());
-  await page.locator('input[type=file][accept=".zip"]').setInputFiles(path);
+  await page.reload(); await openTab(page,'数据'); await pendingPut;
+  const picker = page.waitForEvent('filechooser');
+  await backupRow.getByRole('button',{name:'导入备份',exact:true}).click();
+  await (await picker).setFiles(path);
+  const confirmation = page.getByRole('dialog', {name: '恢复备份', exact: true});
+  await expect(confirmation).toHaveAccessibleDescription(/synthetic-backup\.zip/);
+  const reloaded = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+  await confirmation.getByRole('button', {name: '恢复备份', exact: true}).click();
+  await reloaded;
+  await page.waitForLoadState('domcontentloaded');
   await expect.poll(async () => ((await readState(request)) as any).settings.llm.key).toBe('synthetic-backup-marker');
   await expect.poll(async () => (await blobs(page))[id]).toBe(sha(model));
   const restored = await (await request.get('/api/memories')).json();

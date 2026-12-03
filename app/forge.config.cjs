@@ -1,4 +1,6 @@
 const path = require("node:path");
+const { execFile } = require("node:child_process");
+const run = require("node:util").promisify(execFile);
 const { copyFile } = require("node:fs/promises");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
@@ -25,7 +27,7 @@ module.exports = {
       path.join(__dirname, "resources", name),
     ),
     afterCopyExtraResources: [
-      async ({ buildPath, platform }) => {
+      async ({ buildPath, platform, arch }) => {
         const resources = path.join(
           buildPath,
           platform === "darwin" ? "momo.app/Contents/Resources" : "resources",
@@ -34,6 +36,22 @@ module.exports = {
           path.join(__dirname, "resources"),
           resources,
         );
+        if (platform === "darwin") {
+          await run("/usr/bin/clang", [
+            "-arch",
+            arch === "x64" ? "x86_64" : arch,
+            "-mmacosx-version-min=14.0",
+            "-fobjc-arc",
+            "-Os",
+            "-framework",
+            "AppKit",
+            "-framework",
+            "CoreGraphics",
+            path.join(__dirname, "desktop/macos/permission-settings-frame.m"),
+            "-o",
+            path.join(resources, "helpers/momo-permission-settings-frame"),
+          ]);
+        }
         if (platform === "win32") {
           // The executable needs the validated app-local CRT before it can open
           // anything under resources.
@@ -53,7 +71,7 @@ module.exports = {
     },
     ignore: (file) =>
       file !== "" &&
-      !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|frontend($|\/dist(\/|$)))/.test(
+      !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
         file,
       ),
   },

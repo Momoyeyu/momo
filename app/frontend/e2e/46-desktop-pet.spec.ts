@@ -67,7 +67,9 @@ test('game control brings the same meeting into desktop pet once per connection'
 
 for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit regions and escape controls (${lang})`,async({page,baseURL,request},info)=>{
  const copy={zh,en,ja}[lang];
- const saved=await readState(request);(saved as any).settings.general.lang=lang;await writeState(request,saved);
+ const saved=await readState(request);
+ Object.assign((saved as any).settings.general,{lang,petDialogCollapsed:true,petCloseUp:false,petClickThrough:false,chatCloseUp:true});
+ await writeState(request,saved);
  await page.setViewportSize({width:1280,height:720});
  await page.addInitScript(({base})=>{
   let state:{mode:'chat'|'pet';clickThrough:boolean;panel?:{width:number;petWidth:number}}={mode:'chat',clickThrough:false};
@@ -84,8 +86,11 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   };
  },{base:baseURL!});
  await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:true,browser:true,minecraft:true}}}));
+ await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:true,blocked:[]}}));
+ await page.route('**/api/computer/access/system',r=>r.fulfill({json:{screenPermission:true,inputPermission:true,applications:[]}}));
+ await page.route('**/api/computer/access/precheck',r=>r.fulfill({json:{missing:[]}}));
  let observing=false,allowed=true,desktopError='',reacting=false;let requests=0,frames=0;
- const computerStatus=()=>({observing:false,desktopAllowed:allowed,desktopError,proactive:reacting,reactions:reacting});
+ const computerStatus=()=>({observing:false,desktopAllowed:allowed,desktopAccessGranted:true,desktopError,proactive:reacting,reactions:reacting});
  await page.route('**/api/computer/settings',r=>{const data=r.request().postDataJSON();expect(data.proactive).toBe(data.reactions);reacting=data.proactive;return r.fulfill({json:computerStatus()});});
  await page.route('**/api/computer/desktop/frame',r=>{frames++;return r.fulfill({json:computerStatus()});});
  const target={windowId:42,ownerPid:123,bundleId:'test.editor',path:'/test',name:'Test Editor',title:'Smoke document'};
@@ -98,7 +103,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.route('**/api/computer/desktop/observation',r=>{allowed=r.request().postDataJSON().enabled;return r.fulfill({json:computerStatus()});});
  await bootChat(page);
  await expect(page.getByRole('button',{name:copy.settings.tabs.extend,exact:true})).toHaveCount(0);
- const proactive=page.getByRole('button',{name:copy.desktop.react,exact:true});
+ const proactive=page.getByRole('button',{name:copy.chat.proactive,exact:true});
  await expect(proactive).toHaveAttribute('aria-pressed','false');
  const tts=page.locator('.chat-toolbar button').filter({has:page.locator('svg path[d="M4.6 9.8h2.9L11.4 6.6v10.8L7.5 14.2H4.6z"]')});
  const ttsLabel=await tts.getAttribute('aria-label');
@@ -106,7 +111,6 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  const inactiveColor=await proactive.evaluate(el=>getComputedStyle(el).color);
  await proactive.click();await expect(proactive).toHaveAttribute('aria-pressed','true');
  await expect.poll(()=>proactive.evaluate(el=>getComputedStyle(el).color)).not.toBe(inactiveColor);
- await expect.poll(()=>frames).toBeGreaterThan(0);
  await expect(tts).toHaveAttribute('aria-label',ttsLabel!);
  await page.mouse.move(1,1);await page.screenshot({path:info.outputPath('chat-proactive.png')});
  const before=await page.evaluate(()=>({lease:sessionStorage.getItem('momo.meeting-owner.v1'),canvases:document.querySelectorAll('.live2d-canvas').length}));
@@ -156,44 +160,10 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   await page.screenshot({path:info.outputPath(`pet-expanded-${size.width}.png`)});
   await page.getByRole('button',{name:copy.desktop.collapseDialog,exact:true}).click();
  }
- // Looking is a direct capability toggle, not an application authorization form.
- const sight=page.getByRole('button',{name:copy.desktop.observe,exact:true});
- await expect(sight).toHaveAttribute('data-observation-state','on');
- const onShape=await sight.locator('svg').innerHTML();
- await page.mouse.move(1,1);await sight.screenshot({path:info.outputPath('observation-on.png')});
- await page.getByRole('button',{name:copy.desktop.observe,exact:true}).click();
- expect(allowed).toBe(false);expect(requests).toBe(0);
- await expect(sight).toHaveAttribute('data-observation-state','off');
- expect(await sight.locator('svg').innerHTML()).not.toBe(onShape);
- await page.mouse.move(1,1);await sight.screenshot({path:info.outputPath('observation-off.png')});
- await expect(page.getByRole('dialog')).toHaveCount(0);
- await page.getByRole('button',{name:copy.desktop.observe,exact:true}).click();
- expect(allowed).toBe(true);expect(requests).toBe(0);
- desktopError='screen-permission';
- await expect(sight).toHaveAttribute('data-observation-state','error');
- expect(await sight.locator('svg').innerHTML()).not.toBe(onShape);
- await sight.screenshot({path:info.outputPath('observation-error.png')});
- desktopError='';await expect(sight).toHaveAttribute('data-observation-state','on');
- await page.getByRole('button',{name:copy.desktop.operate,exact:true}).click();
- await page.setViewportSize({width:612,height:440});
- const observer=page.getByRole('dialog',{name:copy.desktop.operate,exact:true});
- await expect(observer).toBeVisible();
- await expect(observer.getByRole('listitem')).toHaveCount(24);
- const modalBounds=await observer.boundingBox(),stageBounds=await page.locator('.app-stage').boundingBox();
- expect(modalBounds!.x+modalBounds!.width).toBeLessThan(stageBounds!.x);
- expect(modalBounds!.y+modalBounds!.height).toBeLessThanOrEqual(440);
- const last=observer.getByRole('listitem').last();await last.scrollIntoViewIfNeeded();await last.click();
- expect(await observer.locator('.pet-target-list').evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
- await observer.getByRole('button',{name:copy.desktop.operate,exact:true}).last().click();
- await expect(observer.getByText('Smoke document',{exact:true})).toBeVisible();expect(requests).toBe(1);
- await page.screenshot({path:info.outputPath('pet-control-beside-320.png')});
- await observer.getByRole('button',{name:copy.browser.stop,exact:true}).click();
- await observer.getByRole('button',{name:copy.browser.title,exact:true}).click();
- await expect(observer.locator('.pet-target-list')).toBeVisible();
- await observer.getByRole('button',{name:copy.minecraft.title,exact:true}).click();
- await observer.locator('.pet-utility-body').evaluate(el=>{el.scrollTop=el.scrollHeight;});
- await page.screenshot({path:info.outputPath('pet-game-scroll-320.png')});
- await observer.getByRole('button',{name:copy.browser.dismiss,exact:true}).click();
+ await expect(page.getByRole('button',{name:copy.desktop.observe,exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:copy.desktop.operate,exact:true})).toHaveCount(0);
+ expect(frames).toBe(0);
+ expect(requests).toBe(0);
  await page.setViewportSize({width:320,height:440});
  await page.locator('.chat-page').evaluate(el=>{el.inert=true;});
  await page.getByRole('button',{name:copy.desktop.return,exact:true}).click();
@@ -223,4 +193,32 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.mouse.move(1,1);await page.screenshot({path:info.outputPath('pet-restored.png')});
  // Keep language cases independent even though the test API owns one state file.
  await page.evaluate(async()=>{const store=await import('/src/lib/store.ts');store.updateGeneral({petCloseUp:false,petDialogCollapsed:true,petClickThrough:false});await store.flushPendingState();});
+});
+
+test('pet mode and its return control work with desktop access declined',async({page,baseURL,request})=>{
+ const saved=await readState(request);
+ Object.assign((saved as any).settings.general,{lang:'zh',petClickThrough:false});
+ await writeState(request,saved);
+ await page.addInitScript(base=>{
+   let state:{mode:'chat'|'pet';clickThrough:boolean}={mode:'chat',clickThrough:false};
+   const listeners=new Set<(s:typeof state)=>void>();
+   window.momoDesktop={
+     getRuntime:async()=>({baseUrl:base,token:'isolated-pet-test'}),
+     getWindowState:async()=>state,
+     setWindowMode:async mode=>{state={mode,clickThrough:false};listeners.forEach(fn=>fn(state));return state;},
+     onWindowStateChanged:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
+   };
+ },baseURL!);
+ await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:false,browser:false,minecraft:false},supported:{computer:true,browser:true,minecraft:false}}}));
+ await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:false,blocked:[]}}));
+ await page.route('**/api/computer/status',r=>r.fulfill({json:{desktopAllowed:true,desktopAccessGranted:false,proactive:true,reactions:true}}));
+ const frames:string[]=[];page.on('request',r=>{if(r.url().includes('/api/computer/desktop/frame'))frames.push(r.url());});
+ await bootChat(page);
+ await page.getByRole('button',{name:zh.desktop.enter,exact:true}).click();
+ await expect(page.locator('html')).toHaveClass(/desktop-pet/);
+ const rail=page.locator('.desktop-pet-controls');
+ await expect(rail.getByRole('button',{name:zh.desktop.observe,exact:true})).toHaveCount(0);
+ await rail.getByRole('button',{name:zh.desktop.return,exact:true}).click();
+ await expect(page.locator('html')).not.toHaveClass(/desktop-pet/);
+ expect(frames).toEqual([]);
 });

@@ -21,6 +21,8 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="项目代码：MIT 许可"></a>
 </p>
 
+当前桌面源码提供连续滚动的中、英、日文设置。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft，也可以导入本地音乐和背景包。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+
 ## 从一句「今天过得怎么样」开始
 
 不必准备一个好问题。和 momo 讲讲今天，听她接一句话，看她用表情和动作回应。下次回来时，名字、喜好和一起聊过的小事，可以留在记忆里。

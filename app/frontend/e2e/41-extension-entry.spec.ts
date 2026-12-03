@@ -1,15 +1,40 @@
 import {test,expect} from './fixtures';
-import {bootChat,openExtensionTab,gotoRoute} from './helpers';
-for(const viewport of [{width:1280,height:720},{width:1920,height:1080}])test(`extensions fit and Chat avoids duplicate plugin menus ${viewport.width}`,async({page},info)=>{
- await page.setViewportSize(viewport);
- await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:true,browser:true,minecraft:true}}}));
- await bootChat(page);await openExtensionTab(page,'插件');await page.waitForTimeout(450);
- await expect(page.locator('.extension-card')).toHaveCount(3);
- const pager=page.locator('.plugin-library .list-pager');
- await expect(pager).toBeVisible();
- const rect=await pager.boundingBox();expect(rect!.y+rect!.height).toBeLessThan(viewport.height);
- await page.screenshot({path:info.outputPath('plugin-cards.png')});
- await gotoRoute(page,'chat');
- await expect(page.getByRole('button',{name:'拓展',exact:true})).toHaveCount(0);
- await page.screenshot({path:info.outputPath('chat-scene-controls.png')});
-});
+import {openModLibrary} from './mod-fixtures';
+import {bootChat,openTab,gotoRoute} from './helpers';
+
+for (const viewport of [{width:1280,height:720},{width:1920,height:1080}]) {
+  test('core controls and optional mod entries are reachable at '+viewport.width,async({page})=>{
+    await page.setViewportSize(viewport);
+    await page.route('**/api/mods',route=>route.fulfill({json:{mods:[]}}));
+    await page.route('**/api/mods/official',route=>route.fulfill({json:{mods:[
+      {id:'momo.qq',name:'QQ',version:'1.0.0',compatible:true},
+      {id:'momo.minecraft',name:'Minecraft',version:'1.0.0',compatible:true},
+    ]}}));
+    await bootChat(page);
+    await openTab(page,'定制');
+    const section=page.locator('#config-customize .customize-library');
+    await expect(section.getByRole('button',{name:'管理模组',exact:true})).toBeVisible();
+    await expect(section).not.toContainText(/QQ|Minecraft/);
+    const library=await openModLibrary(page);
+    const heading=library.locator('.mod-dialog-heading');
+    const back=heading.getByRole('button',{name:'返回',exact:true});
+    await expect(back).toBeVisible();
+    await expect(back).toHaveCSS('width','40px');
+    await expect(back).toHaveCSS('height','40px');
+    await expect(heading.getByRole('heading',{name:'模组库'})).toBeVisible();
+    await expect(library.locator('.modal-foot')).toHaveCount(0);
+
+    await expect(library.getByText('还没有安装模组。')).toBeVisible();
+    await expect(library.getByRole('button',{name:'安装模组'})).toHaveCount(0);
+    await library.getByRole('button',{name:'获取模组'}).click();
+    for(const name of ['QQ','Minecraft']){
+      const row=library.locator('.opt-row').filter({has:page.getByText(name,{exact:true})});
+      await expect(row.getByRole('button',{name:'安装模组'})).toBeEnabled();
+    }
+    await library.getByRole('button',{name:'返回'}).click();
+    await openTab(page,'操作');
+    await expect(page.locator('#config-operations')).toBeInViewport();
+    await gotoRoute(page,'chat');
+    await expect(page.getByRole('button',{name:'拓展',exact:true})).toHaveCount(0);
+  });
+}

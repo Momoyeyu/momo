@@ -1,11 +1,9 @@
 
 
-// MCP server 配置弹窗：transport 下拉切换差分字段（stdio=命令/参数/环境变量，
-// http=端点/请求头）；顶部「从 JSON 填入」粘贴标准 MCP 配置 —— 单条填表、
-// 多条直接逐个导入列表；点遮罩或取消关闭（未保存丢弃）。
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { McpExtension } from "../../lib/types";
 import { useT } from "../../i18n";
+import { parseMcpArguments } from "../../lib/mcpArguments";
 import { parseMcpJson } from "../../lib/mcpJson";
 import {extToForm,formToExt,type ExtForm} from "../../lib/mcpForm";
 import FieldRow from "../../ui/FieldRow";
@@ -13,6 +11,7 @@ import Modal from "../../ui/Modal";
 import Switch from "../../ui/Switch";
 import Button from "../../ui/Button";
 import IconButton from "../../ui/IconButton";
+import DialogBackButton from "../../ui/DialogBackButton";
 import Select from "../../ui/Select";
 /** http 端点合法性：空=未填（由必填另行提示），非空必须 http(s)://。 */
 function extEndpointError(url: string): boolean {
@@ -26,9 +25,9 @@ function extEndpointError(url: string): boolean {
 }
 
 /** 校验：名称必填；stdio 命令必填；http 端点必填且 http(s)://。 */
-function extFormValid(f: ExtForm): boolean {
+function extFormValid(f: ExtForm, validArgs: boolean): boolean {
   if (!f.name.trim()) return false;
-  if (f.transport === "stdio") return f.command.trim() !== "";
+  if (f.transport === "stdio") return f.command.trim() !== "" && validArgs;
   return f.endpoint.trim() !== "" && !extEndpointError(f.endpoint);
 }
 
@@ -84,90 +83,101 @@ function KvEditor({
   );
 }
 
-/**
- * MCP server 配置弹窗：transport 下拉切换差分字段（stdio=命令/参数/环境变量，
- * http=端点/请求头）；顶部「从 JSON 填入」粘贴标准 MCP 配置——单条填表、
- * 多条直接逐个导入列表；点遮罩或取消关闭（未保存丢弃）。
- */
 export default function ExtConfigModal({
   initial,
+  mode,
+  status,
   onSave,
   onImport,
   onClose,
 }: {
   initial: McpExtension;
+  mode: "add" | "import" | "edit";
+  status?: string;
   onSave: (ext: McpExtension) => void;
-  /** JSON 多条导入：直接进列表并关弹窗（草稿丢弃）。 */
   onImport: (exts: McpExtension[]) => void;
   onClose: () => void;
 }) {
   const t = useT();
   const [form, setForm] = useState<ExtForm>(() => extToForm(initial));
-  const [jsonOpen, setJsonOpen] = useState(false);
+  const [view, setView] = useState<"form" | "import">(mode === "import" ? "import" : "form");
+  const [batch, setBatch] = useState<McpExtension[]>([]);
   const [jsonText, setJsonText] = useState("");
   const [jsonErr, setJsonErr] = useState(false);
   const patch = (p: Partial<ExtForm>): void =>
     setForm((f) => ({ ...f, ...p }));
 
-  const applyJson = (): void => {
+  const file = useRef<HTMLInputElement>(null);
+  const fileRead = useRef(0);
+  const applyJson = (text: string): void => {
     try {
-      const exts = parseMcpJson(jsonText);
+      const exts = parseMcpJson(text);
+      setJsonErr(false);
       if (exts.length === 1) {
         // A connection snippet must not silently erase an adapter's reviewed scopes.
         setForm(previous => extToForm(exts[0], previous));
         setJsonText("");
-        setJsonErr(false);
-        setJsonOpen(false);
+        setBatch([]);
+        setView("form");
       } else {
-        onImport(exts);
+        setBatch(exts);
       }
     } catch {
       setJsonErr(true); // 解析失败：表单报错，不导入不污染
     }
   };
 
+  async function importFile(selected: File) {
+    const revision = ++fileRead.current;
+    try {
+      const text = await selected.text();
+      if (revision !== fileRead.current) return;
+      setJsonText(text);
+      setBatch([]);
+      applyJson(text);
+    } catch {
+      if (revision === fileRead.current) setJsonErr(true);
+    }
+  }
+
+  const validArgs = parseMcpArguments(form.argsText) !== null;
   const endpointErr = extEndpointError(form.endpoint);
 
   return (
-    <Modal onClose={onClose} className="ext-modal">
-        <div className="ext-modal-head">
+    <Modal onClose={onClose} className="ext-modal" label={t("settings.extCfgTitle")}>
+        <header className="ext-modal-head settings-dialog-heading">
+          <DialogBackButton onClick={onClose}/>
           <h3 className="opt-group">{t("settings.extCfgTitle")}</h3>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setJsonOpen((o) => !o);
+        </header>
+        {mode==="edit" && <div className="settings-view-tabs" role="group" aria-label={t("settings.extCfgTitle")}>
+          <Button aria-pressed={view === "form"} onClick={() => {fileRead.current++; setView("form");}}>{t("settings.extManual")}</Button>
+          <Button aria-pressed={view === "import"} onClick={() => setView("import")}>{t("settings.extJsonBtn")}</Button>
+        </div>}
+        {view === "import" ? <div className="ext-json">
+          <input hidden type="file" ref={file} accept=".json,application/json" onChange={event => {
+            const selected = event.target.files?.[0];
+            event.target.value = "";
+            if (selected) void importFile(selected);
+          }}/>
+          <textarea rows={5} value={jsonText} placeholder={t("settings.extJsonPh")}
+            aria-label={t("settings.extJsonPh")} aria-invalid={jsonErr}
+            onChange={event => {
+              fileRead.current++;
+              setJsonText(event.target.value);
               setJsonErr(false);
-            }}
-          >
-            {t("settings.extJsonBtn")}
-          </Button>
-        </div>
-        {jsonOpen && (
-          <div className="ext-json">
-            <textarea
-              rows={5}
-              value={jsonText}
-              placeholder={t("settings.extJsonPh")}
-              onChange={(e) => {
-                setJsonText(e.target.value);
-                setJsonErr(false);
-              }}
-            />
-            <div className="ext-json-ops">
-              {jsonErr && (
-                <span className="probe-err">{t("settings.extJsonErr")}</span>
-              )}
-              <Button
-                size="sm"
-                disabled={!jsonText.trim()}
-                onClick={applyJson}
-              >
+              setBatch([]);
+            }}/>
+          {jsonErr && <p role="alert" className="probe-err">{t("settings.extJsonErr")}</p>}
+          {!!batch.length && <ul className="ext-json-preview">{batch.map((ext, index) => <li key={index}>{ext.name}</li>)}</ul>}
+          <div className="ext-json-ops">
+            <Button size="sm" variant="ghost" onClick={() => file.current?.click()}>{t("settings.extImportFile")}</Button>
+            {batch.length
+              ? <Button size="sm" onClick={() => onImport(batch)}>{t("settings.extJsonBatch", {count: String(batch.length)})}</Button>
+              : <Button size="sm" disabled={!jsonText.trim()} onClick={() => {fileRead.current++; applyJson(jsonText);}}>
                 {t("settings.extJsonApply")}
-              </Button>
-            </div>
+              </Button>}
           </div>
-        )}
+        </div> : <>
         <div className="opt-list">
           <FieldRow label={t("settings.extName")} required>
             <input
@@ -186,6 +196,10 @@ export default function ExtConfigModal({
                 {
                   value: "http",
                   label: t("settings.extTransports.http"),
+                },
+                {
+                  value: "sse",
+                  label: "SSE",
                 },
                 {
                   value: "stdio",
@@ -210,12 +224,14 @@ export default function ExtConfigModal({
                   <span className="probe-err">{t("settings.required")}</span>
                 )}
               </FieldRow>
-              <FieldRow label={t("settings.extArgs")}>
+              <FieldRow label={t("settings.extArgs")} hint={t("settings.extArgsHint")}>
                 <input
+                  aria-invalid={!validArgs}
                   value={form.argsText}
                   placeholder={t("settings.extArgsPh")}
                   onChange={(e) => patch({ argsText: e.target.value })}
                 />
+                {!validArgs && <span className="probe-err" role="alert">{t("settings.extArgsInvalid")}</span>}
               </FieldRow>
               <FieldRow label={t("settings.extEnv")} top>
                 <KvEditor
@@ -251,25 +267,25 @@ export default function ExtConfigModal({
               </FieldRow>
             </>
           )}
-          <FieldRow label={t("settings.extEnabled")}>
+          {mode!=="edit"&&<FieldRow label={t("settings.extEnabled")}>
             <Switch
+              title={t("settings.extEnabled")}
               on={form.enabled}
               onChange={(v) => patch({ enabled: v })}
             />
-          </FieldRow>
+          </FieldRow>}
         </div>
+        {status && <p className="muted" role="status">{status}</p>}
         <div className="ext-actions">
-          <Button variant="ghost" className="key-toggle" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
           <Button
             className="key-toggle"
-            disabled={!extFormValid(form)}
+            disabled={!extFormValid(form, validArgs)}
             onClick={() => onSave(formToExt(form))}
           >
             {t("common.save")}
           </Button>
         </div>
+        </>}
       </Modal>
   );
 }

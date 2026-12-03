@@ -11,6 +11,8 @@ from app.services import checkpoint, memory, turn
 from app.services.coordinator import Coordinator, CoordinationError
 from conftest import configured_native_social
 
+pytestmark = pytest.mark.usefixtures("enabled_qq_mod")
+
 
 @pytest.mark.parametrize("source", ["wechat", "unrecognized"])
 def test_retired_or_unknown_ingress_is_rejected_before_persistence(source):
@@ -844,3 +846,98 @@ def test_stale_mcp_reconcile_cannot_resurrect_configs_on_social_refresh(monkeypa
     assert configurations[-1]["plugins"] == fresh
     versions = [item["configurationRevision"] for item in configurations]
     assert versions == sorted(set(versions))
+
+
+@pytest.mark.parametrize("second", ["completed", "unknown", "failed", "policy_changed", "model_error", "marked", "malformed_marks"])
+def test_qq_worker_commits_only_confirmed_segments_and_never_dispatches_a_suffix(monkeypatch, second):
+    from app.core import llm
+    from app.services import phone
+    from app.services.social import social
+
+    core = Coordinator()
+    core.start()
+    monkeypatch.setattr(phone, "runtime", core)
+    monkeypatch.setattr(phone.mods, "integration_root", lambda _: True)
+    account = configured_native_social(social, expectedSelfId="10001", enabled=True)
+    original = core.host.request
+    sent = []
+    receipts = []
+    paragraphs = [
+        "The first paragraph is long enough to deserve its own message in this conversation.",
+        "The second paragraph is independently readable and must have a separate receipt.",
+        "The final paragraph should never be sent if the previous message did not succeed.",
+    ]
+
+    if second in {"marked", "malformed_marks"}:
+        paragraphs = ["第一件事。", "第二件事。", "第三件事。"]
+
+    def provider(*args, **kwargs):
+        if second in {"marked", "malformed_marks"}:
+            for chunk in (paragraphs[0] + "<momo-b", "reak/>" + paragraphs[1],
+                          ("<momo-break/>" if second == "marked" else "<momo-break />") + paragraphs[2]):
+                yield {"type": "text", "delta": chunk}
+            return
+        yield {"type": "text", "delta": paragraphs[0] + "\n\n"}
+        if second == "model_error":
+            yield {"type": "text", "delta": "A few more words."}
+            raise llm.LlmError("Simulated provider disconnect")
+        for paragraph in paragraphs[1:]:
+            yield {"type": "text", "delta": paragraph + "\n\n"}
+
+    def transport(method, params=None, **kwargs):
+        if method == "plugins.promptContext":
+            return {"pluginId": "momo-qq", "source": "qq", "scope": "current_turn", "sections": [{"id": "qq-private-chat", "content": "Reply to this QQ contact."}]}
+        if method == "channels.send":
+            sent.append(params["text"])
+            status = second if len(sent) == 2 and second in {"failed", "unknown"} else "completed"
+            receipt = {**params["permit"], "status": status}
+            receipts.append(receipt)
+            return {"receipt": receipt}
+        return original(method, params, **kwargs)
+
+    original_auth = social.authorize_send
+
+    def authorize(*args, **kwargs):
+        if second == "policy_changed" and sent:
+            from app.services.social import SocialError
+            raise SocialError("Policy revision changed")
+        return original_auth(*args, **kwargs)
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    monkeypatch.setattr(core.host, "request", transport)
+    monkeypatch.setattr(social, "authorize_send", authorize)
+    # Resolve a late receipt ourselves so there cannot be an automatic dispatch in the test.
+    monkeypatch.setattr(core, "_schedule_qq_recovery", lambda: None)
+    try:
+        core.enter("client")
+        core.event("inbox", {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main",
+                            "selfId": "10001", "peerId": "20002", "senderId": "20002",
+                            "conversationKind": "private", "externalMessageId": "segments",
+                            "text": "Please reply", "policyRevision": account["policyRevision"]})
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            rows = db.query("SELECT * FROM inbox WHERE source='qq'")
+            if rows and rows[0]["status"] not in {"queued", "processing"}:
+                break
+            time.sleep(.02)
+        assert rows and rows[0]["status"] not in {"queued", "processing"}
+        if second == "malformed_marks":
+            paragraphs = ["".join(paragraphs)]
+        count = {"completed": 3, "unknown": 2, "failed": 2, "policy_changed": 1, "model_error": 0,
+                 "marked": 3, "malformed_marks": 1}[second]
+        assert sent == paragraphs[:count]
+        accepted = count if second not in {"unknown", "failed"} else 1
+        bubbles = lambda: [m for m in phone.snapshot("20002")["messages"] if m["direction"] == "out"]
+        assert [m["text"] for m in bubbles()] == paragraphs[:accepted]
+        assert not [m for m in phone.snapshot("20003")["messages"] if m["direction"] == "out"]
+        if accepted:
+            assert phone.snapshot()["conversations"][0]["preview"] == paragraphs[accepted - 1]
+            assert len({m["id"] for m in bubbles()}) == accepted
+        if second == "unknown":
+            restored = Coordinator()
+            restored.record_receipt({**receipts[-1], "status": "completed"})
+            restored.record_receipt({**receipts[-1], "status": "completed"})
+            assert [m["text"] for m in bubbles()] == paragraphs[:2]
+            assert len(sent) == 2
+    finally:
+        core.close()

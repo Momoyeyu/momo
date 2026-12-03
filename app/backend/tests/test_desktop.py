@@ -38,6 +38,81 @@ def test_desktop_http_capability_and_origin(monkeypatch):
         )
 
 
+
+def test_window_selection_and_observation_preference_do_not_need_meeting(monkeypatch):
+    from app.api.native_control import native_control
+    from app.services.computer import computer
+
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "a" * 64)
+    monkeypatch.setattr("app.api.app_permissions.native_desktop", lambda: True)
+    headers = {"x-momo-token": "a" * 64, "origin": "momo://app"}
+    target = {"windowId": 7, "ownerPid": 9}
+    monkeypatch.setattr(native_control, "targets", lambda plugin: {"targets": [dict(target, plugin=plugin)]})
+    with TestClient(app) as client:
+        windows = "/api/computer/native/targets"
+        observation = "/api/computer/desktop/observation"
+        assert client.post(windows, json={"plugin": "browser"}).status_code == 403
+        assert client.post(windows, headers=headers, json={"plugin": "browser"}).json() == {
+            "targets": [dict(target, plugin="browser")]
+        }
+        assert client.patch(observation, json={"enabled": False}).status_code == 403
+        before = computer.snapshot()["desktopAllowed"]
+        try:
+            response = client.patch(observation, headers=headers, json={"enabled": False})
+            assert response.status_code == 200
+            assert response.json()["desktopAllowed"] is False
+            assert client.post("/api/computer/desktop/frame", headers=headers, json={}).status_code == 422
+            assert client.post("/api/computer/native/start", headers=headers, json={
+                **target, "plugin": "browser", "permissions": ["observe", "interact"],
+            }).status_code == 422
+        finally:
+            computer.set_desktop_allowed(before)
+
+
+def test_desktop_permission_precheck_is_authenticated_and_read_only(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from app.api import app_permissions
+
+    monkeypatch.setenv('MOMO_DESKTOP_TOKEN', 'a' * 64)
+    monkeypatch.setattr(app_permissions, 'native_desktop', lambda: True)
+    requests = []
+
+    def request(method, params=None):
+        requests.append((method, params))
+        return {'screenPermission': True, 'inputPermission': False, 'applications': []}
+
+    monkeypatch.setattr(app_permissions.runtime, 'host', SimpleNamespace(request=request))
+    client = TestClient(app)
+    url = '/api/computer/access/precheck'
+    headers = {'x-momo-token': 'a' * 64, 'origin': 'momo://app'}
+    assert client.post(url, json={'operation': 'control'}).status_code == 403
+    assert client.post(url, headers=headers, json={'operation': 'request'}).status_code == 422
+    assert requests == []
+
+    for operation, missing in [('targets', []), ('observe', []), ('control', ['input'])]:
+        response = client.post(url, headers=headers, json={'operation': operation})
+        assert response.status_code == 200
+        assert response.json() == {'missing': missing}
+    assert requests == [('native.permissions', None)] * 3
+    assert not (tmp_path / 'desktop-access.json').exists()
+
+
+@pytest.mark.parametrize('path', ['/api/computer/native/frame', '/api/computer/desktop/frame'])
+def test_desktop_frame_routes_return_structured_permission_denial(monkeypatch, path):
+    from app.core.plugin_host import HostError
+    from app.services.computer import computer
+    from app.services.coordinator import runtime
+
+    def denied():
+        raise HostError('SCREEN_PERMISSION_REQUIRED')
+
+    monkeypatch.setattr(runtime, 'require_meeting', lambda *_: None)
+    monkeypatch.setattr(computer, 'desktop_frame', denied)
+    response = TestClient(app).post(path, json={'clientId': 'owner', 'leaseId': 'lease'})
+    assert response.status_code == 409
+    assert response.json() == {'detail': {'code': 'permission_required', 'missing': ['screen']}}
+
+
 def test_websocket_requires_first_frame(monkeypatch):
     monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "a" * 64)
     with TestClient(app) as client:
@@ -488,3 +563,30 @@ def test_heartbeat_does_not_race_backup_maintenance():
             release_transfer.set()
             assert (await transfer).status_code == 200
     asyncio.run(run())
+
+
+def test_cors_preflight_never_enters_restore_and_pause_failure_is_readable(monkeypatch):
+    from app.services.coordinator import runtime
+    from contextlib import contextmanager
+    calls = []
+
+    @contextmanager
+    def unavailable():
+        calls.append("pause")
+        raise RuntimeError("owned operation pending")
+        yield
+
+    monkeypatch.setattr(runtime, "started", True)
+    monkeypatch.setattr(runtime, "maintenance", unavailable)
+    origin = "http://localhost:5177"
+    client = TestClient(app)
+    preflight = client.options("/api/data/import", headers={
+        "Origin": origin, "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert calls == []
+    assert preflight.status_code == 200
+    denied = client.post("/api/data/import", content=b"test", headers={"Origin": origin})
+    assert calls == ["pause"]
+    assert denied.status_code == 409
+    assert denied.headers["access-control-allow-origin"] == origin

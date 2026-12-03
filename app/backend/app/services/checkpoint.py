@@ -358,7 +358,7 @@ def append_opening(
     return _insert(c, "assistant", text, at, run_id, source)
 
 
-def _ack(c, run_id: str, seen: str, *, allow_shrink=False) -> bool:
+def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) -> bool:
     rows = c.execute(
         "SELECT * FROM messages WHERE session_id=? AND run_id=? AND role='assistant' ORDER BY seq",
         (LIVE_ID, run_id),
@@ -383,7 +383,7 @@ def _ack(c, run_id: str, seen: str, *, allow_shrink=False) -> bool:
         "UPDATE messages SET visible=?,status=? WHERE run_id=? AND role='user'",
         (int(bool(seen)), "delivered" if seen else "accepted", run_id),
     )
-    if seen:
+    if seen and apply_memory:
         from .memory import apply_pending
 
         apply_pending(c, run_id)
@@ -614,20 +614,58 @@ def generated_reply(run_id: str) -> str:
     return "".join(r["text"] for r in db.query("SELECT text FROM messages WHERE run_id=? AND role='assistant' ORDER BY seq", (run_id,)))
 
 
+def record_external_reply(c, row, payload) -> bool:
+    """Project a receipt in the same transaction as its outbox transition."""
+    run_id = row["run_id"]
+    run = c.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+    if run is None or run["source"] not in {"qq", "wechat"} or payload.get("method") != "channels.send":
+        return False
+    messages = c.execute(
+        "SELECT text,display_text,visible FROM messages WHERE run_id=? AND role='assistant' ORDER BY seq",
+        (run_id,),
+    ).fetchall()
+    full = "".join(m["text"] for m in messages)
+    segment = payload.get("segment")
+    if segment is None:
+        if payload.get("textHash") != hashlib.sha256(full.encode()).hexdigest():
+            return False
+        end = len(full)
+    else:
+        incoming = c.execute("SELECT account_id,peer_id,self_id FROM inbox WHERE run_id=?", (run_id,)).fetchone()
+        if incoming is None or any(incoming[key] != payload.get(field) for key, field in (
+            ("account_id", "accountId"), ("peer_id", "peerId"), ("self_id", "selfId"),
+        )):
+            return False
+        start, end = segment["start"], segment["end"]
+        text = full[start:end].strip()
+        if not (0 <= start < end <= len(full) and text and text == segment["text"]):
+            return False
+        if payload.get("textHash") != hashlib.sha256(text.encode()).hexdigest():
+            return False
+        prior = sum(len(m["display_text"] if m["display_text"] is not None else m["text"])
+                    for m in messages if m["visible"])
+        if end <= prior:
+            return True
+        if start != prior:
+            return False
+    complete = end == len(full)
+    if not _ack(c, run_id, full[:end], apply_memory=complete):
+        return False
+    if complete:
+        c.execute("UPDATE runs SET status='shown',updated_at=? WHERE id=?", (now_iso(), run_id))
+    return True
+
+
 def acknowledge_external(run_id: str, text: str, command_id: str) -> bool:
-    """Record a proven external send even after its execution epoch retired."""
+    """Legacy full-reply ACK, including records written before segmented delivery."""
     with db.tx() as c:
         row = c.execute("SELECT * FROM outbox WHERE command_id=? AND run_id=?", (command_id, run_id)).fetchone()
-        run = c.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
-        if row is None or run is None or run["source"] not in {"qq", "wechat"} or row["status"] not in {"completed", "delivered"}:
+        if row is None or row["status"] not in {"completed", "delivered"}:
             return False
         payload = json.loads(row["payload"])
-        if payload.get("method") != "channels.send" or payload.get("textHash") != hashlib.sha256(text.encode()).hexdigest():
+        if payload.get("segment") is not None or payload.get("textHash") != hashlib.sha256(text.encode()).hexdigest():
             return False
-        if not _ack(c, run_id, text):
-            return False
-        c.execute("UPDATE runs SET status='shown',updated_at=? WHERE id=?", (now_iso(), run_id))
-        return True
+        return record_external_reply(c, row, payload)
 
 
 def replay_text(run_id: str, event_id: str) -> str | None:

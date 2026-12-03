@@ -1,0 +1,60 @@
+import {test,expect} from './fixtures';
+import {bootChat,readState,writeState,useStateRestore} from './helpers';
+import type {PhoneDraft,PhoneMessage} from '../src/services/phoneClient';
+
+test.afterEach(useStateRestore());
+
+test('QQ stays closed until opened, and a receipt batch goes directly into the history',async({page,request},info)=>{
+ // The previous browser context can exit before its on-page lease release completes.
+ await expect.poll(async()=>(await (await request.get('/api/meeting')).json()).activation,
+  {timeout:20_000}).toBe('dormant');
+ const state=await readState(request);
+ const settings=state.settings as {general:Record<string,unknown>};
+ settings.general.phonePresentation='auto';
+ await writeState(request,state);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ const first='你好 👩🏽‍💻，我想到了两件事。';
+ const second='晚点再跟你说第二件。';
+ let draft:PhoneDraft|null={runId:'run',segmentId:'out:run:0',text:first,phase:'typing'};
+ let messages:PhoneMessage[]=[];
+ let answered=false;
+ await page.route('**/api/phone?**',async route=>{
+  const peer=new URL(route.request().url()).searchParams.get('peer');
+  answered=true;
+  await route.fulfill({json:{
+   apps:[{id:'momo-qq',provider:'qq',name:'QQ',enabled:true,pending:1}],
+   accountKey:'qq-test',pending:1,conversations:[
+    {id:'source-contact',kind:'private',pending:1,preview:'正在回复'},
+    {id:'other-contact',kind:'private',pending:0,preview:'另一条会话'},
+   ],
+   messages:peer==='source-contact'?messages:[],draft:peer==='source-contact'?draft:null,operations:[],
+   hasMore:false,nextBefore:null,activity:null,lastActivity:{eventId:'activity-1',runId:'run',source:'qq',peerId:'source-contact'},
+  }});
+ });
+ await bootChat(page);
+ await expect.poll(()=>answered).toBe(true);
+ const toggle=page.locator('.phone-toggle');
+ await expect(toggle).toHaveAttribute('aria-expanded','false');
+ await toggle.click();
+ const phone=page.locator('.phone-surface');
+ await phone.getByRole('button',{name:'QQ',exact:true}).click();
+ await phone.getByText('source-contact',{exact:true}).click();
+ const composer=phone.getByRole('textbox',{name:'momo 的输入框'});
+ await expect(composer.locator('i')).toHaveCSS('animation-name','phone-caret');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await expect(composer).toHaveText(first);
+ await expect(composer).toHaveAttribute('aria-readonly','true');
+ await expect(composer.locator('i')).toHaveCSS('animation-name','none');
+ expect(await composer.evaluate(el=>!!el.closest('.phone-scroll'))).toBe(false);
+ await expect(phone.locator('.phone-message.out')).toHaveCount(0);
+ await phone.screenshot({path:info.outputPath('qq-composer.png')});
+ messages=[first,second].map((text,index)=>({id:'out:run:'+index,text,direction:'out',speaker:'momo',status:'delivered',at:'2026-12-03T00:00:0'+index+'Z'}));
+ await expect(phone.locator('.phone-message.out p')).toHaveText([first,second]);
+ await expect(composer).toHaveText(''); // Even if a poll contains both the old draft and the accepted receipt.
+ draft={runId:'next',segmentId:'out:next:0',text:'只属于这个联系人的草稿',phase:'typing'};
+ await expect(composer).toHaveText(draft.text);
+ await phone.getByRole('button',{name:'返回',exact:true}).click();
+ await phone.getByText('other-contact',{exact:true}).click();
+ await expect(composer).toHaveText('');
+ await expect(phone.locator('.phone-message.out')).toHaveCount(0);
+});

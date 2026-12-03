@@ -21,7 +21,8 @@ test.beforeEach(async ({ page, request }) => {
 test('explanatory tooltips stay inside the stage and dismiss on scroll', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 450 });
   await page.getByRole('button', { name: '模型', exact: true }).click();
-  const pane = page.locator('.settings-pane:not([aria-hidden])');
+  await page.getByRole('button', { name: '配置模型' }).click();
+  const pane = page.locator('.config-modal');
   for (const hint of await pane.locator('.hint').all()) {
     await hint.scrollIntoViewIfNeeded();
     await hint.hover();
@@ -37,43 +38,51 @@ test('explanatory tooltips stay inside the stage and dismiss on scroll', async (
 
 test('settings overlays and resource controls remain reachable in a small window', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 450 });
-  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  await page.getByRole('button', {name:'数据',exact:true}).click();
+  await page.getByRole('button', {name:'查看记忆'}).click();
   await page.locator('.mem-panel .list-item').first().click();
-  await insideStage(page.getByRole('dialog'));
+  await insideStage(page.getByRole('dialog').last());
   await page.keyboard.press('Escape');
   await page.locator('.mem-panel .list-toolbar .icon-btn').click();
-  await insideStage(page.getByRole('dialog'));
-  await expect(page.getByRole('dialog').getByRole('button').last()).toBeInViewport();
+  await insideStage(page.getByRole('dialog').last());
+  await expect(page.getByRole('dialog').last().getByRole('button').last()).toBeInViewport();
   await page.keyboard.press('Escape');
   await page.locator('.mem-panel .list-item').first().getByRole('button', { name: '删除', exact: true }).click();
-  await insideStage(page.getByRole('dialog'));
+  await insideStage(page.getByRole('dialog').last());
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '拓展', exact: true }).click();
-  await page.getByRole('tab', { name: 'MCP', exact: true }).click();
-  await page.locator('.ext-panel .list-toolbar .icon-btn').click();
-  await insideStage(page.getByRole('dialog'));
-  const mcp = page.getByRole('dialog');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', {name:'定制',exact:true}).click();
+  const connections=page.locator('.ext-panel');
+  await connections.getByRole('button',{name:'导入 JSON',exact:true}).click();
+  await insideStage(page.getByRole('dialog').last());
+  await expect(page.getByRole('dialog').last().getByRole('button',{name:'选择文件'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await connections.getByRole('button',{name:'添加 MCP server',exact:true}).click();
+  await insideStage(page.getByRole('dialog').last());
+  const mcp = page.getByRole('dialog').last();
   const mcpBounds = await mcp.boundingBox();
   await page.mouse.move(mcpBounds!.x + mcpBounds!.width / 2, mcpBounds!.y + 30);
   await page.mouse.wheel(0, 10000);
   await expect.poll(() => mcp.evaluate(el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThan(2);
   const mcpLast = await mcp.getByRole('button').last().boundingBox();
   expect(mcpLast!.y + mcpLast!.height).toBeLessThanOrEqual(mcpBounds!.y + mcpBounds!.height + 1);
-  await page.getByRole('button', { name: /从 JSON 填入/ }).click();
-  await page.getByRole('dialog').locator('.sel-face').scrollIntoViewIfNeeded();
-  await page.getByRole('dialog').locator('.sel-face').click();
-  const modalBounds = await page.getByRole('dialog').boundingBox();
+  await page.getByRole('dialog').last().locator('.sel-face').scrollIntoViewIfNeeded();
+  await page.getByRole('dialog').last().locator('.sel-face').click();
+  const modalBounds = await page.getByRole('dialog').last().boundingBox();
   const listBounds = await page.getByRole('listbox').boundingBox();
   expect(listBounds!.y + listBounds!.height).toBeLessThanOrEqual(modalBounds!.y + modalBounds!.height);
   await insideStage(page.getByRole('listbox'));
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('dialog').last()).toBeVisible();
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.getByRole('tab', { name: 'Live2D', exact: true }).click();
-  await page.getByRole('tabpanel', { name: 'Live2D', exact: true }).locator('.list-toolbar .icon-btn').click();
-  await insideStage(page.getByRole('dialog'));
-  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: '管理形象' }).click();
+  const chooseAvatar=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'导入模型',exact:true}).click();
+  await (await chooseAvatar).setFiles([]);
+  await insideStage(page.getByRole('dialog').last());
+  await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.locator('.avatar-row').first().click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
   await insideStage(dialog);
@@ -89,5 +98,5 @@ test('settings overlays and resource controls remain reachable in a small window
   const last=await dialog.locator('.avatar-res-row').last().boundingBox();
   const clip=await scroll.boundingBox();
   expect(last!.y+last!.height).toBeLessThanOrEqual(clip!.y+clip!.height+1);
-  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeInViewport();
+  await expect(dialog.getByRole('button', {name:'返回',exact:true})).toBeInViewport();
 });

@@ -27,6 +27,7 @@
   top: 7cqh;
   left: 4cqw;
   animation: brand-in 0.5s ease both;
+  user-select: none;
 }
 
 @keyframes brand-in {
@@ -94,7 +95,7 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 0.8em 1.2em;
+  padding: 0.8em 1.2em 0.8em 0;
   border: 1px solid rgba(243, 236, 223, 0.16);
   border-radius: var(--r-md);
   background-color: rgba(45, 39, 54, 0.38);
@@ -126,21 +127,19 @@
   }
 }
 
-/* 饰标：常态小菱形，悬停拉长成条。 */
 .mi-orn {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--r-xs);
-  background: var(--accent);
-  transform: rotate(45deg);
-  opacity: 0.75;
-  transition:
-    width 0.18s ease,
-    height 0.18s ease,
-    opacity 0.18s ease;
+  flex: 0 0 clamp(38px,3.67cqw,47px);
+  height: 24px;
+  border-inline-end: 1px solid var(--line-strong);
+  display: grid;
+  place-items: center;
+  color: var(--accent);
 }
-
+.mi-orn svg {width: 17px; height: 17px;}
+@media (prefers-reduced-motion: no-preference) {
+  .menu-item[aria-busy="true"] .mi-orn svg {animation: title-boot-spin .9s linear infinite;}
+}
+@keyframes title-boot-spin {to {transform: rotate(360deg);}}
 .mi-label {
   flex: 1;
   white-space: nowrap;
@@ -149,6 +148,8 @@
 /* 英文 hint 小字常显，悬停提亮。 */
 .mi-hint {
   flex: none;
+  min-width: 60px;
+  text-align: right;
   font-size: 11px;
   white-space: nowrap;
   letter-spacing: 0.18em;
@@ -167,14 +168,6 @@
     inset 0 1px 0 rgba(243, 236, 223, 0.16);
 }
 
-.menu-item:hover .mi-orn {
-  width: 16px;
-  height: 3px;
-  border-radius: var(--r-xs);
-  transform: none;
-  opacity: 1;
-}
-
 .menu-item:hover .mi-hint {
   opacity: 1;
 }
@@ -190,12 +183,14 @@
   object-fit: contain;
   object-position: center bottom;
   pointer-events: none;
+  user-select: none;
   opacity: .2;
 }
 @media (prefers-reduced-motion: reduce) {
   .title-presence { animation: none; }
 }
 .title-boot-error { position:absolute;left:12%;bottom:6%;font-size:13px;color:var(--danger); }
+.title-boot-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
 
 /* Reserve the complete line, so typing never moves the title/menu composition. */
 .terminal-reserve,.terminal-line{grid-area:1/1;white-space:pre-wrap;overflow-wrap:anywhere}

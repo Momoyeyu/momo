@@ -3,8 +3,6 @@ import {useT} from '../../i18n';
 import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialPermission,type SocialRecord} from '../../services/socialClient';
 import type {SocialPreferencePatch} from '../../services/socialPreferences';
 import type {QQLoginErrorCode,QQRuntimeAction,QQRuntimeState} from '../../services/qqRuntimeClient';
-import Modal from '../../ui/Modal';
-import Button from '../../ui/Button';
 import FieldRow from '../../ui/FieldRow';
 import Hint from '../../ui/Hint';
 import Switch from '../../ui/Switch';
@@ -24,9 +22,9 @@ const RECORD_ACTIONS=new Map([
   ['automatic.reply','reply'],
 ]);
 const preferences=(account:SocialAccount)=>({permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
-export default function SocialConfigModal({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onClose,onAccountChanged}:{
+export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onToggle,onAccountChanged}:{
   account:SocialAccount;runtime:QQRuntimeState|null;runtimeError:QQLoginErrorCode|null;busy:boolean;pendingAction:QQRuntimeAction|null;
-  onLogin:()=>void;onLogout:()=>void;onClose:()=>void;onAccountChanged:(account:SocialAccount)=>void;
+  onLogin:()=>void;onLogout:()=>void;onToggle:(enabled:boolean)=>void;onAccountChanged:(account:SocialAccount)=>void;
 }){
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
@@ -67,7 +65,6 @@ export default function SocialConfigModal({account,runtime,runtimeError,busy,pen
   const patch=(value:SocialPreferencePatch)=>{
     setSaved(false);setSaveError(false);setDraft(current=>({...current,...value,permissions:{...current.permissions,...value.permissions},proactivePolicy:{...current.proactivePolicy,...value.proactivePolicy}}));writer.patch(value);
   };
-  const close=()=>{void writer.flush();onClose();};
   const navigateTab=(event:KeyboardEvent<HTMLButtonElement>,index:number)=>{
     let next=index;
     if(event.key==='ArrowRight')next=(index+1)%TABS.length;
@@ -76,13 +73,17 @@ export default function SocialConfigModal({account,runtime,runtimeError,busy,pen
     event.preventDefault();setTab(TABS[next]!);buttons.current[next]?.focus();
   };
   const index=TABS.indexOf(tab);
-  return <Modal className="social-modal" label={t('social.modalTitle',{provider:t(`social.providers.${provider}`)})} onClose={close}>
-    <header className="social-modal-heading"><h2>{t(`social.providers.${provider}`)}</h2><span className="muted">{t('social.accountSettings')}</span></header>
-    <nav className="social-tabs" role="tablist" aria-label={t('social.accountSettings')}><span className="social-tab-thumb" style={{transform:`translateX(${index*100}%)`}}/>{TABS.map((id,i)=><button type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} className={tab===id?'active':''} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</button>)}</nav>
+  const messagingLabel=t('social.enableProvider',{provider:t(`social.providers.${provider}`)});
+  return <>
+    <nav className="settings-view-tabs social-tabs" role="tablist" aria-label={t('social.accountSettings')}>{TABS.map((id,i)=><button type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</button>)}</nav>
     {saveError?<p role="alert" className="social-error">{t('social.saveError')}</p>:null}
     <div className="social-viewport"><div className="social-track" style={{transform:`translateX(${-index*100}%)`}}>
       <section id="social-panel-account" role="tabpanel" aria-labelledby="social-tab-account" aria-hidden={tab!=='account'} inert={tab!=='account'} className="social-pane">
         <QQLoginPanel runtime={runtime} error={runtimeError} busy={busy} pendingAction={pendingAction} onLogin={onLogin} onLogout={onLogout}/>
+        <FieldRow label={messagingLabel}>
+          <Switch title={messagingLabel} on={account.enabled}
+            disabled={busy||(!account.enabled&&!runtime?.connected)} onChange={onToggle}/>
+        </FieldRow>
         {account.error?<p className="social-error">{account.error}</p>:null}
         {account.ownerPeerId?<p className="social-help">{t('social.ownerVerified',{id:account.ownerPeerId})}</p>:null}
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
@@ -116,6 +117,6 @@ export default function SocialConfigModal({account,runtime,runtimeError,busy,pen
         </article>)}
       </section>
     </div></div>
-    <footer className="social-modal-footer"><span className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span><Button variant="ghost" onClick={close}>{t('common.close')}</Button></footer>
-  </Modal>;
+    <footer className="social-modal-footer"><span className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>
+  </>;
 }

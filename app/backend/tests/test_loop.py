@@ -387,3 +387,28 @@ def test_game_acknowledgement_quarantines_internal_tool_markup_before_speech_and
     acknowledge_events(events)
     history=checkpoint.live_messages()
     assert not any('private parameters' in m.get('content','') or '<｜' in m.get('content','') or '<||' in m.get('content','') for m in history)
+
+
+def test_meeting_uses_model_boundaries_without_leaking_into_tool_history(monkeypatch):
+    from app.core.reply_boundaries import MARKER
+    requests = []
+
+    def provider(config, messages, **kwargs):
+        requests.append([dict(message) for message in messages])
+        if len(requests) == 1:
+            yield {"type": "text", "delta": "先查一下<momo-"}
+            yield {"type": "text", "delta": "break/>马上回来。"}
+            yield {"type": "tool_calls", "calls": [_tool_call("common_time")]}
+        else:
+            yield {"type": "text", "delta": "查到了。"}
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    events = list(turn.run_turn("帮我看看时间"))
+    acknowledge_events(events)
+    spoken = [event for event in events if event["t"] == "sentence"]
+    assert [event["text"] for event in spoken] == ["先查一下", "马上回来。", "查到了。"]
+    assert spoken[1]["startsSegment"]
+    assert any(MARKER in message["content"] for message in requests[0] if message["role"] == "system")
+    suffix = next(message["content"] for message in requests[1] if message.get("tool_calls"))
+    assert suffix == "先查一下\n\n马上回来。"
+    assert not any(MARKER in entry["text"] for entry in checkpoint.live_messages())

@@ -5,8 +5,6 @@
 .plugin-library-card strong,.plugin-library-card p{overflow-wrap:anywhere;min-width:0}
 .plugin-library-card p{line-height:1.6}
 .plugin-library-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap}
-.plugin-library .official-plugins{padding:0}
-.plugin-library .official-plugins>.panel-title-row{display:none}
 .plugin-library-toolbar{scroll-margin-top:80px}
 .plugin-library .list-pager{align-self:flex-end;width:auto;flex:none}
 .plugin-library-card>div:first-child>span{flex-shrink:0}
@@ -28,35 +26,18 @@
 .extension-modal-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .extension-modal-heading h3{margin:0}
 .extension-modal .browser-preview{max-height:280px;object-fit:contain}
-/* Four equally sized cards, independent of the details displayed inside them. */
 .plugin-library-items{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
-.plugin-library-items>.official-plugins{min-width:0}
-.plugin-library-items .social-cards{display:block}
-.plugin-library-items .social-card,.plugin-library-items>.plugin-library-card{box-sizing:border-box;height:142px;min-height:0;padding:16px;border-radius:var(--r-lg,16px);border:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:10px}
-.plugin-library-items .social-card-top h4,.extension-card-heading strong{font-size:16px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.plugin-library-items .social-account-identity{margin:0;min-height:18px}
-.plugin-library-items .social-card-bottom,.extension-card-footer{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:12px}
-.extension-card-heading{display:flex;align-items:center;gap:12px}
-.extension-card-footer{font-size:12px;min-width:0}
-.extension-card-footer>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plugin-library-items>.plugin-library-card{box-sizing:border-box;height:142px;min-height:0;padding:16px;border-radius:var(--r-lg,16px);border:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:10px}
 .plugin-library-items>.plugin-library-card>p{margin:0;font-size:12px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .plugin-library-items>.plugin-library-card>.plugin-library-actions{margin-top:auto;gap:8px}
 .plugin-library .list-pager{margin-top:auto}
 .extension-activities .plugin-library-items{grid-template-columns:1fr}
-@media(max-height:800px){.plugin-library{gap:10px}.plugin-library-items .social-card,.plugin-library-items>.plugin-library-card{height:126px;padding:12px}.plugin-library-items .social-app-mark{width:32px;height:32px}.extension-panel .list-body{min-height:0}.extension-panel .list-item{min-height:48px;margin-bottom:6px}}
-.extension-pane .plugin-library .social-card{height:142px;min-height:0}
-@media(max-height:800px){.extension-pane .plugin-library .social-card{height:126px}}
+@media(max-height:800px){.plugin-library{gap:10px}.plugin-library-items>.plugin-library-card{height:126px;padding:12px}.extension-panel .list-body{min-height:0}.extension-panel .list-item{min-height:48px;margin-bottom:6px}}
 @media(max-height:800px){
  .extension-panel .list-item{padding:6px 10px;min-height:52px}
  .extension-panel .avatar-thumb{width:36px;height:36px}
  .extension-panel .list-body{min-height:290px}
 }
-.permission-app{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
-.permission-app>div{min-width:0;display:grid;gap:6px}.permission-app small{color:var(--text-dim);overflow-wrap:anywhere}.permission-app span{font-size:12px}
-/* Shared official-plugin hierarchy: identity, short purpose, state + configure. */
-.extension-card-heading h4{font-size:16px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.extension-card-summary{color:var(--text-dim);font-size:12px;line-height:1.4;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.extension-card-footer .social-state{font-size:12px;min-width:0}
 .extension-modal .icon-btn{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:7px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text-dim);cursor:pointer}
 .extension-modal .icon-btn:hover{color:var(--text);background:var(--accent-soft);border-color:var(--line)}
 .extension-modal .icon-btn svg{width:18px;height:18px}
@@ -73,8 +54,11 @@
 .extension-detail select,.extension-detail input{width:100%;min-width:0;box-sizing:border-box;padding:10px 12px;font:inherit;color:var(--text);background:var(--input-bg);border:1px solid var(--line);border-radius:var(--r-md,10px)}
 .extension-detail select:disabled{opacity:.6}
 .extension-detail-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;padding-top:12px}
-.extension-detail-advanced{border-top:1px solid var(--line);padding-top:16px}
-.extension-detail-advanced summary{font-size:13px;color:var(--text-dim);cursor:pointer}
+.minecraft-install{border-top:1px solid var(--line)}
+.minecraft-install .opt-ctl{justify-content:flex-end;gap:8px;}
+.minecraft-install-confirm .opt-row{display:flex;flex-direction:column;align-items:stretch;gap:6px;}
+.minecraft-install-confirm .opt-label{width:auto;}
+.minecraft-install-confirm input{width:100%;}
 .extension-detail-notice{margin:0;font-size:13px;line-height:1.5;color:var(--text-dim)}
 .extension-detail-notice[role=alert]{color:var(--danger-text)}
 .activity-tabs{display:flex;gap:4px;padding:4px;border-radius:12px;background:var(--input-bg)}

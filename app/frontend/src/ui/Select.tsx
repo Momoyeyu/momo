@@ -3,7 +3,7 @@ import {ambient} from '../audio/ambient';
 // 结构 = 值框（描边圆角 + 右端箭头）+ 浮层选项列（选中左侧金条、悬停浅金底）。
 // 交互：点击开合；外点/Esc 关；↑↓ 移动高亮，Enter 选定。
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import "../styles/controls.css";
 
 export interface SelectOption {
@@ -12,24 +12,45 @@ export interface SelectOption {
 }
 
 export default function Select({
+  label,
   value,
   options,
   onChange,
+  disabled = false,
+  onOpen,
+  popupNotice,
+  hideOptions = false,
+  reopenKey,
 }: {
+  label?: string;
   value: string;
   options: SelectOption[];
   onChange: (v: string) => void;
+  disabled?: boolean;
+  onOpen?: () => void;
+  popupNotice?: ReactNode;
+  hideOptions?: boolean;
+  reopenKey?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [hl, setHl] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const faceRef = useRef<HTMLButtonElement | null>(null);
+  const lastReopen = useRef(reopenKey);
+
+  useEffect(() => {
+    if (lastReopen.current === reopenKey || disabled) return;
+    lastReopen.current = reopenKey;
+    setOpen(true);
+    faceRef.current?.focus();
+  }, [reopenKey, disabled]);
 
   const idx = options.findIndex((o) => o.value === value);
   const current = idx >= 0 ? options[idx] : undefined;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -37,7 +58,7 @@ export default function Select({
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
+  }, [open, disabled]);
 
   // 开合时高亮对齐当前值，并滚动进可视区。
   useEffect(() => {
@@ -47,12 +68,11 @@ export default function Select({
         ?.querySelector(".sel-opt.on")
         ?.scrollIntoView({ block: "nearest" });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, disabled, idx]);
 
   // Fit within every scrolling ancestor, not just the browser viewport.
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     const root = rootRef.current, list = listRef.current;
     if (!root || !list) return;
     const fit = () => {
@@ -79,7 +99,7 @@ export default function Select({
       window.removeEventListener("resize", fit);
       document.removeEventListener("scroll", scroll, true);
     };
-  }, [open, options.length]);
+  }, [open, disabled, hideOptions, options.length, popupNotice]);
 
   const pick = (v: string): void => {
     onChange(v);
@@ -87,11 +107,16 @@ export default function Select({
     setOpen(false);
   };
 
+  const show = () => {
+    onOpen?.();
+    setOpen(true);
+  };
+
   const onKey = (e: React.KeyboardEvent): void => {
     if (!open) {
       if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
         e.preventDefault();
-        setOpen(true);
+        show();
       }
       return;
     }
@@ -99,7 +124,7 @@ export default function Select({
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    } else if (!hideOptions && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
       e.preventDefault();
       setHl((h) => {
         const n =
@@ -114,29 +139,35 @@ export default function Select({
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       const o = options[hl];
-      if (o) pick(o.value);
+      if (o && !hideOptions) pick(o.value);
     }
   };
 
   return (
     <div className={`sel${open ? " open" : ""}`} ref={rootRef}>
       <button
+        ref={faceRef}
         type="button"
         className="sel-face"
-        onClick={() => setOpen((o) => !o)}
+        aria-label={label ? label + ' · ' + (current?.label ?? value) : undefined}
+        aria-expanded={open && !disabled}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        onClick={() => open ? setOpen(false) : show()}
         onKeyDown={onKey}
       >
-        <span>{current?.label ?? value}</span>
+        <span title={current?.label ?? value}>{current?.label ?? value}</span>
         <span className="sel-arrow" />
       </button>
-      {open && (
-        <div className="sel-list" ref={listRef} role="listbox">
-          {options.map((o, i) => (
+      {open && !disabled && (
+        <div className="sel-list" ref={listRef}>
+          <div role="listbox">{!hideOptions && options.map((o, i) => (
             <button
               key={o.value}
               type="button"
               role="option"
               aria-selected={o.value === value}
+              title={o.label}
               className={`sel-opt${o.value === value ? " on" : ""}${
                 i === hl ? " hl" : ""
               }`}
@@ -145,7 +176,8 @@ export default function Select({
             >
               {o.label}
             </button>
-          ))}
+          ))}</div>
+          {popupNotice}
         </div>
       )}
     </div>

@@ -18,6 +18,39 @@ async function fixture(page: Page, lang = 'zh') {
   await expect(page.locator('.title-screen')).toBeVisible();
 }
 
+test('Boot shows pending feedback in place and restores both actions after a failure',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await fixture(page);
+  let rejectBoot:(()=>void)|undefined;
+  await page.route('**/api/meeting/enter',async route=>{
+    await new Promise<void>(resolve=>{rejectBoot=resolve;});
+    await route.fulfill({status:503,json:{detail:'unavailable'}});
+  },{times:1});
+  const boot=page.locator('[data-intro=boot]');
+  const settings=page.locator('.title-menu [data-intro=settings]');
+  const layout=()=>page.locator('.title-menu button').evaluateAll(buttons=>buttons.map(button=>{
+    const {offsetLeft,offsetTop,offsetWidth,offsetHeight}=button as HTMLButtonElement;
+    return {offsetLeft,offsetTop,offsetWidth,offsetHeight};
+  }));
+  await expect(boot).toBeEnabled();
+  const bounds=await layout();
+  await boot.click();
+  await expect(boot).toHaveAccessibleName('启动中… boot');
+  await expect(boot).toHaveAttribute('aria-busy','true');
+  await expect(page.locator('.title-boot-status')).toHaveText('正在启动 momo…');
+  await expect(settings).toBeDisabled();
+  await expect(boot.locator('svg')).toHaveCSS('animation-name','none');
+  expect(await layout()).toEqual(bounds);
+  await expect.poll(()=>typeof rejectBoot).toBe('function');
+  rejectBoot!();
+  await expect(boot).toHaveAccessibleName('启动 boot');
+  await expect(boot).toBeEnabled();
+  await expect(settings).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText('重试');
+  await boot.click();
+  await expect(page.locator('.input-row input')).toBeEditable();
+});
+
 for (const lang of ['zh','en','ja']) {
   test(`title keeps ${lang} controls below the brand and clear of the right silhouette`, async ({page},info) => {
     await fixture(page,lang);
@@ -111,7 +144,7 @@ for (const destination of ['设置', '记录']) {
         }
       }).observe(document.querySelector('.app-stage')!, {childList:true,subtree:true,attributes:true,attributeFilter:['class']});
     });
-    await page.getByRole('button',{name:'返回对话',exact:true}).click();
+    await page.getByRole('button',{name:destination==='设置'?'返回':'返回对话',exact:true}).click();
     // Observe the brief transition at mutation time, even if the click response
     // reaches Playwright after the 560ms animation has already finished.
     await expect(page.locator('body')).toHaveAttribute('data-return-rope-seen','true');
@@ -122,6 +155,90 @@ for (const destination of ['设置', '记录']) {
     await expect(page.locator('.page-wrap.is-booting')).toHaveCount(0);
   });
 }
+
+test('browser history cannot replay Boot or activate a released meeting', async ({page}) => {
+  const activations: unknown[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/meeting/enter') activations.push(request.postDataJSON());
+  });
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      document.body.dataset.bootEntries = '0';
+      new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('.chat-entry-canvas') || node.querySelector('.chat-entry-canvas'))) {
+            document.body.dataset.bootEntries = String(Number(document.body.dataset.bootEntries) + 1);
+          }
+        }
+      }).observe(document.body, {childList:true,subtree:true});
+    });
+  });
+  await fixture(page);
+  await page.getByRole('button',{name:'启动 boot'}).click();
+  await expect(page.locator('.input-row input')).toBeEditable();
+  await expect(page.locator('body')).toHaveAttribute('data-boot-entries','1');
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  await expect(page.locator('[data-intro=settings-back]')).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('.input-row input')).toBeEditable();
+  await expect(page.locator('body')).toHaveAttribute('data-boot-entries','1');
+  await page.evaluate(() => {location.hash='/title';});
+  await expect(page.locator('.title-screen')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('momo.meeting-owner.v1'))).toBeNull();
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/title$/);
+  await expect(page.locator('.title-screen')).toBeVisible();
+  await expect(page.locator('.chat-page')).toHaveCount(0);
+  await expect(page.locator('body')).toHaveAttribute('data-boot-entries','1');
+  expect(activations).toEqual([{clientId:expect.any(String)}]);
+});
+
+test('Settings opened from browser history returns to Title after the meeting ends', async ({page}) => {
+  await fixture(page);
+  await page.getByRole('button',{name:'启动 boot'}).click();
+  await expect(page.locator('.input-row input')).toBeEditable();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  const back = page.locator('[data-intro=settings-back]');
+  await expect(back).toHaveAccessibleName('返回');
+
+  await page.evaluate(() => {location.hash='/title';});
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('momo.meeting-owner.v1'))).toBeNull();
+  await expect(page.locator('.settings-page')).toHaveCount(0);
+  await page.goBack();
+  await expect(back).toHaveAccessibleName('返回');
+  await back.click();
+  await expect(page).toHaveURL(/#\/title$/);
+});
+
+test('an abandoned Boot releases a late meeting lease without opening Chat', async ({page}) => {
+  await fixture(page);
+  const requested = Promise.withResolvers<void>();
+  const respond = Promise.withResolvers<void>();
+  await page.route('**/api/meeting/enter', async route => {
+    requested.resolve();
+    await respond.promise;
+    await route.fulfill({json:{leaseId:'abandoned-boot',epoch:1,expiresIn:60}});
+  },{times:1});
+
+  await page.getByRole('button',{name:'启动 boot'}).click();
+  await requested.promise;
+  await page.evaluate(() => {location.hash='/settings';});
+  const back = page.locator('[data-intro=settings-back]');
+  await expect(back).toBeVisible();
+  const released = page.waitForRequest(request => new URL(request.url()).pathname==='/api/meeting/leave'
+    && request.postDataJSON().leaseId==='abandoned-boot',{timeout:6000});
+  respond.resolve();
+  await released;
+  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(back).toHaveAccessibleName('返回');
+  await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('momo.meeting-owner.v1'))).toBeNull();
+
+  await back.click();
+  await page.getByRole('button',{name:'启动 boot'}).click();
+  await expect(page.locator('.chat-entry-canvas')).toBeVisible();
+  await expect(page.locator('.input-row input')).toBeEditable();
+});
 
 test('rapid navigation cancels ASCII; only a new title-to-chat entry replays it', async ({page}) => {
   await fixture(page);

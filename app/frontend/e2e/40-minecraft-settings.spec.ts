@@ -1,5 +1,8 @@
+import {mockEnabledMod,openModSettings} from './mod-fixtures';
 import {test,expect} from './fixtures';
-import {bootChat,openExtensionTab} from './helpers';
+import {bootChat,waitForChatReady} from './helpers';
+test.beforeEach(async ({page}) => { await mockEnabledMod(page,'Minecraft'); });
+
 test('chat offers independent game control beside the scene, with reachable pause and stop',async({page},info)=>{
  let active=false,paused=false;let attached:Record<string,unknown>|null=null;const actions:string[]=[];
  await page.setViewportSize({width:1600,height:900});
@@ -29,10 +32,6 @@ test('chat offers independent game control beside the scene, with reachable paus
  await panel.getByRole('button',{name:'暂停游玩'}).click();await expect.poll(()=>actions).toEqual(['pause']);
  await panel.getByRole('button',{name:'继续游玩'}).click();await expect.poll(()=>actions).toEqual(['pause','resume']);
  await page.screenshot({path:info.outputPath('game-entry-wide.png')});
- await page.keyboard.press('Escape');await expect(panel).toHaveCount(0);expect(active).toBe(true);await expect(trigger).toBeFocused();
- await trigger.click();await expect(panel).toBeVisible();await expect(panel.getByText('momo-test · local/test',{exact:true})).toBeVisible();
- await page.evaluate(()=>{location.hash='#/settings';});await expect(page.locator('.settings-page')).toBeVisible();await expect(panel).toHaveCount(0);expect(active).toBe(true);
- await page.getByRole('button',{name:'返回对话',exact:true}).click();await expect(trigger).toBeVisible();await trigger.click();await expect(panel).toBeVisible();
  await page.setViewportSize({width:800,height:450});
  await expect.poll(async()=>{const a=await panel.boundingBox(),b=await page.locator('.app-stage').boundingBox();return !!a&&!!b&&a.x>=b.x+b.width/2&&a.y>=b.y&&a.y+a.height<=b.y+b.height+1;}).toBe(true);
  await panel.getByRole('button',{name:'停止陪玩'}).scrollIntoViewIfNeeded();await panel.getByRole('button',{name:'停止陪玩'}).click();
@@ -41,6 +40,35 @@ test('chat offers independent game control beside the scene, with reachable paus
  await expect.poll(async()=>Boolean((await (await page.request.get('/api/state')).json()).settings.general.minecraftPlay)).toBe(originallyPermitted);
  await panel.getByRole('button',{name:'关闭',exact:true}).click();await expect(panel).toHaveCount(0);
 });
+test('an active game stays attached across closing the panel and returning from settings',async({page})=>{
+ let stops=0;
+ await page.route('**/api/extensions/activities',route=>route.fulfill({json:{enabled:{computer:false,browser:false,minecraft:true}}}));
+ await page.route('**/api/minecraft/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path.endsWith('/sessions')){
+   await route.fulfill({json:{sessions:[{id:'running',pid:42,world:'local/test',account:'owner',playerName:'momo-test',ready:true}]}});
+   return;
+  }
+  if(path.endsWith('/stop'))stops++;
+  await route.fulfill({json:{active:true,sessionId:'running',generation:17,permissions:['game.observe'],tasks:[]}});
+ });
+ await bootChat(page);
+ const trigger=page.getByRole('button',{name:'Minecraft 陪玩',exact:true});
+ const panel=page.locator('#chat-game-activity');
+ await trigger.click();
+ await expect(panel.getByText('momo-test · local/test',{exact:true})).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(panel).toHaveCount(0);
+ await expect(trigger).toBeFocused();
+ await page.getByRole('button',{name:'设置',exact:true}).click();
+ await expect(page.locator('.settings-page')).toBeVisible();
+ await page.getByRole('button',{name:'返回',exact:true}).click();
+ await waitForChatReady(page);
+ await trigger.click();
+ await expect(panel.getByText('momo-test · local/test',{exact:true})).toBeVisible();
+ expect(stops).toBe(0);
+});
+
 test('Minecraft attaches existing world without launcher or login',async({page})=>{
  let active=false;let attached:Record<string,unknown>|null=null;
  await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:true,browser:true,minecraft:true}}}));
@@ -51,16 +79,64 @@ test('Minecraft attaches existing world without launcher or login',async({page})
  if(path.endsWith('/stop'))active=false;
  await r.fulfill({json:{active,generation:17,permissions:[],paused:false,autonomous:false,decisionNeeded:false,tasks:[],goal:null}});
  });
- await bootChat(page);await openExtensionTab(page,'插件');
- await page.locator('.extension-card').filter({hasText:'Minecraft 陪玩'}).getByRole('button',{name:'配置',exact:true}).click();
- const modal=page.getByRole('dialog');
+ await bootChat(page);
+ const modal=await openModSettings(page,'Minecraft');
  await expect(modal.getByText('微软公共客户端 ID',{exact:true})).toHaveCount(0);
  await modal.locator('.sel-face').click();await modal.getByRole('option',{name:'momo-test · local/minecraft:overworld'}).click();
- await modal.getByRole('switch',{name:'操控角色与世界交互'}).click();
+ const gameplay=modal.getByRole('switch',{name:'操控角色与世界交互'});
+ if(await gameplay.getAttribute('aria-checked')!=='true')await gameplay.click();
  await modal.getByRole('button',{name:'启动陪玩'}).click();
  await expect.poll(()=>attached).toMatchObject({sessionId:'fixture',permissions:['game.observe','game.chat','game.move','game.modify']});
  await modal.getByRole('button',{name:'停止陪玩'}).click();
  await expect.poll(()=>active).toBe(false);
+
+ const back = modal.getByRole('button',{name:'返回',exact:true});
+ await expect(back).toHaveCSS('width','40px');
+ await expect(back).toHaveCSS('border-top-width','0px');
+ const backBounds = (await back.boundingBox())!;
+ const titleBounds = (await modal.getByRole('heading',{name:'Minecraft 陪玩',exact:true}).boundingBox())!;
+ expect(backBounds.x + backBounds.width).toBeLessThan(titleBounds.x);
+ await back.click();
+ const library = page.getByRole('dialog',{name:'模组库',exact:true});
+ await expect(library.getByRole('button',{name:'返回',exact:true})).toHaveCSS('width','40px');
+ await expect(library.getByRole('button',{name:'配置 Minecraft',exact:true})).toBeFocused();
+ const selection = library.locator('.mod-library-views button[aria-pressed=true]');
+ await expect(selection).toHaveCSS('border-bottom-width','2px');
+ await expect(selection).toHaveCSS('border-top-width','0px');
+});
+
+test('connection mod folder selection requires a separate install confirmation',async({page,baseURL})=>{
+ const picked='/fixtures/minecraft/Fabric instance';
+ const writes:unknown[]=[];
+ await page.addInitScript(({baseURL,picked})=>{
+  window.momoDesktop={
+   getRuntime:async()=>({baseUrl:baseURL,token:'fixture-desktop-runtime'}),
+   chooseMinecraftInstance:async()=>picked,
+  };
+ },{baseURL:baseURL!,picked});
+ await page.route('**/api/extensions/activities',route=>route.fulfill({json:{enabled:{computer:false,browser:false,minecraft:true}}}));
+ await page.route('**/api/minecraft/**',route=>{
+  const kind=new URL(route.request().url()).pathname.split('/').at(-1);
+  if(kind==='install'){
+   writes.push(route.request().postDataJSON());
+   return route.fulfill({json:{installed:true,restartRequired:true}});
+  }
+  return route.fulfill({json:kind==='sessions'?{sessions:[]}:{active:false,tasks:[]}});
+ });
+ const companion=await openModSettings(page,'Minecraft');
+ const install=companion.getByRole('button',{name:'安装…',exact:true});
+ await expect(companion.locator('details')).toHaveCount(0);
+ await install.click();
+ const confirm=page.getByRole('dialog',{name:'安装／更新连接模组',exact:true});
+ await expect(confirm.getByText(picked,{exact:true})).toBeVisible();
+ await expect(confirm.getByText('模组包版本 1.0.0',{exact:true})).toBeVisible();
+ expect(writes).toEqual([]);
+ await confirm.getByRole('button',{name:'取消',exact:true}).click();
+ await expect(install).toBeFocused();
+ await install.click();
+ await confirm.getByRole('button',{name:'安装',exact:true}).click();
+ await expect(companion.getByRole('status')).toHaveText('已安装，重启游戏后生效');
+ expect(writes).toEqual([{instancePath:picked}]);
 });
 
 test('settings-owned gameplay requests subsequent decisions and discards unseen speech across reload',async({page})=>{
@@ -81,9 +157,8 @@ test('settings-owned gameplay requests subsequent decisions and discards unseen 
   const body=r.request().postDataJSON();if(body.outcome==='discarded')discarded.push(body);
   await r.fulfill({json:{activation:'active'}});
  });
- await bootChat(page);await openExtensionTab(page,'插件');
- await page.locator('.extension-card').filter({hasText:'Minecraft 陪玩'}).getByRole('button',{name:'配置',exact:true}).click();
- const modal=page.getByRole('dialog');await modal.locator('.sel-face').click();
+ await bootChat(page);
+ const modal=await openModSettings(page,'Minecraft');await modal.locator('.sel-face').click();
  await modal.getByRole('option',{name:'momo-test · local/minecraft:overworld'}).click();
  const gameplay=modal.getByRole('switch',{name:'操控角色与世界交互'});
  if(await gameplay.getAttribute('aria-checked')!=='true')await gameplay.click();

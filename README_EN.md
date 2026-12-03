@@ -21,6 +21,8 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
 </p>
 
+The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or Minecraft, or import local music and backgrounds. Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+
 ## Start with “How was your day?”
 
 You do not need a perfect question. Tell momo about your day, hear what she has to say, and watch her expressions and movements respond. When you return, your name, preferences, and little things you discussed can stay in memory.

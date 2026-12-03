@@ -9,6 +9,7 @@ import {
   subscribeTranscript,
   transcriptVersion,
 } from "../chat/engineInstance";
+import {ttsConfigured} from "../lib/asr";
 import { getState, speakerName, subscribe } from "../lib/store";
 import { navigate } from "../router";
 import { useT } from "../i18n";
@@ -21,7 +22,7 @@ import MessageMedia from "../components/MessageMedia";
 import PageHeader from "../ui/PageHeader";
 import "../styles/backlog.css";
 
-export default function Backlog() {
+export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   const t = useT();
   // 回放期间若有新消息落账/状态变化，刷新列表；store 订阅用于语言/角色名热更。
   const version = useSyncExternalStore(subscribeTranscript, transcriptVersion);
@@ -44,7 +45,7 @@ export default function Backlog() {
   const name = speakerName();
   const idle = engine.status === "idle";
   // 回放可见反馈：TTS 未配置 / 语音静音时置灰 + tooltip 说明（点了也没声）。
-  const ttsConfigured = getState().settings.tts.url.trim() !== "";
+  const voiceReady = ttsConfigured(getState().settings.tts);
   const muted = engine.muted;
 
   // Fetch at settlement, never on each revealed character. Aborted pages cannot
@@ -112,7 +113,7 @@ export default function Backlog() {
   return (
     <div className="backlog-page">
       <div className="backlog-panel">
-        <PageHeader
+        {!embedded && <PageHeader
           className="backlog-head"
           title={t("backlog.title")}
           actions={
@@ -120,7 +121,7 @@ export default function Backlog() {
               {t("common.backChat")}
             </Button>
           }
-        />
+        />}
 
         <div className="backlog-list" ref={listRef}>
           {replayError && <p role="alert" className="backlog-replay-error">{t('backlog.replayUnavailable')}</p>}
@@ -138,9 +139,9 @@ export default function Backlog() {
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"
-                    disabled={!idle || replaying !== null || !ttsConfigured || muted || !meetingIdentity() || !m.runId || !m.eventId}
+                    disabled={!idle || replaying !== null || !voiceReady || muted || !meetingIdentity() || !m.runId || !m.eventId}
                     title={
-                      !ttsConfigured
+                      !voiceReady
                         ? t("backlog.replayNeedTts")
                         : muted
                           ? t("backlog.replayMuted")

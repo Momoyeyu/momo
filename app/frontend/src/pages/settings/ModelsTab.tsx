@@ -1,21 +1,25 @@
+import { ttsEndpoint } from "../../lib/asr";
 // 「模型」tab：LLM / TTS 两个服务配置卡片（地址、密钥、模型、探测）。
 // 原先这些都挤在 Settings.tsx 里，状态与辅助一并搬过来。
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useT } from "../../i18n";
 import { getState, subscribe, update } from "../../lib/store";
-import type { Settings as SettingsData } from "../../lib/types";
 import { probeLlm } from "../../services/probe";
+import { meetingIdentity } from "../../services/meetingClient";
+import { desktop } from "../../services/runtime";
 import { uploadRefAudio } from "../../services/ttsClient";
 import { auditionVoice, invalidateWarmup, warmVoice } from "../../services/ttsWarmup";
 import { useRoute } from "../../router";
 import type { ProbeResult } from "../../services/probe";
 import Button from "../../ui/Button";
+import IconButton from "../../ui/IconButton";
+import ProbeButton from "./ProbeButton";
 import FieldRow from "../../ui/FieldRow";
 import Hint from "../../ui/Hint";
 import Switch from "../../ui/Switch";
+import Select from "../../ui/Select";
 import {introRestricted,verifyIntro,useIntro} from "../../services/introClient";
-import {probeVision,visionStatus} from "../../services/visionClient";
 import { supportsThinking } from "../../lib/thinking";
 
 type EndpointSection = "llm" | "tts";
@@ -37,121 +41,71 @@ function urlError(sec: EndpointSection, url: string): boolean {
 }
 
 
-export default function ModelsTab({ active }: { active: boolean }) {
+export default function ModelsTab({ section }: { section: EndpointSection }) {
   const t = useT();
   const intro=useIntro();
-  const settings = useSyncExternalStore(subscribe, getState).settings;
+  const saved = useSyncExternalStore(subscribe, getState).settings;
+  const [draft, setDraft] = useState(saved.llm);
+  const firstSetup = section === "llm" && intro.data?.phase === "setup";
+  const settings = firstSetup ? {...saved, llm: draft} : saved;
 
-  const audition = useRef<AbortController | null>(null);
+  const endpoint = {llm: settings.llm, tts: ttsEndpoint(settings.tts)};
+  const indexTts = settings.tts.engine === "index-tts";
+  const request = useRef<AbortController | null>(null);
   const voiceEdited = useRef(false);
   const route = useRoute();
-  useEffect(() => () => audition.current?.abort(), [route, active]);
+  const signature = section === "llm"
+    ? JSON.stringify([section, settings.llm.url, settings.llm.key, settings.llm.model, settings.llm.thinking])
+    : JSON.stringify([section, settings.tts.engine, endpoint.tts, settings.tts.voice, settings.tts.prompt, settings.general.chatLang, settings.general.lang]);
+  const [showKey, setShowKey] = useState(false);
+  const [probe, setProbe] = useState<{signature: string; result: ProbeResult | "running"}>();
+  const result = probe?.signature === signature ? probe.result : undefined;
+  const running = result === "running";
 
-  const signature=JSON.stringify([settings.llm.url,settings.llm.key,settings.llm.model]);
-  const [visionCheck,setVisionCheck]=useState({signature:'',verified:false,running:false,detail:''});
-  useEffect(()=>{
-    const abort=new AbortController();
-    setVisionCheck({signature,verified:false,running:false,detail:''});
-    void visionStatus(settings.llm,abort.signal).then(result=>{if(!abort.signal.aborted)setVisionCheck(value=>value.signature===signature?{...value,verified:result.verified}:value);}).catch(()=>{});
-    return()=>abort.abort();
-  },[signature]);
-  const checkVision=async()=>{
-    const captured=signature,cfg={...settings.llm};
-    setVisionCheck(value=>({...value,running:true,detail:''}));
-    try{
-      const result=await probeVision(cfg);
-      setVisionCheck(value=>value.signature===captured?{...value,verified:result.ok,detail:result.ok?'vision.verified':result.detail==='not verified'?'vision.notVerified':'vision.checkFailed',running:false}:value);
-    }catch{setVisionCheck(value=>value.signature===captured?{...value,detail:'vision.checkFailed',running:false}:value);}
-  };
+  useEffect(() => {
+    setProbe(current => current?.signature === signature ? current : undefined);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [route, signature]);
 
-  const [showKey, setShowKey] = useState<Record<EndpointSection, boolean>>({
-    llm: false,
-    tts: false,
-  });
-  const [probes, setProbes] = useState<
-    Partial<Record<EndpointSection, ProbeResult | "running">>
-  >({});
-  // 拓展：null=无弹窗，-1=新增，>=0=编辑第 i 条；表单草稿归弹窗组件管。
-  // 语音输出开关：与 chat 工具条同一个开关（引擎运行时态）。
-
-  const PROBES: Record<
-    EndpointSection,
-    (s: SettingsData) => Promise<ProbeResult | undefined>
-  > = {
-    llm: async (s) => {
-      if(!introRestricted())return probeLlm(s.llm);
-      try{await verifyIntro();return {ok:true,detail:"1ms"};}catch{return {ok:false,detail:"invalid response"};}
-    },
-    tts: () => {
-      audition.current?.abort();
-      const controller = new AbortController();
-      audition.current = controller;
-      return auditionVoice(controller.signal)
-        .then(result => controller.signal.aborted ? undefined : result)
-        .catch(() => controller.signal.aborted ? undefined : { ok: false, detail: "failed" });
-    },
-  };
-
-  // 探测结果直接显示在按钮上，固定展示 PROBE_HOLD_MS 后复原；期间不可再点。
-  const PROBE_HOLD_MS = 2500;
-  const probeTimers = useRef<Partial<Record<EndpointSection, number>>>({});
-  useEffect(
-    () => () => {
-      for (const id of Object.values(probeTimers.current)) clearTimeout(id);
-    },
-    [],
-  );
-
-  const runProbe = (sec: EndpointSection): void => {
-    if (probes[sec] !== undefined) return;
-    setProbes((p) => ({ ...p, [sec]: "running" }));
-    void PROBES[sec](settings).then((r) => {
-      setProbes((p) => ({ ...p, [sec]: r }));
-      if (!r) return;
-      clearTimeout(probeTimers.current[sec]);
-      probeTimers.current[sec] = window.setTimeout(() => {
-        setProbes((p) => {
-          const n = { ...p };
-          delete n[sec];
-          return n;
-        });
-      }, PROBE_HOLD_MS);
-    });
-  };
-
-  /**
-   * 按钮内联文案：running→「…」，否则 ✓/✗ + 简短结果。
-   *
-   * 只显示「值」不带说明，好让定宽按钮容得下最坏一档：
-   *   延迟 ≥1s 记成 1.2s（否则 1234ms 会把按钮撑破）
-   *   HTTP 状态码只留数字（✗ 404 比 ✗ HTTP 404 短，且与 ✓ 122ms 对称）
-   */
-  /** 探测按钮的文案：**封闭短词汇表**，永不透传后端的原始错误串。
-      定宽按钮里只能放这类短词（测试/…/0.8s/失败/未填/缺参考音/缺模型）；
-      具体原因（HTTP 400、backend unreachable 之类）属于内部实现，留在日志里即可。 */
-  /** 探测按钮的文案：**封闭短词汇表**（✓ / ✓ 122ms / ✗ 失败 / ✗ 未填 …），
-      既不透传后端的原始错误串，也不显示 provider 名（"gpt-sovits" 之类属于内部实现）。 */
-  const probeLabel = (sec: EndpointSection): { text: string; cls: string } => {
-    const r = probes[sec];
-    if (!r) return { text: t(sec === "tts" ? "settings.audition" : "settings.test"), cls: "" };
-    if (r === "running") return { text: "…", cls: "probe-info" };
-    if (r.ok) {
-      const ms = /^(\d+)ms$/.exec(r.detail);
-      if (!ms) return { text: "✓", cls: "probe-ok" };
-      const n = Number(ms[1]);
-      return { text: n >= 1000 ? `✓ ${(n / 1000).toFixed(1)}s` : `✓ ${r.detail}`, cls: "probe-ok" };
+  async function runProbe() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setProbe({signature, result: "running"});
+    try {
+      let response: ProbeResult;
+      if (section === "tts") {
+        response = await auditionVoice(controller.signal);
+      } else if (introRestricted()) {
+        await verifyIntro(firstSetup ? settings.llm : undefined);
+        response = {ok: true, detail: ""};
+      } else {
+        response = await probeLlm(settings.llm, controller.signal);
+      }
+      if (!controller.signal.aborted) setProbe({signature, result: response});
+    } catch {
+      if (!controller.signal.aborted) setProbe({signature, result: {ok: false, detail: ""}});
+    } finally {
+      if (request.current === controller) request.current = null;
     }
-    const fail = (key: string): { text: string; cls: string } => ({
-      text: `✗ ${t(key)}`,
-      cls: "probe-err",
-    });
-    if (r.detail === "unconfigured" || r.detail.startsWith("未配置服务地址")) {
-      return fail("settings.testNeedUrl");
+  }
+
+  function resultDetail(): string | undefined {
+    if (!result || result === "running") return;
+    if (result.ok) {
+      const ms = /^(\d+)ms$/.exec(result.detail)?.[1];
+      return ms ? t("settings.probe.latency", {ms}) : undefined;
     }
-    if (r.detail === "未上传参考音频") return fail("settings.ttsNeedRef");
-    if (r.detail.startsWith("缺少模型")) return fail("settings.asrNeedModel");
-    return fail("settings.testFail");
-  };
+    if (result.detail === "unconfigured" || result.detail.startsWith("未配置服务地址")) return t("settings.testNeedUrl");
+    if (result.detail === "未上传参考音频") return t("settings.ttsNeedRef");
+    if (result.detail === "timeout") return t("config.timeout");
+    if (["unreachable", "backend unreachable"].includes(result.detail)) return t("config.unreachable");
+    if (result.detail === "invalid response") return t("config.invalidResponse");
+    if (/^HTTP \d{3}$/.test(result.detail)) return t("settings.probe.http", {code: result.detail});
+  }
 
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -167,10 +121,11 @@ export default function ModelsTab({ active }: { active: boolean }) {
     try {
       const res = await uploadRefAudio(file);
       const current = getState().settings;
-      audition.current?.abort();
+      request.current?.abort();
+      request.current = null;
       invalidateWarmup();
       update({settings: { ...current, tts: { ...current.tts, voice: res.name } }});
-      warmVoice();
+      if (desktop() || meetingIdentity()) warmVoice();
     } catch (err) {
       setUploadErr((err as Error).message || String(err));
     } finally {
@@ -186,8 +141,8 @@ export default function ModelsTab({ active }: { active: boolean }) {
   ): React.ReactNode => {
     // 地址有问题（格式错 / 必填为空）不在行内堆文字：输入框标红，
     // 测试按钮直接变成警示图标（悬停有原因），信息密度交给图标。
-    const badUrl = !disabled && urlError(sec, settings[sec].url);
-    const missing = !disabled && required && !settings[sec].url.trim();
+    const badUrl = !disabled && urlError(sec, endpoint[sec].url);
+    const missing = !disabled && required && !endpoint[sec].url.trim();
     const warn = badUrl || missing;
     return (
       <FieldRow
@@ -196,22 +151,16 @@ export default function ModelsTab({ active }: { active: boolean }) {
       >
         <input
           className={warn ? "invalid" : undefined}
-          value={settings[sec].url}
+          value={endpoint[sec].url}
           placeholder={disabled ? "—" : t(phKey)}
-          disabled={disabled}
+          disabled={disabled || (firstSetup && running)}
           onChange={(e) => patchEndpoint(sec, "url", e.target.value)}
         />
-        <Button
-          variant="ghost"
-          className={`key-toggle row-btn probe-btn ${
-            warn ? "probe-warn" : probeLabel(sec).cls
-          }`}
-          title={warn ? t(badUrl ? "settings.invalidUrl" : "settings.required") : undefined}
-          onClick={() => runProbe(sec)}
-          disabled={disabled || warn || probes[sec] !== undefined}
-        >
-          {warn ? "⚠" : probeLabel(sec).text}
-        </Button>
+        <ProbeButton label={t(sec === "tts" ? "settings.audition" : "settings.test")}
+          idleIcon={sec === "tts" ? "play" : "focus"}
+          state={warn || disabled ? "unavailable" : running ? "running" : result ? result.ok ? "passed" : "failed" : "idle"}
+          detail={warn ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl") : resultDetail()}
+          onClick={() => void runProbe()}/>
       </FieldRow>
     );
   };
@@ -219,37 +168,41 @@ export default function ModelsTab({ active }: { active: boolean }) {
   // 返回目标与来源页一致：chat 进来回 chat，其余回 title。
   const patchEndpoint = (sec: EndpointSection, key: string, v: string): void => {
     if (sec === "tts") {
-      audition.current?.abort();
+      request.current?.abort();
+      request.current = null;
       invalidateWarmup();
       voiceEdited.current = true;
     }
+    if (sec === "llm" && firstSetup) {
+      setDraft(previous => ({...previous, [key]: v, vision: false, ...(key === "url" && !supportsThinking(v) ? {thinking: false} : {})}));
+      return;
+    }
+    const field = sec === "tts" && indexTts
+      ? key === "url" ? "indexUrl" : key === "key" ? "indexKey" : key
+      : key;
+    if (sec === "tts" && key === "engine") setShowKey(false);
     update({
-      settings: { ...settings, [sec]: { ...settings[sec], [key]: v, ...(sec === "llm" ? {vision:false} : {}), ...(sec === "llm" && key === "url" && !supportsThinking(v) ? { thinking: false } : {}) } },
+      settings: { ...settings, [sec]: { ...settings[sec], [field]: v, ...(sec === "llm" ? {vision:false} : {}), ...(sec === "llm" && key === "url" && !supportsThinking(v) ? { thinking: false } : {}) } },
     });
   };
 
   const keyRow = (sec: EndpointSection, disabled = false) => (
     <FieldRow label={t("settings.apiKey")}>
       <input
-        type={showKey[sec] ? "text" : "password"}
-        value={settings[sec].key}
-        disabled={disabled}
+        type={showKey ? "text" : "password"}
+        value={endpoint[sec].key}
+        disabled={disabled || (firstSetup && running)}
         onChange={(e) => patchEndpoint(sec, "key", e.target.value)}
       />
-      <Button
-        variant="ghost"
-        className="key-toggle row-btn"
-        disabled={disabled}
-        onClick={() => setShowKey((s) => ({ ...s, [sec]: !s[sec] }))}
-      >
-        {showKey[sec] ? t("settings.hideKey") : t("settings.showKey")}
-      </Button>
+      <IconButton icon={showKey ? "eyeOff" : "eye"}
+        label={t(showKey ? "settings.hideKey" : "settings.showKey")}
+        tip={t(showKey ? "settings.hideKey" : "settings.showKey")}
+        disabled={disabled} onClick={() => setShowKey(value => !value)}/>
     </FieldRow>
   );
   return (
-<div className="settings-cols">
-{/* 两张卡片均为四行，共用标签、控件和底部对齐线。 */}
-<section data-intro="llm" className="panel settings-col opt-list">
+<>
+{section === "llm" && <section data-intro="llm" className="panel settings-col opt-list">
   <h3 className="opt-group">
     {t("settings.groups.llm")}
     <Hint text={t("settings.llmHint")} side="down" />
@@ -261,6 +214,7 @@ export default function ModelsTab({ active }: { active: boolean }) {
       className={
         settings.llm.model.trim() ? undefined : "invalid"
       }
+      disabled={firstSetup && running}
       value={settings.llm.model}
       placeholder={t("settings.llmModelPh")}
       onChange={(e) => patchEndpoint("llm", "model", e.target.value)}
@@ -277,24 +231,23 @@ export default function ModelsTab({ active }: { active: boolean }) {
     />
   </FieldRow>
 </div>
-  <div inert={!!intro.data && intro.data.phase!=="completed"}>
-    <FieldRow label={t('vision.label')} hint={t('vision.hint')}>
-      <div className="vision-status">
-        <Switch on={!!settings.llm.vision} disabled={!settings.llm.vision&&(!visionCheck.verified||visionCheck.running)} title={t('vision.label')} onChange={vision=>update({settings:{...settings,llm:{...settings.llm,vision}}})}/>
-        <Button variant="ghost" size="sm" disabled={visionCheck.running||!settings.llm.url.trim()||!settings.llm.model.trim()} onClick={()=>void checkVision()} title={visionCheck.detail?t(visionCheck.detail):t('vision.verify')} aria-label={t('vision.verify')}>{visionCheck.running?'…':visionCheck.verified?'✓':t('settings.test')}</Button>
-        {visionCheck.detail&&<Hint text={t(visionCheck.detail)} side="down"/>}
-      </div>
-    </FieldRow>
-  </div>
-</section>
-<section onBlur={() => {
-  if (voiceEdited.current) { voiceEdited.current = false; warmVoice(); }
+</section>}
+{section === "tts" && <section onBlur={() => {
+  if (voiceEdited.current) {
+    voiceEdited.current = false;
+    if (desktop() || meetingIdentity()) warmVoice();
+  }
 }} data-intro="tts" className="panel settings-col opt-list">
   <h3 className="opt-group">
     {t("settings.groups.tts")}
-    <Hint text={t("settings.ttsHint")} side="down" />
+    <Hint text={t(indexTts ? "settings.indexTtsHint" : "settings.ttsHint")} side="down" />
   </h3>
-  {urlRow("tts", "settings.ttsUrlPh")}
+  <FieldRow label={t("settings.ttsEngine")}>
+    <Select label={t("settings.ttsEngine")} value={indexTts ? "index-tts" : "gpt-sovits"}
+      options={[{value:"gpt-sovits",label:"GPT-SoVITS"},{value:"index-tts",label:"IndexTTS"}]}
+      onChange={value=>patchEndpoint("tts","engine",value)}/>
+  </FieldRow>
+  {urlRow("tts", indexTts ? "settings.indexTtsUrlPh" : "settings.ttsUrlPh")}
   {keyRow("tts")}
   <FieldRow label={t("settings.ttsRefAudio")} hint={t("settings.ttsRefAudioHint")}>
     <span className={`ref-name${settings.tts.voice ? "" : " muted"}`}>
@@ -307,7 +260,6 @@ export default function ModelsTab({ active }: { active: boolean }) {
       hidden
       onChange={onPickRef}
     />
-    {/* 与「显示/测试」同一套紧凑尺寸（key-toggle 提供字号与内边距） */}
     <Button
       variant="ghost"
       className="key-toggle row-btn"
@@ -322,16 +274,16 @@ export default function ModelsTab({ active }: { active: boolean }) {
     </Button>
     {uploadErr && <span className="probe-err">{uploadErr}</span>}
   </FieldRow>
-  <FieldRow label={t("settings.ttsRefText")}>
+  {!indexTts && <FieldRow label={t("settings.ttsRefText")}>
     <input
       value={settings.tts.prompt}
       placeholder={t("settings.ttsRefTextPh")}
       onChange={(e) => patchEndpoint("tts", "prompt", e.target.value)}
     />
-  </FieldRow>
+  </FieldRow>}
   {/* 合成语言不单独配置：跟随「通用」页的对话语言
       （见 i18n 的 resolveChatLang 与 services/ttsClient.ts）。 */}
-</section>
-</div>
+</section>}
+</>
   );
 }
