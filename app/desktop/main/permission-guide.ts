@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { escortPosition } from "./permission-guide-placement.ts";
+import { escortPosition, escortPreferredWidth } from "./permission-guide-placement.ts";
 import {
   app,
   BrowserWindow,
@@ -85,9 +85,9 @@ export function createPermissionGuide(owner: BrowserWindow) {
       const copy = permissionGuideCopy(value);
       close();
 
-      const width = 340;
       const height = 132;
       const area = screen.getDisplayMatching(owner.getBounds()).workArea;
+      const width = Math.min(escortPreferredWidth, area.width);
       const guide = new BrowserWindow({
         width,
         height,
@@ -202,11 +202,10 @@ export function createPermissionGuide(owner: BrowserWindow) {
           ? escortPosition(
               settings,
               screen.getDisplayMatching(settings).workArea,
-              width,
               height,
             )
-          : { x: guide.getBounds().x, y: guide.getBounds().y, arrow: "up" };
-        guide.setPosition(position.x, position.y);
+          : { x: guide.getBounds().x, y: guide.getBounds().y, width, arrow: "up" };
+        guide.setBounds({ x: position.x, y: position.y, width: position.width, height });
         contents.send("momo:permission-guide:init", {
           copy,
           canDrag,

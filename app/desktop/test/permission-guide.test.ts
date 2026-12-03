@@ -75,20 +75,22 @@ test("only a packaged momo executable and its own resources yield a drag bundle"
 test("escort is placed next to the settings pane on its own display", () => {
   const settings = { x: -1250, y: 100, width: 720, height: 570 };
   const display = { x: -1400, y: 25, width: 1400, height: 880 };
-  const below = escortPosition(settings, display, 340, 132);
-  assert.deepEqual(below, { x: -955, y: 678, arrow: "up" });
+  const below = escortPosition(settings, display, 132);
+  assert.deepEqual(below, { x: -1045, y: 678, width: 520, arrow: "up" });
   const beside = escortPosition(
     settings,
     { ...display, height: 685 },
-    340,
     132,
   );
-  assert.deepEqual(beside, { x: -522, y: 538, arrow: "left" });
+  assert.deepEqual(beside, { x: -522, y: 538, width: 520, arrow: "left" });
+  const narrowBeside = escortPosition(settings, { ...display, width:1300, height:685 }, 132);
+  assert.deepEqual(narrowBeside, { x: -522, y: 538, width: 422, arrow: "left" });
+  const wideBelow = escortPosition({ ...settings, width: 1000 }, display, 132);
+  assert.deepEqual(wideBelow, { x: -1030, y: 678, width: 780, arrow: "up" });
   const full = escortPosition(
     { x: 0, y: 25, width: 760, height: 660 },
     { x: 0, y: 25, width: 760, height: 660 },
-    340,
     132,
   );
-  assert.deepEqual(full, { x: 8, y: 545, arrow: "right" });
+  assert.deepEqual(full, { x: 8, y: 545, width: 340, arrow: "right" });
 });

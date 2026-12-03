@@ -17,7 +17,7 @@
     }
     header { display: flex; gap: 8px; align-items: center; min-height: 25px; -webkit-app-region: drag; }
     h1 { flex: 1; margin: 0; font-size: 14px; font-weight: 650; }
-    p { margin: 2px 0 8px; color: #e2d7d0; }
+    p { margin: 2px 0 8px; color: #e2d7d0; overflow-wrap: anywhere; }
     button { font: inherit; color: inherit; -webkit-app-region: no-drag; }
     button:focus-visible { outline: 2px solid #e7be77; outline-offset: 1px; }
     #close { border: 0; border-radius: 6px; width: 25px; height: 25px; background: transparent; cursor: pointer; font-size: 20px; }
@@ -31,6 +31,11 @@
     #tile:hover { background: #3d3037; }
     #tile img { width: 29px; height: 29px; }
     .direction { margin-inline-start: auto; color: #e7be77; transform: rotate(var(--direction)); }
+    .heading-direction {
+      display: grid; place-items: center; flex: none; width: 30px; height: 30px;
+      border-radius: 8px; background: #e7be771a;
+    }
+    .heading-direction .direction { margin: 0; }
     .arrow { display: block; width: 20px; height: 20px; animation: point 1.35s ease-in-out 3; }
     body { --direction: 0deg; }
     body[data-arrow="right"] { --direction: 90deg; }
@@ -42,7 +47,10 @@
 </head>
 <body hidden>
   <main aria-labelledby="title">
-    <header><h1 id="title"></h1><button type="button" id="close">×</button></header>
+    <header>
+      <span class="heading-direction" aria-hidden="true"><span class="direction"><svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5m-6 6 6-6 6 6"/></svg></span></span>
+      <h1 id="title"></h1><button type="button" id="close">×</button>
+    </header>
     <p id="instructions"></p>
     <button type="button" id="tile" draggable="true" hidden>
       <img id="icon" draggable="false" alt="" /><span id="tile-label"></span>
