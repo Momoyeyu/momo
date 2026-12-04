@@ -129,3 +129,73 @@ def test_explicit_original_text_is_preserved_verbatim(monkeypatch):
     literal='[QQ图片: photo.png; 内容以实际读取结果为准]'
     row=runtime.enqueue('qq','test','literal',literal,self_id='10001',peer_id='20001',display_text=literal,attachments=[{'kind':'image','elementId':'img','name':'photo.png'}])
     assert message_display.incoming(row)==literal
+
+
+def test_segment_receipt_cannot_change_a_phone_bubble_id_between_reads(monkeypatch):
+    import hashlib
+    import json
+
+    from app.services import checkpoint
+
+    incoming = runtime.enqueue('qq', 'test', 'one', 'question', peer_id='20001', self_id='10001')
+    rid = incoming['run_id']
+    gen = checkpoint.generation()
+    text = 'One reply'
+    assert checkpoint.begin_turn('question', gen, 't', run_id=rid, source='qq')
+    assert checkpoint.append_sentence(text, gen, 't', run_id=rid)
+    checkpoint.finish_turn(gen, 't', run_id=rid)
+    segment_id = f'out:{rid}:0'
+    payload = {
+        'method': 'channels.send', 'accountId': 'test', 'peerId': '20001', 'selfId': '10001',
+        'textHash': hashlib.sha256(text.encode()).hexdigest(),
+        'segment': {'id': segment_id, 'index': 0, 'start': 0, 'end': len(text), 'text': text},
+    }
+    with db.tx() as conn:
+        conn.execute('INSERT INTO outbox VALUES(?,?,?,?,?,?,?)',
+                     ('receipt', rid, 1, 'pending', json.dumps(payload), None, 't'))
+    query = db.query
+    committed = False
+
+    def receipt_after_read(sql, params=()):
+        nonlocal committed
+        rows = query(sql, params)
+        if 'segment.presented' in sql and not committed:
+            committed = True
+            runtime.record_receipt({'commandId': 'receipt', 'runId': rid, 'status': 'completed'})
+        return rows
+
+    monkeypatch.setattr(db, 'query', receipt_after_read)
+    assert phone._replies(rid, 'test', '10001', '20001') == []
+    assert committed
+    assert phone._replies(rid, 'test', '10001', '20001') == [{'id': segment_id, 'text': text, 'at': 't'}]
+
+
+@pytest.mark.parametrize('replace_draft', [False, True])
+def test_phone_draft_checks_binding_without_holding_the_runtime_condition(monkeypatch, replace_draft):
+    from app.services.coordinator import Coordinator
+
+    core = Coordinator()
+    row = core.enqueue('qq', 'test', 'one', 'question', peer_id='20001', self_id='10001')
+    rid = row['run_id']
+    core.active = rid
+    core.activity = {'source': 'qq', 'runId': rid}
+    core.set_phone_draft(rid, 0, 'a reply', 'typing')
+    account = {'accountId': 'test', 'expectedSelfId': '10001', 'enabled': True}
+
+    def get_account(_provider):
+        assert not core.condition._is_owned()
+        return account
+
+    def read_binding():
+        assert not core.condition._is_owned()
+        if replace_draft:
+            core.set_phone_draft(rid, 1, 'a newer reply', 'sending')
+        return account
+
+    monkeypatch.setattr(phone, 'runtime', core)
+    monkeypatch.setattr(phone.social, 'get', get_account)
+    monkeypatch.setattr(phone.social, 'native_restore_binding', read_binding)
+    draft = phone.snapshot('20001')['draft']
+    assert draft == (None if replace_draft else {
+        'runId': rid, 'segmentId': f'out:{rid}:0', 'text': 'a reply', 'phase': 'typing',
+    })

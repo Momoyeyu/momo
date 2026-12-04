@@ -29,6 +29,7 @@ class ReplyBoundaries:
         self._quotes: list[str] = []
         self._code: tuple[str, int, bool] | None = None
         self._line_start = True
+        self._previous = ""
 
     def push(self, text: str, *, final: bool = False) -> list[str | Boundary]:
         data = self._pending + text
@@ -47,11 +48,13 @@ class ReplyBoundaries:
                     break
                 self._delimiter(ch, end - pos)
                 text_parts.append(data[pos:end])
+                self._previous = ch
                 pos = end
                 continue
             if ch == "\\" and pos + 1 < len(data) and data[pos + 1] in '`~"\\':
                 text_parts.append(data[pos:pos + 2])
                 self._line_start = False
+                self._previous = data[pos + 1]
                 pos += 2
                 continue
             if ch in "<\\":
@@ -66,18 +69,22 @@ class ReplyBoundaries:
                             output.append("".join(text_parts))
                             text_parts.clear()
                         output.append(token)
+                        self._previous = ""
                     else:
                         text_parts.append(token)
                         self._line_start = False
+                        self._previous = token[-1]
                     pos = end
                     continue
             text_parts.append(ch)
             if not self._code:
                 if self._quotes and ch == self._quotes[-1]:
                     self._quotes.pop()
-                elif ch in _QUOTES and len(self._quotes) < 16:
+                # A double quote directly after a number can be an inch mark.
+                elif ch in _QUOTES and len(self._quotes) < 16 and not (ch == '"' and self._previous.isdigit()):
                     self._quotes.append(_QUOTES[ch])
             self._line_start = ch == "\n" or (self._line_start and ch in " \t")
+            self._previous = ch
             pos += 1
         if text_parts:
             output.append("".join(text_parts))

@@ -11,18 +11,30 @@ PENDING = ('queued','held_focus','held_inactive','held_paused','held_interrupt',
 
 
 def _replies(run_id, account, identity, peer):
-    segments = db.query("""SELECT payload,at FROM outbox WHERE run_id=? AND status IN ('completed','delivered')
-        AND json_extract(payload,'$.segment.presented')=1 AND json_extract(payload,'$.accountId')=?
-        AND json_extract(payload,'$.selfId')=? AND json_extract(payload,'$.peerId')=?
-        ORDER BY json_extract(payload,'$.segment.index')""", (run_id, account, identity, peer))
-    if segments:
-        return [
-            {'id': segment['id'], 'text': segment['text'], 'at': row['at']}
-            for row in segments for segment in [json.loads(row['payload'])['segment']]
-        ]
-    replies = db.query("SELECT text,display_text,at FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq", (run_id,))
-    return [{'id': 'out:' + run_id, 'text': ''.join(r['display_text'] or r['text'] for r in replies),
-             'at': replies[-1]['at']}] if replies else []
+    # Read the segment and legacy projections in the same SQLite snapshot.
+    # A receipt between two reads must not turn a segment into a legacy bubble.
+    rows = db.query("""
+        WITH segments AS (
+            SELECT json_extract(payload,'$.segment.id') AS id,
+                   json_extract(payload,'$.segment.text') AS text,
+                   at, json_extract(payload,'$.segment.index') AS ordinal
+            FROM outbox
+            WHERE run_id=? AND status IN ('completed','delivered')
+              AND json_extract(payload,'$.segment.presented')=1
+              AND json_extract(payload,'$.accountId')=?
+              AND json_extract(payload,'$.selfId')=? AND json_extract(payload,'$.peerId')=?
+        ), legacy AS (
+            SELECT COALESCE(NULLIF(display_text,''),text) AS text, at, seq
+            FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq
+        )
+        SELECT id, text, at, ordinal FROM segments
+        UNION ALL
+        SELECT 'out:' || ?, group_concat(text,''), (SELECT at FROM legacy ORDER BY seq DESC LIMIT 1), 0
+        FROM legacy WHERE NOT EXISTS (SELECT 1 FROM segments)
+        HAVING count(*) > 0
+        ORDER BY ordinal
+    """, (run_id, account, identity, peer, run_id, run_id))
+    return [{key: row[key] for key in ('id', 'text', 'at')} for row in rows]
 
 
 def qq_snapshot(peer=None, before=None):
@@ -118,10 +130,12 @@ def snapshot(peer=None, before=None, app='momo-qq'):
     draft=None
     with runtime.condition:
         current=runtime.phone_draft
-        if current and before is None and app=='momo-qq' and any(a['provider']=='qq' and a['enabled'] for a in apps):
-            rows=db.query("SELECT peer_id,self_id,account_id FROM inbox WHERE run_id=?",(current['runId'],))
-            if rows and rows[0]['peer_id']==peer and rows[0]['self_id']==selected['accountKey']:
-                qq = social.get('qq')
-                if qq and qq['enabled'] and rows[0]['account_id']==qq['accountId'] and rows[0]['self_id']==qq.get('expectedSelfId'):
-                    draft=dict(current)
+    if current and before is None and app=='momo-qq' and any(a['provider']=='qq' and a['enabled'] for a in apps):
+        rows=db.query("SELECT peer_id,self_id,account_id FROM inbox WHERE run_id=?",(current['runId'],))
+        if rows and rows[0]['peer_id']==peer and rows[0]['self_id']==selected['accountKey']:
+            binding = social.native_restore_binding()
+            if binding and rows[0]['account_id']==binding['accountId'] and rows[0]['self_id']==binding['expectedSelfId']:
+                with runtime.condition:
+                    if runtime.phone_draft is current:
+                        draft=dict(current)
     return {**selected,'apps':apps,'pending':total,'activity':activity,'lastActivity':last,'draft':draft}

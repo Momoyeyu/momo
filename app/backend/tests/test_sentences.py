@@ -261,3 +261,14 @@ def test_qq_prefers_model_boundaries_to_heuristics_and_keeps_a_fallback():
     parts = ["好。", "晚点见。", "慢慢来。"]
     assert [p.text for p in group_reply(parts, segment_starts={1})] == ["好。", "晚点见。慢慢来。"]
     assert [p.text for p in group_reply(parts)] == ["好。晚点见。慢慢来。"]
+
+
+@pytest.mark.parametrize("width", [1, 4, 200])
+def test_inch_mark_does_not_open_a_quote_and_leak_a_model_boundary(width):
+    stream = SentenceStream(model_boundaries=True)
+    raw = 'The bracket is 2" wide. <momo-break/> Pick a longer screw.'
+    sentences = [part for n in range(0, len(raw), width) for part in stream.push(raw[n:n+width])]
+    sentences += stream.flush()
+    assert [(part.text, part.starts_segment) for part in sentences] == [
+        ('The bracket is 2" wide.', False), ('Pick a longer screw.', True)
+    ]

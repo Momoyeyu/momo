@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "596934097bbeff0514c8f6d0d2ae098e736262a5",
+  "revision": "0e1ea85532b6a6142f7769f475310d9d82a47007",
   "checks": [
-    "Web CI 47142767756 passed; macOS signed snapshot verified locally"
+    "Web CI 47266285606; before/after browser proof for 020"
   ],
   "files": {
     "app/.env.example": {
@@ -213,7 +213,7 @@
     },
     "app/backend/app/core/reply_boundaries.py": {
       "source": "backend/app/core/reply_boundaries.py",
-      "sha256": "eed3d46cf5a4f05de42198d247c5fd8affce956b694a27b6c8c63fb389ffbf4a",
+      "sha256": "68073ad11678036dcddd7eb0efb16e9f875b6269a2fbf9d0c3619cdb8c8cd049",
       "mode": 33188
     },
     "app/backend/app/core/sentences.py": {
@@ -388,7 +388,7 @@
     },
     "app/backend/app/services/phone.py": {
       "source": "backend/app/services/phone.py",
-      "sha256": "f793f45b2f777ee415590fd0c08e2ce7d87890c00933a67edd71bfe694ee1cbe",
+      "sha256": "7f0cb94c27fad4560a977db33dec2a5a5095247bbcab870eee524784001baa16",
       "mode": 33188
     },
     "app/backend/app/services/prefix_budget.py": {
@@ -813,7 +813,7 @@
     },
     "app/backend/tests/test_phone.py": {
       "source": "backend/tests/test_phone.py",
-      "sha256": "2888470493c1cbdb8002040ed3daf20b48df7640e5eb10f00a3bb424b23f6bfa",
+      "sha256": "dd36c81b098c64ea93cae303e3f7806379f0e6387e17d0d674a607c223b121b2",
       "mode": 33188
     },
     "app/backend/tests/test_platform_capabilities.py": {
@@ -913,7 +913,7 @@
     },
     "app/backend/tests/test_sentences.py": {
       "source": "backend/tests/test_sentences.py",
-      "sha256": "46b8b4658e888fbb3308968fb3f1ce989a190e9e90aebcd462c9b4090282f713",
+      "sha256": "6a4076294be4aed4ce329ba06182da9b8c5c965c42d52a2270d21ca22cf60f94",
       "mode": 33188
     },
     "app/backend/tests/test_social_accounts.py": {
@@ -5072,25 +5072,6 @@
       "mode": 33188
     }
   },
-  "deleted": [
-    "app/backend/app/services/plugins.py",
-    "app/backend/tests/test_plugins.py",
-    "app/frontend/e2e/35-plugin-library.spec.ts",
-    "app/frontend/src/components/DesktopObservation.tsx",
-    "app/frontend/src/pages/settings/ArchivePanel.tsx",
-    "app/frontend/src/pages/settings/AsrStatus.tsx",
-    "app/frontend/src/pages/settings/BrowserCompanion.tsx",
-    "app/frontend/src/pages/settings/ComputerCompanion.tsx",
-    "app/frontend/src/pages/settings/ExtensionCard.tsx",
-    "app/frontend/src/pages/settings/NativeCompanion.tsx",
-    "app/frontend/src/pages/settings/NativeWindowNotice.test.tsx",
-    "app/frontend/src/pages/settings/NativeWindowNotice.tsx",
-    "app/frontend/src/pages/settings/OfficialPlugins.tsx",
-    "app/frontend/src/pages/settings/PluginLibrary.tsx",
-    "app/frontend/src/pages/settings/SocialConfigModal.tsx",
-    "app/frontend/src/services/useComputerReactions.ts",
-    "app/plugin-host/PLUGIN-FORMAT.md",
-    "app/plugin-host/examples/hello-plugin.json"
-  ],
+  "deleted": [],
   "bootstrapRevision": "13022fbf859dda454258b299e96b81284b3d3d59"
 }
