@@ -1,6 +1,6 @@
 import type {SocialPeer,SocialPermissions,SocialProactivePolicy} from './socialClient';
 
-const editablePermissions=['proactive','friendRequests','groups','groupManagement'] as const;
+const editablePermissions=['proactive','friendRequests','groups','groupManagement','groupProactiveReply'] as const;
 export type EditableSocialPermission=typeof editablePermissions[number];
 type PermissionPatch=Partial<Record<EditableSocialPermission,boolean>>;
 

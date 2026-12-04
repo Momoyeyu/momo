@@ -35,6 +35,10 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await expect(dialog.getByRole('switch',{name:'仅与白名单聊天',exact:true})).toHaveAttribute('aria-checked','true');
   await page.screenshot({path:info.outputPath('qq-clean-permissions.png')});
   for(const label of policyLabels)await dialog.getByRole('switch',{name:label,exact:true}).click();
+  const groupReplies=dialog.getByRole('switch',{name:'群聊主动回复',exact:true});
+  await expect(groupReplies).toHaveAttribute('aria-checked','false');
+  await groupReplies.click();
+  await expect.poll(()=>account.permissions.groupProactiveReply).toBe(true);
   const proactive=dialog.getByRole('region',{name:'主动私信范围',exact:true});
   await proactive.getByRole('textbox',{name:'允许主动联系',exact:true}).fill('12345，23456');await proactive.getByRole('textbox',{name:'允许主动联系',exact:true}).press('Enter');
   await proactive.locator('.opt-row').filter({hasText:'每小时上限'}).getByRole('button').first().click();await proactive.getByRole('option',{name:'3 条 / 小时',exact:true}).click();
@@ -52,6 +56,7 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   await openModSettings(page,'QQ');
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  await expect(groupReplies).toHaveAttribute('aria-checked','true');
   await expect(proactive.getByRole('listitem')).toHaveCount(2);
   await expect(proactive.locator('.opt-row').filter({hasText:'每小时上限'}).getByRole('button').first()).toContainText('3 条 / 小时');
   await expect(proactive.locator('.opt-row').filter({hasText:'最短间隔'}).getByRole('button').first()).toContainText('300 秒');

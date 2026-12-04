@@ -203,7 +203,7 @@ export const ja: Dict = {
   "checkBinding": "確認結果を取得",
   "messagePermissions": "QQ の権限",
   "permissionGroups": {"account": "アカウント機能", "groups": "グループ"},
-  "permissionHints": {"proactive": "指定した相手・頻度・時間帯の範囲で自発的に連絡します。", "friendRequests": "受信した友だち申請を確認・処理します。許可リストは自動拡張しません。", "groups": "下で明示的に登録したグループのみ利用します。空なら全グループを拒否します。", "groupManagement": "指定グループのメンバーを管理します。アカウントの実際の管理権限が必要です。"},
+  "permissionHints": {"groupProactiveReply": "オフのときは momo が直接メンションされた場合だけ返信します。オンにすると、自分に関係するグループメッセージにも返信できます。", "proactive": "指定した相手・頻度・時間帯の範囲で自発的に連絡します。", "friendRequests": "受信した友だち申請を確認・処理します。許可リストは自動拡張しません。", "groups": "下で明示的に登録したグループのみ利用します。空なら全グループを拒否します。", "groupManagement": "指定グループのメンバーを管理します。アカウントの実際の管理権限が必要です。"},
   "proactiveSettings": "自発的な連絡の範囲",
   "proactiveSettingsHint": "登録した QQ 番号のみに自発的に連絡できます。許可リスト・頻度・通知休止時間も適用されます。",
   "proactiveRecipients": "連絡を許可する相手",
@@ -238,6 +238,7 @@ export const ja: Dict = {
     "proactive": "自発的なメッセージ",
     "friendRequests": "友達申請を処理",
     "groups": "グループ会話",
+    "groupProactiveReply": "グループでの自発的な返信",
     "groupManagement": "グループ管理",
     "profile": "プロフィール変更"
   },

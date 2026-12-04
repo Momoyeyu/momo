@@ -1,6 +1,7 @@
 """One activated brain, durable ingress, and server-owned presentation attention."""
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import hashlib
@@ -18,12 +19,24 @@ LEASE_SECONDS = 15
 STOP_SECONDS = 5
 QQ_RESTORE_SECONDS = 35
 QQ_RESTORE_POLL_SECONDS = .2
+GROUP_REVIEW_MAX_AGE = 30  # seconds since receipt of a live, unaddressed message
 RETIRED_CHANNEL_PLUGINS = {"momo-wechat": "wechat"}
 current_run: ContextVar[str] = ContextVar("coordinator_run", default="")
 
 
 class CoordinationError(RuntimeError):
     pass
+
+
+def _qq_incoming(row):
+    group = row["peer_id"].startswith("group:")
+    return {
+        **json.loads(row["qq_metadata"]), "source": "qq", "accountId": row["account_id"],
+        "peerId": row["peer_id"], "senderId": row["sender_id"], "selfId": row["self_id"],
+        "conversationKind": "group" if group else "private", "groupId": row["peer_id"][6:] if group else None,
+        "externalMessageId": row["raw_external_id"], "text": row["text"], "policyRevision": int(row["policy_revision"] or 0),
+        "attachments": json.loads(row["attachments"]),
+    }
 
 
 class Coordinator:
@@ -60,6 +73,8 @@ class Coordinator:
         self.mcp_revision = -1
         self.host_config_revision = 0
         self.configuration_lock = threading.Lock()
+        self.group_review_thread = None
+        self.group_reviews = deque(maxlen=32)
         self.qq_restore_thread = None
         self.qq_restore_pending = None
         self.qq_restore_owner = None
@@ -74,6 +89,7 @@ class Coordinator:
                 text TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT NOT NULL,
                 at TEXT NOT NULL, UNIQUE(source,account_id,external_id))""")
             additions = {"peer_id": "TEXT NOT NULL DEFAULT ''", "sender_id": "TEXT NOT NULL DEFAULT ''", "self_id": "TEXT NOT NULL DEFAULT ''", "audience": "TEXT NOT NULL DEFAULT 'owner'", "policy_revision": "TEXT NOT NULL DEFAULT ''", "raw_external_id": "TEXT NOT NULL DEFAULT ''", "retry_of": "TEXT NOT NULL DEFAULT ''", "attachments": "TEXT NOT NULL DEFAULT '[]'", "display_text": "TEXT", "qq_metadata": "TEXT NOT NULL DEFAULT '{}'"}
+            additions["group_relevant"] = "INTEGER NOT NULL DEFAULT 0"
             columns = {r["name"] for r in c.execute("PRAGMA table_info(inbox)")}
             for name, declaration in additions.items():
                 if name not in columns:
@@ -84,6 +100,9 @@ class Coordinator:
             c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
                 ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
             c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
+            c.execute("""CREATE INDEX IF NOT EXISTS qq_group_sent_scope ON outbox(
+                json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),json_extract(payload,'$.peerId'),at DESC
+            ) WHERE status IN ('completed','delivered')""")
             c.execute("""CREATE INDEX IF NOT EXISTS qq_observed_scope
                 ON inbox(account_id,self_id,peer_id,seq) WHERE status='observed'""")
             c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_message
@@ -91,6 +110,7 @@ class Coordinator:
             c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_sequence
                 ON outbox(json_extract(receipt,'$.externalMessageSequence')) WHERE status IN ('completed','delivered')""")
             c.execute("CREATE TABLE IF NOT EXISTS command_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,command_id TEXT NOT NULL,receipt TEXT NOT NULL,at TEXT NOT NULL)")
+            c.execute("CREATE INDEX IF NOT EXISTS qq_receipts_command ON command_receipts(command_id)")
 
     def start(self):
         if self.started:
@@ -131,6 +151,8 @@ class Coordinator:
     def close(self):
         self.closed.set()
         with self.condition:
+            self.group_reviews.clear()
+            group_review = self.group_review_thread
             self.qq_restore_pending = None
             self.qq_restore_owner = None
             self.qq_recovery_owner = None
@@ -142,6 +164,8 @@ class Coordinator:
             self.condition.notify_all()
         if self.host:
             self.host.close()
+        if group_review and group_review is not threading.current_thread():
+            group_review.join(timeout=STOP_SECONDS)
         restore_thread = self.qq_restore_thread
         if restore_thread and restore_thread is not threading.current_thread():
             restore_thread.join(timeout=STOP_SECONDS)
@@ -340,7 +364,7 @@ class Coordinator:
                 self.schema()
                 normalized = social.authorize_event(data)
                 if normalized:
-                    self.enqueue(
+                    row = self.enqueue(
                         normalized["source"], normalized["accountId"], normalized["externalMessageId"], normalized["text"],
                         peer_id=normalized["peerId"], sender_id=normalized["senderId"], self_id=normalized["selfId"],
                         audience=normalized["audience"], policy_revision=str(normalized["policyRevision"]),
@@ -348,6 +372,8 @@ class Coordinator:
                         qq_metadata=normalized["qqMetadata"],
                         observed=normalized["conversationKind"] == "group" and not normalized["allowReply"],
                     )
+                    if row["acceptedNew"] and normalized["reviewGroupRelevance"]:
+                        self._schedule_group_review(row)
                 if data.get("inboxId") and self.host:
                     def ack():
                         try:
@@ -367,6 +393,60 @@ class Coordinator:
                     self._cancel_generation()
                     self.condition.notify_all()
 
+    def _group_review_current(self, epoch, expires):
+        return (not self.closed.is_set() and not self.restoring and self.epoch == epoch
+                and self.owner is not None and time.monotonic() < min(self.owner["expiresAt"], expires)
+                and self._pending_status("qq") == "queued")
+
+    def _schedule_group_review(self, row):
+        # Group chatter stays in the bounded observed history. Only live candidates
+        # compete for a classifier slot; mentions and DMs use the normal queue.
+        with self.condition:
+            expires = time.monotonic() + GROUP_REVIEW_MAX_AGE
+            if not self._group_review_current(self.epoch, expires):
+                return
+            self.group_reviews.append((row, self.epoch, expires))
+            if self.group_review_thread is None:
+                self.group_review_thread = threading.Thread(target=self._review_group_messages,
+                                                           name="momo-qq-relevance", daemon=True)
+                self.group_review_thread.start()
+
+    def _review_group_messages(self):
+        from . import qq_group_relevance
+        from .social import social
+
+        while True:
+            with self.condition:
+                if not self.group_reviews or self.closed.is_set():
+                    self.group_review_thread = None
+                    self.condition.notify_all()
+                    return
+                row, epoch, expires = self.group_reviews.popleft()
+                if not self._group_review_current(epoch, expires):
+                    continue
+            try:
+                incoming = _qq_incoming(row)
+                current = social.authorize_event(incoming)
+                if not current or not current["reviewGroupRelevance"]:
+                    continue
+                if not qq_group_relevance.relevant(row, self_quote=current["quotesSelf"]):
+                    continue
+                with self.condition:
+                    if not self._group_review_current(epoch, expires):
+                        continue
+                    current = social.authorize_event(incoming, group_relevant=True)
+                    if not current or not current["allowReply"] or current["audience"] != row["audience"]:
+                        continue
+                    with db.tx() as c:
+                        if not self._inbox_has_room(c, row["text"]):
+                            continue
+                        c.execute("""UPDATE inbox SET status='queued',group_relevant=1
+                                     WHERE id=? AND status='observed'""", (row["id"],))
+                    self.condition.notify_all()
+            except Exception:
+                # Failure to assess an optional reply leaves the received message in history.
+                continue
+
     def _pending_status(self, source):
         if source == "meeting":
             return "queued"
@@ -381,6 +461,12 @@ class Coordinator:
             return "held_interrupt"
         return "queued"
 
+    @staticmethod
+    def _inbox_has_room(c, text):
+        count, size = c.execute("""SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox
+                                   WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')""").fetchone()
+        return count < 128 and size + len(text.encode("utf-8")) <= 2097152
+
     def enqueue(self, source, account, external_id, text, *, peer_id="", sender_id="", self_id="", audience="owner", policy_revision="", attachments=None, display_text=None, qq_metadata=None, observed=False):
         if source not in {"meeting", "qq", "virtual"}:
             raise CoordinationError("Unsupported message source")
@@ -393,8 +479,7 @@ class Coordinator:
             pending_status = "observed" if observed else self._pending_status(source)
             with db.tx() as c:
                 duplicate = c.execute("SELECT id FROM inbox WHERE source=? AND account_id=? AND external_id=?", (source, account, canonical)).fetchone()
-                pending = c.execute("SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')").fetchone()
-                if not observed and not duplicate and (pending[0] >= 128 or pending[1] + len(str(text).encode('utf-8')) > 2097152):
+                if not observed and not duplicate and not self._inbox_has_room(c, str(text)):
                     raise CoordinationError("Message inbox is full; please retry later")
                 inserted = c.execute("INSERT OR IGNORE INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,sender_id,self_id,audience,policy_revision,raw_external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (uuid.uuid4().hex, source, account, canonical, text, pending_status, uuid.uuid4().hex, db.now_iso(), peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id)))
                 if inserted.rowcount and observed:
@@ -1259,9 +1344,14 @@ class Coordinator:
                     if first["source"] in {"qq"}:
                         from .social import social
                         from .turn_context import validate_plugin_context
-                        incoming = {"source": first["source"], "accountId": first["account_id"], "peerId": first["peer_id"], "senderId": first["sender_id"], "selfId": first["self_id"], "conversationKind": "group" if first["peer_id"].startswith("group:") else "private", "groupId": first["peer_id"][6:] if first["peer_id"].startswith("group:") else None, "externalMessageId": first["raw_external_id"], "text": first["text"], "policyRevision": int(first["policy_revision"] or 0), "attachments": json.loads(first["attachments"]), **json.loads(first["qq_metadata"])}
-                        normalized = social.authorize_event(incoming)
-                        if normalized is None or normalized["audience"] != first["audience"] or not normalized["allowReply"]:
+                        incoming = _qq_incoming(first)
+
+                        def authorized():
+                            result = social.authorize_event(incoming, group_relevant=bool(first["group_relevant"]))
+                            return result if result and result["allowReply"] and result["audience"] == first["audience"] else None
+
+                        normalized = authorized()
+                        if not normalized:
                             self.inbox_status(first["id"], "held_scope")
                             continue
                         try:
@@ -1282,11 +1372,9 @@ class Coordinator:
                             if not self._hold_unstarted_reply(first):
                                 self.inbox_status(first["id"], "interrupted")
                             continue
-                        if first["source"] in {"qq"}:
-                            normalized = social.authorize_event(incoming)
-                            if normalized is None or normalized["audience"] != first["audience"] or not normalized["allowReply"]:
-                                self.inbox_status(first["id"], "held_scope")
-                                continue
+                        if first["source"] == "qq" and not authorized():
+                            self.inbox_status(first["id"], "held_scope")
+                            continue
                         self.inbox_status(first["id"], "processing")
                     token = current_run.set(rid)
                     try:
@@ -1299,18 +1387,14 @@ class Coordinator:
                                 or self.interrupt_hold or self.epoch != run_epoch or checkpoint.generation() != run_generation):
                                 self.inbox_status(first['id'], 'interrupted')
                                 continue
-                            if first['source'] == 'qq':
-                                normalized = social.authorize_event(incoming)
-                                if normalized is None or normalized['audience'] != first['audience'] or not normalized['allowReply']:
-                                    self.inbox_status(first['id'], 'held_scope')
-                                    continue
+                            if first["source"] == "qq" and not authorized():
+                                self.inbox_status(first["id"], "held_scope")
+                                continue
                         def verify_authority(*, refresh=False):
                             if not self.valid_run(rid) or self.epoch != run_epoch:
                                 raise CoordinationError("QQ conversation was withdrawn")
-                            if refresh:
-                                current = social.authorize_event(incoming)
-                                if current is None or not current["allowReply"] or current["audience"] != first["audience"]:
-                                    raise CoordinationError("QQ conversation authorization changed")
+                            if refresh and not authorized():
+                                raise CoordinationError("QQ conversation authorization changed")
 
                         events = list(turn.run_turn(content, run_id=rid, source=first["source"], external_message_id=json.dumps([first["account_id"], first["peer_id"], first["external_id"]]), audience=first["audience"], retry_of=first["retry_of"] or None, plugin_context=plugin_context, expected_generation=run_generation,
                                                     validate_event=verify_authority if first["source"] == "qq" else None))

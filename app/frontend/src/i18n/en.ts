@@ -203,7 +203,7 @@ export const en: Dict = {
   "checkBinding": "Check verification",
   "messagePermissions": "QQ permissions",
   "permissionGroups": {"account": "Account capabilities", "groups": "Groups"},
-  "permissionHints": {"proactive": "Initiate private messages only to your selected people, within frequency and quiet-hour limits.", "friendRequests": "View and handle incoming friend requests. Does not extend the allowlist.", "groups": "Only use groups explicitly added below. An empty list permits no groups.", "groupManagement": "Manage members in selected groups, subject to the account’s actual group role."},
+  "permissionHints": {"groupProactiveReply": "When off, momo only replies to direct @mentions. When on, she can also reply to group messages relevant to her.", "proactive": "Initiate private messages only to your selected people, within frequency and quiet-hour limits.", "friendRequests": "View and handle incoming friend requests. Does not extend the allowlist.", "groups": "Only use groups explicitly added below. An empty list permits no groups.", "groupManagement": "Manage members in selected groups, subject to the account’s actual group role."},
   "proactiveSettings": "Proactive messages",
   "proactiveSettingsHint": "Only the QQ numbers listed here may be contacted proactively. Contact filtering, frequency and quiet hours also apply.",
   "proactiveRecipients": "Allowed recipients",
@@ -238,6 +238,7 @@ export const en: Dict = {
     "proactive": "Initiate messages",
     "friendRequests": "Handle friend requests",
     "groups": "Group chats",
+    "groupProactiveReply": "Proactive group replies",
     "groupManagement": "Group management",
     "profile": "Edit account profile"
   },

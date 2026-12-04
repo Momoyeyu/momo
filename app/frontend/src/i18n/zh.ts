@@ -203,7 +203,7 @@ export const zh = {
   "checkBinding": "检查核验结果",
   "messagePermissions": "QQ 使用权限",
   "permissionGroups": {"account": "账号能力", "groups": "群聊"},
-  "permissionHints": {"proactive": "允许 momo 在你指定的对象、频率和时段内主动私信。", "friendRequests": "允许查看和处理收到的好友申请，不自动扩大白名单。", "groups": "只允许使用下方明确添加的群；空列表不允许任何群。", "groupManagement": "允许在指定群内管理成员；仍受账号的实际群权限约束。"},
+  "permissionHints": {"groupProactiveReply": "关闭时，只有群成员直接 @momo 才会触发回复。开启后，momo 也可以回应与自己有关的群消息。", "proactive": "允许 momo 在你指定的对象、频率和时段内主动私信。", "friendRequests": "允许查看和处理收到的好友申请，不自动扩大白名单。", "groups": "只允许使用下方明确添加的群；空列表不允许任何群。", "groupManagement": "允许在指定群内管理成员；仍受账号的实际群权限约束。"},
   "proactiveSettings": "主动私信范围",
   "proactiveSettingsHint": "只可主动联系这里指定的 QQ 号；私聊白名单、频率和免打扰时段仍会同时校验。",
   "proactiveRecipients": "允许主动联系",
@@ -238,6 +238,7 @@ export const zh = {
     "proactive": "主动私信",
     "friendRequests": "处理好友申请",
     "groups": "群聊",
+    "groupProactiveReply": "群聊主动回复",
     "groupManagement": "群管理",
     "profile": "修改账号资料"
   },

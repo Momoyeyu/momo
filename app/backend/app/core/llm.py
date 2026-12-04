@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 from urllib.parse import urlsplit
@@ -52,6 +53,13 @@ def _thinking_payload(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_
         ]
 
 
+async def _deadline_post(url, payload, headers, seconds):
+    # An HTTP read timeout alone restarts every time the provider trickles bytes.
+    async with asyncio.timeout(seconds):
+        async with httpx.AsyncClient(trust_env=False, timeout=seconds) as client:
+            return await client.post(url, json=payload, headers=headers)
+
+
 def chat_completion(
     llm_cfg: dict[str, Any],
     messages: list[ChatMessage],
@@ -61,6 +69,7 @@ def chat_completion(
     tool_choice: str = "auto",
     *,
     skip_reasoning: bool = False,
+    timeout: float | None = None,
 ) -> ChatMessage:
     """POST {url}/v1/chat/completions → choices[0].message（形状见 models.ChatMessage）。
 
@@ -95,14 +104,12 @@ def chat_completion(
         headers["Authorization"] = f"Bearer {key}"
 
     try:
-        resp = httpx.post(
-            f"{url}/v1/chat/completions",
-            trust_env=False,
-            json=payload,
-            headers=headers,
-            timeout=TIMEOUT,
-        )
-    except httpx.TimeoutException as e:
+        endpoint = f"{url}/v1/chat/completions"
+        if timeout is None:
+            resp = httpx.post(endpoint, trust_env=False, json=payload, headers=headers, timeout=TIMEOUT)
+        else:
+            resp = asyncio.run(_deadline_post(endpoint, payload, headers, timeout))
+    except (httpx.TimeoutException, TimeoutError) as e:
         raise LlmError("llm timeout") from e
     except httpx.HTTPError as e:
         raise LlmError("llm unreachable") from e

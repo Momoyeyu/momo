@@ -1,0 +1,171 @@
+import json
+
+import pytest
+
+from app.core import db, llm
+from app.services import checkpoint, qq_group_relevance as relevance
+from app.services.coordinator import Coordinator
+
+
+def incoming(text, *, sender="101", **scope):
+    return Coordinator().enqueue("qq", "main", db.new_id(), text, **{
+        "peer_id": "group:72", "sender_id": sender, "self_id": "900",
+        "audience": "social:g", "policy_revision": "4", "observed": True, **scope,
+    })
+
+
+def accepted_for(row, text, *, status="completed", **changes):
+    segment = {"text": text, "generation": checkpoint.generation(), "presented": True}
+    payload = dict(method="channels.send", pluginId="momo-qq", accountId=row["account_id"],
+                   peerId=row["peer_id"], selfId=row["self_id"], policyRevision=4, segment=segment)
+    payload.update(changes)
+    command_id = db.new_id()
+    with db.tx() as c:
+        c.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)", (
+            command_id, row["run_id"], 1, status, json.dumps(payload),
+            json.dumps({"deliveryStatus": "provider_accepted"}), db.now_iso()))
+    return command_id
+
+
+def test_weak_signals_never_call_model(monkeypatch):
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("unexpected model call"))
+    assert not relevance.relevant(incoming("午饭吃什么？"))
+    assert not relevance.relevant(incoming("momoring did it"))
+    assert not relevance.relevant(incoming("@全体成员 momo 明天见"))
+    assert not relevance.relevant(incoming("momo.png", qq_metadata={"parts": [{"type": "file", "name": "momo.png"}]}))
+    assert not relevance.relevant(incoming("momo?", qq_metadata={"parts": [{"type": "mention", "qqId": "102"}]}))
+    assert not relevance.candidate({"parts": [{"type": "quote"}]})
+    assert relevance.candidate({"parts": [{"type": "quote"}]}, self_quote=True)
+    assert not relevance.candidate({"parts": [{"type": "mention_all"}]}, self_quote=True)
+    accepted_for(incoming("上一句"), "明天见", status="unknown")
+    accepted_for(incoming("上一句"), "明天见", policyRevision=3)
+    accepted_for(incoming("上一句"), "明天见", segment={"text": "other generation", "generation": -1})
+    accepted_for(incoming("别人的问题", sender="102"), "明天见")
+    incoming("我给别人发个链接", sender="103")
+    incoming("收到", sender="102")
+    assert not relevance.relevant(incoming("几点？"))
+
+
+def test_recent_same_group_conversation_supplies_only_visible_evidence(monkeypatch):
+    seen = []
+
+    def complete(cfg, messages, **kw):
+        seen.append(json.loads(messages[-1]["content"]))
+        assert cfg["maxOutputTokens"] <= 16 and kw["skip_reasoning"] and kw["timeout"] <= 5
+        assert len(messages) == 2
+        return {"content": " REPLY "}
+
+    monkeypatch.setattr(llm, "chat_completion", complete)
+    original = incoming("明天几点集合？", qq_metadata={"remark": "private-owner-note", "groupCard": "小星"})
+    accepted_for(original, "九点，有问题可以问我")
+    incoming("other-group-secret", peer_id="group:81")
+    incoming("old-policy-secret", policy_revision="3")
+    accepted_for(original, "foreign-secret", selfId="901")
+    latest = incoming("那在哪里等？")
+    incoming("future-secret")
+    assert relevance.relevant(latest)
+    data = json.dumps(seen[0], ensure_ascii=False)
+    for expected in ("九点，有问题可以问我", "明天几点集合？", "那在哪里等？", "小星"):
+        assert expected in data
+    assert "secret" not in data and "private-owner-note" not in data
+
+
+@pytest.mark.parametrize("answer,expected", [("REPLY", True), ("SKIP", False), ("please REPLY", False),
+                                              (None, False)])
+def test_name_prompts_a_decision_only(monkeypatch, answer, expected):
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: {"content": answer})
+    assert relevance.relevant(incoming("小茉能帮我一下吗？"), self_nickname="小茉") is expected
+
+
+def test_failure_abstains(monkeypatch):
+    def unavailable(*a, **k):
+        raise llm.LlmError("timeout")
+    monkeypatch.setattr(llm, "chat_completion", unavailable)
+    assert not relevance.relevant(incoming("momo请帮我看看"))
+
+
+def test_asking_momo_about_a_broadcast_token_can_be_relevant(monkeypatch):
+    monkeypatch.setattr(llm, "chat_completion", lambda *args, **kwargs: {"content": "REPLY"})
+    text = "momo，群里的 @全体成员 怎么用？"
+    assert relevance.relevant(incoming(text, qq_metadata={"parts": [{"type": "text", "text": text}]}))
+
+
+def test_other_member_joining_just_after_momo_also_needs_a_verdict(monkeypatch):
+    a = incoming("带什么灯好？", sender="101")
+    accepted_for(a, "用红光手电。")
+    called = []
+    def decide(config, messages, **opts):
+        data = json.loads(messages[-1]["content"])
+        called.append(data["latest"]["text"])
+        assert data["recent"][0]["speaker"] != data["latest"]["speaker"]
+        return {"content": "REPLY" if "红光" in called[-1] else "SKIP"}
+    monkeypatch.setattr(llm, "chat_completion", decide)
+    assert relevance.relevant(incoming("你刚才说的红光手电，最低亮度就够了吗？", sender="102"))
+    assert not relevance.relevant(incoming("老刘，今晚玩游戏吗？", sender="103"))
+    assert not relevance.relevant(incoming("还没吃饭", sender="104"))
+    assert len(called) == 2
+
+
+def test_provider_confirmation_after_this_message_cannot_wake_it(monkeypatch):
+    a = incoming("早上几点？")
+    command = accepted_for(a, "九点")
+    latest = incoming("在哪里？")
+    with db.tx() as c:
+        c.execute("INSERT INTO command_receipts(command_id,receipt,at) VALUES(?,?,?)", (command,
+                  json.dumps({"deliveryStatus": "provider_accepted", "status": "delivered"}), db.now_iso()))
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("future context"))
+    assert not relevance.relevant(latest)
+
+
+def test_decision_deadline_cancels_an_unfinished_provider_request(monkeypatch):
+    import asyncio
+    import httpx
+    cancelled = []
+    async def stalls(*args, **kw):
+        try:
+            await asyncio.sleep(20)
+        finally:
+            cancelled.append(True)
+    monkeypatch.setattr(httpx.AsyncClient, "post", stalls)
+    with pytest.raises(llm.LlmError, match="llm timeout"):
+        llm.chat_completion({"url": "http://test.invalid"}, [], timeout=.05)
+    assert cancelled
+
+
+def test_verified_quote_is_context_for_judgment(monkeypatch):
+    recent = incoming("介绍一下木星", sender="101")
+    command = accepted_for(recent, "木星有很多卫星")
+    with db.tx() as c:
+        c.execute("UPDATE outbox SET receipt=json_set(receipt,'$.externalMessageId','60') WHERE command_id=?", (command,))
+    seen = []
+    def decide(config, messages, **kwargs):
+        content = json.loads(messages[-1]["content"])
+        seen.append(content)
+        return {"content": "REPLY" if "哪一颗" in content["latest"]["text"] else "SKIP"}
+    monkeypatch.setattr(llm, "chat_completion", decide)
+    def quote(text):
+        return incoming(text, sender="102", qq_metadata={"replyMessageId": "60",
+                        "parts": [{"type": "quote", "messageId": "60"}, {"type": "text", "text": text}]})
+    assert relevance.relevant(quote("哪一颗最大？"), self_quote=True)
+    assert not relevance.relevant(quote("小林，这个说法你认同吗？"), self_quote=True)
+    assert not relevance.relevant(quote(""), self_quote=True)
+    assert len(seen) == 2 and all(data["isReplyToMomo"] and data["quotedMomoText"] == "木星有很多卫星" for data in seen)
+
+
+def test_local_group_send_is_public_but_its_originating_prompt_stays_private(monkeypatch):
+    local = Coordinator().enqueue("meeting", "default", "instruction", "private instruction")
+    published = {"method": "channels.action", "action": "group.send", "pluginId": "momo-qq",
+                 "accountId": "main", "selfId": "900", "peerId": "group:72", "policyRevision": 4,
+                 "displayText": "我们周六去吗？"}
+    now = db.now_iso()
+    with db.tx() as c:
+        c.execute("INSERT INTO runs(id,generation,at,source,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                  (local["run_id"], checkpoint.generation(), now, "meeting", "done", now, now))
+        c.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)", ("send", local["run_id"], 0, "completed",
+                  json.dumps(published), json.dumps({"deliveryStatus": "provider_accepted"}), now))
+    def decide(config, messages, **kwargs):
+        recent = json.loads(messages[-1]["content"])["recent"]
+        assert recent == [{"speaker": "momo", "text": "我们周六去吗？"}]
+        return {"content": "REPLY"}
+    monkeypatch.setattr(llm, "chat_completion", decide)
+    assert relevance.relevant(incoming("周六我也可以，几点？"))

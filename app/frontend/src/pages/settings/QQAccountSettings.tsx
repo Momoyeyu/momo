@@ -16,7 +16,7 @@ import {useQQNames} from './useQQNames';
 const TABS=['account','permissions','records'] as const;
 const PERMISSION_GROUPS:{id:string;permissions:EditableSocialPermission[]}[]=[
   {id:'account',permissions:['proactive','friendRequests']},
-  {id:'groups',permissions:['groups','groupManagement']},
+  {id:'groups',permissions:['groups','groupManagement','groupProactiveReply']},
 ];
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 const RECORD_ACTIONS=new Map([
@@ -104,7 +104,19 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
       </section>
       <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">
         <div className="social-permission-heading"><h3>{t('social.messagePermissions')}</h3><Hint text={t('social.permissionsHint')} side="down"/></div>
-        <div className="social-permission-groups">{PERMISSION_GROUPS.map(group=><section className="social-permission-group" key={group.id} aria-label={t(`social.permissionGroups.${group.id}`)}><h4>{t(`social.permissionGroups.${group.id}`)}</h4><div className="social-permission-grid">{group.permissions.map(permission=><FieldRow key={permission} label={t(`social.permissions.${permission}`)} hint={t(`social.permissionHints.${permission}`)}><Switch title={t(`social.permissions.${permission}`)} on={draft.permissions[permission]===true} onChange={value=>patch({permissions:{[permission]:value}})}/></FieldRow>)}</div></section>)}</div>
+        <div className="social-permission-groups">{PERMISSION_GROUPS.map(group=>(
+          <section className="social-permission-group" key={group.id} aria-label={t(`social.permissionGroups.${group.id}`)}>
+            <h4>{t(`social.permissionGroups.${group.id}`)}</h4>
+            <div className="social-permission-grid">{group.permissions
+              .filter(permission=>permission!=='groupProactiveReply'||draft.permissions.groups)
+              .map(permission=>(
+                <FieldRow key={permission} label={t(`social.permissions.${permission}`)} hint={t(`social.permissionHints.${permission}`)}>
+                  <Switch title={t(`social.permissions.${permission}`)} on={draft.permissions[permission]===true} onChange={value=>patch({permissions:{[permission]:value}})}/>
+                </FieldRow>
+              ))}
+            </div>
+          </section>
+        ))}</div>
         <div className="social-allowlist"><FieldRow label={t('social.allowlist')} hint={`${t('social.allowlistHint')}${draft.allowlistEnabled&&draft.allowlist.length===0?` ${t('social.allowlistEmpty')}`:''}`}><Switch title={t('social.allowlist')} on={draft.allowlistEnabled} onChange={allowlistEnabled=>patch({allowlistEnabled})}/></FieldRow>
           {draft.allowlistEnabled?<div className="social-scope-inset"><QQScopeEditor names={names} id="social-peer-input" label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>:null}
         </div>

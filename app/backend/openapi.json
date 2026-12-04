@@ -1304,6 +1304,17 @@
             ],
             "title": "Groupmanagement"
           },
+          "groupProactiveReply": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupproactivereply"
+          },
           "groups": {
             "anyOf": [
               {

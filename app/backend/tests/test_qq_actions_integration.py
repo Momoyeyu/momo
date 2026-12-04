@@ -380,6 +380,10 @@ def sdk_private_text(tmp_path, uid, uin, message_id, text):
         'msgId': message_id, 'msgTime': str(int(time.time())),
         'elements': [{'elementType': 1, 'textElement': {'content': text}}],
     }
+    sdk_incoming_record(tmp_path, record)
+
+
+def sdk_incoming_record(tmp_path, record):
     native = tmp_path / 'native'
     pending = native / 'incoming.tmp'
     pending.write_text(json.dumps(record))
@@ -390,6 +394,56 @@ def sdk_private_text(tmp_path, uid, uin, message_id, text):
         if time.monotonic() >= deadline:
             pytest.fail('The synthetic QQ SDK did not consume its incoming message')
         time.sleep(.01)
+
+
+def test_group_reply_setting_gates_native_delivery(monkeypatch, request, tmp_path):
+    """Exercise native events through the normal worker, including its outbound receipts."""
+    import threading
+    from app.core import llm
+    from app.services import qq_group_relevance
+
+    monkeypatch.setenv('QQ_FIXTURE_INCOMING', '1')
+    core, trace = request.getfixturevalue('full_chain')
+    monkeypatch.setattr(llm, 'chat_stream', lambda *args, **kwargs: iter([{'type': 'text', 'delta': '收到。'}]))
+    decisions = []
+
+    def relevant(row, **kwargs):
+        decisions.append(row['text'])
+        return row['text'] == 'momo，你觉得呢？'
+
+    monkeypatch.setattr(qq_group_relevance, 'relevant', relevant)
+    worker = threading.Thread(target=core._worker, daemon=True)
+    worker.start()
+
+    def receive(message_id, text, expected, **native_mention):
+        sdk_incoming_record(tmp_path, {
+            'chatType': 2, 'peerUid': '30003', 'senderUid': 'u_peer', 'senderUin': '20002',
+            'msgId': message_id, 'msgTime': str(int(time.time())),
+            'elements': [{'elementType': 1, 'textElement': {'content': text, **native_mention}}],
+        })
+        until = time.monotonic() + 6
+        while time.monotonic() < until:
+            rows = db.query("SELECT status FROM inbox WHERE json_extract(qq_metadata,'$.providerMessageId')=?", (message_id,))
+            if rows and rows[0]['status'] == expected:
+                return
+            time.sleep(.02)
+        pytest.fail(f"SDK group event {message_id} did not reach {expected}: {[row['status'] for row in rows]}")
+
+    try:
+        receive('90101', '@momo 只是输入的文字', 'observed')
+        receive('90102', '@全体成员', 'observed', atType=1)
+        receive('90103', '@momo', 'completed', atType=2, atNtUid='u_self', atUid='10001')
+        assert not decisions
+        social.put('qq', {'permissions': {'groupProactiveReply': True, 'proactive': False}})
+        core.configure_host_plugins([])
+        receive('90104', '@小明', 'observed', atType=2, atNtUid='u_request', atUid='40004')
+        receive('90105', 'momo，你觉得呢？', 'completed')
+        assert decisions == ['momo，你觉得呢？']
+        sends = [row for line in trace.read_text().splitlines() if (row := json.loads(line))['method'] == 'sendMsg']
+        assert [(row['chatType'], row['peerUid']) for row in sends] == [(2, '30003'), (2, '30003')]
+    finally:
+        core.closed.set()
+        worker.join(2)
 
 
 def await_http_state(client, endpoint, predicate):

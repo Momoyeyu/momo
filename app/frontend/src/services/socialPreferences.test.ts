@@ -37,6 +37,13 @@ describe('full QQ capability preferences',()=>{
     await writer.flush();
     expect(save).toHaveBeenCalledExactlyOnceWith({permissions:{friendRequests:true,groups:true,groupManagement:true},groupAllowlist:[{peerId:'123456'}],proactivePolicy:{recipientIds:['234567'],maxPerHour:3}});
   });
+  it('saves group reply preferences independently from private messaging',async()=>{
+    const save=vi.fn().mockResolvedValue(account);
+    const writer=createSocialPreferenceWriter({save,read:async()=>account});
+    writer.patch({permissions:{groupProactiveReply:true}});
+    await writer.flush();
+    expect(save).toHaveBeenCalledExactlyOnceWith({permissions:{groupProactiveReply:true}});
+  });
   it('coalesces proactive limits by changed field without overwriting recipients',async()=>{
     const save=vi.fn().mockResolvedValue(account);const writer=createSocialPreferenceWriter({save,read:async()=>account});
     writer.patch({proactivePolicy:{recipientIds:['234567'],maxPerHour:3}} as never);

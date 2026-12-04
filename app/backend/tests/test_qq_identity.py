@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 
 import pytest
 
@@ -60,10 +62,67 @@ def test_quote_wake_requires_accepted_message_in_same_group():
         conn.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)",
                      ("send", "old", 0, "completed", json.dumps(payload),
                       json.dumps({"externalMessageId": "42", "deliveryStatus": "provider_accepted"}), db.now_iso()))
-    assert social.authorize_event(group_event(replyMessageId="42"))["allowReply"] is True
-    assert social.authorize_event(group_event(replyMessageId="43"))["allowReply"] is False
+    assert social.authorize_event(group_event(replyMessageId="42"))["allowReply"] is False
+    assert social.authorize_event(group_event(replyMessageId="42", mentionedSelf=True))["allowReply"] is True
+    social.put("qq", {"permissions": {"groupProactiveReply": True}})
+    quote = social.authorize_event(group_event(replyMessageId="42"))
+    assert (quote["reviewGroupRelevance"], quote["quotesSelf"], quote["allowReply"]) == (True, True, False)
+    assert social.authorize_event(group_event(replyMessageId="42"), group_relevant=True)["allowReply"]
+    assert not social.authorize_event(group_event(replyMessageId="43"))["reviewGroupRelevance"]
     with social.lock:
         data = social._read()
         data["qq"]["groupAllowlist"].append({"peerId": "56789"})
         social._write(data)
     assert social.authorize_event(group_event(peerId="group:56789", groupId="56789", replyMessageId="42"))["allowReply"] is False
+
+
+@pytest.mark.parametrize(("related", "change", "expected"), [
+    (True, None, "queued"), (False, None, "observed"), (True, "revoke", "observed"),
+    (True, "lease_expires", "observed"), (True, "full_inbox", "observed"),
+])
+def test_group_review_stays_silent_until_approved_and_current(monkeypatch, related, change, expected):
+    from app.services import qq_group_relevance
+    configure()
+    social.put("qq", {"permissions": {"groupProactiveReply": True}})
+    core = Coordinator()
+    monkeypatch.setattr("app.services.intro.restricted", lambda: False)
+    core.mode = "meeting"
+    core.owner = {"expiresAt": time.monotonic() + 30, "leaseId": "live"}
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def check(row, *, self_quote):
+        assert not self_quote
+        calls.append(row["raw_external_id"])
+        entered.set()
+        assert release.wait(3)
+        return related
+
+    monkeypatch.setattr(qq_group_relevance, "relevant", check)
+    event = group_event(text="momo，说的是这个吗？")
+    core.event("inbox", event)
+    try:
+        assert entered.wait(2)
+        core.event("inbox", event)
+        assert core.phone_activity() is None and core.snapshot()["busy"] is False
+        assert db.query("SELECT status FROM inbox")[0]["status"] == "observed"
+        # Explicit @ does not wait for the pending judgement.
+        core.event("inbox", group_event(externalMessageId="explicit", mentionedSelf=True))
+        assert db.query("SELECT status FROM inbox WHERE raw_external_id='explicit'")[0]["status"] == "queued"
+        if change == "revoke":
+            social.put("qq", {"permissions": {"groupProactiveReply": False}})
+        elif change == "lease_expires":
+            core.owner["expiresAt"] = time.monotonic() - 1
+        elif change == "full_inbox":
+            with db.tx() as conn:
+                for i in range(127):
+                    conn.execute("""INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at)
+                                    VALUES(?, 'meeting', '', ?, 'pending', 'queued', ?, ?)""",
+                                 (str(i), str(i), str(i), db.now_iso()))
+    finally:
+        release.set()
+        with core.condition:
+            assert core.condition.wait_for(lambda: core.group_review_thread is None, timeout=3)
+    row = db.query("SELECT * FROM inbox WHERE raw_external_id='event-1'")[0]
+    assert row["status"] == expected
+    assert calls == ["event-1"]

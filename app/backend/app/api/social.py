@@ -21,6 +21,7 @@ class PermissionIn(BaseModel):
     media: bool | None = None
     friendRequests: bool | None = None
     groups: bool | None = None
+    groupProactiveReply: StrictBool | None = None
     groupManagement: bool | None = None
 
 

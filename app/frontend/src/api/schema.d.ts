@@ -2384,6 +2384,8 @@ export interface components {
             friendRequests?: boolean | null;
             /** Groupmanagement */
             groupManagement?: boolean | null;
+            /** Groupproactivereply */
+            groupProactiveReply?: boolean | null;
             /** Groups */
             groups?: boolean | null;
             /** History */

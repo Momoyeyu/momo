@@ -110,7 +110,7 @@ def _public_qq_runtime_status(value):
 PROVIDERS = ("qq",)
 BASE_CAPABILITIES = dict.fromkeys(("receive", "reply", "contacts", "history", "media"), True)
 PERMISSIONS = {**BASE_CAPABILITIES, "proactive": False, "friendRequests": False,
-               "groups": False, "groupManagement": False}
+               "groups": False, "groupManagement": False, "groupProactiveReply": False}
 CAPABILITIES = {**dict.fromkeys(PERMISSIONS, True), "ownerBinding": True}
 PROACTIVE_POLICY = {"recipientIds": [], "maxPerHour": 6, "minIntervalSeconds": 60,
                     "quietStart": 22, "quietEnd": 8}
@@ -223,6 +223,8 @@ class SocialAccounts:
                 supported = health.get("capabilities", {})
                 if isinstance(supported, dict):
                     value["capabilities"] = {k: bool(v and supported.get(k, k == "ownerBinding")) for k, v in CAPABILITIES.items()}
+                    # Reply selection runs locally for every adapter that supports groups.
+                    value["capabilities"]["groupProactiveReply"] = value["capabilities"]["groups"]
         return value
 
     def list_accounts(self):
@@ -505,7 +507,7 @@ class SocialAccounts:
         return "owner" if not peer.startswith("group:") and account.get("ownerPeerId") == peer else "social:" + hashlib.sha256(
             json.dumps([account["provider"], account["accountId"], peer], separators=(",", ":")).encode()).hexdigest()
 
-    def authorize_event(self, event):
+    def authorize_event(self, event, *, group_relevant=False):
         if not mods.integration_root("momo.qq"):
             return None
         with self.lock:
@@ -559,12 +561,19 @@ class SocialAccounts:
             from .qq_context import accepted_quote, metadata
             details = metadata(event)
             reply = account["permissions"]["reply"]
-            if kind == "group":
-                reply = reply and (details.get("mentionedSelf") is True
-                                   or accepted_quote(account, peer, details.get("replyMessageId"), details.get("replySequence")))
+            review = False
+            self_quote = False
+            if kind == "group" and reply and not details.get("mentionedSelf"):
+                reply = False
+                if account["permissions"].get("groupProactiveReply") is True:
+                    from .qq_group_relevance import candidate
+                    self_quote = accepted_quote(account, peer, details.get("replyMessageId"), details.get("replySequence"))
+                    if candidate(details, self_quote=self_quote, text=event["text"]):
+                        reply = group_relevant
+                        review = not reply
             audience = self._audience(account, peer)
             return {**event, "qqMetadata": details, "policyRevision": account["policyRevision"], "audience": audience,
-                    "pluginId": account["id"], "allowReply": reply}
+                    "pluginId": account["id"], "allowReply": reply, "reviewGroupRelevance": review, "quotesSelf": self_quote}
 
     def authorize_send(self, account_id, peer_id, revision, *, audience):
         if not mods.integration_root("momo.qq"):

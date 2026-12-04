@@ -3,7 +3,7 @@ import {runtimeFetch} from './runtime';
 import {createSocialPreferenceWriter,permissionPatch,type SocialPreferencePatch} from './socialPreferences';
 
 export type SocialProvider='qq';
-export type SocialPermissions=Record<'receive'|'reply'|'proactive'|'contacts'|'history',boolean>&Partial<Record<'media'|'friendRequests'|'groups'|'groupManagement',boolean>>;
+export type SocialPermissions=Record<'receive'|'reply'|'proactive'|'contacts'|'history',boolean>&Partial<Record<'media'|'friendRequests'|'groups'|'groupManagement'|'groupProactiveReply',boolean>>;
 export interface SocialProactivePolicy {recipientIds:string[];maxPerHour:number;minIntervalSeconds:number;quietStart:number;quietEnd:number}
 export const DEFAULT_PROACTIVE_POLICY:SocialProactivePolicy={recipientIds:[],maxPerHour:6,minIntervalSeconds:60,quietStart:22,quietEnd:8};
 export interface SocialPeer {peerId:string;label?:string}

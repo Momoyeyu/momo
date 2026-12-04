@@ -41,6 +41,27 @@ def test_base_capabilities_are_available_to_legacy_accounts_and_clients(monkeypa
     assert social.authorize_event({**event(), "peerId": "33333", "senderId": "33333"}) is None
 
 
+def test_group_proactive_reply_is_independent_and_defaults_off_for_existing_accounts():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.social import social
+
+    account(social, permissions={"groups": True, "proactive": True})
+    legacy = social._read()
+    legacy["qq"]["permissions"].pop("groupProactiveReply", None)
+    social._write(legacy)
+    assert social.get("qq")["permissions"]["groupProactiveReply"] is False
+    client = TestClient(app)
+    url = "/api/social/accounts/qq"
+    response = client.put(url, json={"permissions": {"groupProactiveReply": True}})
+    assert response.status_code == 200
+    assert response.json()["permissions"]["proactive"] is True
+    client.put(url, json={"permissions": {"proactive": False}}).raise_for_status()
+    permissions = SocialAccounts().host_configs()[0]["permissions"]
+    assert permissions["groupProactiveReply"] is True
+    assert permissions["proactive"] is False
+
+
 def test_groups_require_explicit_group_scope_and_never_inherit_owner_memory():
     store = SocialAccounts(); account(store, permissions={'groups':True}, groupAllowlist=[{'peerId':'30003'}])
     raw=store._read();raw['qq']['ownerPeerId']='20002';store._write(raw)
