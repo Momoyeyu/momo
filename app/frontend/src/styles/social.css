@@ -91,7 +91,7 @@
 .social-permission-group + .social-permission-group { margin-top:20px; }
 .social-permission-group h4 { margin:0 0 4px;font-size:12px;font-weight:500;color:var(--text-faint); }
 .social-permission-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:26px; }
-.social-permission-grid .opt-row { min-width:0;min-height:48px; }
+.social-permission-grid .opt-row { min-width:0;min-height:48px;border-bottom:0; }
 .social-permission-grid .opt-label { width:auto;flex:1;min-width:0; }
 .social-permission-grid .opt-ctl { flex:none; }
 .social-policy-section { border-top:1px solid var(--line);padding-top:20px;margin-top:20px; }

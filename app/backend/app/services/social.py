@@ -102,9 +102,9 @@ def _public_qq_runtime_status(value):
 
 
 PROVIDERS = ("qq",)
-PERMISSIONS = {"receive": True, "reply": True, "proactive": False,
-               "contacts": False, "history": False, "media": True,
-               "friendRequests": False, "groups": False, "groupManagement": False}
+BASE_CAPABILITIES = dict.fromkeys(("receive", "reply", "contacts", "history", "media"), True)
+PERMISSIONS = {**BASE_CAPABILITIES, "proactive": False, "friendRequests": False,
+               "groups": False, "groupManagement": False}
 CAPABILITIES = {**dict.fromkeys(PERMISSIONS, True), "ownerBinding": True}
 PROACTIVE_POLICY = {"recipientIds": [], "maxPerHour": 6, "minIntervalSeconds": 60,
                     "quietStart": 22, "quietEnd": 8}
@@ -150,7 +150,7 @@ class SocialAccounts:
                 # account or carry an old gateway credential into the host.
                 managed = account.get("transport") == "managed"
                 account = {**self._default("qq"), **account}
-                account["permissions"] = {**PERMISSIONS, **account.get("permissions", {}), "media": True}
+                account["permissions"] = {**PERMISSIONS, **account.get("permissions", {}), **BASE_CAPABILITIES}
                 account["proactivePolicy"] = {**copy.deepcopy(PROACTIVE_POLICY), **account.get("proactivePolicy", {})}
                 if not managed:
                     account["enabled"] = False
@@ -406,7 +406,7 @@ class SocialAccounts:
                     raise SocialError("Unknown permission")
                 if any(not isinstance(value, bool) or value and not CAPABILITIES[key] for key, value in grants.items()):
                     raise SocialError("A requested permission is not supported")
-                account["permissions"] = {**account["permissions"], **grants, "media": True}
+                account["permissions"] = {**account["permissions"], **grants, **BASE_CAPABILITIES}
             for list_key in ("allowlist", "groupAllowlist"):
                 if list_key not in values:
                     continue
@@ -451,10 +451,15 @@ class SocialAccounts:
             if rebound:
                 account["ownerPeerId"] = None
                 account.pop("ownerChallenge", None)
-            account["policyRevision"] = int(old["policyRevision"]) + 1
+            # Old clients may keep submitting switches for the built-in QQ
+            # capabilities. Such writes must not revoke active conversations.
+            refresh = set(values) != {"permissions"} or account["permissions"] != old["permissions"]
+            if refresh:
+                account["policyRevision"] = int(old["policyRevision"]) + 1
             data[provider] = account
             self._write(data)
-        self._refresh()
+        if refresh:
+            self._refresh()
         return self.get(provider)
 
     def host_configs(self):

@@ -19,8 +19,9 @@ def test_only_granted_qq_tools_are_projected_and_remote_cannot_get_admin(monkeyp
                                  for schema in tools(source)['qq_read']['parameters']['oneOf']}
     assert {'friends', 'friend', 'history', 'group_members'} <= operations('meeting')
     assert 'friend' not in operations('qq')
-    social.put('qq', {'permissions': {'history': False}})
-    assert 'history' not in operations('meeting')
+    social.put('qq', {'permissions': {'groups': False}})
+    assert 'group_members' not in operations('meeting')
+    assert 'history' in operations('meeting')
 
 
 def test_social_tool_uses_the_coordinator_not_direct_host(monkeypatch):

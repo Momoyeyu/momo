@@ -14,7 +14,7 @@ describe('social configuration boundary',()=>{
     const staleDraft={token:'obsolete-secret',enabled:false,accountId:'a',expectedSelfId:'123',endpoint:'ws://127.0.0.1:3001',transport:'external',permissions:{receive:false,reply:false,proactive:false,contacts:false,history:false},allowlistEnabled:false,allowlist:[]};
     await saveSocialAccount('qq',staleDraft);
     const body=JSON.parse(String(vi.mocked(apiJson).mock.calls[0]?.[1]?.body));
-    expect(body).toEqual({enabled:false,expectedSelfId:'123',permissions:staleDraft.permissions,allowlistEnabled:false,allowlist:[]});
+    expect(body).toEqual({enabled:false,expectedSelfId:'123',permissions:{proactive:false},allowlistEnabled:false,allowlist:[]});
   });
   it('rejects an incomplete accounts response so Settings can show its retry state',async()=>{
     vi.mocked(apiJson).mockResolvedValueOnce({});
@@ -29,7 +29,7 @@ describe('social configuration boundary',()=>{
   it('can save displayed policy without enabling a first-time managed account before verified connect',async()=>{
     await saveSocialAccount('qq',{enabled:undefined,permissions:{receive:false,reply:false,proactive:false,contacts:false,history:false},allowlistEnabled:true,allowlist:[]});
     const body=JSON.parse(String(vi.mocked(apiJson).mock.calls[0]?.[1]?.body));
-    expect(body).not.toHaveProperty('enabled');expect(body.permissions.reply).toBe(false);expect(body.allowlist).toEqual([]);
+    expect(body).not.toHaveProperty('enabled');expect(body.permissions).toEqual({proactive:false});expect(body.allowlist).toEqual([]);
   });
   it('keeps full permission scopes in auto-save',async()=>{
     const patch={permissions:{groups:true,groupManagement:true},groupAllowlist:[{peerId:'12345'}],proactivePolicy:{recipientIds:['23456'],maxPerHour:3}};

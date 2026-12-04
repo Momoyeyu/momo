@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useT} from '../../i18n';
-import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialPermission,type SocialRecord} from '../../services/socialClient';
-import type {SocialPreferencePatch} from '../../services/socialPreferences';
+import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialRecord} from '../../services/socialClient';
+import type {EditableSocialPermission,SocialPreferencePatch} from '../../services/socialPreferences';
 import type {QQLoginErrorCode,QQRuntimeAction,QQRuntimeState} from '../../services/qqRuntimeClient';
 import FieldRow from '../../ui/FieldRow';
 import Hint from '../../ui/Hint';
@@ -12,7 +12,10 @@ import QQLoginPanel from './QQLoginPanel';
 import QQOwnerBinding from './QQOwnerBinding';
 
 const TABS=['account','permissions','records'] as const;
-const PERMISSION_GROUPS:{id:string;permissions:SocialPermission[]}[]=[{id:'messages',permissions:['receive','reply']},{id:'account',permissions:['proactive','contacts','history','friendRequests']},{id:'groups',permissions:['groups','groupManagement']}];
+const PERMISSION_GROUPS:{id:string;permissions:EditableSocialPermission[]}[]=[
+  {id:'account',permissions:['proactive','friendRequests']},
+  {id:'groups',permissions:['groups','groupManagement']},
+];
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 const RECORD_ACTIONS=new Map([
   ['contacts.list','contacts'],['contacts.get','contactProfile'],['contacts.remark','friendRemark'],['message.send','messageSend'],['history.list','history'],['private.send','privateSend'],

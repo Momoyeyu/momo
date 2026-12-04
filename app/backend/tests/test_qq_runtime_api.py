@@ -32,7 +32,7 @@ def logged_out_status():
 def enabled_account():
     account = social._default("qq")
     account.update(enabled=True, expectedSelfId="10001", ownerPeerId="20002",
-                   permissions={**account["permissions"], "reply": False},
+                   permissions={**account["permissions"], "friendRequests": True},
                    allowlistEnabled=True, allowlist=[{"peerId": "20002", "label": "owner"}])
     social._write({"qq": account})
     return copy.deepcopy(account)
@@ -75,7 +75,7 @@ def test_qr_is_authenticated_noncacheable_and_never_in_general_account_state(pri
 def test_begin_pins_stored_identity_without_overwriting_account_or_boot(private_host, monkeypatch):
     monkeypatch.setattr(social, "_refresh", lambda: None)
     social.put("qq", {"accountId": "qq-main", "expectedSelfId": "10001",
-                      "permissions": {"receive": False, "reply": False}})
+                      "permissions": {"receive": False, "friendRequests": True}})
     before = social._path().read_bytes()
     response = TestClient(app).post("/api/social/accounts/qq/runtime/begin", json={})
     assert response.status_code == 200
@@ -111,7 +111,7 @@ def test_status_binds_authenticated_identity_without_enabling_a_channel(private_
 
 def test_verified_first_identity_binding_preserves_existing_scope_and_owner_metadata(private_host):
     account = social._default("qq")
-    account.update(ownerPeerId="20002", permissions={**account["permissions"], "reply": False},
+    account.update(ownerPeerId="20002", permissions={**account["permissions"], "friendRequests": True},
                    allowlistEnabled=True, allowlist=[{"peerId": "20002", "label": "owner"}])
     social._write({"qq": account})
     private_host[1].update(status="connected", connected=True, actualSelfId="10001", qr=None)
@@ -375,7 +375,7 @@ def test_retired_provider_cannot_access_native_login_actions(private_host):
 def test_explicit_login_configures_chat_once_with_existing_policy(private_host, monkeypatch):
     from app.services.social import PERMISSIONS
     account = social._default("qq")
-    account.update(expectedSelfId="10001", allowlistEnabled=True, allowlist=[], permissions={**PERMISSIONS, "reply": False})
+    account.update(expectedSelfId="10001", allowlistEnabled=True, allowlist=[], permissions={**PERMISSIONS, "friendRequests": True})
     social._write({"qq": account})
     ready = login_status(status="connected", connected=True, actualSelfId="10001", qr=None)
     refreshes = []

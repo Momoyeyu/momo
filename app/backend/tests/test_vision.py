@@ -97,12 +97,12 @@ def test_deletion_is_durable_but_keeps_reference():
     assert 'image_url' not in json.dumps(turn.build_messages(state.load(),'what was it?'))
 
 
-def test_incoming_qq_images_do_not_require_history_but_match_exact_event(monkeypatch, enabled_qq_mod):
+def test_incoming_qq_images_match_the_admitted_event_and_conversation(monkeypatch, enabled_qq_mod):
     from app.services.social import social,SocialError
     from app.services.coordinator import Coordinator,current_run
     from conftest import configured_native_social
     configured()
-    account=configured_native_social(social,permissions={'receive':True,'reply':True,'media':True,'history':False})
+    account=configured_native_social(social,permissions={'receive':True,'reply':True,'media':True})
     raw=social._read();raw['qq']['ownerPeerId']='20002';social._write(raw)
     coordinator=Coordinator()
     refs=[{'kind':'image','elementId':'element1','messageId':'msg1','name':'photo.png','size':100}]
@@ -111,7 +111,7 @@ def test_incoming_qq_images_do_not_require_history_but_match_exact_event(monkeyp
     try:
         args={'peerId':'20002','messageId':'msg1','elementId':'element1'}
         assert social.authorize_action('media.incoming',args)['action']=='media.incoming'
-        with pytest.raises(SocialError):social.authorize_action('media.fetch',args)
+        with pytest.raises(SocialError):social.authorize_action('media.fetch',{**args,'peerId':'30003'},audience=social._audience(social._account('qq'),'20002'))
         with pytest.raises(SocialError):social.authorize_action('media.incoming',{**args,'elementId':'other'})
         def action(name,args):
             auth=social.authorize_action(name,args)
@@ -120,7 +120,7 @@ def test_incoming_qq_images_do_not_require_history_but_match_exact_event(monkeyp
         monkeypatch.setattr(coordinator,'social_action',action)
         ids=vision.qq_images(coordinator,incoming)
         assert len(ids)==1 and vision.for_run(incoming['run_id'])[0]['id']==ids[0]
-        social.put('qq',{'permissions':{'receive':False}})
+        social.put('qq',{'allowlistEnabled':True, 'allowlist':[]})
         with pytest.raises(vision.VisionError):vision.body(ids[0])
     finally:current_run.reset(token)
 

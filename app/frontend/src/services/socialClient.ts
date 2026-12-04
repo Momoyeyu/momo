@@ -1,9 +1,7 @@
 import {apiJson,jsonInit} from './http';
-import {createSocialPreferenceWriter,type SocialPreferencePatch} from './socialPreferences';
+import {createSocialPreferenceWriter,permissionPatch,type SocialPreferencePatch} from './socialPreferences';
 
 export type SocialProvider='qq';
-export const SOCIAL_PERMISSIONS=['receive','reply','proactive','contacts','history','media','friendRequests','groups','groupManagement'] as const;
-export type SocialPermission=typeof SOCIAL_PERMISSIONS[number];
 export type SocialPermissions=Record<'receive'|'reply'|'proactive'|'contacts'|'history',boolean>&Partial<Record<'media'|'friendRequests'|'groups'|'groupManagement',boolean>>;
 export interface SocialProactivePolicy {recipientIds:string[];maxPerHour:number;minIntervalSeconds:number;quietStart:number;quietEnd:number}
 export const DEFAULT_PROACTIVE_POLICY:SocialProactivePolicy={recipientIds:[],maxPerHour:6,minIntervalSeconds:60,quietStart:22,quietEnd:8};
@@ -15,7 +13,7 @@ export interface SocialAccount {
   proactivePolicy?:SocialProactivePolicy;groupAllowlist?:SocialPeer[];
   status:string;actualSelfId?:string;policyRevision:number;error?:string;
   transport:'managed';
-  capabilities:Partial<Record<SocialPermission|'ownerBinding',boolean>>;
+  capabilities:Partial<Record<keyof SocialPermissions|'ownerBinding',boolean>>;
 }
 export interface SocialDraft {
   enabled:boolean;expectedSelfId:string;
@@ -42,12 +40,12 @@ export async function socialAccounts(signal?:AbortSignal):Promise<{accounts:Soci
 }
 export function saveSocialAccount(provider:SocialProvider,draft:Partial<SocialDraft>):Promise<SocialAccount> {
   const {enabled,expectedSelfId,permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}=draft;
-  const body={enabled,expectedSelfId,permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist};
+  const body={enabled,expectedSelfId,permissions:permissionPatch(permissions),allowlistEnabled,allowlist,proactivePolicy,groupAllowlist};
   return apiJson(`/api/social/accounts/${provider}`,jsonInit('PUT',body));
 }
 export function saveSocialPreferences(provider:SocialProvider,patch:SocialPreferencePatch):Promise<SocialAccount> {
   const {permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}=patch;
-  return apiJson(`/api/social/accounts/${provider}`,jsonInit('PUT',{permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}));
+  return apiJson(`/api/social/accounts/${provider}`,jsonInit('PUT',{permissions:permissionPatch(permissions),allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}));
 }
 // Each provider has one write order even when a modal or settings page unmounts.
 const preferenceWriters=new Map<SocialProvider,ReturnType<typeof createSocialPreferenceWriter<SocialAccount>>>();

@@ -44,7 +44,7 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await page.mouse.move(20,20);
     await page.waitForTimeout(450); // Let the horizontal tab transition finish for visual evidence.
     await page.screenshot({path:info.outputPath('qq-permissions.png')});
-    for(const name of ['主动私信','读取联系人','读取历史','附件与媒体','处理好友申请','群聊','群管理'])await expect(dialog.getByRole('switch',{name,exact:true})).toBeEnabled();
+    for(const name of ['主动私信','处理好友申请','群聊','群管理'])await expect(dialog.getByRole('switch',{name,exact:true})).toBeEnabled();
     await expect(dialog.locator('.social-unsupported')).toHaveCount(0);
     const policy=dialog.locator('.social-allowlist');
     await expect(policy.getByRole('switch')).toHaveAttribute('aria-checked','false');
@@ -62,10 +62,10 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await expect(list.getByRole('listitem')).toHaveCount(2);
     await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].allowlist.map((p:{peerId:string})=>p.peerId))).toEqual(['12345','23456']);
     await input.fill('12345');await input.press('Enter');await expect(dialog.getByRole('alert')).toContainText('重复');
-    await dialog.getByRole('switch',{name:'回复文字',exact:true}).click();
-    await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].permissions.reply)).toBe(false);
+    await dialog.getByRole('switch',{name:'处理好友申请',exact:true}).click();
+    await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].permissions.friendRequests)).toBe(true);
     await expect(input).toHaveValue('12345');
-    await dialog.getByRole('switch',{name:'回复文字',exact:true}).click();
+    await dialog.getByRole('switch',{name:'处理好友申请',exact:true}).click();
     await dialog.getByRole('button',{name:'移除 QQ 号 12345',exact:true}).click();
     await dialog.getByRole('button',{name:'移除 QQ 号 23456',exact:true}).click();
     await expect(list.getByRole('listitem')).toHaveCount(0);

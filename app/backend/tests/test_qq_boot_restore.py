@@ -61,7 +61,7 @@ class CapturedHost:
 @pytest.fixture
 def boot_core(monkeypatch, enabled_qq_mod):
     store = SocialAccounts()
-    store.put("qq", {"expectedSelfId": "10001", "permissions": {"reply": False},
+    store.put("qq", {"expectedSelfId": "10001", "permissions": {"friendRequests": True},
                      "allowlistEnabled": True, "allowlist": []})
     data = store._read()
     data["qq"].update(enabled=True, ownerPeerId="20002")
@@ -107,7 +107,7 @@ def test_explicit_boot_restores_enabled_pinned_account_without_blocking_or_polic
     assert len(configured(host)) == 1
     account = configured(host)[0]["plugins"][0]
     assert account["expectedSelfId"] == "10001"
-    assert account["permissions"]["reply"] is False
+    assert account["permissions"]["friendRequests"] is True
     assert account["allowlistEnabled"] is True and account["allowlist"] == []
     assert store._path().read_bytes() == before
     assert core.phone_paused is True
@@ -186,13 +186,13 @@ def test_policy_edits_during_authentication_bind_only_the_latest_restrictive_gra
     host.begin_release.clear()
     core.enter("player")
     assert host.begin_started.wait(.3)
-    store.put("qq", {"permissions": {"receive": False, "reply": False},
+    store.put("qq", {"permissions": {"friendRequests": False, "groupManagement": False},
                      "allowlistEnabled": True, "allowlist": []})
     before = store._path().read_bytes()
     host.begin_release.set()
     joined(core)
     account = configured(host)[0]["plugins"][0]
-    assert account["permissions"]["receive"] is False and account["permissions"]["reply"] is False
+    assert account["permissions"]["friendRequests"] is False and account["permissions"]["groupManagement"] is False
     assert account["allowlistEnabled"] is True and account["allowlist"] == []
     assert store._path().read_bytes() == before
 
@@ -248,14 +248,14 @@ def test_new_boot_after_policy_change_is_coalesced_while_old_authentication_wait
     host.begin_release.clear()
     first = core.enter("player")
     assert host.begin_started.wait(.3)
-    store.put("qq", {"permissions": {"reply": True}})
+    store.put("qq", {"permissions": {"friendRequests": False}})
     core.leave("player", first["leaseId"])
     core.enter("player")
     assert len([method for method, _, _ in host.calls if method == "qq.runtime.restore"]) == 1
     host.begin_release.set()
     joined(core)
     assert configured(host)
-    assert all(item["plugins"][0]["permissions"]["reply"] is True for item in configured(host))
+    assert all(item["plugins"][0]["permissions"]["friendRequests"] is False for item in configured(host))
     assert len([method for method, _, _ in host.calls if method == "qq.runtime.restore"]) == 1
 
 

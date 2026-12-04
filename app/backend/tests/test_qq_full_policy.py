@@ -15,16 +15,30 @@ def event(**changes):
                 conversationKind='private', externalMessageId='message-1', text='hello', **changes)
 
 
-def test_new_grants_default_closed_and_survive_old_account_files():
-    store = SocialAccounts()
-    current = account(store)
-    for permission in ['proactive','contacts','history','friendRequests','groups','groupManagement']:
-        assert current['permissions'][permission] is False
-    assert current['permissions']['media'] is True
-    assert current['groupAllowlist'] == []
-    assert current['proactivePolicy']['recipientIds'] == []
-    raw = store._read(); raw['qq']['permissions'] = {'receive':True,'reply':True}; store._write(raw)
-    assert store.get('qq')['permissions']['groups'] is False
+def test_base_capabilities_are_available_to_legacy_accounts_and_clients(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.social import social
+
+    base = ("receive", "reply", "contacts", "history", "media")
+    current = account(social, allowlistEnabled=True, allowlist=[{"peerId":"20002"}])
+    raw = social._read()
+    raw["qq"]["permissions"] = dict.fromkeys(base, False)
+    social._write(raw)
+    client = TestClient(app)
+    account_url = "/api/social/accounts"
+    legacy = client.get(account_url).json()["accounts"][0]
+    assert all(legacy["permissions"][name] for name in base)
+    assert all(not legacy["permissions"][name] for name in ("proactive","friendRequests","groups","groupManagement"))
+    assert not legacy["groupAllowlist"] and not legacy["proactivePolicy"]["recipientIds"]
+
+    monkeypatch.setattr(social, "_refresh", lambda: pytest.fail("Compatibility flags cannot interrupt active work"))
+    saved = client.put(account_url + "/qq", json={"permissions": dict.fromkeys(base, False)}).json()
+    assert saved["permissions"] == legacy["permissions"]
+    assert saved["policyRevision"] == current["policyRevision"]
+    assert social.host_configs()[0]["permissions"] == saved["permissions"]
+    assert social.authorize_event(event())["allowReply"] is True
+    assert social.authorize_event({**event(), "peerId": "33333", "senderId": "33333"}) is None
 
 
 def test_groups_require_explicit_group_scope_and_never_inherit_owner_memory():
@@ -59,7 +73,7 @@ def test_actions_obey_grants_current_revision_and_remote_recipient_isolation():
     store.authorize_action('history.list',{'peerId':'20002'},audience=remote)
     with pytest.raises(SocialError):store.authorize_action('history.list',{'peerId':'30003'},audience=remote)
     with pytest.raises(SocialError):store.authorize_action('history.list',{'peerId':'20002'},revision=current['policyRevision']-1,local_owner=True)
-    store.put('qq',{'permissions':{'history':False}})
+    store.put('qq',{'allowlist':[]})
     with pytest.raises(SocialError):store.authorize_action('history.list',{'peerId':'20002'},local_owner=True)
 
 

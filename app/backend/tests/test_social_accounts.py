@@ -90,11 +90,12 @@ def test_identity_permissions_revision_and_echo_are_rechecked():
     assert store.authorize_event(event(selfId="wrong")) is None
     assert store.authorize_event(event(senderId="10001")) is None
     assert store.authorize_event(event(conversationKind="group")) is None
-    store.put("qq", {"permissions": {"receive": True, "reply": False}})
+    audience = store.authorize_event(event())["audience"]
+    store.put("qq", {"allowlistEnabled": True, "allowlist": []})
     with pytest.raises(SocialError):
-        store.authorize_send("qq-main", "20002", rev, audience=store.authorize_event(event())["audience"])
+        store.authorize_send("qq-main", "20002", rev, audience=audience)
     with pytest.raises(SocialError):
-        store.authorize_send("qq-main", "20002", rev + 1, audience=store.authorize_event(event())["audience"])
+        store.authorize_send("qq-main", "20002", rev + 1, audience=audience)
 
 
 def test_native_account_configuration_is_outside_default_export():

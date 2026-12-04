@@ -51,7 +51,7 @@ export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:
       setStatus('error');
     }
   };
-  const ready=account.enabled&&account.permissions.receive&&qqNumber.test(number.trim())&&number.trim()!==account.expectedSelfId;
+  const ready=account.enabled&&qqNumber.test(number.trim())&&number.trim()!==account.expectedSelfId;
   return <form className="qq-identity-form" onSubmit={event=>{event.preventDefault();void submit();}}>
     <label htmlFor="qq-owner-number">{t('social.myQQ')}</label>
     <div className="social-contact-add">

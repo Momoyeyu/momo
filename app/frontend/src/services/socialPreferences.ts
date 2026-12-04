@@ -1,6 +1,20 @@
-import {SOCIAL_PERMISSIONS,type SocialPeer,type SocialPermissions,type SocialProactivePolicy} from './socialClient';
+import type {SocialPeer,SocialPermissions,SocialProactivePolicy} from './socialClient';
+
+const editablePermissions=['proactive','friendRequests','groups','groupManagement'] as const;
+export type EditableSocialPermission=typeof editablePermissions[number];
+type PermissionPatch=Partial<Record<EditableSocialPermission,boolean>>;
+
+export function permissionPatch(values?:Partial<SocialPermissions>):PermissionPatch|undefined {
+  if(!values)return undefined;
+  const patch:PermissionPatch={};
+  for(const key of editablePermissions){
+    if(typeof values[key]==='boolean')patch[key]=values[key];
+  }
+  return Object.keys(patch).length?patch:undefined;
+}
+
 export interface SocialPreferencePatch {
-  permissions?:Partial<SocialPermissions>;
+  permissions?:PermissionPatch;
   allowlistEnabled?:boolean;
   allowlist?:SocialPeer[];
   groupAllowlist?:SocialPeer[];
@@ -9,11 +23,8 @@ export interface SocialPreferencePatch {
 
 function project(value:SocialPreferencePatch):SocialPreferencePatch {
   const patch:SocialPreferencePatch={};
-  if(value.permissions){
-    const permissions:Partial<SocialPermissions>={};
-    for(const key of SOCIAL_PERMISSIONS)if(typeof value.permissions[key]==='boolean')permissions[key]=value.permissions[key];
-    if(Object.keys(permissions).length)patch.permissions=permissions;
-  }
+  const permissions=permissionPatch(value.permissions);
+  if(permissions)patch.permissions=permissions;
   if(typeof value.allowlistEnabled==='boolean')patch.allowlistEnabled=value.allowlistEnabled;
   if(Array.isArray(value.allowlist))patch.allowlist=value.allowlist.map(({peerId})=>({peerId}));
   if(Array.isArray(value.groupAllowlist))patch.groupAllowlist=value.groupAllowlist.map(({peerId})=>({peerId}));

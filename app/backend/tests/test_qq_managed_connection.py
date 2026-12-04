@@ -21,7 +21,7 @@ def native_host(monkeypatch):
         if method == "qq.runtime.status":
             return copy.deepcopy(native)
         if method == "channels.health":
-            return {"actualSelfId": "10001", "status": "connected", "executorQuiescent": True, "capabilities": {"receive": True, "reply": True}}
+            return {"actualSelfId": "10001", "status": "connected", "executorQuiescent": True, "capabilities": {"receive": True, "friendRequests": False}}
         raise AssertionError(method)
 
     monkeypatch.setattr(runtime, "started", True)
@@ -34,13 +34,13 @@ def native_host(monkeypatch):
 
 def test_explicit_managed_connection_binds_first_native_identity_without_granting_policy_or_boot(native_host):
     store = SocialAccounts()
-    store.put("qq", {"permissions": {"receive": False, "reply": False}, "allowlistEnabled": True, "allowlist": []})
+    store.put("qq", {"permissions": {"proactive": False, "friendRequests": True}, "allowlistEnabled": True, "allowlist": []})
     account = store.connect("qq", transport="managed")
     assert account["transport"] == "managed"
     assert account["enabled"] is True
     assert account["expectedSelfId"] == "10001"
-    assert account["permissions"]["receive"] is False
-    assert account["permissions"]["reply"] is False
+    assert account["permissions"]["proactive"] is False
+    assert account["permissions"]["friendRequests"] is True
     assert account["allowlistEnabled"] is True
     assert account["allowlist"] == []
     assert account["ownerPeerId"] is None
@@ -90,7 +90,7 @@ def test_native_enable_checks_settings_again_after_the_async_identity_query(nati
     def raced(method, params, timeout=None):
         result = original(method, params, timeout)
         if method == "qq.runtime.status":
-            store.put("qq", {"expectedSelfId": "99999", "permissions": {"reply": False}})
+            store.put("qq", {"expectedSelfId": "99999", "permissions": {"friendRequests": True}})
         return result
 
     monkeypatch.setattr(runtime.host, "request", raced)
@@ -116,7 +116,7 @@ def test_native_api_connection_cannot_be_replaced_by_arbitrary_process_configura
 def test_managed_permission_save_needs_no_legacy_endpoint_and_disable_is_immediate(native_host):
     store = SocialAccounts()
     store.connect("qq", transport="managed")
-    account = store.put("qq", {"permissions": {"reply": False}, "allowlistEnabled": True})
+    account = store.put("qq", {"permissions": {"friendRequests": True}, "allowlistEnabled": True})
     assert account["transport"] == "managed"
     assert account["enabled"] is True
     assert "endpoint" not in account
@@ -166,7 +166,7 @@ def test_generic_account_save_cannot_enable_disconnected_managed_business(native
 
 
 def quarantined_account(store):
-    store.put("qq", {"expectedSelfId": "10001", "permissions": {"reply": False},
+    store.put("qq", {"expectedSelfId": "10001", "permissions": {"friendRequests": True},
                      "allowlistEnabled": True, "allowlist": [{"peerId": "20002", "label": "friend"}]})
     data = store._read()
     data["qq"].update(enabled=False, quarantined=True, ownerPeerId="20002",
@@ -234,7 +234,7 @@ def test_failed_enable_verification_retains_previous_quarantine_and_disables_bus
     after = store._read()["qq"]
     assert after["enabled"] is False and after["quarantined"] is True
     assert after["policyRevision"] > before["policyRevision"]
-    assert after["ownerPeerId"] == "20002" and after["permissions"]["reply"] is False
+    assert after["ownerPeerId"] == "20002" and after["permissions"]["friendRequests"] is True
 
 
 def test_legacy_resume_cannot_bypass_fresh_native_admission(native_host):
@@ -256,13 +256,13 @@ def test_permission_autosave_after_logout_does_not_reenable_or_change_owner_scop
     store._write(data)
     store.disconnect("qq")
     before = store._read()["qq"]
-    account = store.put("qq", {"permissions": {"reply": False}, "allowlistEnabled": True, "allowlist": []})
+    account = store.put("qq", {"permissions": {"friendRequests": True}, "allowlistEnabled": True, "allowlist": []})
     assert account["enabled"] is False and account["ownerPeerId"] == "20002"
     assert account["expectedSelfId"] == before["expectedSelfId"]
     assert not store.host_configs()
     with pytest.raises(SocialError):
-        store.put("qq", {"enabled": True, "permissions": {"reply": True}})
-    assert store._read()["qq"]["permissions"]["reply"] is False
+        store.put("qq", {"enabled": True, "permissions": {"friendRequests": False}})
+    assert store._read()["qq"]["permissions"]["friendRequests"] is True
 
 
 def test_permission_endpoint_cannot_reassert_enabled_even_for_a_previously_enabled_account(native_host):
@@ -271,5 +271,5 @@ def test_permission_endpoint_cannot_reassert_enabled_even_for_a_previously_enabl
     native_host[0].update(status="disconnected", connected=False, actualSelfId=None)
     before = store._path().read_bytes()
     with pytest.raises(SocialError):
-        store.put("qq", {"enabled": True, "permissions": {"reply": False}})
+        store.put("qq", {"enabled": True, "permissions": {"friendRequests": True}})
     assert store._path().read_bytes() == before

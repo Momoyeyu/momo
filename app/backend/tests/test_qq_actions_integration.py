@@ -96,8 +96,8 @@ def test_scope_permission_revocation_and_focus_block_the_real_native_path(full_c
     assert invoke(core,'qq_send_private',{'peerId':'40004','text':'Not permitted'})['ok'] is False
     assert invoke(core,'qq_manage_group',{'peerId':'group:50005','operation':'setName','name':'Not permitted'})['ok'] is False
     assert trace.read_text()==before
-    social.put('qq',{'permissions':{'contacts':False}})
-    assert invoke(core,'qq_contacts',{})['ok'] is False
+    social.put('qq',{'permissions':{'friendRequests':False}})
+    assert invoke(core,'qq_friend_requests',{})['ok'] is False
     assert trace.read_text()==before
     with core.condition:core.focus=True
     try:assert invoke(core,'qq_history',{'peerId':'20002'})['ok'] is False
@@ -184,12 +184,12 @@ def test_local_qq_activity_indicator_does_not_change_owner_attention_authority(f
 
 
 @pytest.mark.parametrize('vision_on',[True,False])
-def test_current_image_crosses_cordis_and_native_without_history(full_chain,monkeypatch,vision_on):
+def test_current_image_crosses_cordis_and_native_with_optional_grants_off(full_chain,monkeypatch,vision_on):
     from app.core import state
     from app.services import dialogue_input, vision
     import base64
     core,trace=full_chain
-    social.put('qq',{'permissions':{'history':False}})
+    social.put('qq',{'permissions':{'groups':False, 'proactive':False}})
     core.configure_host_plugins([])
     cfg=state.load()['settings']['llm'];cfg.update(url='http://vision.test',model='vision',vision=vision_on)
     vision.schema()
@@ -234,7 +234,7 @@ def test_current_image_crosses_cordis_and_native_without_history(full_chain,monk
             assert vision.body(ids[0])[0][:2]==b'\xff\xd8'
         finally:coordinator.current_run.reset(token)
     assert 'downloadRichMedia' in trace.read_text()
-    assert social._account('qq')['permissions']['history'] is False
+    assert social._account('qq')['permissions']['proactive'] is False
 
 
 def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypatch):
@@ -244,7 +244,7 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
     core,_=full_chain
     called=[]
     def revoked(*args):
-        social.put('qq',{'permissions':{'receive':False}})
+        social.put('qq',{'allowlistEnabled':True, 'allowlist':[]})
         return []
     monkeypatch.setattr(vision,'qq_images',revoked)
     monkeypatch.setattr(llm,'chat_stream',lambda *a,**k:called.append(True) or iter([]))
