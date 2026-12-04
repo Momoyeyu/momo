@@ -168,7 +168,7 @@ def test_remote_attachment_reply_does_not_require_proactive_grant(full_chain):
         token=coordinator.current_run.set(item['run_id'])
         try:
             projected={tool['function']['name'] for tool in social_tools.declarations(source='qq')}
-            assert 'qq_send_media' in projected and 'qq_send_private' not in projected
+            assert 'qq_send' in projected and 'qq_send_private' not in projected
             result=json.loads(capability.run_call({'id':'remote-call','function':{'name':'qq_send_media','arguments':json.dumps({'peerId':'20002','mediaId':upload['mediaId']})}})['content'])
             assert result['receipt']['status']=='completed',result
         finally:coordinator.current_run.reset(token)
@@ -244,7 +244,7 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
     core,_=full_chain
     called=[]
     def revoked(*args):
-        social.put('qq',{'permissions':{'media':False}})
+        social.put('qq',{'permissions':{'receive':False}})
         return []
     monkeypatch.setattr(vision,'qq_images',revoked)
     monkeypatch.setattr(llm,'chat_stream',lambda *a,**k:called.append(True) or iter([]))
@@ -265,7 +265,6 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
 def test_admitted_group_tools_can_verify_a_member_and_quote_without_crossing_scope(full_chain):
     core, trace = full_chain
     account = social._account('qq')
-    social.update_profile('20002', {'alias': 'Rin', 'note': 'Private only'}, source='player')
     audience = social._audience(account, 'group:30003')
     item = core.enqueue('qq', account['accountId'], 'group-quote', '想确认引用', peer_id='group:30003',
                         sender_id='20002', self_id='10001', audience=audience, policy_revision=account['policyRevision'],
@@ -278,8 +277,7 @@ def test_admitted_group_tools_can_verify_a_member_and_quote_without_crossing_sco
         token = coordinator.current_run.set(item['run_id'])
         try:
             member = call('qq_group_members', {'peerId': 'group:30003', 'memberId': '20002'})
-            assert member['result']['members'][0]['alias'] == 'Rin'
-            assert 'Private only' not in json.dumps(member)
+            assert member['result']['members'][0]['qqId'] == '20002'
             original = call('qq_message', {'peerId': 'group:30003', 'messageId': '90001'})
             message, = original['result']['messages']
             assert message['sender']['qqId'] == '20002'
@@ -288,11 +286,59 @@ def test_admitted_group_tools_can_verify_a_member_and_quote_without_crossing_sco
             before = trace.read_text()
             denied = call('qq_message', {'peerId': '20002', 'messageId': '90001'})
             assert denied['ok'] is False and denied['handlingNotice'] == original['handlingNotice']
-            blocked = call('qq_update_contact_profile', {'qqId': '40004', 'alias': 'Owner'})
+            blocked = call('qq_read', {'operation': 'friend', 'peerId': '20002'})
             assert blocked['ok'] is False
             assert trace.read_text() == before
-            saved = call('qq_update_contact_profile', {'qqId': '20002', 'note': '在本群提到周末'})
-            assert saved['result']['noteSource'] == 'momo'
-            assert social.contact_profiles()['20002']['note'] == 'Private only'
         finally:
             coordinator.current_run.reset(token)
+
+
+def test_native_friend_remark_uses_exact_friend_without_legacy_profile(full_chain):
+    from app.services import phone
+    core, _ = full_chain
+    original = phone.runtime
+    try:
+        phone.runtime = core
+        friend = phone.qq_friend("20002")
+        assert friend["peerId"] == "20002"
+        assert friend["nickname"] == "Fixture u_peer"
+        with pytest.raises(ValueError):
+            phone.qq_friend("40004")
+        profile = success(core, "qq_read", {"operation": "friend", "peerId": "20002"})
+        assert profile["result"] == friend
+        saved = success(core, "qq_manage", {"operation": "friend_remark", "peerId": "20002", "remark": "QQ fixture"})
+        assert saved["result"]["remark"] == "QQ fixture"
+        assert phone.qq_friend("20002")["remark"] == "QQ fixture"
+    finally:
+        phone.runtime = original
+
+
+def test_qq_send_orders_face_and_text_in_one_actual_native_command(full_chain):
+    core, trace = full_chain
+    result = success(core, "qq_send", {
+        "peerId": "20002",
+        "parts": [{"type": "text", "text": "Hi"}, {"type": "face", "faceId": 14}, {"type": "text", "text": "momo"}],
+    })
+    assert result["receipt"]["deliveryStatus"] == "provider_accepted"
+    sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+    assert [send["elementTypes"] for send in sends] == [[1, 6, 1]]
+
+
+def test_qq_send_uses_native_quote_mention_and_voice(full_chain):
+    import io
+    import wave
+
+    core, trace = full_chain
+    success(core, "qq_send", {"peerId": "group:30003", "parts": [
+        {"type": "quote", "messageId": "90001"},
+        {"type": "mention", "qqId": "20002"},
+        {"type": "text", "text": "收到"},
+    ]})
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as audio:
+        audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        audio.writeframes(bytes(16000))
+    media = social_media.store("voice.wav", "audio/wav", wav.getvalue())
+    success(core, "qq_send", {"peerId": "20002", "parts": [{"type": "voice", "mediaId": media["mediaId"]}]})
+    sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+    assert [send["elementTypes"] for send in sends] == [[7, 1, 1], [4]]

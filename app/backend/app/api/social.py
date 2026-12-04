@@ -69,14 +69,6 @@ class OwnerChallengeIn(BaseModel):
     peerId: str = Field(min_length=1, max_length=160)
 
 
-class ContactProfileIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    selfId: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
-    groupId: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,19}$")
-    alias: str = Field(max_length=80)
-    note: str = Field(max_length=1000)
-
-
 class ReconcileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     commandId: str = Field(min_length=1, max_length=160)
@@ -225,18 +217,6 @@ def owner_challenge(provider: Provider, body: OwnerChallengeIn):
 @router.get("/{provider}/owner-challenge")
 def owner_binding(provider: Provider):
     return call(lambda: {"ownerPeerId": social._account(provider).get("ownerPeerId")})
-
-
-@router.get("/{provider}/contact-profiles")
-def contact_profiles(provider: Provider, selfId: str):
-    return call(lambda: {"profiles": social.contact_profiles(self_id=selfId)})
-
-
-@router.put("/{provider}/contact-profiles/{peer}")
-def update_contact_profile(provider: Provider, peer: str, body: ContactProfileIn):
-    return call(lambda: social.update_profile(peer, {"alias": body.alias, "note": body.note}, source="player",
-                                              group=f"group:{body.groupId}" if body.groupId else None,
-                                              self_id=body.selfId))
 
 
 @router.get("/{provider}/records")

@@ -8,15 +8,14 @@ import Hint from '../../ui/Hint';
 import Switch from '../../ui/Switch';
 import Select from '../../ui/Select';
 import QQScopeEditor from './QQScopeEditor';
-import QQMediaLibrary from './QQMediaLibrary';
 import QQLoginPanel from './QQLoginPanel';
-import {QQOwnerBinding,QQContactProfiles} from './QQIdentitySettings';
+import QQOwnerBinding from './QQOwnerBinding';
 
-const TABS=['account','contacts','permissions','records'] as const;
-const PERMISSION_GROUPS:{id:string;permissions:SocialPermission[]}[]=[{id:'messages',permissions:['receive','reply','media']},{id:'account',permissions:['proactive','contacts','history','friendRequests']},{id:'groups',permissions:['groups','groupManagement']}];
+const TABS=['account','permissions','records'] as const;
+const PERMISSION_GROUPS:{id:string;permissions:SocialPermission[]}[]=[{id:'messages',permissions:['receive','reply']},{id:'account',permissions:['proactive','contacts','history','friendRequests']},{id:'groups',permissions:['groups','groupManagement']}];
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 const RECORD_ACTIONS=new Map([
-  ['contacts.list','contacts'],['history.list','history'],['private.send','privateSend'],
+  ['contacts.list','contacts'],['contacts.get','contactProfile'],['contacts.remark','friendRemark'],['message.send','messageSend'],['history.list','history'],['private.send','privateSend'],
   ['group.send','groupSend'],['media.send','mediaSend'],['media.fetch','mediaFetch'],
   ['friends.listRequests','friendRequests'],['friends.respond','friendRespond'],
   ['groups.list','groups'],['groups.members','groupMembers'],['groups.manage','groupManage'],
@@ -89,16 +88,12 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         <QQOwnerBinding key={account.expectedSelfId} account={account} active={tab==='account'} onOwnerChanged={onOwnerChanged}/>
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
       </section>
-      <section id="social-panel-contacts" role="tabpanel" aria-labelledby="social-tab-contacts" aria-hidden={tab!=='contacts'} inert={tab!=='contacts'} className="social-pane">
-        {tab==='contacts'&&<QQContactProfiles key={account.expectedSelfId} account={account}/>}
-      </section>
       <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">
         <div className="social-permission-heading"><h3>{t('social.messagePermissions')}</h3><Hint text={t('social.permissionsHint')} side="down"/></div>
         <div className="social-permission-groups">{PERMISSION_GROUPS.map(group=><section className="social-permission-group" key={group.id} aria-label={t(`social.permissionGroups.${group.id}`)}><h4>{t(`social.permissionGroups.${group.id}`)}</h4><div className="social-permission-grid">{group.permissions.map(permission=><FieldRow key={permission} label={t(`social.permissions.${permission}`)} hint={t(`social.permissionHints.${permission}`)}><Switch title={t(`social.permissions.${permission}`)} on={draft.permissions[permission]===true} onChange={value=>patch({permissions:{[permission]:value}})}/></FieldRow>)}</div></section>)}</div>
         <div className="social-allowlist"><FieldRow label={t('social.allowlist')} hint={`${t('social.allowlistHint')}${draft.allowlistEnabled&&draft.allowlist.length===0?` ${t('social.allowlistEmpty')}`:''}`}><Switch title={t('social.allowlist')} on={draft.allowlistEnabled} onChange={allowlistEnabled=>patch({allowlistEnabled})}/></FieldRow>
           {draft.allowlistEnabled?<div className="social-scope-inset"><QQScopeEditor id="social-peer-input" label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>:null}
         </div>
-        {draft.permissions.media&&account.permissions.media?<QQMediaLibrary/>:null}
         {draft.permissions.proactive?<section className="social-policy-section social-proactive-policy" aria-label={t('social.proactiveSettings')}>
           <div className="social-permission-heading"><h3>{t('social.proactiveSettings')}</h3><Hint text={t('social.proactiveSettingsHint')} side="down"/></div>
           <QQScopeEditor id="social-proactive-input" label={t('social.proactiveRecipients')} hint={t('social.contactHint')} emptyHint={t('social.proactiveEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.proactiveRecipientList')} removeLabel={t('social.removeProactiveRecipient')} value={draft.proactivePolicy.recipientIds.map(peerId=>({peerId}))} onChange={peers=>patch({proactivePolicy:{recipientIds:peers.map(peer=>peer.peerId)}})}/>

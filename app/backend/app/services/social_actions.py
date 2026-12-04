@@ -12,15 +12,15 @@ import time
 from .social import SocialError
 
 ACTIONS = {
-    'contacts.list': ('contacts',), 'history.list': ('history',),
+    'contacts.list': ('contacts',), 'contacts.get': ('contacts',), 'contacts.remark': ('contacts',), 'history.list': ('history',),
     'private.send': ('proactive',), 'group.send': ('groups','proactive'),
-    'media.send': ('media',), 'media.fetch': ('media','history'), 'media.incoming': ('media',),
+    'media.send': ('media',), 'message.send': ('media',), 'media.fetch': ('media','history'), 'media.incoming': ('media',),
     'friends.listRequests': ('friendRequests',), 'friends.respond': ('friendRequests',),
     'groups.list': ('groups',), 'groups.members': ('groups','contacts'),
     'groups.manage': ('groups','groupManagement'),
 }
-MUTATIONS = {'private.send','group.send','media.send','friends.respond','groups.manage'}
-OWNER_ONLY = {'contacts.list','private.send','group.send','friends.listRequests','friends.respond','groups.list','groups.manage'}
+MUTATIONS = {'private.send','group.send','media.send','message.send','contacts.remark','friends.respond','groups.manage'}
+OWNER_ONLY = {'contacts.list','contacts.get','contacts.remark','private.send','group.send','friends.listRequests','friends.respond','groups.list','groups.manage'}
 GROUP_OPERATIONS = {'setName','muteMember','kickMember','muteAll'}
 
 
@@ -52,9 +52,9 @@ def _params(action, values):
     if not isinstance(values,dict):
         raise SocialError('QQ operation arguments must be an object')
     allowed = {
-        'contacts.list': {'limit','cursor'}, 'history.list': {'peerId','groupId','limit','beforeMessageId','messageId'},
+        'contacts.list': {'limit','cursor'}, 'contacts.get': {'peerId'}, 'contacts.remark': {'peerId','remark'}, 'history.list': {'peerId','groupId','limit','beforeMessageId','messageId'},
         'private.send': {'peerId','text'}, 'group.send': {'peerId','groupId','text'},
-        'media.send': {'peerId','groupId','mediaId','text'},
+        'media.send': {'peerId','groupId','mediaId','text'}, 'message.send': {'peerId','parts'},
         'media.fetch': {'peerId','groupId','messageId','elementId'}, 'media.incoming': {'peerId','messageId','elementId'},
         'friends.listRequests': {'limit','cursor'}, 'friends.respond': {'requestId','peerId','approve','reason'},
         'groups.list': {'limit','cursor'}, 'groups.members': {'peerId','groupId','limit','cursor','memberId'},
@@ -64,7 +64,7 @@ def _params(action, values):
         raise SocialError('Unreviewed QQ operation argument')
     params=copy.deepcopy(values)
     peer=None
-    scoped=action in {'private.send','group.send','history.list','media.send','media.fetch','media.incoming','groups.members','groups.manage'}
+    scoped=action in {'contacts.get','contacts.remark','private.send','group.send','history.list','media.send','message.send','media.fetch','media.incoming','groups.members','groups.manage'}
     if scoped:
         if bool(params.get('peerId')) == bool(params.get('groupId')):
             raise SocialError('Choose exactly one QQ conversation')
@@ -76,13 +76,40 @@ def _params(action, values):
                 peer='group:'+_id(peer[6:],'group number')
             else:
                 peer=_id(peer,'number')
-        if action=='private.send' and peer.startswith('group:'):
+        if action in {'contacts.get','contacts.remark','private.send'} and peer.startswith('group:'):
             raise SocialError('A private QQ recipient is required')
         if action.startswith('group') and not peer.startswith('group:'):
             raise SocialError('A QQ group recipient is required')
         params['peerId']=peer
     if action in {'private.send','group.send'}:
         params['text']=_text(params.get('text'),'message')
+    if action == 'contacts.remark':
+        remark = params.get('remark')
+        if not isinstance(remark, str) or len(remark) > 80 or '\x00' in remark:
+            raise SocialError('Invalid QQ friend remark')
+    if action == 'message.send':
+        parts = params.get("parts")
+        if not isinstance(parts, list) or not 1 <= len(parts) <= 16:
+            raise SocialError("Provide one to sixteen QQ message parts")
+        total = 0
+        for index, part in enumerate(parts):
+            if not isinstance(part, dict):
+                raise SocialError("Invalid QQ message part")
+            kind = part.get("type")
+            if kind == "text" and set(part) == {"type", "text"}:
+                total += len(_text(part["text"], "message"))
+            elif kind == "face" and set(part) == {"type", "faceId"}:
+                _integer(part["faceId"], "face ID", 0, 2047)
+            elif kind in {"attachment", "voice"} and set(part) == {"type", "mediaId"} and len(parts) == 1:
+                _token(part["mediaId"], "media reference")
+            elif kind == "mention" and set(part) == {"type", "qqId"} and peer.startswith('group:'):
+                _id(part["qqId"], "member number")
+            elif kind == "quote" and set(part) == {"type", "messageId"} and index == 0 and len(parts) > 1:
+                _token(part["messageId"], "quoted message reference")
+            else:
+                raise SocialError("Unsupported QQ message part or attachment combination")
+        if total > 16000:
+            raise SocialError("QQ message text exceeds the limit")
     if action=='media.send':
         params['mediaId']=_token(params.get('mediaId'),'media reference')
         if 'text' in params:
@@ -206,7 +233,7 @@ def authorize_action(store, action, params, *, account_id=None, revision=None, a
                 or not any(item.get('kind') in {'image','audio'} and item.get('elementId') == params['elementId']
                     and str(item.get('messageId') or incoming['raw_external_id']) == params['messageId'] for item in refs)):
                 raise SocialError('Media is not part of the current admitted event')
-        if action=='media.send':
+        if action in {'media.send','message.send'}:
             if not local_owner:
                 # A remote reply may attach only within its same proven scope;
                 # unsolicited sends are reserved for locally admitted tools.
@@ -218,7 +245,7 @@ def authorize_action(store, action, params, *, account_id=None, revision=None, a
                 raise SocialError('QQ group permission is not granted')
         if action=='groups.manage' and params.get('memberId')==account['expectedSelfId']:
             raise SocialError('QQ group management cannot target this account')
-        proactive=action in {'private.send','group.send'} or action=='media.send' and local_owner
+        proactive=action in {'private.send','group.send'} or action in {'media.send','message.send'} and local_owner
         if proactive and _proactive_check(account,peer,consume=consume,command_id=command_id,require_recipient=not peer.startswith('group:')):
             data['qq']=account;store._write(data)
         result={'pluginId':account['id'],'accountId':account['accountId'], 'expectedSelfId':account['expectedSelfId'],
@@ -240,11 +267,25 @@ def _public_row(row, fields):
     return result
 
 
+def friend_result(row, peer):
+    if not isinstance(row, dict) or row.get("peerId") != peer:
+        raise SocialError("QQ did not confirm this friend")
+    return {"peerId": peer, **{
+        key: value[:160] for key in ("nickname", "remark")
+        if isinstance(value := row.get(key), str) and value
+    }}
+
+
 def filter_action_result(store, authorization, result):
     """Bound and redact native query replies after rechecking the current grants."""
     if not isinstance(result,dict):
         raise SocialError('Invalid QQ operation result')
     action=authorization['action']
+    if action == 'contacts.remark':
+        if (result.get("peerId") != authorization["peerId"]
+            or result.get("remark") != authorization["params"]["remark"]):
+            raise SocialError("QQ did not confirm the friend remark")
+        return {"peerId": result["peerId"], "remark": result["remark"]}
     if action in MUTATIONS:
         # A real provider outcome remains a fact after permission changes. Do
         # not re-charge proactive limits or erase a late delivery receipt here.
@@ -265,6 +306,8 @@ def filter_action_result(store, authorization, result):
         return rows[:auth['params'].get('limit',50)]
     with store.lock:
         account=store._account('qq')
+        if action == 'contacts.get':
+            return friend_result(result, auth['peerId'])
         if action=='contacts.list':
             rows=page('contacts')
             items=[_public_row(row,('peerId','name','remark')) for row in rows[:100] if isinstance(row,dict) and store._peer_allowed(account,row.get('peerId'))]

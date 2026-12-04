@@ -11,11 +11,16 @@ def test_only_granted_qq_tools_are_projected_and_remote_cannot_get_admin(monkeyp
     from app.services import social_tools
     assert social_tools.declarations(source='meeting') == []
     configured_native_social(social, permissions={'contacts': True, 'history': True, 'proactive': True, 'media': True, 'groups': True, 'friendRequests': True, 'groupManagement': True})
-    names=lambda source:{x['function']['name'] for x in social_tools.declarations(source=source)}
-    assert {'qq_contacts','qq_history','qq_send_private','qq_send_group','qq_send_media','qq_friend_requests','qq_groups','qq_manage_group'} <= names('meeting')
-    assert not {'qq_contacts','qq_send_private','qq_friend_requests','qq_manage_group'} & names('qq')
+    def tools(source):
+        return {row['function']['name']: row['function'] for row in social_tools.declarations(source=source)}
+    assert set(tools('meeting')) == {'qq_read', 'qq_send', 'qq_manage'}
+    assert set(tools('qq')) == {'qq_read', 'qq_send'}
+    operations = lambda source: {schema['properties']['operation']['const']
+                                 for schema in tools(source)['qq_read']['parameters']['oneOf']}
+    assert {'friends', 'friend', 'history', 'group_members'} <= operations('meeting')
+    assert 'friend' not in operations('qq')
     social.put('qq', {'permissions': {'history': False}})
-    assert 'qq_history' not in names('meeting')
+    assert 'history' not in operations('meeting')
 
 
 def test_social_tool_uses_the_coordinator_not_direct_host(monkeypatch):

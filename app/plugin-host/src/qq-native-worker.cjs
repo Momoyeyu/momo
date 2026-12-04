@@ -125,12 +125,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const quote = elements.find(item => item?.elementType === 7)?.replyElement;
     return {
       nickname: trimText(record.sendNickName, 160),
+      remark: isFriend(record.senderUid) ? trimText(record.sendRemarkName, 160) || undefined : undefined,
       ...(record.chatType === 2 ? { groupCard: trimText(record.sendMemberName, 160), groupName: trimText(record.peerName, 160) } : {}),
       replyMessageId: messageNumber(quote?.replayMsgId) ?? messageNumber(quote?.sourceMsgIdInRecords),
       replySequence: record.chatType === 2 && quote?.senderUidStr === self.uid ? messageNumber(quote.replayMsgSeq) : undefined,
       mentionedSelf: record.chatType === 2 && elements.some(item => {
         const mention = item?.textElement;
-        return item?.elementType === 1 && mention?.atType === 2 &&
+        return item?.elementType === 1 && [2,4].includes(mention?.atType) &&
           (mention.atNtUid === self.uid || (!isUid(mention.atNtUid) && mention.atUid === self.uin));
       }),
     };
@@ -154,7 +155,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
           if(seen.size>=10000){inboundQueue.length=0;fail('INBOX_CAPACITY');return;}
           seen.add(incomingKey(value));
           const parts=value.segments.map(item=>item.type==='text'?item:{...item,data:{...item.data,message_id:value.msgId}});
-          wire({post_type:'message',message_type:value.chatType===2?'group':'private',sub_type:value.chatType===2?'normal':'friend',time:value.timestamp,self_id:self.uin,user_id:sender,...(value.chatType===2?{group_id:value.peerUin}:{}),sender:{user_id:sender,nickname:value.details.nickname,card:value.details.groupCard},group_name:value.details.groupName,mentioned_self:value.details.mentionedSelf,reply_message_id:value.details.replyMessageId,reply_sequence:value.details.replySequence,message_id:value.msgId,raw_message:value.text,message:parts});
+          wire({post_type:'message',message_type:value.chatType===2?'group':'private',sub_type:value.chatType===2?'normal':'friend',time:value.timestamp,self_id:self.uin,user_id:sender,...(value.chatType===2?{group_id:value.peerUin}:{}),sender:{user_id:sender,nickname:value.details.nickname,remark:value.details.remark,card:value.details.groupCard},group_name:value.details.groupName,mentioned_self:value.details.mentionedSelf,reply_message_id:value.details.replyMessageId,reply_sequence:value.details.replySequence,message_id:value.msgId,raw_message:value.text,message:parts,message_parts:value.parts});
           continue;
         }
         let peerUin = value.peerUin, senderUin = value.senderUin;
@@ -183,7 +184,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         if (seen.size >= 10000) { inboundQueue.length = 0; fail('INBOX_CAPACITY'); return; }
         seen.add(incomingKey(value));
         diagnostic('inbound_accepted');
-        wire({ post_type: 'message', message_type: 'private', sub_type: 'friend', time: value.timestamp, self_id: self.uin, user_id: peerUin, sender: { user_id: senderUin, nickname: value.details.nickname }, message_id: value.msgId, raw_message: value.text, message: [{ type: 'text', data: { text: value.text } }] });
+        wire({ post_type: 'message', message_type: 'private', sub_type: 'friend', time: value.timestamp, self_id: self.uin, user_id: peerUin, sender: { user_id: senderUin, nickname: value.details.nickname, ...(value.details.remark ? { remark: value.details.remark } : {}) }, message_id: value.msgId, raw_message: value.text, message: [{ type: 'text', data: { text: value.text } }] });
       }
     } finally { inboundRunning = false; }
   }
@@ -195,7 +196,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       // a burst cannot retain arbitrary native arrays or an unlimited backlog.
       if (inboundQueue.length + (inboundRunning ? 1 : 0) >= 64) { diagnostic('inbound_rejected', 12); break; }
       try {
-        if(record&&(record.chatType===2||record.chatType===1&&(!Array.isArray(record.elements)||!record.elements.length||record.elements.some(item=>item?.elementType!==1)))){
+        if(record&&(record.chatType===2||record.chatType===1&&(!Array.isArray(record.elements)||!record.elements.length||record.elements.some(item=>item?.elementType!==1 || item?.textElement?.linkInfo || [2,4].includes(item?.textElement?.atType))))){
           const chatType=record.chatType,uid=record.peerUid,senderUid=record.senderUid;
           if(!isUid(senderUid)||senderUid===self.uid||chatType===2&&!isId(uid)||chatType===1&&(!isUid(uid)||uid!==senderUid||!isFriend(uid)))continue;
           const peerUin=chatType===2?uid:record.peerUin;if(!isId(peerUin)&&!(chatType===1&&missingUin(peerUin)))continue;
@@ -397,7 +398,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   }
   const peerArgument = peer => ({chatType:peer.chatType,peerUid:peer.peerUid,guildId:''});
   function normalizedElements(elements) {
-    const attachments=[],segments=[],summary=[];let remaining=15000,truncated=false;
+    const attachments=[],segments=[],summary=[],parts=[];let remaining=15000,truncated=false;
     const add=text=>{
       const bounded=trimText(text,remaining);remaining-=bounded.length;
       if(bounded)segments.push({type:'text',data:{text:bounded}});
@@ -408,7 +409,33 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if(!Array.isArray(elements)||!elements.length)add('[QQ消息：内容暂无法读取]');
     for(const item of (Array.isArray(elements)?elements.slice(0,256):[])){
       const type=item?.elementType;
-      if(type===1){add(typeof item.textElement?.content==='string'?item.textElement.content:'[QQ文本：内容暂无法读取]');continue;}
+      if (type === 1) {
+        const text = item.textElement?.content;
+        const url = item.textElement?.linkInfo?.url;
+        if (typeof text === 'string') {
+          const safeUrl = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+          if (safeUrl) parts.push({ type: 'link', url: trimText(safeUrl, 2048), text: trimText(text, 800) });
+          else if ([2,4].includes(item.textElement?.atType) && isId(item.textElement?.atUid)) parts.push({ type: 'mention', qqId: item.textElement.atUid });
+          else parts.push({ type: 'text', text: trimText(text, Math.min(remaining, 3000)) });
+          add(text);
+        } else {
+          parts.push({ type: 'text', contentStatus: 'unavailable' });
+          add('[QQ文本：内容暂无法读取]');
+        }
+        continue;
+      }
+      if (type === 14 && typeof (item.markdownElement?.content ?? item.markdownElement?.markdown) === 'string') {
+        const text = item.markdownElement.content ?? item.markdownElement.markdown;
+        parts.push({ type: 'markdown', text: trimText(text, Math.min(remaining, 3000)) });
+        add(text);
+        continue;
+      }
+      if (type === 7) {
+        const ref = messageNumber(item.replyElement?.replayMsgId) ?? messageNumber(item.replyElement?.sourceMsgIdInRecords);
+        parts.push({ type: 'quote', ...(ref ? { messageId: ref } : { contentStatus: 'unavailable' }) });
+        add('[QQ回复引用]');
+        continue;
+      }
       if([2,3,4,5,6,11,15,27].includes(type)){
         const isImageFile=type===3&&/\.(png|jpe?g|gif|webp)$/i.test(item.fileElement?.fileName??'');
         const kind=isImageFile?'image':({2:'image',3:'file',4:'audio',5:'video',6:'image',11:'image',15:'image',27:'image'})[type];
@@ -416,17 +443,30 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const label=labels[type]||'表情';
         const name=trimText(data.fileName||item.marketFaceElement?.faceName||item.faceElement?.faceText||label,160);
         const size=Number(data.fileSize??0);
+        const partType = type === 11 ? 'sticker' : type === 15 ? 'animation' : type === 6 || type === 27 ? 'face' : kind;
+        const faceId = item.faceElement?.faceIndex;
+        const detail = { type: partType, name, ...(Number.isInteger(faceId) && faceId >= 0 ? { faceId } : {}) };
         if(typeof item.elementId==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)&&attachments.length<10){
           const attachment={elementId:item.elementId,kind,name,size:Number.isSafeInteger(size)&&size>=0?size:0};attachments.push(attachment);
+          parts.push({ ...detail, elementId: attachment.elementId, size: attachment.size });
           segments.push({type:kind,data:{element_id:attachment.elementId,name,size:attachment.size}});summary.push('[QQ'+label+': '+name+']');
-        }else add('[QQ'+label+': '+name+']');
+        } else {
+          parts.push({ ...detail, ...(type === 6 && Number.isInteger(faceId) ? {} : { contentStatus: 'unavailable' }) });
+          add('[QQ'+label+': '+name+']');
+        }
         continue;
       }
+      const other = {8:'system',9:'payment',10:'card',12:'gift',13:'long_message',14:'markdown',
+        16:'forward',17:'interactive',18:'gift',19:'calendar',20:'game',21:'call',22:'feed',
+        23:'online_file',24:'bubble',25:'activity',26:'online_file',28:'location',29:'task',30:'folder',43:'recommended',44:'action'};
+      parts.push({ type: other[type] ?? 'unknown', ...(Number.isInteger(type) ? { nativeType: type } : {}), contentStatus: 'unavailable' });
       add('[QQ'+(labels[type]||'消息类型 '+(Number.isInteger(type)?type:'未知'))+'：内容暂无法读取]');
     }
     if(truncated||Array.isArray(elements)&&elements.length>256)segments.push({type:'text',data:{text:'[QQ消息较长，部分内容未展开]'}});
     if(!segments.length)segments.push({type:'text',data:{text:'[QQ空白消息]'}});
-    return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments};
+    if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
+    if (truncated || (Array.isArray(elements) && elements.length > 256)) parts.push({ type: 'truncated', contentStatus: 'unavailable' });
+    return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
   }
   async function normalizedHistory(rows,peer,requireConnection){
     if(!Array.isArray(rows)||rows.length>1000)throw issue('INPUT');const out=[];
@@ -435,8 +475,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       let sender=row.senderUid===self.uid?self.uin:row.senderUin;
       if(!isId(sender)&&isUid(row.senderUid)){const resolved=await session.getUixConvertService().getUin([row.senderUid]);requireConnection();sender=resolved?.uinInfo instanceof Map?resolved.uinInfo.get(row.senderUid):null;}
       if(!isId(sender))continue;const content=normalizedElements(row.elements);
-      const { nickname, groupCard, groupName, replyMessageId } = messageDetails(row);
-      out.push({messageId:row.msgId,senderId:sender,time:trimText(row.msgTime,20),nickname,groupCard,groupName,replyMessageId,...content});
+      const { nickname, remark, groupCard, groupName, replyMessageId } = messageDetails(row);
+      out.push({messageId:row.msgId,senderId:sender,time:trimText(row.msgTime,20),nickname,remark,groupCard,groupName,replyMessageId,...content});
     }
     return out;
   }
@@ -480,9 +520,114 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     });
     requireConnection();operation.submitted=true;
   }
+  const textElement = content => ({ elementType: 1, elementId: '',
+    textElement: { content, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } });
+  function prepareMedia(p) {
+      if(typeof p.name!=='string'||!p.name||p.name.length>160||/[\\/\x00-\x1f]/.test(p.name)||typeof p.mime!=='string'||p.mime.length>100||typeof p.dataBase64!=='string'||p.dataBase64.length>12*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.dataBase64))throw issue('INPUT');
+      const bytes=Buffer.from(p.dataBase64,'base64');if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==p.dataBase64)throw issue('INPUT');
+      const dir=privateMediaDir('outbox');const stagedFile=path.join(dir,'momo-media-'+require('node:crypto').randomUUID());fs.writeFileSync(stagedFile,bytes,{flag:'wx',mode:0o600});
+      // Media bytes are uploaded as native QQ attachments. Never treat the
+      // MIME label or filename as a native executable path or remote URL.
+      const image=imageInfo(bytes);
+      if(p.mime.startsWith('image/')&&!image){fs.rmSync(stagedFile,{force:true});throw issue('INPUT');}
+      const elements=image?[{elementType:2,elementId:'',picElement:{md5HexStr:require('node:crypto').createHash('md5').update(bytes).digest('hex'),fileSize:String(bytes.length),picWidth:image.width,picHeight:image.height,fileName:p.name,sourcePath:stagedFile,original:true,picType:image.picType??1000,picSubType:0,fileUuid:'',fileSubId:'',thumbFileSize:0,summary:''}}]:[{elementType:3,elementId:'',fileElement:{fileName:p.name,folderId:'',filePath:stagedFile,fileSize:String(bytes.length)}}];
+      return { elements, stagedFile };
+  }
+  function prepareVoice(part) {
+    const bytes = typeof part.dataBase64 === 'string' && part.dataBase64.length <= 4 * 1024 * 1024
+      ? Buffer.from(part.dataBase64, 'base64') : null;
+    if (!bytes || bytes.toString('base64') !== part.dataBase64 ||
+        !bytes.subarray(0, 10).includes(Buffer.from('#!SILK_V3')) ||
+        !Number.isInteger(part.duration) || part.duration < 1 || part.duration > 120) throw issue('INPUT');
+    const fileName = 'momo-'+require('node:crypto').randomUUID()+'.silk';
+    const stagedFile = path.join(privateMediaDir('outbox'), fileName);
+    fs.writeFileSync(stagedFile, bytes, {flag:'wx', mode:0o600});
+    return { stagedFile, elements: [{
+      elementType: 4, elementId: '', pttElement: {
+        fileName, filePath: stagedFile, fileSize: String(bytes.length),
+        md5HexStr: require('node:crypto').createHash('md5').update(bytes).digest('hex'),
+        fileId: 0, fileSubId: '', duration: part.duration, formatType: 1,
+        voiceType: 1, voiceChangeType: 0, playState: 1, canConvert2Text: true, waveAmplitudes: [],
+      },
+    }] };
+  }
+  async function prepareMessage(p, peer, requireConnection) {
+    if (!Array.isArray(p.parts) || !p.parts.length || p.parts.length > 16) throw issue('INPUT');
+    if (p.parts.some(part => ['attachment','voice'].includes(part?.type))) {
+      if (p.parts.length !== 1) throw issue('INPUT');
+      return p.parts[0].type === 'voice' ? prepareVoice(p.parts[0]) : prepareMedia(p.parts[0]);
+    }
+    let textLength = 0;
+    let members;
+    const elements = [];
+    for (const part of p.parts) {
+      if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+        textLength += part.text.length;
+        if (textLength > 16000) throw issue('INPUT');
+        elements.push(textElement(part.text));
+      } else if (part?.type === 'face' && Number.isInteger(part.faceId) && part.faceId >= 0 && part.faceId <= 2047) {
+        elements.push({ elementType: 6, elementId: '', faceElement: { faceIndex: part.faceId, faceType: 1 } });
+      } else if (part?.type === 'mention' && peer.chatType === 2 && isId(part.qqId)) {
+        members ??= await membersNow(peer.peerUid, requireConnection);
+        const member = [...members.values()].find(row => row.uin === part.qqId && isUid(row.uid));
+        if (!member) throw issue('PEER_UNVERIFIED');
+        const element = textElement('@'+trimText(member.cardName || member.nick || member.uin, 80));
+        Object.assign(element.textElement, { atType: 2, atUid: member.uin, atNtUid: member.uid });
+        elements.push(element);
+      } else if (part?.type === 'quote' && elements.length === 0 && typeof part.messageId === 'string') {
+        const result = sdkResult(await session.getMsgService().getMsgsByMsgId(peerArgument(peer), [part.messageId]));
+        requireConnection();
+        const message = result.msgList?.find(row => row?.chatType === peer.chatType && row.peerUid === peer.peerUid && row.msgId === part.messageId);
+        if (!message) throw issue('PEER_UNVERIFIED');
+        elements.push({ elementType: 7, elementId: '', replyElement: {
+          replayMsgId: message.msgId, replayMsgSeq: String(message.msgSeq ?? message.msgId),
+          replayMsgTime: String(message.msgTime ?? '0'),
+        } });
+      } else throw issue('INPUT');
+    }
+    if (elements.length === 1 && elements[0].elementType === 7) throw issue('INPUT');
+    return { elements };
+  }
+  async function readFriendRemark(uid, requireConnection) {
+    const service = session.getBuddyService();
+    if (typeof service.getBuddyRemark !== 'function') return undefined;
+    const remarks = await service.getBuddyRemark([uid]);
+    requireConnection();
+    if (!(remarks instanceof Map)) throw issue('PROVIDER_REJECTED');
+    return typeof remarks.get(uid) === 'string' ? remarks.get(uid) : '';
+  }
   async function fullAction(action,p,echo,requireConnection,admission){
     await verifyLiveIdentity();requireConnection();
     const scope=p.scopePeerIds===undefined?null:Array.isArray(p.scopePeerIds)&&p.scopePeerIds.length<=200&&p.scopePeerIds.every(id=>action==='groups.list'?!!groupCode(id):isId(id))?new Set(p.scopePeerIds):(()=>{throw issue('INPUT');})();
+    if (action === 'contacts.get' || action === 'contacts.remark') {
+      const peer = await nativePeer(p.peerId, requireConnection);
+      if (peer.chatType !== 1) throw issue('INPUT');
+      const uid = peer.peerUid;
+      if (action === 'contacts.remark') {
+        if (typeof p.remark !== 'string' || p.remark.length > 80 || p.remark.includes('\0')) throw issue('INPUT');
+        const service = session.getBuddyService();
+        if (typeof service.setBuddyRemark !== 'function' || typeof service.getBuddyRemark !== 'function') throw issue('PROVIDER_REJECTED');
+        await commitOperation(admission, requireConnection);
+        sdkResult(await service.setBuddyRemark({ uid, remark: p.remark }));
+        for (let attempt = 0; attempt < 5; attempt++) {
+          requireConnection();
+          if (isFriend(uid) && await readFriendRemark(uid, requireConnection) === p.remark) {
+            reply(echo, { peerId: p.peerId, remark: p.remark });
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+        throw issue('OUTCOME_UNKNOWN');
+      }
+      const records = await session.getProfileService().getCoreAndBaseInfo('nodeStore', [uid]);
+      requireConnection();
+      const profile = records instanceof Map ? records.get(uid) : null;
+      const core = profile?.coreInfo ?? profile;
+      if (core?.uin !== p.peerId || (core.uid !== undefined && core.uid !== uid) || !isFriend(uid)) throw issue('PEER_UNVERIFIED');
+      const remark = await readFriendRemark(uid, requireConnection);
+      reply(echo, { peerId: core.uin, nickname: trimText(core.nick, 160), remark: trimText(remark ?? core.remark, 160) });
+      return;
+    }
     if(action==='contacts.list'){
       const limit=pageLimit(p.limit,200);if(scope?.size===0){reply(echo,{contacts:[]});return;}
       const rows=sdkResult(await session.getBuddyService().getBuddyListV2('0',true,0));requireConnection();
@@ -588,20 +733,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       }finally{fs.closeSync(handle);}
       }finally{if(!completed)abandonedDownloads.add(output);try{fs.rmSync(output,{force:true});}catch{}}return;
     }
-    if(!['private.send','group.send','media.send'].includes(action))throw issue('INPUT');
+    if(!['private.send','group.send','media.send','message.send'].includes(action))throw issue('INPUT');
     if(seen.has('send:'+echo))return;
     if(action==='private.send'&&peer.chatType!==1||action==='group.send'&&peer.chatType!==2)throw issue('INPUT');
-    let elements,stagedFile;
-    if(action==='media.send'){
-      if(typeof p.name!=='string'||!p.name||p.name.length>160||/[\\/\x00-\x1f]/.test(p.name)||typeof p.mime!=='string'||p.mime.length>100||typeof p.dataBase64!=='string'||p.dataBase64.length>12*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.dataBase64))throw issue('INPUT');
-      const bytes=Buffer.from(p.dataBase64,'base64');if(!bytes.length||bytes.length>8*1024*1024||bytes.toString('base64')!==p.dataBase64)throw issue('INPUT');
-      const dir=privateMediaDir('outbox');stagedFile=path.join(dir,'momo-media-'+require('node:crypto').randomUUID());fs.writeFileSync(stagedFile,bytes,{flag:'wx',mode:0o600});
-      // Media bytes are uploaded as native QQ attachments. Never treat the
-      // MIME label or filename as a native executable path or remote URL.
-      const image=imageInfo(bytes);
-      if(p.mime.startsWith('image/')&&!image){fs.rmSync(stagedFile,{force:true});throw issue('INPUT');}
-      elements=image?[{elementType:2,elementId:'',picElement:{md5HexStr:require('node:crypto').createHash('md5').update(bytes).digest('hex'),fileSize:String(bytes.length),picWidth:image.width,picHeight:image.height,fileName:p.name,sourcePath:stagedFile,original:true,picType:image.picType??1000,picSubType:0,fileUuid:'',fileSubId:'',thumbFileSize:0,summary:''}}]:[{elementType:3,elementId:'',fileElement:{fileName:p.name,folderId:'',filePath:stagedFile,fileSize:String(bytes.length)}}];
-    }else{if(typeof p.text!=='string'||!p.text.trim()||p.text.length>32000)throw issue('INPUT');elements=[{elementType:1,elementId:'',textElement:{content:p.text,atType:0,atUid:'',atTinyId:'',atNtUid:''}}];}
+    let prepared;
+    if (action === 'media.send') prepared = prepareMedia(p);
+    else if (action === 'message.send') prepared = await prepareMessage(p, peer, requireConnection);
+    else {
+      if (typeof p.text !== 'string' || !p.text.trim() || p.text.length > 32000) throw issue('INPUT');
+      prepared = { elements: [textElement(p.text)] };
+    }
+    const { elements, stagedFile } = prepared;
     const messages=session.getMsgService();let unique;try{unique=String(await messages.generateMsgUniqueId(peer.chatType,session.getMSFService().getServerTime()));requireConnection();}catch(cause){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw cause;}
     if(!unique||outgoing.has(unique)||outgoing.size>=512){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw issue('NATIVE_CORRELATION_FAILED');}
     try{await commitOperation(admission,requireConnection);}catch(cause){if(stagedFile)fs.rmSync(stagedFile,{force:true});throw cause;}
@@ -619,7 +761,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if(operationStates.has(echo))throw issue('INPUT');operation={echo,submitted:false,cancelled:false};operationStates.set(echo,operation);
     try{
     if (action === 'get_login_info') { await verifyLiveIdentity(); requireConnection(); reply(echo, { user_id: self.uin }); return { attemptId }; }
-    if (['contacts.list','history.list','private.send','group.send','media.send','media.fetch','media.incoming','friends.listRequests','friends.respond','groups.list','groups.members','groups.manage'].includes(action)) { const admission=operation;try{await fullAction(action,params.params??{},echo,requireConnection,admission);}catch(cause){if(!admission.submitted&&['INPUT','FORBIDDEN','PEER_UNVERIFIED','PROVIDER_REJECTED','ATTEMPT_CANCELLED'].includes(cause?.code)){reply(echo,{errorCode:cause.code},true);}else throw cause;}return {attemptId}; }
+    if (['contacts.list','contacts.get','contacts.remark','history.list','private.send','group.send','media.send','message.send','media.fetch','media.incoming','friends.listRequests','friends.respond','groups.list','groups.members','groups.manage'].includes(action)) { const admission=operation;try{await fullAction(action,params.params??{},echo,requireConnection,admission);}catch(cause){if(!admission.submitted&&['INPUT','FORBIDDEN','PEER_UNVERIFIED','PROVIDER_REJECTED','ATTEMPT_CANCELLED'].includes(cause?.code)){reply(echo,{errorCode:cause.code},true);}else throw cause;}return {attemptId}; }
     if (action !== 'send_private_msg' || !isId(params.params?.user_id) || params.params.user_id === self.uin || typeof params.params.message !== 'string' || !params.params.message.trim() || params.params.message.length > 32000) throw issue('INPUT');
     if (seen.has('send:' + echo)) return { attemptId };
     if (seen.size >= 10000 || outgoing.size >= 512) throw issue('INBOX_CAPACITY');

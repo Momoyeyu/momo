@@ -109,6 +109,8 @@ def from_inbox(coordinator, row):
     if row['source'] != 'qq':
         return content
     refs = json.loads(row['attachments'])
+    if any(ref['kind'] == 'video' for ref in refs):
+        content.notes.append('A QQ video attachment was received. Do not claim to have viewed it without decoded frames.')
     errors = (HostError, CoordinationError, ValueError, asr.AsrError)
     with checkpoint.audience_scope(row['audience']):
         if any(ref['kind'] == 'image' for ref in refs):

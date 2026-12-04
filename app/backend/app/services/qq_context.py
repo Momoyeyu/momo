@@ -11,7 +11,7 @@ OWNER_GROUP = "The sender is the verified player in a QQ group. Verify external 
 
 def metadata(event):
     result = {}
-    for key in ("nickname", "groupCard", "groupName"):
+    for key in ("nickname", "remark", "groupCard", "groupName"):
         value = event.get(key)
         if isinstance(value, str) and value.strip():
             result[key] = value[:160]
@@ -21,6 +21,33 @@ def metadata(event):
             result[key] = value
     if event.get("mentionedSelf") is True:
         result["mentionedSelf"] = True
+    segments = event.get("parts")
+    if isinstance(segments, list):
+        parts, remaining = [], 10000
+        for part in segments[:128]:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if not isinstance(kind, str) or not re.fullmatch(r"[a-z_]{1,32}", kind):
+                continue
+            clean = {"type": kind}
+            for key in ("name", "text", "url", "elementId", "messageId", "qqId"):
+                value = part.get(key)
+                if (isinstance(value, str) and value and remaining > 0
+                    and (key != "url" or value.lower().startswith(("http://", "https://")))):
+                    clean[key] = value[:min(remaining, 3000 if key == "text" else 2048 if key == "url" else 160)]
+                    remaining -= len(clean[key])
+            for key in ("nativeType", "faceId", "size"):
+                value = part.get(key)
+                if type(value) is int and 0 <= value <= 9007199254740991:
+                    clean[key] = value
+            if part.get("contentStatus") == "unavailable":
+                clean["contentStatus"] = "unavailable"
+            parts.append(clean)
+        if len(segments) > 128:
+            parts.append({"type": "truncated", "contentStatus": "unavailable"})
+        if parts:
+            result["parts"] = parts
     return result
 
 
@@ -38,15 +65,9 @@ def accepted_quote(account, peer, message_id, sequence=None):
           AND json_extract(payload,'$.peerId')=?
           AND (json_extract(payload,'$.method')='channels.send'
             OR (json_extract(payload,'$.method')='channels.action'
-                AND json_extract(payload,'$.action') IN ('group.send','media.send')))
+                AND json_extract(payload,'$.action') IN ('group.send','media.send','message.send')))
         LIMIT 1
     """, (message_id, sequence, account["accountId"], account["expectedSelfId"], peer)))
-
-
-def profiles(account):
-    if not account.get("expectedSelfId"):
-        return {}
-    return account.get("contactProfiles", {}).get(account["expectedSelfId"], {})
 
 
 def person(account, peer, sender, display):
@@ -56,13 +77,8 @@ def person(account, peer, sender, display):
     result = {"qqId": sender, "nickname": display.get("nickname", ""), "identity": identity}
     if group and display.get("groupCard"):
         result["groupCard"] = display["groupCard"]
-    profile = profiles(account).get(sender, {})
-    scoped = profile.get("groups", {}).get(peer, {}) if group else profile
-    alias = scoped.get("alias") or profile.get("alias")
-    if alias:
-        result["alias"] = alias
-    if scoped.get("note"):
-        result.update(note=scoped["note"], noteSource=scoped["noteSource"])
+    if display.get("remark"):
+        result["remark"] = display["remark"]
     return result
 
 
@@ -77,6 +93,8 @@ def project(account, peer, sender, message_id, text, display, attachments=()):
     result = {"source": source, "sender": sender_data, "messageId": message_id, "body": text}
     if display.get("replyMessageId"):
         result["quote"] = {"messageId": display["replyMessageId"]}
+    if display.get("parts"):
+        result["parts"] = display["parts"]
     if attachments:
         result["attachments"] = attachments
     owner = sender_data["identity"] == "verified_owner"

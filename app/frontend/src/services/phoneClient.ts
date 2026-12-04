@@ -15,3 +15,8 @@ export function phoneSnapshot(peer?:string,before?:number,signal?:AbortSignal,ap
  const params=new URLSearchParams({app});if(peer)params.set('peer',peer);if(before!==undefined)params.set('before',String(before));
  return apiJson('/api/phone?'+params,{signal});
 }
+
+export interface QQFriend {peerId:string; nickname?:string; remark?:string}
+export function qqFriend(peerId:string,signal:AbortSignal):Promise<QQFriend>{
+ return apiJson('/api/phone/qq/friends/'+encodeURIComponent(peerId),{signal});
+}

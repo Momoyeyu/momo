@@ -121,7 +121,7 @@ def check_media_scope(scope, audience):
         from .social import social
         with social.lock:
             account = social._account('qq')
-            if (not account['enabled'] or not account['permissions'].get('media')
+            if (not account['enabled'] or not account['permissions'].get('receive')
                 or account['accountId'] != scope.get('accountId')
                 or account.get('expectedSelfId') != scope.get('selfId')
                 or not social._scope_allowed(account, scope.get('peerId', ''))

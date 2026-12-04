@@ -131,7 +131,7 @@ export class QQRuntimeManager {
     try {
       if (this.#state !== 'connected' || !this.#actualSelfId || !this.#attempt || !this.#child || this.#parentExited || this.#unquiescent || this.#stopping) throw failure('RUNTIME_STOPPED');
       if (!bounded(echo, 200) || !echo || this.#channelEchoes.has(echo) || this.#channelEchoes.size >= 1024 || !object(params)) throw failure('INPUT');
-      const arguments_ = qqOperationParams(action, params);
+      const arguments_ = qqOperationParams(action, params, { packed: true });
       if ((params.user_id ?? params.peerId) === this.#actualSelfId) throw failure('INPUT');
       this.#channelEchoes.set(echo, { action, selfId: this.#actualSelfId, generation: this.#generation,beforeCommit,cancelled:false,ready:false });
       try {

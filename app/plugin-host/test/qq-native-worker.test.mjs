@@ -656,6 +656,8 @@ test('faces, stickers, unknown elements and mixed media are delivered as visible
  assert.equal(events[3].data.message[0].data.text,'before');
  assert.equal(events[3].data.message.at(-1).data.text,'after');
  assert.ok(events[3].data.message.some(part=>part.type==='image'));
+ assert.deepEqual(events[2].data.message_parts,[{type:'unknown',nativeType:99,contentStatus:'unavailable'}]);
+ assert.deepEqual(events[3].data.message_parts.map(part=>part.type),['text','face','image','text']);
 });
 
 test('native image download accepts the verified message cache path returned by QQNT',async t=>{
@@ -708,7 +710,7 @@ test('QQ group triggers use typed native elements and retain the actual sender',
   });
   f.buddy.isBuddy = () => false;
   const raw = { chatType: 2, peerUid: '30003', senderUid: 'u_peer', senderUin: '654321',
-    msgTime: '1', sendNickName: '同名', sendMemberName: '主人', peerName: '试验群' };
+    msgTime: '1', sendNickName: '同名', sendRemarkName: '好友备注', sendMemberName: '主人', peerName: '试验群' };
   f.messages().onRecvMsg([
     { ...raw, msgId: '300', elements: [{ elementType: 1, textElement: { content: '@momo', atType: 0 } }] },
     { ...raw, msgId: '301', elements: [
@@ -723,6 +725,16 @@ test('QQ group triggers use typed native elements and retain the actual sender',
   assert.equal(actual.user_id, '654321');
   assert.equal(actual.sender.nickname, '同名');
   assert.equal(actual.sender.card, '主人');
+  assert.equal(actual.sender.remark, undefined, 'a nonfriend’s group record must not claim a friend remark');
   assert.equal(actual.reply_message_id, '210');
   assert.equal(actual.reply_sequence, '44');
+});
+
+
+test('friend remarks arrive as native metadata, separate from nickname and text', async () => {
+  const f = fixture();
+  await f.auth();
+  f.messages().onRecvMsg([inboundRecord({ sendNickName: '昵称', sendRemarkName: '好友备注' })]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(inboundEvents(f)[0].data.sender, { user_id: '654321', nickname: '昵称', remark: '好友备注' });
 });

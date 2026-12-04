@@ -200,6 +200,7 @@ export class PluginHost {
       case 'commands.reconcile': return this.reconcileCommand(params);
       case 'qq.settleUnknown': return this.settleUnknownQQ(params);
       case 'channels.health': return this.channelHealth(params);
+      case 'channels.friendProfile': return this.channelFriendProfile(params);
       case 'channels.send': return this.sendChannel(params);
       case 'channels.action': return this.actionChannel(params);
       case 'channels.ack': return this.ackChannel(params);
@@ -449,10 +450,22 @@ export class PluginHost {
     return promise;
   }
 
+  async channelFriendProfile({ accountId, selfId, policyRevision, peerId }) {
+    const plugin = this.plugins.get('momo-qq');
+    const checkCurrent = () => {
+      if (!plugin?.enabled || !plugin.connected || this.plugins.get('momo-qq') !== plugin ||
+          plugin.config.accountId !== accountId || plugin.config.expectedSelfId !== selfId ||
+          plugin.config.policyRevision !== policyRevision) fail('STALE_CONFIG', 'QQ friend profile scope changed');
+    };
+    checkCurrent();
+    if (typeof plugin.channel.friendProfile !== 'function') fail('CAPABILITY_UNAVAILABLE', 'QQ friend profile unavailable');
+    return plugin.channel.friendProfile(peerId, checkCurrent);
+  }
+
   async actionChannel({ pluginId, accountId, action, arguments: args = {}, policyRevision, permit, replyMode = false }) {
     this.checkPermit(permit);
-    const reads = new Set(['contacts.list','history.list','media.fetch','media.incoming','friends.listRequests','groups.list','groups.members']);
-    const writes = new Set(['private.send','group.send','media.send','friends.respond','groups.manage']);
+    const reads = new Set(['contacts.list','contacts.get','history.list','media.fetch','media.incoming','friends.listRequests','groups.list','groups.members']);
+    const writes = new Set(['private.send','group.send','media.send','message.send','contacts.remark','friends.respond','groups.manage']);
     if (!reads.has(action) && !writes.has(action)) fail('INPUT', 'Unknown reviewed QQ action');
     const mutation = writes.has(action);
     const plugin = this.plugins.get(pluginId);

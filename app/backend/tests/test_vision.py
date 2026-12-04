@@ -120,7 +120,7 @@ def test_incoming_qq_images_do_not_require_history_but_match_exact_event(monkeyp
         monkeypatch.setattr(coordinator,'social_action',action)
         ids=vision.qq_images(coordinator,incoming)
         assert len(ids)==1 and vision.for_run(incoming['run_id'])[0]['id']==ids[0]
-        social.put('qq',{'permissions':{'media':False}})
+        social.put('qq',{'permissions':{'receive':False}})
         with pytest.raises(vision.VisionError):vision.body(ids[0])
     finally:current_run.reset(token)
 

@@ -1,4 +1,4 @@
-import {decodeIncomingVoice} from './qq-voice.mjs';
+import {decodeIncomingVoice,encodeOutgoingVoice} from './qq-voice.mjs';
 import { QQ_MUTATIONS, QQ_OPERATIONS, qqGroup, qqOperationParams } from './qq-operations.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -187,6 +187,8 @@ export class QQChannel extends PersonalChannel {
     if(!text.trim())text='[QQ空白消息]';
     const display = {
       nickname: event.sender?.nickname,
+      remark: event.sender?.remark,
+      parts: event.message_parts,
       groupCard: event.sender?.card,
       groupName: event.group_name,
       providerMessageId: String(event.message_id ?? id),
@@ -209,6 +211,16 @@ export class QQChannel extends PersonalChannel {
       return { deliveryStatus: 'provider_accepted', externalMessageId: String(data.message_id ?? '') };
     } finally { this.activeSends--; }
   }
+  async friendProfile(peerId, checkCurrent) {
+    const params = qqOperationParams('contacts.get', { peerId });
+    const check = () => { checkCurrent(); this.check(peerId, 'receive'); };
+    check();
+    this.assertIdentity((await this.rpc('get_login_info', {})).user_id);
+    check();
+    const data = await this.rpc('contacts.get', params, { beforeDispatch: check });
+    check();
+    return data;
+  }
   proactiveAllowed(peerId){
     const policy=this.config.proactivePolicy;if(this.config.permissions?.proactive!==true||!policy||!Number.isInteger(policy.maxPerHour)||policy.maxPerHour<1)return false;
     if(!qqGroup(peerId)&&!policy.recipientIds?.includes(peerId))return false;
@@ -224,8 +236,8 @@ export class QQChannel extends PersonalChannel {
     const permission=QQ_OPERATIONS[operation];if(!permission)throw error('INPUT','Unknown QQ action');
     if(this.closed||this.quarantined||!this.active()||this.status!=='connected'||this.actualSelfId!==this.config.expectedSelfId)throw error('PLUGIN_UNAVAILABLE','QQ account is not available');
     if(this.config.permissions?.[permission]!==true)throw error('FORBIDDEN','QQ action permission was not granted');
-    if(operation==='media.send'&&replyMode)this.check(params.peerId,'reply');
-    if(['private.send','group.send','media.send'].includes(operation)&&!(operation==='media.send'&&replyMode)&&!this.proactiveAllowed(params.peerId))throw error('FORBIDDEN','Proactive QQ scope, quiet hours or quota does not allow this action');
+    if(['media.send','message.send'].includes(operation)&&replyMode)this.check(params.peerId,'reply');
+    if(['private.send','group.send','media.send','message.send'].includes(operation)&&!(['media.send','message.send'].includes(operation)&&replyMode)&&!this.proactiveAllowed(params.peerId))throw error('FORBIDDEN','Proactive QQ scope, quiet hours or quota does not allow this action');
     const group=qqGroup(params.peerId);
     if(group){
       const ids=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId);
@@ -241,7 +253,14 @@ export class QQChannel extends PersonalChannel {
     if(mutating)this.activeSends++;
     try{
       this.assertIdentity((await this.rpc('get_login_info',{},{signal})).user_id);this.checkAction(operation,params,{replyMode});
-      const data=await this.rpc(operation,params,{signal,commandId,beforeDispatch:()=>{this.checkAction(operation,params,{replyMode});beforeDispatch();if(['private.send','group.send','media.send'].includes(operation)&&!(operation==='media.send'&&replyMode)){const at=this.now();this.proactiveAdmissions.push(at);this.lastProactiveDispatch=at;}}});
+      if (operation === 'message.send' && params.parts[0]?.type === 'voice') {
+        try {
+          params.parts = [{ type: 'voice', ...await encodeOutgoingVoice(params.parts[0].dataBase64) }];
+        } catch {
+          throw error('INPUT', 'A QQ voice message needs a valid mono PCM WAV');
+        }
+      }
+      const data=await this.rpc(operation,params,{signal,commandId,beforeDispatch:()=>{this.checkAction(operation,params,{replyMode});beforeDispatch();if(['private.send','group.send','media.send','message.send'].includes(operation)&&!(['media.send','message.send'].includes(operation)&&replyMode)){const at=this.now();this.proactiveAdmissions.push(at);this.lastProactiveDispatch=at;}}});
       if(!mutating)this.checkAction(operation,params,{replyMode});
       // Providers return global indexes. Scope the projection before exposing
       // any private names or request bodies to the trusted coordinator/model.

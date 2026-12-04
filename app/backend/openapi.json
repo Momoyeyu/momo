@@ -747,45 +747,6 @@
         "title": "ContactIn",
         "type": "object"
       },
-      "ContactProfileIn": {
-        "additionalProperties": false,
-        "properties": {
-          "alias": {
-            "maxLength": 80,
-            "title": "Alias",
-            "type": "string"
-          },
-          "groupId": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{0,19}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Groupid"
-          },
-          "note": {
-            "maxLength": 1000,
-            "title": "Note",
-            "type": "string"
-          },
-          "selfId": {
-            "pattern": "^[1-9][0-9]{0,19}$",
-            "title": "Selfid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "selfId",
-          "alias",
-          "note"
-        ],
-        "title": "ContactProfileIn",
-        "type": "object"
-      },
       "ControlIn": {
         "additionalProperties": false,
         "properties": {
@@ -5293,6 +5254,43 @@
         "summary": "Phone Surface"
       }
     },
+    "/api/phone/qq/friends/{peer}": {
+      "get": {
+        "operationId": "phone_qq_friend_api_phone_qq_friends__peer__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "peer",
+            "required": true,
+            "schema": {
+              "title": "Peer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Phone Qq Friend"
+      }
+    },
     "/api/probe/llm": {
       "post": {
         "operationId": "llm_probe_api_probe_llm_post",
@@ -5605,110 +5603,6 @@
           }
         },
         "summary": "Connect"
-      }
-    },
-    "/api/social/accounts/{provider}/contact-profiles": {
-      "get": {
-        "operationId": "contact_profiles_api_social_accounts__provider__contact_profiles_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "provider",
-            "required": true,
-            "schema": {
-              "const": "qq",
-              "title": "Provider",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "selfId",
-            "required": true,
-            "schema": {
-              "title": "Selfid",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Contact Profiles"
-      }
-    },
-    "/api/social/accounts/{provider}/contact-profiles/{peer}": {
-      "put": {
-        "operationId": "update_contact_profile_api_social_accounts__provider__contact_profiles__peer__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "provider",
-            "required": true,
-            "schema": {
-              "const": "qq",
-              "title": "Provider",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "peer",
-            "required": true,
-            "schema": {
-              "title": "Peer",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContactProfileIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Contact Profile"
       }
     },
     "/api/social/accounts/{provider}/disconnect": {

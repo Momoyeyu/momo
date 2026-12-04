@@ -20,3 +20,18 @@ export async function decodeIncomingVoice(result) {
   if (!pcm.length || pcm.length > 120 * 32000) throw new Error('Invalid QQ voice duration');
   return {...result, mime:'audio/x-momo-pcm16', dataBase64:Buffer.from(pcm).toString('base64'),size:pcm.length};
 }
+
+export async function encodeOutgoingVoice(dataBase64) {
+  const bytes = Buffer.from(dataBase64, 'base64');
+  const {encode, getWavFileInfo} = await import('silk-wasm');
+  const {fmt, chunkInfo} = getWavFileInfo(bytes);
+  const pcm = chunkInfo.find(chunk => chunk.chunkId === 'data');
+  if (!pcm || fmt.formatCode !== 1 || fmt.numberOfChannels !== 1 || fmt.bitsPerSample !== 16 ||
+      ![8000,12000,16000,24000,32000,44100,48000].includes(fmt.sampleRate) ||
+      pcm.dataLength < 2 || pcm.dataLength % 2 || pcm.dataLength > 120 * fmt.sampleRate * 2 ||
+      pcm.dataOffset + pcm.dataLength > bytes.length) throw new Error('QQ voice requires a bounded mono PCM WAV');
+  const result = await encode(bytes.subarray(pcm.dataOffset, pcm.dataOffset + pcm.dataLength), fmt.sampleRate);
+  if (!Number.isFinite(result.duration) || result.duration <= 0 || result.duration > 120000)
+    throw new Error('Invalid QQ voice duration');
+  return { dataBase64: Buffer.from(result.data).toString('base64'), duration: Math.ceil(result.duration / 1000) };
+}

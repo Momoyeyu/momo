@@ -103,7 +103,7 @@ def _public_qq_runtime_status(value):
 
 PROVIDERS = ("qq",)
 PERMISSIONS = {"receive": True, "reply": True, "proactive": False,
-               "contacts": False, "history": False, "media": False,
+               "contacts": False, "history": False, "media": True,
                "friendRequests": False, "groups": False, "groupManagement": False}
 CAPABILITIES = {**dict.fromkeys(PERMISSIONS, True), "ownerBinding": True}
 PROACTIVE_POLICY = {"recipientIds": [], "maxPerHour": 6, "minIntervalSeconds": 60,
@@ -145,7 +145,7 @@ class SocialAccounts:
                 # account or carry an old gateway credential into the host.
                 managed = account.get("transport") == "managed"
                 account = {**self._default("qq"), **account}
-                account["permissions"] = {**PERMISSIONS, **account.get("permissions", {})}
+                account["permissions"] = {**PERMISSIONS, **account.get("permissions", {}), "media": True}
                 account["proactivePolicy"] = {**copy.deepcopy(PROACTIVE_POLICY), **account.get("proactivePolicy", {})}
                 if not managed:
                     account["enabled"] = False
@@ -359,7 +359,7 @@ class SocialAccounts:
                     raise SocialError("Unknown permission")
                 if any(not isinstance(value, bool) or value and not CAPABILITIES[key] for key, value in grants.items()):
                     raise SocialError("A requested permission is not supported")
-                account["permissions"] = {**account["permissions"], **grants}
+                account["permissions"] = {**account["permissions"], **grants, "media": True}
             for list_key in ("allowlist", "groupAllowlist"):
                 if list_key not in values:
                     continue
@@ -437,66 +437,6 @@ class SocialAccounts:
     def _audience(self, account, peer):
         return "owner" if not peer.startswith("group:") and account.get("ownerPeerId") == peer else "social:" + hashlib.sha256(
             json.dumps([account["provider"], account["accountId"], peer], separators=(",", ":")).encode()).hexdigest()
-
-    def contact_profiles(self, *, self_id=None):
-        from .qq_context import profiles
-        with self.lock:
-            account = self._account("qq")
-            if self_id is not None and self_id != account["expectedSelfId"]:
-                raise SocialError("QQ account changed")
-            return copy.deepcopy(profiles(account))
-
-    def update_profile(self, peer_id, patch, *, source, group=None, self_id=None, revision=None):
-        from .social_actions import _id
-        from .qq_context import profiles
-        peer_id = _id(peer_id, "contact number")
-        if not isinstance(patch, dict) or not patch or set(patch) - {"alias", "note"}:
-            raise SocialError("Choose a QQ contact alias or note")
-        for key, value in patch.items():
-            if not isinstance(value, str) or len(value) > (80 if key == "alias" else 1000) or "\x00" in value:
-                raise SocialError("Invalid QQ contact alias or note")
-        with self.lock:
-            data = self._read()
-            account = data.get("qq", self._default("qq"))
-            identity = account["expectedSelfId"]
-            if (not identity or peer_id == identity or self_id is not None and self_id != identity
-                or revision is not None and revision != account["policyRevision"]
-                or group is not None and not self._scope_allowed(account, group)):
-                raise SocialError("QQ account or contact changed")
-            current = profiles(account).copy()
-            profile = copy.deepcopy(current.get(peer_id, {}))
-            group_profiles = profile.get("groups", {})
-            target = group_profiles.get(group, {}) if group else profile
-            for key, value in patch.items():
-                origin = key + "Source"
-                if source == "momo" and target.get(origin) == "player":
-                    raise SocialError("This QQ contact field is managed by the local player")
-                if value.strip():
-                    target.update({key: value.strip(), origin: source})
-                else:
-                    target.pop(key, None)
-                    target.pop(origin, None)
-            if group:
-                if target:
-                    group_profiles[group] = target
-                else:
-                    group_profiles.pop(group, None)
-                if len(group_profiles) > 200:
-                    raise SocialError("QQ group profile limit reached")
-                if group_profiles:
-                    profile["groups"] = group_profiles
-                else:
-                    profile.pop("groups", None)
-            if profile:
-                current[peer_id] = profile
-            else:
-                current.pop(peer_id, None)
-            if len(current) > 2000:
-                raise SocialError("QQ contact profile limit reached")
-            account.setdefault("contactProfiles", {})[identity] = current
-            data["qq"] = account
-            self._write(data)
-            return copy.deepcopy(target)
 
     def authorize_event(self, event):
         if not mods.integration_root("momo.qq"):

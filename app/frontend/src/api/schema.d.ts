@@ -1398,6 +1398,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/phone/qq/friends/{peer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Phone Qq Friend */
+        get: operations["phone_qq_friend_api_phone_qq_friends__peer__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/probe/llm": {
         parameters: {
             query?: never;
@@ -1546,40 +1563,6 @@ export interface paths {
         put?: never;
         /** Connect */
         post: operations["connect_api_social_accounts__provider__connect_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/social/accounts/{provider}/contact-profiles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Contact Profiles */
-        get: operations["contact_profiles_api_social_accounts__provider__contact_profiles_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/social/accounts/{provider}/contact-profiles/{peer}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Update Contact Profile */
-        put: operations["update_contact_profile_api_social_accounts__provider__contact_profiles__peer__put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2185,17 +2168,6 @@ export interface components {
             label: string;
             /** Peerid */
             peerId: string;
-        };
-        /** ContactProfileIn */
-        ContactProfileIn: {
-            /** Alias */
-            alias: string;
-            /** Groupid */
-            groupId?: string | null;
-            /** Note */
-            note: string;
-            /** Selfid */
-            selfId: string;
         };
         /** ControlIn */
         ControlIn: {
@@ -5364,6 +5336,37 @@ export interface operations {
             };
         };
     };
+    phone_qq_friend_api_phone_qq_friends__peer__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                peer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     llm_probe_api_probe_llm_post: {
         parameters: {
             query?: never;
@@ -5623,75 +5626,6 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["ConnectIn"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    contact_profiles_api_social_accounts__provider__contact_profiles_get: {
-        parameters: {
-            query: {
-                selfId: string;
-            };
-            header?: never;
-            path: {
-                provider: "qq";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_contact_profile_api_social_accounts__provider__contact_profiles__peer__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider: "qq";
-                peer: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ContactProfileIn"];
             };
         };
         responses: {

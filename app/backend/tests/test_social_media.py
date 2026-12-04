@@ -27,11 +27,11 @@ def test_media_rejects_paths_scripts_invalid_sizes_and_symlink_reads(tmp_path):
     with pytest.raises(SocialError):social_media.payload(row['mediaId'])
 
 
-def test_media_api_requires_permission_and_validates_before_commit():
+def test_media_available_without_a_separate_permission_and_validates_before_commit():
     configured_native_social(social)
     client=TestClient(app)
-    assert client.get('/api/social/accounts/qq/media').status_code==403
-    social.put('qq',{'permissions':{'media':True}})
+    social.put('qq',{'permissions':{'media':False}})
+    assert client.get('/api/social/accounts/qq/media').json()=={'items':[]}
     uploaded=client.post('/api/social/accounts/qq/media',files={'file':('note.txt',b'hello','text/plain')})
     assert uploaded.status_code==200
     item=uploaded.json()

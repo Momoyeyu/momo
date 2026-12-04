@@ -125,3 +125,15 @@ def continuous_history(before: int | None = None, limit: int = 100):
 def phone_surface(peer: str | None = None, before: int | None = None, app: str = "momo-qq"):
     from ..services.phone import snapshot
     return snapshot(peer, before, app)
+
+
+@router.get('/api/phone/qq/friends/{peer}')
+def phone_qq_friend(peer: str):
+    from ..services.phone import qq_friend
+    from ..services.social import SocialError
+
+    try:
+        return qq_friend(peer)
+    except SocialError as error:
+        from fastapi import HTTPException
+        raise HTTPException(404, str(error)) from error

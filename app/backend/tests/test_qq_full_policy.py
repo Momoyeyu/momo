@@ -18,8 +18,9 @@ def event(**changes):
 def test_new_grants_default_closed_and_survive_old_account_files():
     store = SocialAccounts()
     current = account(store)
-    for permission in ['proactive','contacts','history','media','friendRequests','groups','groupManagement']:
+    for permission in ['proactive','contacts','history','friendRequests','groups','groupManagement']:
         assert current['permissions'][permission] is False
+    assert current['permissions']['media'] is True
     assert current['groupAllowlist'] == []
     assert current['proactivePolicy']['recipientIds'] == []
     raw = store._read(); raw['qq']['permissions'] = {'receive':True,'reply':True}; store._write(raw)
