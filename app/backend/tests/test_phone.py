@@ -199,3 +199,52 @@ def test_phone_draft_checks_binding_without_holding_the_runtime_condition(monkey
     assert draft == (None if replace_draft else {
         'runId': rid, 'segmentId': f'out:{rid}:0', 'text': 'a reply', 'phase': 'typing',
     })
+
+
+def test_offline_legacy_message_uses_a_recorded_name_from_the_same_account(monkeypatch):
+    runtime.schema()
+    monkeypatch.setattr(phone.social,'get',lambda _: {
+        'accountId':'test','expectedSelfId':'10001','enabled':True,
+        'status':'disconnected', 'actualSelfId':None,
+    })
+    runtime.enqueue('qq','test','named','First',self_id='10001',peer_id='20001',sender_id='20001',
+                    qq_metadata={'remark':'Sky','nickname':'Cloud'})
+    runtime.enqueue('qq','test','legacy','Second',self_id='10001',peer_id='20001',sender_id='20001')
+    runtime.enqueue('qq','test','unrelated','Secret',self_id='99999',peer_id='20001',sender_id='20001',
+                    qq_metadata={'remark':'Other account'})
+    view=phone.qq_snapshot('20001')
+    assert view['conversations'][0]['name']==view['conversationName']=='Sky'
+    assert [m['speakerName'] for m in view['messages']]==['Sky','Sky']
+
+
+def test_directory_lookup_from_an_old_scope_cannot_refill_the_cache(monkeypatch):
+    from threading import Event
+    from app.services.qq_names import NameCache
+    from app.services.social import social
+    from conftest import configured_native_social
+
+    account=configured_native_social(social)
+    live={**account,'status':'connected','actualSelfId':account['expectedSelfId']}
+    started, release, finished = Event(), Event(), Event()
+    class Host:
+        def request(self, method, params, timeout):
+            started.set()
+            assert release.wait(2)
+            finished.set()
+            return {'selfId':'10001','selfNickname':'Old self','conversations':[{'peerId':'20001','remark':'Old label'}]}
+    monkeypatch.setattr(runtime,'host',Host())
+    monkeypatch.setattr(runtime,'started',True)
+    cache=NameCache()
+    assert cache.resolve(live,['20001'])==(None,{})
+    assert started.wait(1)
+    # A second poll returns while the native request is still running.
+    assert cache.resolve(live,['20001'])==(None,{})
+    with social.lock:
+        data=social._read()
+        data['qq'].update(allowlistEnabled=True,allowlist=[],policyRevision=live['policyRevision']+1)
+        social._write(data)
+        updated=data['qq']
+    release.set()
+    assert finished.wait(1)
+    assert cache.resolve(live,['20001'])==(None,{})
+    assert cache.resolve({**updated,'status':'disconnected','actualSelfId':None},['20001'])[1]=={}

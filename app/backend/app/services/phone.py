@@ -3,6 +3,7 @@ import json
 
 from ..core import db
 from .social import social
+from . import qq_names
 from . import dialogue_input, message_display, mods
 from .coordinator import runtime
 
@@ -73,15 +74,40 @@ def qq_snapshot(peer=None, before=None):
     pending = db.query(f"SELECT COUNT(*) AS n FROM inbox WHERE {clause} AND status IN ('queued','held_focus','held_inactive','held_paused','held_interrupt','processing')",params)[0]['n'] if identity else 0
     selected = [dict(r) for r in db.query(f"SELECT * FROM inbox WHERE {clause} AND peer_id=? AND seq<? ORDER BY seq DESC LIMIT 31",(*params,peer,before if before is not None else 9223372036854775807))] if identity and peer else []
     page=selected[:30]
+    visible = sorted(conversations.values(), key=lambda c:c['_at'], reverse=True)[:100]
+    targets = ([peer] if peer else []) + [row["id"] for row in visible]
+    if page and account.get('permissions') and social._scope_allowed(account, peer):
+        targets.extend(row["sender_id"] for row in page if row["sender_id"])
+    self_name, names = qq_names.cache.resolve(account, targets)
+    missing = [(item["id"], "") for item in visible if not (item.get("name") or names.get(item["id"]))]
+    if peer and not (conversations.get(peer, {}).get("name") or names.get(peer)):
+        missing.append((peer, ""))
+    for row in page:
+        sender = row["sender_id"] or row["peer_id"]
+        if not qq_names.private_name(names.get(sender), json.loads(row["qq_metadata"])):
+            missing.append((row["peer_id"], sender))
+    previous = qq_names.recorded_names(*params, missing)
+    for item in visible:
+        name = qq_names.conversation_name(item["id"], names, previous.get((item["id"], "")))
+        if name:
+            item["name"] = name
+    recorded = previous.get((peer, "")) or (json.loads(page[0]["qq_metadata"]) if page else {})
+    selected_name = (qq_names.conversation_name(peer, names, recorded)
+                     or conversations.get(peer, {}).get("name")) if peer else None
     messages=[]
     for row in reversed(page):
         sender = row['sender_id'] or row['peer_id']
         details = json.loads(row["qq_metadata"])
-        name = details.get("remark") or details.get("groupCard") or details.get("nickname")
+        name = (qq_names.private_name(names.get(sender), details)
+                or qq_names.private_name(None, previous.get((row["peer_id"], sender))))
         messages.append({**({"speakerName": name} if name else {}), 'id':row['id'],'text':message_display.incoming(row),'direction':'in','speaker':sender,'status':row['status'],'at':row['at'],**dialogue_input.media_for_run(row['run_id'])})
         messages.extend({**reply,'direction':'out','speaker':'momo','status':'delivered'}
                         for reply in _replies(row['run_id'], *params, row['peer_id']))
     messages.extend(reversed(outgoing))
+    if self_name:
+        for message in messages:
+            if message["direction"] == "out":
+                message["speakerName"] = self_name
     messages.sort(key=lambda m:m["at"])
     operations=[]
     if peer:
@@ -93,7 +119,8 @@ def qq_snapshot(peer=None, before=None):
                                    **({'segmentId':segment['id'],'runId':row['run_id']} if segment else {})})
     return {'apps':[{'id':'momo-qq','provider':'qq','name':'QQ','enabled':account['enabled'],'pending':int(pending)}],
             'accountKey':identity,'pending':int(pending),
-            'conversations':[{k:v for k,v in c.items() if k!='_at'} for c in sorted(conversations.values(),key=lambda c:c['_at'],reverse=True)][:100], 'messages':messages,
+            **({'selfNickname':self_name} if self_name else {}), **({'conversationName':selected_name} if selected_name else {}),
+            'conversations':[{k:v for k,v in c.items() if k!='_at'} for c in visible], 'messages':messages,
             'operations':operations[:10], 'hasMore':len(selected)>30,
             'nextBefore':page[-1]['seq'] if len(selected)>30 else None,
             'activity':runtime.snapshot()['activity']}

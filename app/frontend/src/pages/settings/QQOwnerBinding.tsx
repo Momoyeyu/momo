@@ -10,7 +10,7 @@ const issueErrors:Record<string,string>={
   QQ_BINDING_DENIED:'bindingDenied',
 };
 
-export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:SocialAccount;active:boolean;onOwnerChanged:(id:string|undefined)=>void}) {
+export default function QQOwnerBinding({account,ownerName,active,onOwnerChanged}:{account:SocialAccount;ownerName?:string;active:boolean;onOwnerChanged:(id:string|undefined)=>void}) {
   const t=useT();
   const [number,setNumber]=useState(account.ownerPeerId??'');
   const [issued,setIssued]=useState<{code:string;peer:string;expiresAt:number}|null>(null);
@@ -104,6 +104,7 @@ export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:
       setCopyState('select');
     }
   };
+  const targetAccount=account.selfNickname?.trim()?account.selfNickname.trim()+' ('+account.expectedSelfId+')':account.expectedSelfId;
   let feedback='';
   if(submitting)feedback=t('social.bindingPreparing');
   else if(issueError)feedback=t(`social.${issueError}`);
@@ -113,7 +114,7 @@ export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:
   else if(binding?.challengeStatus==='unavailable')feedback=t('social.bindingUnavailable');
   else if(binding?.challengeStatus==='expired')feedback=t('social.bindingExpired');
   else if(waiting && !code)feedback=t('social.bindingPending',{id:binding?.peerId??''});
-  else if(!waiting && account.ownerPeerId)feedback=t('social.ownerVerified',{id:account.ownerPeerId});
+  else if(!waiting && account.ownerPeerId)feedback=t('social.ownerVerified',{id:ownerName||account.ownerPeerId});
 
   return <form className="qq-identity-form" onSubmit={event=>{event.preventDefault();void submit(peer);}}>
     <label htmlFor="qq-owner-number">{t('social.myQQ')}</label>
@@ -123,7 +124,7 @@ export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:
       <Button size="sm" type="submit" disabled={!canVerify(peer)||submitting}>{t(waiting?'social.regenerateBinding':'social.generateBinding')}</Button>
     </div>
     {code&&issued&&<div className="qq-binding-code">
-      <p>{t('social.sendBinding',{id:account.expectedSelfId,player:issued.peer})}</p>
+      <p>{t('social.sendBinding',{id:targetAccount,player:issued.peer})}</p>
       <div className="qq-binding-copy">
         <code ref={codeRef}>{code}</code>
         <Button size="sm" variant="ghost" onClick={()=>void copy()}>{t(copyState==='copied'?'social.bindingCopied':'social.copyBinding')}</Button>

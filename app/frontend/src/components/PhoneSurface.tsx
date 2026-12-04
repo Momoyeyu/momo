@@ -33,7 +33,7 @@ useSyncExternalStore(subscribePhoneApps,phoneRevision);
  const [cursor,setCursor]=useState<number|null|undefined>();
  const peerRef=useRef(peer);peerRef.current=peer;
  const revision=useRef(0),accountRef=useRef('');
- const changePeer=(value:string|undefined)=>{revision.current++;setPeer(value);setOlder([]);setCursor(undefined);setData(old=>old?{...old,messages:[],operations:[],draft:null}:old);};
+ const changePeer=(value:string|undefined)=>{revision.current++;setPeer(value);setOlder([]);setCursor(undefined);setData(old=>old?{...old,conversationName:undefined,messages:[],operations:[],draft:null}:old);};
  const changeApp=(value:string|null)=>{if(value!==app){changePeer(undefined);setData(null);}setApp(value);};
  const lease=meetingSnapshot().lease?.leaseId??'';
  const registered=phoneApps();

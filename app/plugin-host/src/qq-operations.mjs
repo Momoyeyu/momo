@@ -11,7 +11,7 @@ const bad=()=>{throw Object.assign(new Error('Invalid QQ action'),{code:'INPUT',
 export function qqOperationParams(operation,input,{packed=false}={}){
  if(!input||typeof input!=='object'||Array.isArray(input))return bad();
  const accepted={
-  get_login_info:[],send_private_msg:['user_id','message'],
+  get_login_info:[],'names.lookup':['peerIds'],send_private_msg:['user_id','message'],
   'contacts.list':['limit','cursor','scopePeerIds'],'contacts.get':['peerId'],'contacts.remark':['peerId','remark'],'history.list':['peerId','limit','beforeMessageId','messageId'],
   'private.send':['peerId','text'],'group.send':['peerId','text'],
   'media.send':['peerId','name','mime','dataBase64'],'message.send':['peerId','parts'],'media.fetch':['peerId','messageId','elementId'],'media.incoming':['peerId','messageId','elementId'],
@@ -21,6 +21,7 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  }[operation];
  if(!accepted||Object.keys(input).some(key=>!accepted.includes(key)))return bad();
  const p={...input};
+ if(operation==='names.lookup'&&(!Array.isArray(p.peerIds)||p.peerIds.length>100||p.peerIds.some(value=>!peer(value))))return bad();
  if(p.cursor!==undefined&&(typeof p.cursor!=='string'||!/^(0|[1-9][0-9]{0,4})$/.test(p.cursor)||Number(p.cursor)>10000))return bad();
  if(p.scopePeerIds!==undefined&&(!Array.isArray(p.scopePeerIds)||p.scopePeerIds.length>200||p.scopePeerIds.some(value=>operation==='groups.list'?!qqGroup(value):!id(value))))return bad();
  if(p.limit!==undefined&&(!Number.isSafeInteger(p.limit)||p.limit<1||p.limit>(operation==='history.list'?50:operation==='friends.listRequests'?100:200)))return bad();

@@ -126,6 +126,33 @@ export class QQRuntimeManager {
     return this.#request('cancelChannel',{attemptId:this.#attempt,echo});
   }
 
+  async conversationNames(peerIds) {
+    const {attemptId, actualSelfId, connected} = this.status();
+    if (!connected || !attemptId || !actualSelfId) throw failure('RUNTIME_STOPPED');
+    const echo = randomUUID();
+    let timer, unsubscribe;
+    try {
+      const result = await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(failure('RUNTIME_TIMEOUT')), this.#requestTimeout);
+        timer.unref?.();
+        unsubscribe = this.onNativeEvent(event => {
+          if (event.echo !== echo) return;
+          if (event.status === 'ok' && event.retcode === 0) resolve(event.data);
+          else reject(failure('RUNTIME_FAILED'));
+        });
+        this.requestChannel('names.lookup', {peerIds}, echo).catch(reject);
+      });
+      const current = this.status();
+      if (!current.connected || current.attemptId !== attemptId || current.actualSelfId !== actualSelfId ||
+          result?.selfId !== actualSelfId) throw failure('ATTEMPT_CANCELLED');
+      return result;
+    } finally {
+      clearTimeout(timer);
+      unsubscribe?.();
+      this.#channelEchoes.delete(echo);
+    }
+  }
+
   async requestChannel(action, params, echo,{beforeCommit=()=>{}}={}) {
     let submitted = false;
     try {

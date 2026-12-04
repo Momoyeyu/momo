@@ -166,6 +166,9 @@ class StoredMessage(TypedDict):
     externalMessageId: NotRequired[str | None]
     accountId: NotRequired[str]
     peerId: NotRequired[str]
+    senderId: NotRequired[str]
+    speakerName: NotRequired[str]
+    conversationName: NotRequired[str]
 
 
 class CheckpointMeta(TypedDict):

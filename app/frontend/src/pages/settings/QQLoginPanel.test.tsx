@@ -6,7 +6,7 @@ import type {QQRuntimeState} from '../../services/qqRuntimeClient';
 vi.mock('../../i18n',()=>({useT:()=> (key:string)=>key.split('.').reduce<unknown>((value,part)=>(value as Record<string,unknown>)?.[part],zh)??key}));
 import QQLoginPanel from './QQLoginPanel';
 const idle:QQRuntimeState={provider:'qq',status:'idle',running:false,connected:false,actualSelfId:null,attemptId:null,error:null,executorQuiescent:true,qr:null};
-const render=(runtime:QQRuntimeState|null,busy=false,messagingPaused=false)=>renderToStaticMarkup(createElement(QQLoginPanel,{runtime,error:null,busy,pendingAction:null,messagingPaused,onLogin:()=>{},onLogout:()=>{}}));
+const render=(runtime:QQRuntimeState|null,busy=false,messagingPaused=false,selfNickname?:string)=>renderToStaticMarkup(createElement(QQLoginPanel,{runtime,error:null,busy,pendingAction:null,messagingPaused,selfNickname,onLogin:()=>{},onLogout:()=>{}}));
 describe('QQ login exposes only the current lifecycle operation',()=>{
   it('offers neither login nor logout before a reliable status arrives',()=>{
     const html=render(null);expect(html).not.toMatch(/<button[^>]*>登录 QQ<\/button>/);expect(html).not.toContain('>退出登录</button>');
@@ -18,6 +18,11 @@ describe('QQ login exposes only the current lifecycle operation',()=>{
   it('offers only Logout after native login, without an extra confirmation or enable action',()=>{
     const html=render({...idle,status:'connected',running:true,connected:true,actualSelfId:'123456',executorQuiescent:false});
     expect(html).toContain('>退出登录</button>');expect(html).not.toContain('>登录 QQ</button>');expect(html).not.toContain('qq-login-forget-confirm');expect(html).not.toContain('保存并启用');
+  });
+  it('shows the authenticated QQ nickname as the account name',()=>{
+    const connected={...idle,status:'connected' as const,running:true,connected:true,actualSelfId:'123456',executorQuiescent:false};
+    expect(render(connected,false,false,'月桃')).toContain('>月桃</p>');
+    expect(render(connected)).not.toContain('123456');
   });
   it('explains how to resume an authenticated account with messaging paused',()=>{
     const html=render({...idle,status:'connected',running:true,connected:true,actualSelfId:'123456',executorQuiescent:false},false,true);

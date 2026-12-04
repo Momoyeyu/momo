@@ -5,8 +5,8 @@ import Button from '../../ui/Button';
 import Hint from '../../ui/Hint';
 
 export const QQ_LOGIN_PENDING=new Set<QQRuntimeState['status']>(['preparing','connecting','qr_pending','awaiting_confirmation','verifying']);
-export default function QQLoginPanel({runtime,error,busy,pendingAction,messagingPaused,onLogin,onLogout}:{
-  runtime:QQRuntimeState|null;error:QQLoginErrorCode|null;busy:boolean;messagingPaused:boolean;pendingAction:QQRuntimeAction|null;onLogin:()=>void;onLogout:()=>void;
+export default function QQLoginPanel({runtime,selfNickname,error,busy,pendingAction,messagingPaused,onLogin,onLogout}:{
+  runtime:QQRuntimeState|null;selfNickname?:string;error:QQLoginErrorCode|null;busy:boolean;messagingPaused:boolean;pendingAction:QQRuntimeAction|null;onLogin:()=>void;onLogout:()=>void;
 }){
   const t=useT();const [now,setNow]=useState(Date.now);
   useEffect(()=>{if(!runtime?.qr)return;setNow(Date.now());const tick=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(tick);},[runtime?.qr?.expiresAt]);
@@ -21,8 +21,8 @@ export default function QQLoginPanel({runtime,error,busy,pendingAction,messaging
       <circle cx="12" cy="12" r="9"/><path d="m7.5 12 3 3 6-6"/>
     </svg>
     <div>
+      {selfNickname?.trim()&&<p className="qq-login-identity" title={state.actualSelfId??undefined}>{selfNickname.trim()}</p>}
       <p className={code?'social-error':undefined} role={code?'alert':'status'}>{showPaused?t('social.login.signedInPaused'):message}{showPaused&&<Hint text={t('social.login.resumeHint')} side="down"/>}</p>
-      {state.actualSelfId&&<p className="qq-login-identity">{t('social.verifiedIdentity',{id:state.actualSelfId})}</p>}
     </div>
     <Button size="sm" variant="ghost" disabled={busy} onClick={onLogout}>{t('social.login.forget')}</Button>
   </section>;

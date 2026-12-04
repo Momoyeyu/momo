@@ -226,7 +226,13 @@ class SocialAccounts:
         return value
 
     def list_accounts(self):
-        return {"accounts": [self.get(p) for p in PROVIDERS],
+        from .qq_names import cache
+        accounts = [self.get(p) for p in PROVIDERS]
+        for account in accounts:
+            nickname, _ = cache.resolve(account, [])
+            if nickname:
+                account["selfNickname"] = nickname
+        return {"accounts": accounts,
                 "providers": [{"id": p, "name": "QQ",
                                "auth": "personal_native", "oauthMessaging": False,
                                "capabilities": dict(CAPABILITIES)} for p in PROVIDERS]}
@@ -822,6 +828,7 @@ class SocialAccounts:
         if not db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='outbox'"):
             return {"records": []}
         records = []
+        bound_records = []
         for row in db.query("SELECT * FROM outbox ORDER BY at DESC LIMIT 500"):
             try:
                 payload = json.loads(row["payload"])
@@ -833,9 +840,24 @@ class SocialAccounts:
                     "peerId": params.get("peerId"), "createdAt": row["at"], "action": params.get("action") or "automatic.reply",
                     "executorQuiescent": account.get("executorQuiescent") is True,
                     "evidence": receipt.get("evidence") or receipt.get("deliveryEvidence")})
+                if account["expectedSelfId"] and params.get("selfId") == account["expectedSelfId"] and isinstance(params.get("peerId"), str):
+                    bound_records.append(records[-1])
+                if len(records) >= 100:
+                    break
             except (ValueError, AttributeError):
                 continue
-        return {"records": records[:100]}
+        if bound_records:
+            from .qq_names import cache, conversation_name, recorded_names
+            peers = [record["peerId"] for record in bound_records]
+            _, names = cache.resolve(account, peers)
+            prior = recorded_names(account["accountId"], account["expectedSelfId"],
+                                   [(peer, "") for peer in peers if peer not in names])
+            for record in bound_records:
+                peer = record["peerId"]
+                label = conversation_name(peer, names, prior.get((peer, "")))
+                if label:
+                    record["peerName"] = label
+        return {"records": records}
 
 
 social = SocialAccounts()

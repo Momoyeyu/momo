@@ -23,9 +23,9 @@ test('QQ stays closed until opened, and a receipt batch goes directly into the h
   answered=true;
   await route.fulfill({json:{
    apps:[{id:'momo-qq',provider:'qq',name:'QQ',enabled:true,pending:1}],
-   accountKey:'qq-test',pending:1,conversations:[
-    {id:'source-contact',kind:'private',pending:1,preview:'正在回复'},
-    {id:'other-contact',kind:'private',pending:0,preview:'另一条会话'},
+   accountKey:'qq-test',selfNickname:'月桃',pending:1,conversations:[
+    {id:'source-contact',name:'小岚',kind:'private',pending:1,preview:'正在回复'},
+    {id:'other-contact',name:'阿木',kind:'private',pending:0,preview:'另一条会话'},
    ],
    messages:peer==='source-contact'?messages:[],draft:peer==='source-contact'?draft:null,operations:[],
    hasMore:false,nextBefore:null,activity:null,lastActivity:{eventId:'activity-1',runId:'run',source:'qq',peerId:'source-contact'},
@@ -38,7 +38,8 @@ test('QQ stays closed until opened, and a receipt batch goes directly into the h
  await toggle.click();
  const phone=page.locator('.phone-surface');
  await phone.getByRole('button',{name:'QQ',exact:true}).click();
- await phone.getByText('source-contact',{exact:true}).click();
+ await phone.getByText('小岚',{exact:true}).click();
+ await expect(phone.locator('.phone-app-title')).toHaveText('小岚');
  const composer=phone.getByRole('textbox',{name:'momo 的输入框'});
  await expect(composer.locator('i')).toHaveCSS('animation-name','phone-caret');
  await page.emulateMedia({reducedMotion:'reduce'});
@@ -50,11 +51,12 @@ test('QQ stays closed until opened, and a receipt batch goes directly into the h
  await phone.screenshot({path:info.outputPath('qq-composer.png')});
  messages=[first,second].map((text,index)=>({id:'out:run:'+index,text,direction:'out',speaker:'momo',status:'delivered',at:'2026-12-03T00:00:0'+index+'Z'}));
  await expect(phone.locator('.phone-message.out p')).toHaveText([first,second]);
+ await expect(phone.locator('.phone-message.out small span').first()).toHaveText('月桃');
  await expect(composer).toHaveText(''); // Even if a poll contains both the old draft and the accepted receipt.
  draft={runId:'next',segmentId:'out:next:0',text:'只属于这个联系人的草稿',phase:'typing'};
  await expect(composer).toHaveText(draft.text);
  await phone.getByRole('button',{name:'返回',exact:true}).click();
- await phone.getByText('other-contact',{exact:true}).click();
+ await phone.getByText('阿木',{exact:true}).click();
  await expect(composer).toHaveText('');
  await expect(phone.locator('.phone-message.out')).toHaveCount(0);
 });

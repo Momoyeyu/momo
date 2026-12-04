@@ -1586,6 +1586,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/social/accounts/{provider}/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Account Names */
+        post: operations["account_names_api_social_accounts__provider__names_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/social/accounts/{provider}/owner-challenge": {
         parameters: {
             query?: never;
@@ -2310,6 +2327,13 @@ export interface components {
             /** Pinned */
             pinned?: boolean | null;
         };
+        /** NamesIn */
+        NamesIn: {
+            /** Peerids */
+            peerIds: string[];
+            /** Selfid */
+            selfId: string;
+        };
         /** ObservationPreference */
         ObservationPreference: {
             /** Enabled */
@@ -2591,6 +2615,8 @@ export interface components {
             accountId?: string;
             /** At */
             at: string;
+            /** Conversationname */
+            conversationName?: string;
             /** Eventid */
             eventId?: string;
             /** Externalmessageid */
@@ -2608,10 +2634,14 @@ export interface components {
             role: "user" | "assistant";
             /** Runid */
             runId?: string;
+            /** Senderid */
+            senderId?: string;
             /** Seq */
             seq?: number;
             /** Source */
             source?: string;
+            /** Speakername */
+            speakerName?: string;
             /** Text */
             text: string;
             /** Voices */
@@ -5659,6 +5689,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_names_api_social_accounts__provider__names_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "qq";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NamesIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

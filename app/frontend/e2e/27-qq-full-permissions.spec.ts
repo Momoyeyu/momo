@@ -116,3 +116,33 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
     await page.screenshot({path:info.outputPath(`qq-${tab==='权限'?'permissions':'records'}-bottom.png`)});
   }
 });
+
+test('QQ settings show native account, contact and group names while policy uses numeric IDs',async({page,request})=>{
+  const initial=(await(await request.get('/api/social/accounts')).json()).accounts[0];
+  const account={...initial,accountId:'qq-main',expectedSelfId:'10001',actualSelfId:'10001',
+    enabled:true,selfNickname:'月桃',status:'connected',allowlistEnabled:true,
+    allowlist:[{peerId:'20002'},{peerId:'30003'}],groupAllowlist:[{peerId:'40004'}],
+    permissions:{...initial.permissions,groups:true}};
+  await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
+  await page.route(/\/api\/social\/accounts\/qq\/runtime$/,route=>route.fulfill({json:{
+    provider:'qq',status:'connected',running:true,connected:true,actualSelfId:'10001',
+    attemptId:'fixture-login',error:null,executorQuiescent:false,qr:null,
+  }}));
+  await page.route(/\/api\/social\/accounts\/qq\/names$/,route=>{
+    const query=route.request().postDataJSON();
+    expect(query.selfId).toBe('10001');
+    expect(query.peerIds.sort()).toEqual(['20002','30003','group:40004']);
+    return route.fulfill({json:{selfId:'10001',conversations:[
+      {peerId:'20002',nickname:'原昵称',remark:'小岚'},
+      {peerId:'30003',nickname:'阿木'},
+      {peerId:'group:40004',groupName:'周末联机'},
+    ]}});
+  });
+  const dialog=await openModSettings(page,'QQ');
+  await expect(dialog.locator('.qq-login-identity')).toHaveText('月桃');
+  await expect(dialog.locator('.qq-signed-in')).not.toContainText('10001');
+  await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  const labels=dialog.locator('.social-contact-list li > span');
+  await expect(labels).toHaveText(['小岚','阿木','周末联机']);
+  await expect(labels.first()).toHaveAttribute('title','20002');
+});

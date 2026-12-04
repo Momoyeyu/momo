@@ -118,7 +118,7 @@ def continuous_transcript():
 
 @router.get("/api/life/history")
 def continuous_history(before: int | None = None, limit: int = 100):
-    return checkpoint.history_page(before_seq=before, limit=limit)
+    return checkpoint.history_page(before_seq=before, limit=limit, wait_for_names=True)
 
 
 @router.get('/api/phone')

@@ -201,6 +201,7 @@ export class PluginHost {
       case 'qq.settleUnknown': return this.settleUnknownQQ(params);
       case 'channels.health': return this.channelHealth(params);
       case 'channels.friendProfile': return this.channelFriendProfile(params);
+      case 'channels.conversationNames': return this.channelConversationNames(params);
       case 'channels.send': return this.sendChannel(params);
       case 'channels.action': return this.actionChannel(params);
       case 'channels.ack': return this.ackChannel(params);
@@ -539,6 +540,72 @@ export class PluginHost {
     checkCurrent();
     if (typeof plugin.channel.friendProfile !== 'function') fail('CAPABILITY_UNAVAILABLE', 'QQ friend profile unavailable');
     return plugin.channel.friendProfile(peerId, checkCurrent);
+  }
+
+  async channelConversationNames({ accountId, selfId, policyRevision, peerIds, settingsPeerIds = [] }) {
+    const validPeer = peerId => typeof peerId === 'string' && /^(?:group:)?[1-9][0-9]{0,19}$/.test(peerId);
+    if (!opaque(accountId) || typeof selfId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(selfId) ||
+        !Number.isSafeInteger(policyRevision) || policyRevision < 0 || !Array.isArray(peerIds) ||
+        peerIds.length > 100 || !peerIds.every(validPeer) || !Array.isArray(settingsPeerIds) ||
+        settingsPeerIds.length > 100 || !settingsPeerIds.every(id => peerIds.includes(id)))
+      fail('INPUT', 'Invalid QQ name lookup');
+
+    const native = this.qqRuntime;
+    const attempt = native?.status().attemptId;
+    const plugin = this.plugins.get('momo-qq');
+    const channel = plugin?.enabled && plugin.connected ? plugin.channel : null;
+    const checkCurrent = () => {
+      const status = native?.status();
+      if (!attempt || !status?.connected || status.actualSelfId !== selfId || status.attemptId !== attempt ||
+          this.closed || this.retiringMods.has('momo.qq') || this.qqRuntime !== native ||
+          this.plugins.get('momo-qq') !== plugin || (channel && (!plugin.enabled || !plugin.connected ||
+            plugin.config.accountId !== accountId || plugin.config.expectedSelfId !== selfId ||
+            plugin.config.policyRevision !== policyRevision || channel.quarantined)))
+        fail('STALE_CONFIG', 'QQ account or conversation scope changed');
+    };
+    checkCurrent();
+    // Only the local settings projection supplies saved IDs after checking the
+    // current persisted account scope. Ordinary phone queries cannot opt in.
+    const saved = new Set(typeof native.conversationNames === 'function' ? settingsPeerIds : []);
+    const allowed = id => saved.has(id) || channel?.allowed(id, 'receive');
+    const scope = new Set(peerIds.filter(id => id !== selfId && allowed(id)));
+    let result;
+    if (typeof native.conversationNames === 'function') {
+      result = await native.conversationNames([...scope]);
+    } else {
+      // Older signed packages can project two exact native pages. Avoid a
+      // separate RPC for every row and never expand the caller's requested set.
+      const contacts = [...scope].filter(id => !id.startsWith('group:'));
+      const groups = [...scope].filter(id => id.startsWith('group:'));
+      const page = async (action, ids, key) => {
+        if (!ids.length) return [];
+        const value = await channel.rpc(action, {scopePeerIds:ids, limit:ids.length}, {beforeDispatch:checkCurrent});
+        return Array.isArray(value[key]) ? value[key].slice(0, ids.length) : [];
+      };
+      const [friends, joined] = await Promise.all([
+        page('contacts.list', contacts, 'contacts'), page('groups.list', groups, 'groups'),
+      ]);
+      result = {selfId, conversations: [
+        ...friends.map(row => ({peerId:row.peerId, nickname:row.name, remark:row.remark})),
+        ...joined.map(row => ({peerId:row.peerId, groupName:row.name})),
+      ]};
+    }
+    checkCurrent();
+    if (result?.selfId !== selfId || !Array.isArray(result.conversations) || result.conversations.length > 100)
+      fail('PROTOCOL', 'Invalid QQ name projection');
+    const label = value => typeof value === 'string' ? value.trim().slice(0, 160) : '';
+    const conversations = [];
+    for (const row of result.conversations) {
+      if (!scope.delete(row?.peerId) || !allowed(row.peerId)) continue;
+      const item = {peerId:row.peerId};
+      for (const key of row.peerId.startsWith('group:') ? ['groupName'] : ['nickname','remark']) {
+        const name = label(row[key]);
+        if (name) item[key] = name;
+      }
+      if (Object.keys(item).length > 1) conversations.push(item);
+    }
+    const selfNickname = label(result.selfNickname);
+    return {selfId, ...(selfNickname && {selfNickname}), conversations};
   }
 
   async actionChannel({ pluginId, accountId, action, arguments: args = {}, policyRevision, permit, replyMode = false }) {

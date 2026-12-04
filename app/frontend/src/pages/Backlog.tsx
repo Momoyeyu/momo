@@ -132,9 +132,11 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
           )}
           {groups.map(group => {
             const m = group.messages[0]!;
+            const groupChat=m.peerId?.startsWith('group:');
+            const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
             return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}>
               <div className="bl-name">
-                {m.source==='qq' ? (m.role==='user'?'QQ · '+(m.peerId?.startsWith('group:')?t('phone.group')+' ':'')+(m.peerId??t('phone.received')):'momo · QQ') : m.role === "user" ? t("chat.you") : name}
+                {m.source==='qq'?<span title={m.senderId||m.peerId}>{qqSpeaker} · {groupChat?(m.conversationName||t('phone.group')):'QQ'}</span>:m.role==='user'?t('chat.you'):name}
                 <small className="muted">{m.source==='meeting'?'chat':!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button

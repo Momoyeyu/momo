@@ -753,3 +753,23 @@ test('QQ friend remark lookup uses the authenticated friend list while contact i
   assert.deepEqual(reply.data,{peerId:'654321',nickname:'',remark:'已存在的备注'});
   await expectNativeRejected(f,{action:'contacts.remark',echo:'stranger-write',params:{peerId:'654321',remark:'试写'}},'PEER_UNVERIFIED');
 });
+
+test('conversation names batch verifiable friends and joined groups with the authenticated self profile',async()=>{
+  const f=fixture();await f.auth();
+  f.profile.getUidByUin = () => new Map();
+  f.uix.getUid = () => ({uidInfo:new Map()});
+  let friendReads=0;
+  f.buddy.getBuddyListV2=()=>{friendReads++;return{result:0,data:[{buddyUids:['u_peer']}]};};
+  f.buddy.getBuddyRemark=uids=>new Map(uids.filter(uid=>uid==='u_peer').map(uid=>[uid,'Friend remark']));
+  f.buddy.isBuddy=uid=>uid==='u_peer';
+  f.profile.getCoreAndBaseInfo=(_source,uids)=>new Map(uids.map(uid=>[uid,{coreInfo:{uid,uin:uid==='u_self'?'123456':'654321',nick:uid==='u_self'?'Signed-in nickname':'Peer nickname'},privateField:'never expose'}]));
+  let listener;
+  f.nativeSession.getGroupService=()=>({addKernelGroupListener:value=>{listener=value;},getGroupList:()=>queueMicrotask(()=>listener.onGroupListUpdate(0,[{groupCode:'77777',groupName:'Joined group'},{groupCode:'88888',groupName:'Other group'}]))});
+  await f.worker.request('onebot',{action:'names.lookup',echo:'names',params:{peerIds:['654321','33333','group:77777']}});
+  const result=f.frames.find(frame=>frame.data?.echo==='names').data.data;
+  assert.deepEqual(result,{selfId:'123456',selfNickname:'Signed-in nickname',conversations:[
+    {peerId:'654321',remark:'Friend remark',nickname:'Peer nickname'},
+    {peerId:'group:77777',groupName:'Joined group'},
+  ]});
+  assert.equal(friendReads,1);
+});

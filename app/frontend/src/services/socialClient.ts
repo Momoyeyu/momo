@@ -8,7 +8,7 @@ export interface SocialProactivePolicy {recipientIds:string[];maxPerHour:number;
 export const DEFAULT_PROACTIVE_POLICY:SocialProactivePolicy={recipientIds:[],maxPerHour:6,minIntervalSeconds:60,quietStart:22,quietEnd:8};
 export interface SocialPeer {peerId:string;label?:string}
 export interface SocialAccount {
-  provider:SocialProvider;id:string;enabled:boolean;accountId:string;expectedSelfId:string;
+  provider:SocialProvider;id:string;enabled:boolean;accountId:string;expectedSelfId:string;selfNickname?:string;
   permissions:SocialPermissions;
   allowlistEnabled:boolean;allowlist:SocialPeer[];ownerPeerId?:string;
   proactivePolicy?:SocialProactivePolicy;groupAllowlist?:SocialPeer[];
@@ -22,7 +22,7 @@ export interface SocialDraft {
   proactivePolicy?:SocialProactivePolicy;groupAllowlist?:SocialPeer[];
 }
 export interface SocialRecord {
-  commandId:string;status:string;peerId?:string;createdAt?:string;error?:string;action?:string;
+  commandId:string;status:string;peerId?:string;createdAt?:string;error?:string;action?:string;peerName?:string;
   executorQuiescent?:boolean;evidence?:string|Record<string,unknown>;
 }
 export interface RetiredSocialRecord {
@@ -114,4 +114,13 @@ export function removeQQMedia(mediaId:string,signal?:AbortSignal):Promise<unknow
 
 export function ownerBinding(signal:AbortSignal):Promise<QQOwnerBindingState> {
   return apiJson('/api/social/accounts/qq/owner-challenge',{signal,cache:'no-store'});
+}
+
+interface QQNames {
+  selfId:string;
+  selfNickname?:string;
+  conversations:Array<{peerId:string;nickname?:string;remark?:string;groupName?:string}>;
+}
+export function qqNames(selfId:string,peerIds:string[],signal:AbortSignal):Promise<QQNames>{
+  return apiJson('/api/social/accounts/qq/names',{...jsonInit('POST',{selfId,peerIds}),signal});
 }

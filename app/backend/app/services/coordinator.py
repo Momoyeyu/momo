@@ -81,6 +81,8 @@ class Coordinator:
             c.execute("""CREATE TABLE IF NOT EXISTS outbox (
                 command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, epoch INTEGER NOT NULL,
                 status TEXT NOT NULL, payload TEXT NOT NULL, receipt TEXT, at TEXT NOT NULL)""")
+            c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
+                ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
             c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
             c.execute("""CREATE INDEX IF NOT EXISTS qq_observed_scope
                 ON inbox(account_id,self_id,peer_id,seq) WHERE status='observed'""")

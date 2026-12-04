@@ -64,6 +64,20 @@ class ConnectIn(BaseModel):
     transport: Literal["managed"] | None = None
 
 
+class NamesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    selfId: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
+    peerIds: list[str] = Field(max_length=100)
+
+    @field_validator("peerIds")
+    @classmethod
+    def valid_peer_ids(cls, values):
+        import re
+        if any(not re.fullmatch(r"(?:group:)?[1-9][0-9]{0,19}", peer) for peer in values):
+            raise ValueError("Invalid QQ identifier")
+        return values
+
+
 class OwnerChallengeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     peerId: str = Field(min_length=1, max_length=160)
@@ -207,6 +221,18 @@ def stop_runtime(provider: Provider, request: Request, response: Response, body:
 @router.post("/{provider}/runtime/forget", response_model=RuntimeStatusOut)
 def forget_runtime_session(provider: Provider, request: Request, response: Response, body: RuntimeActionIn | None = None):
     return runtime_call(request, response, "forget")
+
+
+@router.post("/{provider}/names")
+def account_names(provider: Provider, body: NamesIn, response: Response):
+    from ..services.qq_names import cache
+    response.headers["Cache-Control"] = "no-store"
+    account = social.get(provider)
+    if account["expectedSelfId"] != body.selfId or account.get("actualSelfId") not in {None, body.selfId}:
+        raise HTTPException(409, "QQ account changed")
+    nickname, profiles = cache.resolve(account, body.peerIds, settings=True)
+    return {"selfId": body.selfId, **({"selfNickname": nickname} if nickname else {}),
+            "conversations": [{"peerId": peer, **profile} for peer, profile in profiles.items()]}
 
 
 @router.post("/{provider}/owner-challenge")

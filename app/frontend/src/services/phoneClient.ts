@@ -4,7 +4,7 @@ export interface PhoneMessage {id:string;text:string;voices?:string[]; images?:I
 export interface PhoneDraft {runId:string;segmentId:string;text:string;phase:'typing'|'sending'}
 export interface PhoneActivity {eventId?:string;runId?:string;peerId?:string;source:string;toolSource?:string;accountId?:string}
 export interface PhoneSnapshot {
- apps:{id:string;provider:string;name:string;enabled:boolean;pending:number}[];accountKey:string;pending:number;
+ apps:{id:string;provider:string;name:string;enabled:boolean;pending:number}[];accountKey:string;selfNickname?:string;conversationName?:string;pending:number;
  conversations:{id:string;name?:string;kind:'private'|'group';pending:number;preview:string}[];
  messages:PhoneMessage[];operations:{id:string;status:string;action:string;segmentId?:string;runId?:string}[];hasMore:boolean;nextBefore:number|null;
  activity:PhoneActivity|null;
@@ -14,9 +14,4 @@ export interface PhoneSnapshot {
 export function phoneSnapshot(peer?:string,before?:number,signal?:AbortSignal,app='momo-qq'):Promise<PhoneSnapshot>{
  const params=new URLSearchParams({app});if(peer)params.set('peer',peer);if(before!==undefined)params.set('before',String(before));
  return apiJson('/api/phone?'+params,{signal});
-}
-
-export interface QQFriend {peerId:string; nickname?:string; remark?:string}
-export function qqFriend(peerId:string,signal:AbortSignal):Promise<QQFriend>{
- return apiJson('/api/phone/qq/friends/'+encodeURIComponent(peerId),{signal});
 }

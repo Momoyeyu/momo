@@ -491,3 +491,91 @@ def test_booted_chat_keeps_qq_proofs_out_of_normal_inbox(title_qq_client, tmp_pa
     ]
     assert len(prompts) == 1 and code not in json.dumps(prompts)
     assert client.get('/api/meeting').json()['activation'] == 'active'
+
+
+def test_native_names_for_phone_history_and_settings_share_authenticated_batch_cache(full_chain, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import phone
+
+    core, _ = full_chain
+    monkeypatch.setattr(phone, 'runtime', core)
+    account = social._account('qq')
+    query = {'accountId':account['accountId'], 'selfId':account['expectedSelfId']}
+    # An old group message supplied a member card but no group name or nickname.
+    incoming = core.enqueue('qq', account['accountId'], 'early-group', 'Hello group', self_id='10001',
+                            peer_id='group:30003', sender_id='20002', qq_metadata={'groupCard':'Old group card'})
+    at = db.now_iso()
+    generation = checkpoint.generation()
+    assert checkpoint.begin_turn('Hello group', generation, at, run_id=incoming['run_id'], source='qq')
+    checkpoint.append_sentence('Hi', generation, at, run_id=incoming['run_id'])
+    checkpoint.acknowledge(incoming['run_id'], 'Hi', generation)
+    # An outgoing-only private conversation carries IDs and no embedded display name.
+    with db.tx() as conn:
+        conn.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)", ('outgoing-only','old',0,'delivered',json.dumps({
+            **query, 'pluginId':'momo-qq', 'peerId':'20002', 'displayText':'Hi there', 'action':'private.send',
+        }),None,at))
+    native_calls = []
+    request = core.host.request
+    def track(method, params=None, **kwargs):
+        if method == 'channels.conversationNames':
+            native_calls.append(params['peerIds'])
+        return request(method, params, **kwargs)
+    monkeypatch.setattr(core.host, 'request', track)
+
+    success(core, 'qq_manage', {'operation':'friend_remark', 'peerId':'20002', 'remark':'Sky'})
+    view = phone.qq_snapshot('group:30003')
+    deadline = time.monotonic() + 2
+    while not view.get('selfNickname') and time.monotonic() < deadline:
+        time.sleep(.01)
+        view = phone.qq_snapshot('group:30003')
+    assert view['selfNickname'] == 'Fixture u_self'
+    assert view['conversationName'] == 'Fixture group'
+    assert {c['id']:c['name'] for c in view['conversations']} == {'20002':'Sky', 'group:30003':'Fixture group'}
+    assert [(m['speaker'],m['speakerName']) for m in view['messages']] == [('20002','Sky'), ('momo','Fixture u_self')]
+    private = phone.qq_snapshot('20002')
+    assert private['conversationName'] == 'Sky'
+    assert private['messages'][0]['speakerName'] == 'Fixture u_self'
+    client = TestClient(app)
+    lookup = client.post('/api/social/accounts/qq/names',json={'selfId':'10001','peerIds':['20002','group:30003']})
+    assert lookup.is_success, lookup.text
+    assert lookup.json()['selfNickname'] == 'Fixture u_self'
+    fetched = {row['peerId']:row for row in lookup.json()['conversations']}
+    assert fetched['20002']['remark'] == 'Sky' and fetched['group:30003']['groupName'] == 'Fixture group'
+    assert client.get('/api/social/accounts').json()['accounts'][0]['selfNickname'] == 'Fixture u_self'
+    assert next(r for r in social.records('qq')['records'] if r['commandId'] == 'outgoing-only')['peerName'] == 'Sky'
+    history = [msg for msg in checkpoint.history_page()['messages'] if msg['runId'] == incoming['run_id']]
+    assert [(msg['senderId'],msg['speakerName'],msg['conversationName']) for msg in history] == [
+        ('20002','Sky','Fixture group'), ('10001','Fixture u_self','Fixture group')]
+    assert len(native_calls) == 1 and set(native_calls[0]) == {'group:30003','20002'}
+
+    success(core, 'qq_manage', {'operation':'friend_remark', 'peerId':'20002', 'remark':''})
+    history = client.get('/api/life/history').json()['messages']
+    assert next(m for m in history if m['runId'] == incoming['run_id'] and m['role'] == 'user')['speakerName'] == 'Fixture u_peer'
+    refreshed = client.post('/api/social/accounts/qq/names', json={'selfId':'10001','peerIds':['20002']})
+    assert refreshed.json()['conversations'] == [{'peerId':'20002', 'nickname':'Fixture u_peer'}]
+    assert phone.qq_snapshot('20002')['conversationName'] == 'Fixture u_peer'
+    assert native_calls[-1] == ['20002']
+    assert client.post('/api/social/accounts/qq/names',json={'selfId':'99999','peerIds':['20002']}).status_code == 409
+
+
+@pytest.mark.parametrize('title_qq_client', ['cached'], indirect=True)
+def test_title_settings_resolve_only_persisted_names_without_boot(title_qq_client):
+    client, _ = title_qq_client
+    chosen = client.put(QQ_ENDPOINT, json={
+        'allowlistEnabled':True,'allowlist':[{'peerId':'20002'}],
+        'permissions':{'groups':True},'groupAllowlist':[{'peerId':'30003'}],
+    })
+    assert chosen.is_success, chosen.text
+    assert client.post(BINDING_ENDPOINT, json={'peerId':'20002'}).is_success
+    assert coordinator.runtime.host.request('channels.health',{'pluginId':'momo-qq'})['status'] != 'connected'
+    body = {'selfId':'10001','peerIds':['20002','group:30003','40004','group:50005']}
+    named = client.post(QQ_ENDPOINT+'/names',json=body)
+    assert named.is_success, named.text
+    assert named.json()['selfNickname'] == 'Fixture u_self'
+    assert named.json()['conversations'] == [
+        {'peerId':'20002','nickname':'Fixture u_peer'},
+        {'peerId':'group:30003','groupName':'Fixture group'},
+    ]
+    assert client.get('/api/meeting').json()['activation'] == 'dormant'
+    assert coordinator.runtime.host.request('channels.health',{'pluginId':'momo-qq'})['status'] != 'connected'

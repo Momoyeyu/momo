@@ -58,6 +58,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   let nativeDisconnected = false, everMsfConnected = false;
   let misc, engine, login, startup, session, self, connected = false, connectResolve;
   let connectPromise, stopped = false, identityCheck = null;
+  let restoredProfile;
   let restoreSession = true, transportReady = false, restoring = false, qrRequested = false;
   const seen = new Set(), outgoing = new Map(), operationStates = new Map(), abandonedDownloads = new Set();
   // Keep callbacks alive for this worker, including unused native SDK slots.
@@ -249,7 +250,9 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (!isId(result?.uin) || !isUid(result?.uid)) { fail('IDENTITY_UNVERIFIED'); return; }
     if (expectedSelfId && result.uin !== expectedSelfId) { fail('ACCOUNT_MISMATCH'); return; }
     if (self) { if (self.uin !== result.uin || self.uid !== result.uid) fail('IDENTITY_UNVERIFIED'); return; }
-    self = { uin: result.uin, uid: result.uid };
+    const cachedName = restoredProfile?.uin === result.uin && restoredProfile.uid === result.uid
+      ? restoredProfile.nickname : '';
+    self = { uin: result.uin, uid: result.uid, nickname: trimText(result.nickName || result.nick, 160) || cachedName };
     emit('state', { status: 'verifying', authenticated: true });
     const authenticatedSelf = self;
     // Native success callbacks only report login. Initialize on the next event
@@ -332,6 +335,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         diagnostic('cached_list_end');
         const account = records?.LocalLoginInfoList?.find(item => item.uin === expectedSelfId && item.isQuickLogin === true && isUid(item.uid));
         if (!account) { restoring = false; requestQr(); return; }
+        restoredProfile = { uin: account.uin, uid: account.uid, nickname: trimText(account.nickName || account.nick, 160) };
         diagnostic('cached_login_begin');
         const result = await login.quickLoginWithUin(expectedSelfId);
         if (!active) return;
@@ -588,49 +592,116 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (elements.length === 1 && elements[0].elementType === 7) throw issue('INPUT');
     return { elements };
   }
-  async function contactUid(peerId, requireConnection) {
-    if (!isId(peerId) || peerId === self.uin) throw issue('INPUT');
-    const get = async () => {
-      const converter = session.getUixConvertService();
+  async function contactUids(peerIds, requireConnection) {
+    const resolved = new Map();
+    const take = index => {
+      if (!(index instanceof Map)) return;
+      for (const peerId of peerIds) {
+        const uid = index.get(peerId);
+        if (!resolved.has(peerId) && isUid(uid) && uid !== self.uid) resolved.set(peerId, uid);
+      }
+    };
+    const converter = session.getUixConvertService();
+    const profile = session.getProfileService();
+    const missing = () => peerIds.filter(id => !resolved.has(id));
+    const readIndexes = async () => {
       if (typeof converter.getUid === 'function') {
         let result;
-        try { result = await converter.getUid([peerId]); } catch { /* Try the authenticated profile index. */ }
+        try { result = await converter.getUid(missing()); } catch { /* Try the profile index. */ }
         requireConnection();
-        const direct = result?.uidInfo instanceof Map ? result.uidInfo.get(peerId) : undefined;
-        if (isUid(direct)) return direct;
+        take(result?.uidInfo);
       }
-      const index = await session.getProfileService().getUidByUin('momo-contact-profile', [peerId]);
-      requireConnection();
-      return index instanceof Map ? index.get(peerId) : undefined;
+      if (resolved.size < peerIds.length) {
+        take(await profile.getUidByUin('momo-contact-profile', missing()));
+        requireConnection();
+      }
     };
-    let uid = await get();
-    if (!isUid(uid) && typeof session.getBuddyService().getBuddyListV2 === 'function') {
+    if (!peerIds.length) return resolved;
+    await readIndexes();
+    if (resolved.size < peerIds.length && typeof session.getBuddyService().getBuddyListV2 === 'function') {
       const buddies = await session.getBuddyService().getBuddyListV2('0', true, 0);
       requireConnection();
-      uid = await get();
-      // Some native account stores can enumerate friends before the UIN-to-UID
-      // index is ready. Invert only the provider's authenticated friend rows.
-      const rows = buddies?.data;
-      if (!isUid(uid) && Array.isArray(rows) && rows.length <= 1000) {
-        const candidates = [...new Set(rows.flatMap(row =>
+      await readIndexes();
+      // A fresh QQ session can enumerate buddies before its forward lookup is warm.
+      if (resolved.size < peerIds.length && Array.isArray(buddies?.data) && buddies.data.length <= 1000) {
+        const candidates = [...new Set(buddies.data.flatMap(row =>
           Array.isArray(row?.buddyUids) ? row.buddyUids.filter(isUid) : []
         ))];
         if (candidates.length > 10000) throw issue('INBOX_CAPACITY');
-        for (let index = 0; index < candidates.length; index += 200) {
+        const wanted = new Set(missing());
+        for (let index = 0; index < candidates.length && wanted.size; index += 200) {
           const batch = candidates.slice(index, index + 200);
-          const result = await session.getUixConvertService().getUin(batch);
+          const result = await converter.getUin(batch);
           requireConnection();
           if (!(result?.uinInfo instanceof Map)) throw issue('PROVIDER_REJECTED');
-          uid = batch.find(candidate => String(result.uinInfo.get(candidate) ?? '') === peerId);
-          if (uid) break;
+          for (const uid of batch) {
+            const peerId = String(result.uinInfo.get(uid) ?? '');
+            if (uid !== self.uid && wanted.delete(peerId)) resolved.set(peerId, uid);
+          }
         }
       }
     }
-    if (!isUid(uid) || uid === self.uid) {
+    return resolved;
+  }
+  async function contactUid(peerId, requireConnection) {
+    if (!isId(peerId) || peerId === self.uin) throw issue('INPUT');
+    const uid = (await contactUids([peerId], requireConnection)).get(peerId);
+    if (!uid) {
       diagnostic('contact_lookup', 1);
       throw issue('PEER_UNVERIFIED');
     }
     return uid;
+  }
+
+  async function conversationNames(peerIds, requireConnection) {
+    if (!Array.isArray(peerIds) || peerIds.length > 100 ||
+        peerIds.some(id => !isId(id) && !groupCode(id))) throw issue('INPUT');
+    const requested = [...new Set(peerIds)];
+    // A missing contact index or an unavailable group does not erase usable names
+    // from the other source. Session withdrawal still aborts the entire result.
+    const read = async fn => {
+      let result;
+      try { result = await fn(); } catch { /* Keep available profile fields. */ }
+      requireConnection();
+      return result;
+    };
+    const contacts = requested.filter(id => isId(id) && id !== self.uin);
+    const groupIds = new Set(requested.map(groupCode).filter(Boolean));
+    const [mapping, groups] = await Promise.all([
+      read(() => contactUids(contacts, requireConnection)), groupIds.size ? read(() => groupsNow(requireConnection)) : [],
+    ]);
+    const uids = mapping ? [...new Set(mapping.values())] : [];
+    const profile = session.getProfileService();
+    const buddy = session.getBuddyService();
+    const [infos, remarks, nicknames] = await Promise.all([
+      read(() => profile.getCoreAndBaseInfo('nodeStore', [self.uid, ...uids])),
+      uids.length && typeof buddy.getBuddyRemark === 'function' ? read(() => buddy.getBuddyRemark(uids)) : null,
+      uids.length && typeof buddy.getBuddyNick === 'function' ? read(() => buddy.getBuddyNick(uids)) : null,
+    ]);
+    const coreInfo = (uid, uin) => {
+      const info = infos instanceof Map ? infos.get(uid) : null;
+      const core = info?.coreInfo ?? info;
+      if (core?.uid && core.uid !== uid || core?.uin && String(core.uin) !== '0' && String(core.uin) !== uin) return null;
+      return core ?? {};
+    };
+    const result = { selfId: self.uin, conversations: [] };
+    const selfNickname = trimText(coreInfo(self.uid, self.uin)?.nick, 160) || self.nickname;
+    if (selfNickname) result.selfNickname = selfNickname;
+    for (const [peerId, uid] of mapping ?? []) {
+      const core = coreInfo(uid, peerId);
+      if (!core) continue;
+      const nativeRemark = remarks instanceof Map ? remarks.get(uid) : undefined;
+      const remark = trimText(nativeRemark ?? core.remark, 160);
+      if (!isFriend(uid) && !remark) continue;
+      const nickname = trimText(core.nick || (nicknames instanceof Map && nicknames.get(uid)), 160);
+      if (nickname || remark) result.conversations.push({ peerId, ...(nickname && { nickname }), ...(remark && { remark }) });
+    }
+    for (const group of groups ?? []) {
+      const groupName = trimText(group.groupName, 160);
+      if (groupName && groupIds.has(group.groupCode)) result.conversations.push({peerId:'group:'+group.groupCode, groupName});
+    }
+    requireConnection();
+    return result;
   }
   async function readFriendRemark(uid, requireConnection) {
     const service = session.getBuddyService();
@@ -818,6 +889,12 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (typeof echo !== 'string' || !echo || echo.length > 200) throw issue('INPUT');
     if(operationStates.has(echo))throw issue('INPUT');operation={echo,submitted:false,cancelled:false};operationStates.set(echo,operation);
     try{
+    if (action === 'names.lookup') {
+      await verifyLiveIdentity();
+      try { reply(echo, await conversationNames(params.params?.peerIds, requireConnection)); }
+      catch (cause) { reply(echo, { errorCode: cause?.code === 'INPUT' ? 'INPUT' : 'PROVIDER_REJECTED' }, true); }
+      return { attemptId };
+    }
     if (action === 'get_login_info') { await verifyLiveIdentity(); requireConnection(); reply(echo, { user_id: self.uin }); return { attemptId }; }
     if (['contacts.list','contacts.get','contacts.remark','history.list','private.send','group.send','media.send','message.send','media.fetch','media.incoming','friends.listRequests','friends.respond','groups.list','groups.members','groups.manage'].includes(action)) { const admission=operation;try{await fullAction(action,params.params??{},echo,requireConnection,admission);}catch(cause){if(!admission.submitted&&['INPUT','FORBIDDEN','PEER_UNVERIFIED','PROVIDER_REJECTED','ATTEMPT_CANCELLED'].includes(cause?.code)){reply(echo,{errorCode:cause.code},true);}else throw cause;}return {attemptId}; }
     if (action !== 'send_private_msg' || !isId(params.params?.user_id) || params.params.user_id === self.uin || typeof params.params.message !== 'string' || !params.params.message.trim() || params.params.message.length > 32000) throw issue('INPUT');

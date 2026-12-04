@@ -17,7 +17,7 @@
 .qq-signed-in { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:6px 0; }
 .qq-signed-in > svg { width:30px; height:30px; color:var(--accent); }
 .qq-signed-in p { margin:0; }
-.qq-signed-in .qq-login-identity { margin-top:4px; }
+.qq-signed-in .qq-login-identity { margin-bottom:4px; font-size:16px; font-weight:600; overflow-wrap:anywhere; }
 .qq-login-visual-label,.qq-login-expiry { position:absolute;bottom:12px;left:4px;right:4px;text-align:center;font-size:11px;color:var(--text-dim); }
 .qq-login-visual.has-qr { background:#fff;border-color:#fff; }
 .qq-login-visual img { display:block;max-width:100%;height:auto;image-rendering:pixelated; }
@@ -97,6 +97,7 @@
 .social-policy-section { border-top:1px solid var(--line);padding-top:20px;margin-top:20px; }
 .social-scope-inset { padding:8px 0 10px 160px; }
 .social-scope-heading { display:flex;align-items:center;gap:7px;margin-bottom:9px;color:var(--text-dim);font-size:12px; }
+.social-contact-list li > span { min-width:0; overflow-wrap:anywhere; }
 .social-contact-list small { display:block;color:var(--text-faint);font-size:11px;margin-top:3px; }
 .social-policy-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:26px;margin-top:12px; }
 .social-policy-grid .opt-label { width:auto;flex:1; }

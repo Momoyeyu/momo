@@ -240,3 +240,81 @@ test('a dormant proof listener accepts only an exact private text from the authe
   assert.equal((await request('qq.runtime.ownerProofStatus',{proofHash})).listening,false);
   assert.equal(emitted.length,2);
 });
+
+test('account-only QQ names work before Boot without exposing contacts or binding a business channel', async t => {
+  const {runtime} = fixture();
+  const attemptId = randomUUID();
+  runtime.status = () => ({connected:true,actualSelfId:'10001',attemptId});
+  runtime.conversationNames = async ids => {
+    assert.deepEqual(ids, []);
+    return {selfId:'10001',selfNickname:'Real name',conversations:[{peerId:'20002',remark:'private'}]};
+  };
+  const {host, request} = await hostFixture(t, {qqRuntime:runtime});
+  const options = {accountId:'qq-main',selfId:'10001',policyRevision:1,peerIds:['20002','group:30003']};
+  assert.deepEqual(await request('channels.conversationNames',options),
+    {selfId:'10001',selfNickname:'Real name',conversations:[]});
+  await assert.rejects(request('channels.conversationNames',{...options,selfId:'40004'}),{code:'STALE_CONFIG'});
+  assert.equal(host.paused,true);
+  assert.equal(host.plugins.size,0);
+});
+
+test('trusted saved settings can resolve just their requested IDs while business is dormant',async t=>{
+  const {runtime}=fixture(), attemptId=randomUUID();
+  runtime.status=()=>({connected:true,actualSelfId:'10001',attemptId});
+  runtime.conversationNames=async ids=>{
+    assert.deepEqual(ids,['20002','group:30003']);
+    return {selfId:'10001',conversations:[
+      {peerId:'20002',remark:'Saved remark'},{peerId:'group:30003',groupName:'Saved group'},
+      {peerId:'40004',nickname:'not saved'},
+    ]};
+  };
+  const {request,host}=await hostFixture(t,{qqRuntime:runtime});
+  const params={accountId:'qq-main',selfId:'10001',policyRevision:2,
+    peerIds:['20002','group:30003','40004'],settingsPeerIds:['20002','group:30003']};
+  const result=await request('channels.conversationNames',params);
+  assert.deepEqual(result.conversations.map(row=>row.peerId),params.settingsPeerIds);
+  assert.equal(host.paused,true);assert.equal(host.plugins.size,0);
+  await assert.rejects(request('channels.conversationNames',{...params,settingsPeerIds:['99999']}),{code:'INPUT'});
+});
+
+test('QQ name lookups filter by current conversation policy before and after the native read', async t => {
+  const {runtime} = fixture();
+  let attemptId = randomUUID();
+  runtime.status = () => ({connected:true,actualSelfId:'10001',attemptId});
+  const {host, request} = await hostFixture(t,{qqRuntime:runtime});
+  const plugin = {enabled:true,connected:true,config:{accountId:'qq-main',expectedSelfId:'10001',policyRevision:1},
+    channel:{allowed:id=>id==='20002'||id==='group:30003'}};
+  host.plugins.set('momo-qq',plugin);
+  t.after(()=>host.plugins.delete('momo-qq'));
+  const options={accountId:'qq-main',selfId:'10001',policyRevision:1,peerIds:['20002','group:30003','40004']};
+  runtime.conversationNames = async ids=>{
+    assert.deepEqual(ids,['20002','group:30003']);
+    return {selfId:'10001',conversations:[{peerId:'20002',remark:'Friend',groupName:'foreign',privateData:true},
+      {peerId:'group:30003',groupName:'Joined group',remark:'foreign'},{peerId:'40004',remark:'outside'}]};
+  };
+  assert.deepEqual((await request('channels.conversationNames',options)).conversations,
+    [{peerId:'20002',remark:'Friend'},{peerId:'group:30003',groupName:'Joined group'}]);
+  runtime.conversationNames=async()=>{attemptId=randomUUID();return{selfId:'10001',conversations:[]};};
+  await assert.rejects(request('channels.conversationNames',options),{code:'STALE_CONFIG'});
+  host.plugins.delete('momo-qq');
+});
+
+test('older QQ packages use one bounded page per allowed conversation type',async t=>{
+  const {runtime}=fixture(),attemptId=randomUUID(),calls=[];
+  runtime.status=()=>({connected:true,actualSelfId:'10001',attemptId});
+  const {host,request}=await hostFixture(t,{qqRuntime:runtime});
+  const channel={allowed:id=>id!=='99999',rpc:async(action,args)=>{
+    calls.push([action,args]);
+    if(action==='contacts.list')return{contacts:[{peerId:'20002',name:'Friend',remark:'Known remark'}]};
+    return{groups:[{peerId:'group:30003',name:'Joined group'}]};
+  }};
+  host.plugins.set('momo-qq',{enabled:true,connected:true,channel,
+    config:{accountId:'qq-main',expectedSelfId:'10001',policyRevision:3}});
+  try{
+    const params={accountId:'qq-main',selfId:'10001',policyRevision:3,peerIds:['20002','group:30003','99999']};
+    assert.deepEqual(await request('channels.conversationNames',params),{selfId:'10001',conversations:[
+      {peerId:'20002',nickname:'Friend',remark:'Known remark'},{peerId:'group:30003',groupName:'Joined group'},
+    ]});
+    assert.deepEqual(calls,[['contacts.list',{scopePeerIds:['20002'],limit:1}],['groups.list',{scopePeerIds:['group:30003'],limit:1}]]);
+  }finally{host.plugins.delete('momo-qq');}
+});

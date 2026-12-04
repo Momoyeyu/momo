@@ -40,6 +40,9 @@ export type StoredMessage = import("../api/types").StoredMessage & {
   source?: string;
   accountId?: string;
   peerId?: string;
+  senderId?: string;
+  speakerName?: string;
+  conversationName?: string;
   externalMessageId?: string | null;
   seq?: number;
   voices?:string[]; images?: ImageRef[];
@@ -169,6 +172,9 @@ export interface ChatMessage {
   source?: string;
   accountId?: string;
   peerId?: string;
+  senderId?: string;
+  speakerName?: string;
+  conversationName?: string;
   externalMessageId?: string | null;
   seq?: number;
   voices?:string[]; images?: ImageRef[];
