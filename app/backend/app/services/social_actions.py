@@ -286,7 +286,7 @@ def filter_action_result(store, authorization, result):
             or result.get("remark") != authorization["params"]["remark"]):
             raise SocialError("QQ did not confirm the friend remark")
         from .qq_names import cache
-        cache.forget(authorization["accountId"], authorization["expectedSelfId"], result["peerId"])
+        cache.update_remark(authorization["accountId"], authorization["expectedSelfId"], result["peerId"], result["remark"])
         return {"peerId": result["peerId"], "remark": result["remark"]}
     if action in MUTATIONS:
         # A real provider outcome remains a fact after permission changes. Do

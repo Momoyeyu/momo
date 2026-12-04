@@ -1,3 +1,4 @@
+import {qqDisplayName} from '../../lib/qqDisplayName';
 import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useT} from '../../i18n';
 import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialRecord} from '../../services/socialClient';
@@ -82,6 +83,12 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
     ...(draft.permissions.groups||draft.permissions.groupManagement?draft.groupAllowlist.map(row=>'group:'+row.peerId):[]),
   ]:tab==='account'&&account.ownerPeerId?[account.ownerPeerId]:[];
   const names=useQQNames(account,visibleIds);
+  const recordLabel=(record:SocialRecord)=>{
+    const peer=record.peerId;
+    const name=qqDisplayName(peer,record.peerName)||(peer?t(peer.startsWith('group:')?'phone.group':'phone.contact'):'');
+    const action=RECORD_ACTIONS.get(record.action??'');
+    return action?[t(`social.recordActions.${action}`),name].filter(Boolean).join(' · '):name||t('social.unknownPeer');
+  };
   const index=TABS.indexOf(tab);
   return <>
     <nav className="settings-view-tabs social-tabs" role="tablist" aria-label={t('social.accountSettings')}>{TABS.map((id,i)=><button type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</button>)}</nav>
@@ -117,7 +124,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         <div className="social-record-heading"><h3>{t('social.operationRecords')}</h3></div>
         {recordError?<p role="alert" className="social-error">{t('social.recordsError')}</p>:null}
         {loadingRecords?<p className="muted">{t('social.loading')}</p>:records.length===0?<p className="social-empty-records">{t('social.noRecords')}</p>:records.map(record=><article className="social-record" key={record.commandId}>
-          <div className="social-record-top"><strong>{RECORD_ACTIONS.has(record.action??'')?`${t(`social.recordActions.${RECORD_ACTIONS.get(record.action!)}`)}${record.peerId?` · ${record.peerName||record.peerId}`:''}`:record.peerName||record.peerId||t('social.unknownPeer')}</strong><span>{t(`social.delivery.${record.status}`)===`social.delivery.${record.status}`?t('social.delivery.unknown'):t(`social.delivery.${record.status}`)}</span></div>
+          <div className="social-record-top"><strong>{recordLabel(record)}</strong><span>{t(`social.delivery.${record.status}`)===`social.delivery.${record.status}`?t('social.delivery.unknown'):t(`social.delivery.${record.status}`)}</span></div>
           <code>{record.commandId}</code>{record.createdAt?<time>{record.createdAt}</time>:null}{record.evidence?<pre className="social-record-evidence">{typeof record.evidence==='string'?record.evidence:JSON.stringify(record.evidence,null,2)}</pre>:null}{record.error?<p className="social-error">{record.error}</p>:null}
           {record.status==='unknown'?<p className="social-help">{t('social.unknownHold')}</p>:null}
         </article>)}

@@ -49,6 +49,7 @@ def qq_snapshot(peer=None, before=None):
     params = (account['accountId'], identity)
     latest = db.query(f"SELECT peer_id,MAX(seq) AS newest,SUM(status IN ('queued','held_focus','held_inactive','held_paused','held_interrupt','processing')) AS pending FROM inbox WHERE {clause} GROUP BY peer_id ORDER BY newest DESC LIMIT 100",params) if identity else []
     conversations = {}
+    captured_titles = {}
     for c in latest:
         row = db.query('SELECT * FROM inbox WHERE seq=?',(c['newest'],))[0]
         key=c['peer_id']
@@ -57,8 +58,8 @@ def qq_snapshot(peer=None, before=None):
         if reply and reply[-1]['at']<row['at']:reply=[]
         preview=reply[-1]['text'] if reply else message_display.incoming(row)
         details = json.loads(row["qq_metadata"])
-        name = details.get("groupName") if key.startswith("group:") else details.get("remark") or details.get("nickname")
-        conversations[key]={**({"name":name} if name else {}),'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':int(c['pending']),'preview':preview[:120], '_at':reply[-1]['at'] if reply else row['at']}
+        captured_titles[key] = details
+        conversations[key]={'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':int(c['pending']),'preview':preview[:120], '_at':reply[-1]['at'] if reply else row['at']}
     outgoing=[]
     if identity:
         for row in db.query("SELECT command_id,payload,at FROM outbox WHERE status IN ('completed','delivered') ORDER BY at DESC LIMIT 100"):
@@ -79,27 +80,31 @@ def qq_snapshot(peer=None, before=None):
     if page and account.get('permissions') and social._scope_allowed(account, peer):
         targets.extend(row["sender_id"] for row in page if row["sender_id"])
     self_name, names = qq_names.cache.resolve(account, targets)
-    missing = [(item["id"], "") for item in visible if not (item.get("name") or names.get(item["id"]))]
-    if peer and not (conversations.get(peer, {}).get("name") or names.get(peer)):
-        missing.append((peer, ""))
+    if peer and peer not in captured_titles and page:
+        captured_titles[peer] = json.loads(page[0]["qq_metadata"])
+    listed = [item["id"] for item in visible] + ([peer] if peer else [])
+    missing = [(key, "") for key in listed if not qq_names.conversation_name(key, names, captured_titles.get(key))]
     for row in page:
         sender = row["sender_id"] or row["peer_id"]
-        if not qq_names.private_name(names.get(sender), json.loads(row["qq_metadata"])):
+        if not qq_names.private_name(sender, names.get(sender), json.loads(row["qq_metadata"])):
             missing.append((row["peer_id"], sender))
     previous = qq_names.recorded_names(*params, missing)
+
+    def title(key):
+        return (qq_names.conversation_name(key, names, captured_titles.get(key))
+                or qq_names.conversation_name(key, names, previous.get((key, ""))))
+
     for item in visible:
-        name = qq_names.conversation_name(item["id"], names, previous.get((item["id"], "")))
+        name = title(item["id"])
         if name:
             item["name"] = name
-    recorded = previous.get((peer, "")) or (json.loads(page[0]["qq_metadata"]) if page else {})
-    selected_name = (qq_names.conversation_name(peer, names, recorded)
-                     or conversations.get(peer, {}).get("name")) if peer else None
+    selected_name = title(peer) if peer else None
     messages=[]
     for row in reversed(page):
         sender = row['sender_id'] or row['peer_id']
         details = json.loads(row["qq_metadata"])
-        name = (qq_names.private_name(names.get(sender), details)
-                or qq_names.private_name(None, previous.get((row["peer_id"], sender))))
+        name = (qq_names.private_name(sender, names.get(sender), details)
+                or qq_names.private_name(sender, names.get(sender), previous.get((row["peer_id"], sender))))
         messages.append({**({"speakerName": name} if name else {}), 'id':row['id'],'text':message_display.incoming(row),'direction':'in','speaker':sender,'status':row['status'],'at':row['at'],**dialogue_input.media_for_run(row['run_id'])})
         messages.extend({**reply,'direction':'out','speaker':'momo','status':'delivered'}
                         for reply in _replies(row['run_id'], *params, row['peer_id']))

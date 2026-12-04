@@ -194,6 +194,8 @@ export const ja: Dict = {
   "sendBinding": "{player} から {id} への個別チャットで、下のコードを送ってください。",
   "bindingExpired": "コードの有効期限が切れました。再発行してください。",
   "bindingError": "コードを発行できません。このアカウントのメッセージ受信が許可されているか確認してください。",
+  "playerVerified": "プレイヤー確認済み",
+  "changeBinding": "連携先を変更",
   "ownerVerified": "確認済みプレイヤー：{id}",
   "peerId": "あなたの相手 ID",
   "createChallenge": "確認コードを生成",

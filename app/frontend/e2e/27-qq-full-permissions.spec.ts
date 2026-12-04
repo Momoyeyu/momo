@@ -55,7 +55,7 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await expect(proactive.getByRole('listitem')).toHaveCount(2);
   await expect(proactive.locator('.opt-row').filter({hasText:'每小时上限'}).getByRole('button').first()).toContainText('3 条 / 小时');
   await expect(proactive.locator('.opt-row').filter({hasText:'最短间隔'}).getByRole('button').first()).toContainText('300 秒');
-  await expect(groups.getByText('45678',{exact:true})).toBeVisible();
+  await expect(groups.locator('li span[title="45678"]')).toHaveText('群聊');
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   expect(writes.length).toBeGreaterThan(0);
   for(const write of writes){
@@ -75,20 +75,20 @@ test('legacy basic capability flags cannot disable built-in QQ support',async({r
   for(const key of policyKeys) expect(loaded.permissions[key]).toBe(initial.permissions[key]);
 });
 
-test('operation records show concise action labels while old and unknown actions retain peer fallback',async({page})=>{
+test('operation records prefer QQ names and use a contact label when a name is unavailable',async({page})=>{
   await page.route(/\/api\/social\/accounts\/qq\/records$/,route=>route.fulfill({json:{records:[
     {commandId:'read-contacts-command',action:'contacts.list',status:'completed'},
-    {commandId:'group-command',action:'groups.manage',peerId:'group:12345',status:'completed'},
-    {commandId:'old-command',peerId:'67890',status:'completed'},
+    {commandId:'group-command',action:'groups.manage',peerId:'group:12345',peerName:'周末联机',status:'completed'},
+    {commandId:'old-command',peerId:'67890',peerName:'夜羽',status:'completed'},
     {commandId:'future-command',action:'future.technical.action',peerId:'98765',status:'completed'},
   ]}}));
   await openModSettings(page,'QQ');
   const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});await dialog.getByRole('tab',{name:'记录',exact:true}).click();
   const records=dialog.locator('.social-record');await expect(records).toHaveCount(4);
   await expect(records.nth(0).locator('.social-record-top strong')).toHaveText('读取联系人');
-  await expect(records.nth(1).locator('.social-record-top strong')).toHaveText('群管理 · group:12345');
-  await expect(records.nth(2).locator('.social-record-top strong')).toHaveText('67890');
-  await expect(records.nth(3).locator('.social-record-top strong')).toHaveText('98765');
+  await expect(records.nth(1).locator('.social-record-top strong')).toHaveText('群管理 · 周末联机');
+  await expect(records.nth(2).locator('.social-record-top strong')).toHaveText('夜羽');
+  await expect(records.nth(3).locator('.social-record-top strong')).toHaveText('QQ 联系人');
   await expect(dialog.getByText('future.technical.action',{exact:true})).toHaveCount(0);
 });
 
@@ -120,7 +120,7 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
 test('QQ settings show native account, contact and group names while policy uses numeric IDs',async({page,request})=>{
   const initial=(await(await request.get('/api/social/accounts')).json()).accounts[0];
   const account={...initial,accountId:'qq-main',expectedSelfId:'10001',actualSelfId:'10001',
-    enabled:true,selfNickname:'月桃',status:'connected',allowlistEnabled:true,
+    enabled:true,selfNickname:'月桃',ownerPeerId:'20002',status:'connected',allowlistEnabled:true,
     allowlist:[{peerId:'20002'},{peerId:'30003'}],groupAllowlist:[{peerId:'40004'}],
     permissions:{...initial.permissions,groups:true}};
   await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
@@ -131,16 +131,18 @@ test('QQ settings show native account, contact and group names while policy uses
   await page.route(/\/api\/social\/accounts\/qq\/names$/,route=>{
     const query=route.request().postDataJSON();
     expect(query.selfId).toBe('10001');
-    expect(query.peerIds.sort()).toEqual(['20002','30003','group:40004']);
+    expect(query.peerIds).toContain('20002');
     return route.fulfill({json:{selfId:'10001',conversations:[
       {peerId:'20002',nickname:'原昵称',remark:'小岚'},
-      {peerId:'30003',nickname:'阿木'},
+      {peerId:'30003',remark:'30003',nickname:'阿木'},
       {peerId:'group:40004',groupName:'周末联机'},
-    ]}});
+    ].filter(row=>query.peerIds.includes(row.peerId))}});
   });
   const dialog=await openModSettings(page,'QQ');
   await expect(dialog.locator('.qq-login-identity')).toHaveText('月桃');
   await expect(dialog.locator('.qq-signed-in')).not.toContainText('10001');
+  await expect(dialog.getByText('已核验玩家：小岚',{exact:true})).toBeVisible();
+  await expect(dialog.locator('#qq-owner-number')).toHaveCount(0);
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const labels=dialog.locator('.social-contact-list li > span');
   await expect(labels).toHaveText(['小岚','阿木','周末联机']);

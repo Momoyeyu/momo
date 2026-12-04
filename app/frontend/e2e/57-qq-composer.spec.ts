@@ -18,17 +18,18 @@ test('QQ stays closed until opened, and a receipt batch goes directly into the h
  let draft:PhoneDraft|null={runId:'run',segmentId:'out:run:0',text:first,phase:'typing'};
  let messages:PhoneMessage[]=[];
  let answered=false;
+ let namesReady=false;
  await page.route('**/api/phone?**',async route=>{
   const peer=new URL(route.request().url()).searchParams.get('peer');
   answered=true;
   await route.fulfill({json:{
    apps:[{id:'momo-qq',provider:'qq',name:'QQ',enabled:true,pending:1}],
    accountKey:'qq-test',selfNickname:'月桃',pending:1,conversations:[
-    {id:'source-contact',name:'小岚',kind:'private',pending:1,preview:'正在回复'},
-    {id:'other-contact',name:'阿木',kind:'private',pending:0,preview:'另一条会话'},
+    {id:'20002',name:namesReady?'小岚':'20002',kind:'private',pending:1,preview:'正在回复'},
+    {id:'30003',name:'阿木',kind:'private',pending:0,preview:'另一条会话'},
    ],
-   messages:peer==='source-contact'?messages:[],draft:peer==='source-contact'?draft:null,operations:[],
-   hasMore:false,nextBefore:null,activity:null,lastActivity:{eventId:'activity-1',runId:'run',source:'qq',peerId:'source-contact'},
+   messages:peer==='20002'?messages:[],draft:peer==='20002'?draft:null,operations:[],
+   hasMore:false,nextBefore:null,activity:null,lastActivity:{eventId:'activity-1',runId:'run',source:'qq',peerId:'20002'},
   }});
  });
  await bootChat(page);
@@ -38,6 +39,9 @@ test('QQ stays closed until opened, and a receipt batch goes directly into the h
  await toggle.click();
  const phone=page.locator('.phone-surface');
  await phone.getByRole('button',{name:'QQ',exact:true}).click();
+ await expect(phone.getByText('QQ 联系人',{exact:true})).toBeVisible();
+ await expect(phone.getByText('20002',{exact:true})).toHaveCount(0);
+ namesReady=true;
  await phone.getByText('小岚',{exact:true}).click();
  await expect(phone.locator('.phone-app-title')).toHaveText('小岚');
  const composer=phone.getByRole('textbox',{name:'momo 的输入框'});

@@ -194,6 +194,8 @@ export const en: Dict = {
   "sendBinding": "From {player}, send this code to {id} in a private QQ message.",
   "bindingExpired": "The code expired. Generate a new one.",
   "bindingError": "Could not generate a code. Check that momo can receive messages from this account.",
+  "playerVerified": "Player verified",
+  "changeBinding": "Change binding",
   "ownerVerified": "Verified player: {id}",
   "peerId": "Your peer ID",
   "createChallenge": "Create verification code",

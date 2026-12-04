@@ -23,6 +23,8 @@ describe('QQ login exposes only the current lifecycle operation',()=>{
     const connected={...idle,status:'connected' as const,running:true,connected:true,actualSelfId:'123456',executorQuiescent:false};
     expect(render(connected,false,false,'月桃')).toContain('>月桃</p>');
     expect(render(connected)).not.toContain('123456');
+    expect(render(connected,false,false,'123456')).not.toContain('123456');
+    expect(render(connected,false,false,'520')).toContain('>520</p>');
   });
   it('explains how to resume an authenticated account with messaging paused',()=>{
     const html=render({...idle,status:'connected',running:true,connected:true,actualSelfId:'123456',executorQuiescent:false},false,true);

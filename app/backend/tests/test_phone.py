@@ -248,3 +248,94 @@ def test_directory_lookup_from_an_old_scope_cannot_refill_the_cache(monkeypatch)
     assert finished.wait(1)
     assert cache.resolve(live,['20001'])==(None,{})
     assert cache.resolve({**updated,'status':'disconnected','actualSelfId':None},['20001'])[1]=={}
+
+
+def test_provider_id_placeholders_and_empty_names_do_not_mask_useful_original_names(monkeypatch):
+    from app.services import qq_names
+
+    monkeypatch.setattr(phone.social, 'get', lambda _: {
+        'accountId':'test','expectedSelfId':'10001','enabled':True,
+        'status':'disconnected','actualSelfId':None,
+    })
+    def incoming(peer, sequence, metadata):
+        runtime.enqueue('qq','test',sequence,'hello',self_id='10001',peer_id=peer,sender_id='20001',qq_metadata=metadata)
+    incoming('20001','named-private',{'nickname':'Friend'})
+    incoming('20001','placeholder-private',{'nickname':'20001','remark':' '})
+    incoming('group:30003','named-group',{'groupName':'Group','nickname':'Friend'})
+    incoming('group:30003','placeholder-group',{'groupName':'30003','groupCard':'20001'})
+    assert phone.qq_snapshot('20001')['conversationName'] == 'Friend'
+    group = phone.qq_snapshot('group:30003')
+    assert group['conversationName'] == 'Group'
+    assert [m['speakerName'] for m in group['messages']] == ['Friend','Friend']
+    cache = qq_names.NameCache()
+    cache._store({'selfId':'10001','selfNickname':'10001','conversations':[
+        {'peerId':'20001','nickname':'Friend','remark':'20001'},
+        {'peerId':'group:30003','groupName':'group:30003'},
+    ]}, '10001', ['20001','group:30003'])
+    assert cache.self_name is None
+    assert cache.entries['20001'][1] == {'nickname':'Friend'}
+    assert cache.entries['group:30003'][1] == {}
+    cache._store({'selfId':'10001','selfNickname':'007','conversations':[
+        {'peerId':'20001','nickname':'20001'}]}, '10001', ['20001'])
+    assert cache.self_name == '007'
+    assert cache.entries['20001'][1] == {'nickname':'Friend'}
+    now = qq_names.time.monotonic()
+    cache._store({'selfId':'10001','conversations':[]}, '10001', ['20001'])
+    assert cache.entries['20001'][1] == {'nickname':'Friend'}
+    assert cache.entries['20001'][0] < now + qq_names.TTL
+
+
+
+def test_confirmed_names_survive_restart_but_stay_scoped_and_follow_native_clears(monkeypatch):
+    from app.services import qq_names
+    from app.services.social import social
+    from app.core.plugin_host import HostError
+    from conftest import configured_native_social
+
+    account = configured_native_social(social)
+    identity = account['expectedSelfId']
+    online = {**account, 'status':'connected', 'actualSelfId':identity}
+    class Host:
+        offline = False
+
+        def request(self, method, params, timeout):
+            if self.offline:
+                raise HostError("QQ unavailable")
+            return {'selfId':identity,'selfNickname':'momo',
+                    'conversations':[{'peerId':'20002','remark':'Sky','nickname':'Cloud'}]}
+    host = Host()
+    monkeypatch.setattr(runtime, 'host', host)
+    monkeypatch.setattr(runtime, 'started', True)
+    cache = qq_names.NameCache()
+    assert cache.resolve(online, ['20002'], wait=True) == ('momo', {'20002': {'remark':'Sky','nickname':'Cloud'}})
+    host.offline = True
+    offline = {**account, 'status':'disconnected', 'actualSelfId':None}
+    restarted = qq_names.NameCache()
+    assert restarted.resolve(offline, ['20002'])[1]['20002']['remark'] == 'Sky'
+    runtime.enqueue('qq',account['accountId'],'old','Original text',self_id=identity,peer_id='20002',sender_id='20002')
+    monkeypatch.setattr(qq_names,'cache',restarted)
+    monkeypatch.setattr(social,'get',lambda _:offline)
+    view=phone.qq_snapshot('20002')
+    assert view['selfNickname'] == 'momo'
+    assert view['conversationName'] == view['conversations'][0]['name'] == view['messages'][0]['speakerName'] == 'Sky'
+    restarted.update_remark(account['accountId'], identity, '20002', '')
+    cleared = qq_names.NameCache().resolve(offline, ['20002'])[1]['20002']
+    assert qq_names.private_name('20002', cleared, {'remark':'Sky'}) == 'Cloud'
+    runtime.enqueue('qq',account['accountId'],'old-only-remark','Text', self_id=identity,peer_id='20003',sender_id='20003',
+                    qq_metadata={'remark':'Retired remark'})
+    restarted.update_remark(account['accountId'], identity, '20003', '')
+    monkeypatch.setattr(qq_names,'cache',qq_names.NameCache())
+    after_clear=phone.qq_snapshot('20003')
+    assert 'conversationName' not in after_clear
+    assert all(row.get('name')!='Retired remark' for row in after_clear['conversations'])
+    assert 'speakerName' not in after_clear['messages'][0]
+    with social.lock:
+        data = social._read()
+        data['qq'].update(allowlistEnabled=True,allowlist=[],policyRevision=account['policyRevision']+1)
+        social._write(data)
+    restricted = {**offline, **data['qq']}
+    assert qq_names.NameCache().resolve(restricted, ['20002'])[1] == {}
+    with social.lock:
+        data['qq'].update(expectedSelfId='99999',allowlistEnabled=False,policyRevision=account['policyRevision']+2)
+        social._write(data)
+    assert qq_names.NameCache().resolve({**offline, **data['qq']}, ['20002']) == (None,{})

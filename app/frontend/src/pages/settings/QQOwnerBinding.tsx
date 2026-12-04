@@ -1,3 +1,4 @@
+import {qqDisplayName} from '../../lib/qqDisplayName';
 import {useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
 import {ownerBinding,ownerChallenge,type QQOwnerBindingState,type SocialAccount} from '../../services/socialClient';
@@ -12,7 +13,8 @@ const issueErrors:Record<string,string>={
 
 export default function QQOwnerBinding({account,ownerName,active,onOwnerChanged}:{account:SocialAccount;ownerName?:string;active:boolean;onOwnerChanged:(id:string|undefined)=>void}) {
   const t=useT();
-  const [number,setNumber]=useState(account.ownerPeerId??'');
+  const [number,setNumber]=useState('');
+  const [editing,setEditing]=useState(false);
   const [issued,setIssued]=useState<{code:string;peer:string;expiresAt:number}|null>(null);
   const [binding,setBinding]=useState<QQOwnerBindingState|null>(null);
   const [submitting,setSubmitting]=useState(false);
@@ -75,6 +77,7 @@ export default function QQOwnerBinding({account,ownerName,active,onOwnerChanged}
     try {
       const result=await ownerChallenge('qq',target);
       if(version!==requestVersion.current)return;
+      setEditing(false);
       setIssued({code:result.challenge,expiresAt:result.expiresAt,peer:target});
       setBinding({ownerPeerId:null,peerId:target,expiresAt:result.expiresAt,challengeStatus:'waiting'});
       onOwnerChanged(undefined);
@@ -114,8 +117,19 @@ export default function QQOwnerBinding({account,ownerName,active,onOwnerChanged}
   else if(binding?.challengeStatus==='unavailable')feedback=t('social.bindingUnavailable');
   else if(binding?.challengeStatus==='expired')feedback=t('social.bindingExpired');
   else if(waiting && !code)feedback=t('social.bindingPending',{id:binding?.peerId??''});
-  else if(!waiting && account.ownerPeerId)feedback=t('social.ownerVerified',{id:ownerName||account.ownerPeerId});
 
+
+  if(account.ownerPeerId && !editing && !waiting){
+    const boundName=qqDisplayName(account.ownerPeerId,ownerName);
+    return <section className="qq-identity-form" aria-label={t('social.myQQ')}>
+      <div className="qq-owner-summary">
+        <p role="status">{boundName?t('social.ownerVerified',{id:boundName}):t('social.playerVerified')}</p>
+        <Button size="sm" variant="ghost" onClick={()=>{setNumber('');setIssueError('');setEditing(true);}}>
+          {t('social.changeBinding')}
+        </Button>
+      </div>
+    </section>;
+  }
   return <form className="qq-identity-form" onSubmit={event=>{event.preventDefault();void submit(peer);}}>
     <label htmlFor="qq-owner-number">{t('social.myQQ')}</label>
     <div className="social-contact-add">
@@ -131,6 +145,7 @@ export default function QQOwnerBinding({account,ownerName,active,onOwnerChanged}
       </div>
       {copyState==='select'&&<p>{t('social.bindingCopySelection')}</p>}
     </div>}
+    {editing&&account.ownerPeerId&&<Button size="sm" className="qq-binding-retry" variant="ghost" disabled={submitting} onClick={()=>setEditing(false)}>{t('common.cancel')}</Button>}
     <div className="qq-identity-feedback" role="status">{feedback}</div>
     {detected&&!submitting&&!readError&&<Button className="qq-binding-retry" size="sm" variant="ghost" onClick={()=>void submit(detected)}>{t('social.bindingUseSender')}</Button>}
   </form>;

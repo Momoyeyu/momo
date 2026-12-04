@@ -1,3 +1,4 @@
+import {qqDisplayName} from '../../lib/qqDisplayName';
 import {useEffect,useState} from 'react';
 import {useT} from '../../i18n';
 import {visibleQQRuntime,type QQLoginErrorCode,type QQRuntimeAction,type QQRuntimeState} from '../../services/qqRuntimeClient';
@@ -15,13 +16,14 @@ export default function QQLoginPanel({runtime,selfNickname,error,busy,pendingAct
   const pending=state?QQ_LOGIN_PENDING.has(state.status):busy&&pendingAction==='begin';
   const message=code?t(`social.login.errors.${code}`):busy?t(pendingAction==='forget'?'social.login.forgetting':'social.login.states.preparing'):t(`social.login.states.${state?.status??'loading'}`);
   const showPaused=state?.connected && messagingPaused && !code && !busy;
+  const name=qqDisplayName(state?.actualSelfId,selfNickname);
   const qr=state?.qr;
   if(state?.connected)return <section className="qq-signed-in" aria-label={t('social.login.title')}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <circle cx="12" cy="12" r="9"/><path d="m7.5 12 3 3 6-6"/>
     </svg>
     <div>
-      {selfNickname?.trim()&&<p className="qq-login-identity" title={state.actualSelfId??undefined}>{selfNickname.trim()}</p>}
+      {name&&<p className="qq-login-identity">{name}</p>}
       <p className={code?'social-error':undefined} role={code?'alert':'status'}>{showPaused?t('social.login.signedInPaused'):message}{showPaused&&<Hint text={t('social.login.resumeHint')} side="down"/>}</p>
     </div>
     <Button size="sm" variant="ghost" disabled={busy} onClick={onLogout}>{t('social.login.forget')}</Button>

@@ -134,10 +134,10 @@ class SocialAccounts:
         self._qq_login_revision = 0
         self._qq_proof_lock = threading.Lock()
 
-    def _path(self):
+    def _path(self, data_dir=None):
         # macOS exposes /var through /private/var. Canonicalize the configured
         # life root before checking our private tree for redirected files.
-        root = state.DATA_DIR.resolve()
+        root = (data_dir or state.DATA_DIR).resolve()
         profile = hashlib.sha256(str(root).encode()).hexdigest()[:20]
         return root.parent / ".workbuddy" / "social" / profile / "accounts.json"
 

@@ -1,3 +1,4 @@
+import {qqDisplayName} from '../../lib/qqDisplayName';
 import {useEffect,useState} from 'react';
 import {qqNames,type SocialAccount} from '../../services/socialClient';
 
@@ -30,8 +31,8 @@ export function useQQNames(account:SocialAccount,ids:readonly string[]):Labels {
           if(response.selfId!==selfId)return;
           for(const row of response.conversations){
             if(!batch.includes(row.peerId))continue;
-            const name=row.peerId.startsWith('group:')?row.groupName:row.remark?.trim()||row.nickname;
-            if(name?.trim())resolved.set(row.peerId,name.trim());
+            const name=row.peerId.startsWith('group:')?qqDisplayName(row.peerId,row.groupName):qqDisplayName(row.peerId,row.remark,row.nickname);
+            if(name)resolved.set(row.peerId,name);
           }
         }
         setResult(previous=>{

@@ -212,7 +212,7 @@ test('identity and unresolved records are read-only with no manual owner or deli
     reads++;return route.fulfill({json:{records:[{commandId:'unknown-command',peerId:'peer',status:delivered?'completed':'unknown',executorQuiescent:true}]}});
   });
   await page.route(/\/api\/social\/accounts\/qq\/(reconcile|resume|owner-challenge)$/,route=>{if(route.request().method()==='GET')return route.fulfill({json:{ownerPeerId:account.ownerPeerId,challengeStatus:'idle',peerId:null,senderPeerId:null,expiresAt:null}});mutations.push(route.request().url());return route.abort();});
-  const dialog=await openQQ(page);await expect(dialog.getByText('已核验玩家：verified-owner',{exact:true})).toBeVisible();await noExtraControls(page);
+  const dialog=await openQQ(page);await expect(dialog.getByText('已核验玩家',{exact:true})).toBeVisible();await expect(dialog.locator('#qq-owner-number')).toHaveCount(0);await noExtraControls(page);
   await dialog.getByRole('tab',{name:'记录',exact:true}).click();await expect(dialog.getByText('unknown-command',{exact:true})).toBeVisible();
   await expect(dialog.getByText('结果未知',{exact:true})).toBeVisible();await expect(dialog.getByRole('button',{name:/标记|结束未知|重发/})).toHaveCount(0);expect(mutations).toEqual([]);
   await expect(dialog.getByRole('button',{name:'刷新',exact:true})).toHaveCount(0);
@@ -262,7 +262,12 @@ test('title settings display a live code, identify a sender mismatch, and comple
   owner=target;
   state='idle';
   target=null;
-  await expect(dialog.getByText('已核验玩家：30003')).toBeVisible();
+  await expect(dialog.getByText('已核验玩家',{exact:true})).toBeVisible();
+  await expect(dialog.locator('#qq-owner-number')).toHaveCount(0);
+  await dialog.getByRole('button',{name:'更换绑定'}).click();
+  await expect(input).toHaveValue('');
+  await dialog.getByRole('button',{name:'取消',exact:true}).click();
+  await expect(dialog.getByText('已核验玩家',{exact:true})).toBeVisible();
   await expect(dialog.locator('.qq-binding-code')).toHaveCount(0);
   expect((await(await request.get('/api/meeting')).json()).activation).toBe('dormant');
 });

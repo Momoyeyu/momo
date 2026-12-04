@@ -194,6 +194,8 @@ export const zh = {
   "sendBinding": "用 {player} 私聊 {id}，发送下方验证码。",
   "bindingExpired": "验证码已过期，可以重新生成。",
   "bindingError": "生成失败。请确认已允许接收该账号的消息。",
+  "playerVerified": "已核验玩家",
+  "changeBinding": "更换绑定",
   "ownerVerified": "已核验玩家：{id}",
   "peerId": "你的对端 ID",
   "createChallenge": "生成核验口令",
