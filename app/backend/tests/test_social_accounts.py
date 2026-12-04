@@ -110,12 +110,17 @@ def test_native_account_configuration_is_outside_default_export():
         assert all(b"private-social-account" not in archive.read(name) for name in archive.namelist())
 
 
-def test_owner_binding_requires_one_time_proof_from_exact_peer():
+def test_owner_binding_requires_one_time_proof_from_exact_peer(owner_proof_channel):
     store = SocialAccounts()
     configured(store)
     challenge = store.owner_challenge("qq", "20002")
-    assert store.authorize_event(event(senderId="33333", peerId="33333", text=challenge["challenge"])) is not None
+    assert store.authorize_event(event(senderId="33333", peerId="33333", text=challenge["challenge"])) is None
+    owner_proof_channel(store, "33333", challenge["challenge"])
     assert store.get("qq")["ownerPeerId"] is None
+    assert store.owner_binding_status("qq")["senderPeerId"] == "33333"
+    owner_proof_channel(store, "44444", challenge["challenge"])
+    assert store.owner_binding_status("qq")["senderPeerId"] is None
+    owner_proof_channel(store, "20002", challenge["challenge"])
     assert store.authorize_event(event(text=challenge["challenge"])) is None
     assert store.get("qq")["ownerPeerId"] == "20002"
     assert store.authorize_event(event(text="ordinary follow up"))["audience"] == "owner"
@@ -167,24 +172,26 @@ def test_canonical_profile_alias_can_read_private_account_storage(tmp_path, monk
     assert store.get("qq")["enabled"] is True
 
 
-def test_owner_relink_cannot_authorize_old_owners_inflight_private_reply():
+def test_owner_relink_cannot_authorize_old_owners_inflight_private_reply(owner_proof_channel):
     store = SocialAccounts()
     account = configured(store)
     proof = store.owner_challenge("qq", "20002")
-    store.authorize_event(event(text=proof["challenge"]))
+    owner_proof_channel(store, "20002", proof["challenge"])
     original = store.authorize_event(event())
     assert original["audience"] == "owner"
     next_proof = store.owner_challenge("qq", "33333")
-    store.authorize_event(event(peerId="33333", senderId="33333", text=next_proof["challenge"]))
+    owner_proof_channel(store, "33333", next_proof["challenge"])
     with pytest.raises(SocialError):
         store.authorize_send("qq-main", "20002", store.get("qq")["policyRevision"], audience=original["audience"])
 
 
-def test_owner_relink_revokes_old_binding_before_new_proof(monkeypatch):
+def test_owner_relink_revokes_old_binding_before_new_proof(monkeypatch, owner_proof_channel):
+    from app.services.coordinator import runtime
+    monkeypatch.setattr(runtime, 'mode', 'meeting')
     store = SocialAccounts()
     configured(store)
     first = store.owner_challenge("qq", "20002")
-    store.authorize_event(event(text=first["challenge"]))
+    owner_proof_channel(store, "20002", first["challenge"])
     old = store.get("qq")
     refreshed = []
     monkeypatch.setattr(store, "_refresh", lambda: refreshed.append(store._account("qq")))
@@ -192,5 +199,35 @@ def test_owner_relink_revokes_old_binding_before_new_proof(monkeypatch):
     assert refreshed[-1]["ownerPeerId"] is None
     assert refreshed[-1]["policyRevision"] > old["policyRevision"]
     assert store.authorize_event(event(policyRevision=old["policyRevision"])) is None
-    assert store.authorize_event(event(peerId="33333", senderId="33333", text=next_proof["challenge"], policyRevision=refreshed[-1]["policyRevision"])) is None
+    owner_proof_channel(store, "33333", next_proof["challenge"])
     assert store.get("qq")["ownerPeerId"] == "33333"
+
+
+def test_owner_proof_status_and_acceptance_follow_revocation_and_expiration(owner_proof_channel):
+    store = SocialAccounts()
+    configured(store, allowlistEnabled=True, allowlist=[{"peerId":"20002"}])
+    first = store.owner_challenge("qq","20002")
+    owner_proof_channel(store,"33333",first["challenge"])
+    assert store.owner_binding_status("qq")["senderPeerId"] is None
+    next_code = store.owner_challenge("qq","20002")["challenge"]
+    owner_proof_channel(store,"20002",first["challenge"])
+    assert store.get("qq")["ownerPeerId"] is None
+    store.put("qq", {"allowlist":[]})
+    owner_proof_channel(store,"20002",next_code)
+    state = store.owner_binding_status("qq")
+    assert state["ownerPeerId"] is None and state["challengeStatus"] == "unavailable"
+    data=store._read()
+    data["qq"]["ownerChallenge"]["expiresAt"] = 0
+    store._write(data)
+    assert store.owner_binding_status("qq")["challengeStatus"] == "expired"
+
+
+def test_unavailable_owner_listener_cannot_revoke_an_existing_binding(monkeypatch):
+    from app.services.social import QQBindingError
+    store = SocialAccounts()
+    configured(store)
+    data=store._read(); data["qq"]["ownerPeerId"]="20002"; store._write(data)
+    monkeypatch.setattr(store,"_proof_rpc",lambda *args: {"ready":False})
+    with pytest.raises(QQBindingError, match="QQ_LISTENER_UNAVAILABLE"):
+        store.owner_challenge("qq","33333")
+    assert store._read() == data

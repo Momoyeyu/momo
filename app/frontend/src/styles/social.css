@@ -116,5 +116,8 @@
 .qq-identity-form label { display:block; color:var(--text-dim); font-size:13px; }
 .qq-binding-code { display:grid; gap:8px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
 .qq-binding-code p { color:var(--text-dim); font-size:13px; margin:0; }
+.qq-binding-copy { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.qq-binding-copy button { flex:none; }
 .qq-binding-code code { color:var(--accent); overflow-wrap:anywhere; user-select:text; }
+.qq-binding-retry { justify-self:start; }
 .qq-identity-feedback { color:var(--text-dim); font-size:12px; min-height:1.5em; }

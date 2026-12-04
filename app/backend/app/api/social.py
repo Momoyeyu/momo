@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from ..services.social import social, SocialError, QQRuntimeError
+from ..services.social import social, SocialError, QQBindingError, QQRuntimeError
 from ..services.coordinator import runtime, CoordinationError
 
 router = APIRouter(prefix="/api/social/accounts")
@@ -210,13 +210,18 @@ def forget_runtime_session(provider: Provider, request: Request, response: Respo
 
 
 @router.post("/{provider}/owner-challenge")
-def owner_challenge(provider: Provider, body: OwnerChallengeIn):
-    return call(lambda: social.owner_challenge(provider, body.peerId))
+def owner_challenge(provider: Provider, body: OwnerChallengeIn, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return social.owner_challenge(provider, body.peerId)
+    except QQBindingError as error:
+        raise HTTPException(409, {"code": error.code}, headers={"Cache-Control": "no-store"}) from error
 
 
 @router.get("/{provider}/owner-challenge")
-def owner_binding(provider: Provider):
-    return call(lambda: {"ownerPeerId": social._account(provider).get("ownerPeerId")})
+def owner_binding(provider: Provider, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return call(lambda: social.owner_binding_status(provider))
 
 
 @router.get("/{provider}/records")

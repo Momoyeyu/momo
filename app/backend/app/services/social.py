@@ -28,6 +28,12 @@ class SocialError(ValueError):
     pass
 
 
+class QQBindingError(SocialError):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
 QQ_RUNTIME_ERRORS = {
     "OWNER_ACTION_REQUIRED": "QQ login requires an explicit local owner action",
     "PLATFORM_UNSUPPORTED": "QQ is not supported on this platform",
@@ -126,6 +132,7 @@ class SocialAccounts:
         self.lock = threading.RLock()
         self._qq_logging_out = False
         self._qq_login_revision = 0
+        self._qq_proof_lock = threading.Lock()
 
     def _path(self):
         # macOS exposes /var through /private/var. Canonicalize the configured
@@ -539,16 +546,10 @@ class SocialAccounts:
             revision = event.get("policyRevision")
             if revision is not None and revision != account["policyRevision"]:
                 return None
-            challenge = account.get("ownerChallenge")
-            if kind == "private" and challenge and challenge["peerId"] == peer and challenge["expiresAt"] > time.time():
-                digest = hashlib.sha256(event["text"].strip().encode()).hexdigest()
-                if secrets.compare_digest(digest, challenge["hash"]):
-                    data = self._read()
-                    account["ownerPeerId"] = peer
-                    account.pop("ownerChallenge", None)
-                    data[provider] = account
-                    self._write(data)
-                    return None
+            # The dedicated verification listener handles this credential. A
+            # business-channel copy (including a replay) never enters dialogue.
+            if re.fullmatch(r"momo-link-[A-Za-z0-9_-]{24}", event["text"].strip()):
+                return None
             from .qq_context import accepted_quote, metadata
             details = metadata(event)
             reply = account["permissions"]["reply"]
@@ -584,26 +585,127 @@ class SocialAccounts:
         from .social_actions import filter_action_result
         return filter_action_result(self, authorization, result)
 
+    def _proof_rpc(self, method, params):
+        from .coordinator import runtime
+        from ..core.plugin_host import HostError
+        if not runtime.started or not runtime.host or not mods.integration_root("momo.qq"):
+            raise QQBindingError("QQ_LISTENER_UNAVAILABLE")
+        host = runtime.host
+        try:
+            result = host.request(method, params, timeout=45 if method == "qq.runtime.watchOwnerProof" else 3)
+            if runtime.host is not host or not runtime.started:
+                raise QQBindingError("QQ_LISTENER_UNAVAILABLE")
+            return result
+        except HostError as error:
+            code = "QQ_LOGIN_REQUIRED" if str(error) in {"QQ_LOGIN_REQUIRED", "ACCOUNT_MISMATCH"} else "QQ_LISTENER_UNAVAILABLE"
+            raise QQBindingError(code) from error
+
     def owner_challenge(self, provider, peer_id):
         from .social_actions import _id
-        peer = _id(peer_id, "contact number")
+        from .coordinator import runtime
+        try:
+            peer = _id(peer_id, "contact number")
+        except SocialError as error:
+            raise QQBindingError("QQ_BINDING_DENIED") from error
+        with self._qq_proof_lock:
+            with self.lock:
+                account = self._account(provider)
+                self_id = account["expectedSelfId"]
+                if not account["enabled"] or not self_id:
+                    raise QQBindingError("QQ_LOGIN_REQUIRED")
+                if (account.get("quarantined") or self._qq_logging_out or peer == self_id
+                    or not self._peer_allowed(account, peer)):
+                    raise QQBindingError("QQ_BINDING_DENIED")
+                login_revision = self._qq_login_revision
+                snapshot = (account["accountId"], self_id, account["policyRevision"])
+            code = "momo-link-" + secrets.token_urlsafe(18)
+            digest = hashlib.sha256(code.encode()).hexdigest()
+            expires_ms = int((time.time() + 300) * 1000)
+            ready = self._proof_rpc("qq.runtime.watchOwnerProof", {
+                "accountId": snapshot[0], "selfId": self_id, "peerId": peer,
+                "proofHash": digest, "expiresAt": expires_ms,
+            })
+            if ready.get("ready") is not True or not ready.get("hostInstance"):
+                raise QQBindingError("QQ_LISTENER_UNAVAILABLE")
+            with self.lock:
+                data = self._read()
+                account = data.get(provider)
+                if (not account or login_revision != self._qq_login_revision or not account["enabled"]
+                    or account.get("quarantined") or self._qq_logging_out or
+                    (account["accountId"], account["expectedSelfId"], account["policyRevision"]) != snapshot):
+                    raise QQBindingError("QQ_BINDING_DENIED")
+                rebind = account.get("ownerPeerId") is not None
+                if rebind:
+                    account["ownerPeerId"] = None
+                    account["policyRevision"] += 1
+                account["ownerChallenge"] = {"peerId": peer, "hash": digest, "expiresAt": expires_ms / 1000,
+                                             "policyRevision": account["policyRevision"], "hostInstance": ready["hostInstance"]}
+                self._write(data)
+            if rebind and runtime.mode == "meeting":
+                self._refresh()
+        return {"challenge": code, "expiresAt": expires_ms / 1000}
+
+    def handle_owner_proof(self, event):
+        if not isinstance(event, dict) or not mods.integration_root("momo.qq"):
+            return
         with self.lock:
             data = self._read()
-            account = data.get(provider, self._default(provider))
-            if not account["enabled"] or account.get("quarantined") or peer == account["expectedSelfId"] or not account["permissions"]["receive"] or not self._peer_allowed(account, peer):
-                raise SocialError("Enable receiving from this contact before linking identity")
-            challenge = "momo-link-" + secrets.token_urlsafe(18)
-            expires = time.time() + 300
-            # Revoke the old owner's authority on the local configuration
-            # request, where the host can be synchronously stopped/refreshed.
-            # The later proof arrives on its RPC reader and cannot await it.
-            account["ownerPeerId"] = None
-            account["policyRevision"] += 1
-            account["ownerChallenge"] = {"peerId": peer, "hash": hashlib.sha256(challenge.encode()).hexdigest(), "expiresAt": expires}
-            data[provider] = account
+            account = data.get("qq")
+            challenge = account and account.get("ownerChallenge")
+            sender = event.get("senderPeerId")
+            if (not challenge or not account["enabled"] or account.get("quarantined") or self._qq_logging_out
+                or challenge.get("policyRevision") != account["policyRevision"]
+                or challenge["expiresAt"] <= time.time() or event.get("accountId") != account["accountId"]
+                or event.get("selfId") != account["expectedSelfId"] or event.get("peerId") != challenge["peerId"]
+                or not challenge.get("hostInstance") or challenge["hostInstance"] != event.get("hostInstance")
+                or not isinstance(sender, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", sender)
+                or sender == account["expectedSelfId"] or not self._peer_allowed(account, sender)
+                or not self._peer_allowed(account, challenge["peerId"])
+                or not isinstance(event.get("proofHash"), str) or not re.fullmatch(r"[0-9a-f]{64}", event["proofHash"])
+                or not secrets.compare_digest(challenge["hash"], event["proofHash"])):
+                return
+            if sender == challenge["peerId"]:
+                account["ownerPeerId"] = sender
+                del account["ownerChallenge"]
+            elif not challenge.get("senderMismatch"):
+                challenge.update(senderMismatch=True, senderPeerId=sender)
+            elif challenge.get("senderPeerId") and challenge["senderPeerId"] != sender:
+                # More than one sender has the code; no unique correction can be suggested.
+                del challenge["senderPeerId"]
+            else:
+                return
             self._write(data)
-        self._refresh()
-        return {"challenge": challenge, "expiresAt": expires}
+
+    def owner_binding_status(self, provider):
+        snapshot = self._account(provider).get("ownerChallenge")
+        listening = False
+        if snapshot and snapshot["expiresAt"] > time.time():
+            try:
+                state = self._proof_rpc("qq.runtime.ownerProofStatus", {"proofHash": snapshot["hash"]})
+                listening = state.get("listening") is True
+            except QQBindingError:
+                pass
+        # A proof, logout, replacement or policy change may have arrived during
+        # the RPC. Only the current eligible challenge may expose its sender.
+        with self.lock:
+            account = self._account(provider)
+            challenge = account.get("ownerChallenge")
+            result = {"ownerPeerId": account.get("ownerPeerId"), "challengeStatus": "idle",
+                      "peerId": None, "senderPeerId": None, "expiresAt": None}
+            if not challenge:
+                return result
+            result.update(peerId=challenge["peerId"], expiresAt=challenge["expiresAt"])
+            if challenge["expiresAt"] <= time.time():
+                result["challengeStatus"] = "expired"
+            elif (not listening or not snapshot or snapshot["hash"] != challenge["hash"]
+                  or not account["enabled"] or account.get("quarantined")
+                  or challenge.get("policyRevision") != account["policyRevision"]):
+                result["challengeStatus"] = "unavailable"
+            elif challenge.get("senderMismatch"):
+                result.update(challengeStatus="sender_mismatch", senderPeerId=challenge.get("senderPeerId"))
+            else:
+                result["challengeStatus"] = "waiting"
+            return result
 
     def quarantine(self, provider):
         with self.lock:

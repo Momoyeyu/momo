@@ -328,6 +328,10 @@ class Coordinator:
         # Never await the host on its reader thread (it owns RPC replies).
         if name == "receipt":
             self.record_receipt(data)
+        elif name == "qq.ownerProof":
+            from .social import social
+            if self.started and self.host and getattr(self.host, "host_instance", None) == data.get("hostInstance"):
+                social.handle_owner_proof(data)
         elif name == "inbox":
             if data.get("source") in {"qq"}:
                 from .social import social

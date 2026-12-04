@@ -506,7 +506,7 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
 
 
 @pytest.mark.parametrize("owner", [False, True])
-def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypatch, owner):
+def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypatch, owner, owner_proof_channel):
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
@@ -515,7 +515,7 @@ def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypa
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "one", "text": "which app?"}
     if owner:
         proof = social.owner_challenge("qq", "20002")
-        social.authorize_event({**event, "text": proof["challenge"]})
+        owner_proof_channel(social, "20002", proof["challenge"])
     event["policyRevision"] = social.get("qq")["policyRevision"]
     calls, messages, tools = [], [], []
     original = core.host.request
@@ -660,7 +660,7 @@ def test_delayed_plugin_context_cannot_start_inference_after_attention_revocatio
 
 
 @pytest.mark.parametrize("initial_owner", [False, True])
-def test_delayed_plugin_context_revalidates_owner_binding_before_private_history_or_inference(monkeypatch, initial_owner):
+def test_delayed_plugin_context_revalidates_owner_binding_before_private_history_or_inference(monkeypatch, initial_owner, owner_proof_channel):
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
@@ -668,7 +668,7 @@ def test_delayed_plugin_context_revalidates_owner_binding_before_private_history
     configured_native_social(social, **{'expectedSelfId': '10001'})
     proof = social.owner_challenge("qq", "20002")
     if initial_owner:
-        social.authorize_event({"source": "qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "initial-proof", "text": proof["challenge"]})
+        owner_proof_channel(social, "20002", proof["challenge"])
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "delayed-binding", "text": "before verified owner", "policyRevision": social.get("qq")["policyRevision"]}
     original = core.host.request
     waiting, release = threading.Event(), threading.Event()
@@ -702,10 +702,10 @@ def test_delayed_plugin_context_revalidates_owner_binding_before_private_history
         assert waiting.wait(2)
         if initial_owner:
             next_proof = social.owner_challenge("qq", "33333")
-            assert social.authorize_event({**event, "peerId": "33333", "senderId": "33333", "externalMessageId": "next-proof", "text": next_proof["challenge"], "policyRevision": social.get("qq")["policyRevision"]}) is None
+            owner_proof_channel(social, "33333", next_proof["challenge"])
             assert social.authorize_event(event) is None
         else:
-            assert social.authorize_event({**event, "externalMessageId": "binding-proof", "text": proof["challenge"]}) is None
+            owner_proof_channel(social, "20002", proof["challenge"])
             assert social.authorize_event(event)["audience"] == "owner"
         release.set()
         deadline = time.monotonic() + 3

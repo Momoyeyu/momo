@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { PluginHost, HostError } from './fixtures/installed-qq.mjs';
 import { QQRuntimeError } from '../src/qq-runtime.mjs';
 
@@ -195,4 +195,48 @@ test('forget retires QQ callbacks while preserving submitted unknown sends and o
   assert.equal(host.paused, true, 'delivery evidence cannot reactivate momo');
   assert.equal(sent.length, 1);
   assert.equal(listeners.size, 0);
+});
+
+
+test('a dormant proof listener accepts only an exact private text from the authenticated QQ attempt', async t => {
+  let now = Date.now(), observer;
+  const emitted = [], { runtime } = fixture();
+  const state = { connected:true, running:true, actualSelfId:'123456', attemptId:randomUUID() };
+  runtime.status = () => ({ ...state });
+  runtime.onNativeEvent = callback => { observer = callback; return () => { observer = undefined; }; };
+  const { host, request } = await hostFixture(t, { qqRuntime:runtime, now:()=>now, emit:event=>emitted.push(event) });
+  const code = 'momo-link-' + 'x'.repeat(24);
+  const proofHash = createHash('sha256').update(code).digest('hex');
+  const spec = { selfId:'123456', accountId:'fixture', peerId:'7654321', proofHash, expiresAt:now+8000 };
+  const message = {post_type:'message', message_type:'private', sub_type:'friend', self_id:spec.selfId,
+    user_id:spec.peerId, message:[{type:'text', data:{text:code}}]};
+  await assert.rejects(request('qq.runtime.watchOwnerProof', spec, 'wrong'), {code:'UNAUTHORIZED'});
+  await request('qq.runtime.watchOwnerProof', spec);
+  const deliver = observer;
+  deliver({...message, self_id:'88888'});
+  deliver({...message, message_type:'group'});
+  deliver({...message, sub_type:'other'});
+  deliver({...message, message:[{type:'reply',data:{text:code}}]});
+  deliver({...message, message:[{type:'text',data:{text:'a guessed code'}}]});
+  assert.equal(emitted.length, 0);
+  deliver({...message, user_id:'555555', sender:{user_id:spec.peerId}});
+  deliver(message);
+  deliver(message); // The callback was already queued when the listener was removed.
+  assert.equal(observer, undefined);
+  assert.deepEqual(emitted.map(item=>[item.event,item.data.senderPeerId]),[
+    ['qq.ownerProof','555555'], ['qq.ownerProof',spec.peerId],
+  ]);
+  assert.ok(emitted.every(item=>item.data.proofHash===proofHash && !JSON.stringify(item).includes(code)));
+  assert.equal(host.plugins.size,0);
+  assert.equal(host.paused,true);
+
+  await request('qq.runtime.watchOwnerProof', spec);
+  const stale = observer;
+  state.attemptId=randomUUID();
+  stale(message);
+  await request('qq.runtime.watchOwnerProof', spec);
+  now=spec.expiresAt+1;
+  observer(message);
+  assert.equal((await request('qq.runtime.ownerProofStatus',{proofHash})).listening,false);
+  assert.equal(emitted.length,2);
 });

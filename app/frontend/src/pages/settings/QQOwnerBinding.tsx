@@ -1,70 +1,136 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
-import {ownerBinding,ownerChallenge,type SocialAccount} from '../../services/socialClient';
+import {ownerBinding,ownerChallenge,type QQOwnerBindingState,type SocialAccount} from '../../services/socialClient';
 import Button from '../../ui/Button';
 
 const qqNumber=/^[1-9][0-9]{4,11}$/;
+const issueErrors:Record<string,string>={
+  QQ_LOGIN_REQUIRED:'bindingLoginRequired',
+  QQ_LISTENER_UNAVAILABLE:'bindingUnavailable',
+  QQ_BINDING_DENIED:'bindingDenied',
+};
 
 export default function QQOwnerBinding({account,active,onOwnerChanged}:{account:SocialAccount;active:boolean;onOwnerChanged:(id:string|undefined)=>void}) {
   const t=useT();
   const [number,setNumber]=useState(account.ownerPeerId??'');
-  const [challenge,setChallenge]=useState<{code:string;expiresAt:number;peer:string}|null>(null);
-  const [status,setStatus]=useState<'idle'|'waiting'|'expired'|'error'>('idle');
+  const [issued,setIssued]=useState<{code:string;peer:string;expiresAt:number}|null>(null);
+  const [binding,setBinding]=useState<QQOwnerBindingState|null>(null);
+  const [submitting,setSubmitting]=useState(false);
+  const [issueError,setIssueError]=useState('');
+  const [readError,setReadError]=useState(false);
+  const [copyState,setCopyState]=useState<'idle'|'copied'|'select'>('idle');
+  const requestVersion=useRef(0);
+  const codeRef=useRef<HTMLElement>(null);
+
+  useEffect(()=>()=>{requestVersion.current++;},[]);
 
   useEffect(()=>{
-    if(!active||!challenge)return;
+    if(!active||submitting||!account.enabled)return;
     const controller=new AbortController();
+    const version=requestVersion.current;
     let timer:ReturnType<typeof setTimeout>;
+    let expiresAt=issued?.expiresAt;
+    const current=()=>!controller.signal.aborted && version===requestVersion.current;
     const poll=async()=>{
       try {
-        const result=await ownerBinding(controller.signal);
-        if(controller.signal.aborted)return;
-        if(result.ownerPeerId===challenge.peer){
-          setChallenge(null);
-          onOwnerChanged(challenge.peer);
-          return;
+        const next=await ownerBinding(controller.signal);
+        if(!current())return;
+        setReadError(false);
+        setBinding(next);
+        if(next.ownerPeerId && next.ownerPeerId!==account.ownerPeerId){
+          onOwnerChanged(next.ownerPeerId);
+          const owner=next.ownerPeerId;
+          setNumber(value=>value||owner);
         }
+        if(next.challengeStatus!=='waiting' && next.challengeStatus!=='sender_mismatch')return;
+        expiresAt=next.expiresAt??undefined;
+        if(next.peerId)setNumber(value=>value||next.peerId||'');
       } catch {
-        if(controller.signal.aborted)return;
+        if(!current()||!expiresAt)return;
+        setReadError(true);
       }
-      if(Date.now()>=challenge.expiresAt){
-        setChallenge(null);
-        setStatus('expired');
-      }else{
-        timer=setTimeout(()=>void poll(),1500);
+      if(expiresAt && Date.now()>=expiresAt*1000){
+        setBinding(previous=>previous && {...previous,challengeStatus:'expired'});
+        setReadError(false);
+        return;
       }
+      timer=setTimeout(()=>void poll(),1200);
     };
     void poll();
     return()=>{controller.abort();clearTimeout(timer);};
-  },[active,challenge,onOwnerChanged]);
+  },[active,submitting,issued,account.enabled,account.ownerPeerId,onOwnerChanged]);
 
-  const submit=async()=>{
-    if(!ready||status==='waiting'||number.trim()===account.ownerPeerId)return;
-    setChallenge(null);
-    setStatus('waiting');
+  const peer=number.trim();
+  const canVerify=(target:string)=>account.enabled&&qqNumber.test(target)&&target!==account.expectedSelfId&&target!==account.ownerPeerId;
+  const submit=async(target:string)=>{
+    if(!canVerify(target)||submitting)return;
+    setNumber(target);
+    const version=++requestVersion.current;
+    setSubmitting(true);
+    setIssued(null);
+    setBinding(null);
+    setReadError(false);
+    setIssueError('');
+    setCopyState('idle');
     try {
-      const result=await ownerChallenge('qq',number.trim());
-      setChallenge({code:result.challenge,expiresAt:Number(result.expiresAt)*1000,peer:number.trim()});
+      const result=await ownerChallenge('qq',target);
+      if(version!==requestVersion.current)return;
+      setIssued({code:result.challenge,expiresAt:result.expiresAt,peer:target});
+      setBinding({ownerPeerId:null,peerId:target,expiresAt:result.expiresAt,challengeStatus:'waiting'});
       onOwnerChanged(undefined);
-      setStatus('idle');
-    } catch {
-      setStatus('error');
+    } catch(error) {
+      if(version!==requestVersion.current)return;
+      setIssueError(error instanceof Error ? issueErrors[error.message]??'bindingError' : 'bindingError');
+    } finally {
+      if(version===requestVersion.current)setSubmitting(false);
     }
   };
-  const ready=account.enabled&&qqNumber.test(number.trim())&&number.trim()!==account.expectedSelfId;
-  return <form className="qq-identity-form" onSubmit={event=>{event.preventDefault();void submit();}}>
+  const waiting=binding?.challengeStatus==='waiting'||binding?.challengeStatus==='sender_mismatch';
+  const detected=binding?.challengeStatus==='sender_mismatch' && binding.senderPeerId && canVerify(binding.senderPeerId)?binding.senderPeerId:null;
+  const code=account.enabled&&binding?.challengeStatus==='waiting'&&!readError&&issued?.peer===binding?.peerId&&issued?.expiresAt===binding?.expiresAt?issued?.code:null;
+  const copy=async()=>{
+    if(!code)return;
+    const version=requestVersion.current;
+    try {
+      await navigator.clipboard.writeText(code);
+      if(version===requestVersion.current)setCopyState('copied');
+    } catch {
+      if(!codeRef.current||version!==requestVersion.current)return;
+      const range=document.createRange();
+      range.selectNodeContents(codeRef.current);
+      const selection=window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      setCopyState('select');
+    }
+  };
+  let feedback='';
+  if(submitting)feedback=t('social.bindingPreparing');
+  else if(issueError)feedback=t(`social.${issueError}`);
+  else if(!account.enabled && qqNumber.test(peer))feedback=t('social.bindingLoginRequired');
+  else if(readError)feedback=t('social.bindingReadFailed');
+  else if(binding?.challengeStatus==='sender_mismatch')feedback=detected?t('social.bindingDetected',{id:detected}):t('social.bindingMismatch');
+  else if(binding?.challengeStatus==='unavailable')feedback=t('social.bindingUnavailable');
+  else if(binding?.challengeStatus==='expired')feedback=t('social.bindingExpired');
+  else if(waiting && !code)feedback=t('social.bindingPending',{id:binding?.peerId??''});
+  else if(!waiting && account.ownerPeerId)feedback=t('social.ownerVerified',{id:account.ownerPeerId});
+
+  return <form className="qq-identity-form" onSubmit={event=>{event.preventDefault();void submit(peer);}}>
     <label htmlFor="qq-owner-number">{t('social.myQQ')}</label>
     <div className="social-contact-add">
       <input id="qq-owner-number" type="text" inputMode="numeric" autoComplete="off" maxLength={12}
-        value={number} onChange={event=>setNumber(event.target.value)} placeholder={t('social.contactPlaceholder')}/>
-      <Button size="sm" type="submit" disabled={!ready||status==='waiting'||number.trim()===account.ownerPeerId}>{t('social.generateBinding')}</Button>
+        value={number} disabled={submitting} onChange={event=>{setNumber(event.target.value);setIssueError('');}} placeholder={t('social.contactPlaceholder')}/>
+      <Button size="sm" type="submit" disabled={!canVerify(peer)||submitting}>{t(waiting?'social.regenerateBinding':'social.generateBinding')}</Button>
     </div>
-    {challenge&&<div className="qq-binding-code" role="status">
-      <p>{t('social.sendBinding',{id:account.expectedSelfId,player:challenge.peer})}</p>
-      <code>{challenge.code}</code>
+    {code&&issued&&<div className="qq-binding-code">
+      <p>{t('social.sendBinding',{id:account.expectedSelfId,player:issued.peer})}</p>
+      <div className="qq-binding-copy">
+        <code ref={codeRef}>{code}</code>
+        <Button size="sm" variant="ghost" onClick={()=>void copy()}>{t(copyState==='copied'?'social.bindingCopied':'social.copyBinding')}</Button>
+      </div>
+      {copyState==='select'&&<p>{t('social.bindingCopySelection')}</p>}
     </div>}
-    <div className="qq-identity-feedback" role="status">
-      {account.ownerPeerId?t('social.ownerVerified',{id:account.ownerPeerId}):status==='expired'?t('social.bindingExpired'):status==='error'?t('social.bindingError'):null}
-    </div>
+    <div className="qq-identity-feedback" role="status">{feedback}</div>
+    {detected&&!submitting&&!readError&&<Button className="qq-binding-retry" size="sm" variant="ghost" onClick={()=>void submit(detected)}>{t('social.bindingUseSender')}</Button>}
   </form>;
 }

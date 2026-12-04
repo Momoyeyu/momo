@@ -14,7 +14,7 @@ from conftest import configured_native_social
 ROOT=Path(__file__).resolve().parents[2]
 
 @pytest.fixture
-def full_chain(tmp_path,monkeypatch):
+def native_qq_environment(tmp_path,monkeypatch):
     node=shutil.which('node')
     if not node:pytest.skip('Node runtime not installed')
     monkeypatch.setenv('MOMO_NODE',node)
@@ -22,6 +22,10 @@ def full_chain(tmp_path,monkeypatch):
     monkeypatch.delenv('MOMO_QQ_RUNTIME_CONFIG',raising=False)
     monkeypatch.setenv('QQ_FIXTURE_ROOT',str(tmp_path))
     monkeypatch.setattr('app.services.mods.integration_root', lambda _: tmp_path)
+
+
+@pytest.fixture
+def full_chain(tmp_path,monkeypatch,native_qq_environment):
     configured_native_social(social,permissions={key:True for key in ('receive','reply','proactive','contacts','history','media','friendRequests','groups','groupManagement')},proactivePolicy={'recipientIds':['20002'],'quietStart':0,'quietEnd':0,'maxPerHour':60,'minIntervalSeconds':0},groupAllowlist=[{'peerId':'30003'}])
     core=Coordinator();core.schema();core.started=True;core.mode='meeting';core.epoch=1
     core.owner={'clientId':'fixture-client','leaseId':'fixture-lease','expiresAt':time.monotonic()+120}
@@ -342,3 +346,148 @@ def test_qq_send_uses_native_quote_mention_and_voice(full_chain):
     success(core, "qq_send", {"peerId": "20002", "parts": [{"type": "voice", "mediaId": media["mediaId"]}]})
     sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
     assert [send["elementTypes"] for send in sends] == [[7, 1, 1], [4]]
+
+
+@pytest.fixture
+def title_qq_client(native_qq_environment, monkeypatch, request):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.api import meeting
+
+    login_mode = request.param
+    if login_mode != 'interactive':
+        # Existing user data survives the restart, but no QQ process or meeting does.
+        configured_native_social(social)
+    core = Coordinator()
+    monkeypatch.setattr(coordinator, 'runtime', core)
+    monkeypatch.setattr(main, 'runtime', core)
+    monkeypatch.setattr(meeting, 'runtime', core)
+    monkeypatch.setenv('QQ_FIXTURE_INCOMING', '1')
+    monkeypatch.setenv('QQ_FIXTURE_LOGIN', login_mode)
+    with TestClient(main.app) as client:
+        assert client.get('/api/meeting').json()['activation'] == 'dormant'
+        assert client.get('/api/social/accounts/qq/runtime').json()['connected'] is False
+        yield client, login_mode
+
+
+QQ_ENDPOINT = '/api/social/accounts/qq'
+BINDING_ENDPOINT = QQ_ENDPOINT + '/owner-challenge'
+
+
+def sdk_private_text(tmp_path, uid, uin, message_id, text):
+    record = {
+        'chatType': 1, 'peerUid': uid, 'senderUid': uid, 'peerUin': uin, 'senderUin': uin,
+        'msgId': message_id, 'msgTime': str(int(time.time())),
+        'elements': [{'elementType': 1, 'textElement': {'content': text}}],
+    }
+    native = tmp_path / 'native'
+    pending = native / 'incoming.tmp'
+    pending.write_text(json.dumps(record))
+    mailbox = native / 'incoming-message.json'
+    pending.replace(mailbox)
+    deadline = time.monotonic() + 2
+    while mailbox.exists():
+        if time.monotonic() >= deadline:
+            pytest.fail('The synthetic QQ SDK did not consume its incoming message')
+        time.sleep(.01)
+
+
+def await_http_state(client, endpoint, predicate):
+    deadline = time.monotonic() + 5
+    while True:
+        response = client.get(endpoint)
+        response.raise_for_status()
+        view = response.json()
+        if predicate(view):
+            return view
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Expected state did not arrive at {endpoint}")
+        time.sleep(.02)
+
+
+@pytest.mark.parametrize('title_qq_client', ['interactive', 'cached'], indirect=True)
+def test_title_owner_binding_from_native_private_message_over_http(title_qq_client, tmp_path):
+    client, login_mode = title_qq_client
+    if login_mode == 'interactive':
+        # Fresh login through the same HTTP entry point as QQ settings.
+        client.post(QQ_ENDPOINT + '/runtime/begin', json={}).raise_for_status()
+        await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['enabled'])
+    challenge = client.post(BINDING_ENDPOINT, json={'peerId': '20002'})
+    challenge.raise_for_status()
+    code = challenge.json()['challenge']
+    initial = client.get(BINDING_ENDPOINT).json()
+    assert initial['ownerPeerId'] is None and initial['challengeStatus'] == 'waiting'
+    if login_mode == 'cached':
+        # The challenge POST restored the signed-in account with no begin, Boot,
+        # or general-channel subscription. Only a real SDK login can issue the code.
+        trace = (tmp_path / 'native' / 'sdk-calls.ndjson').read_text()
+        assert '"quickLoginWithUin"' in trace
+        assert coordinator.runtime.host.request('channels.health', {'pluginId':'momo-qq'})['status'] != 'connected'
+
+    sdk_private_text(tmp_path, 'u_request', '40004', 'wrong-sender', code)
+    mismatch = await_http_state(client, BINDING_ENDPOINT, lambda data: data['challengeStatus'] == 'sender_mismatch')
+    assert mismatch['ownerPeerId'] is None and mismatch['senderPeerId'] == '40004'
+
+    new = client.post(BINDING_ENDPOINT, json={'peerId': mismatch['senderPeerId']})
+    new.raise_for_status()
+    new_code = new.json()['challenge']
+    assert new_code != code
+    sdk_private_text(tmp_path, 'u_request', '40004', 'old-proof-after-correction', code)
+    sdk_private_text(tmp_path, 'u_peer', '20002', 'new-proof-wrong-sender', new_code)
+    still_pending = await_http_state(client, BINDING_ENDPOINT, lambda data: data['challengeStatus'] == 'sender_mismatch')
+    assert still_pending['ownerPeerId'] is None and still_pending['senderPeerId'] == '20002'
+    sdk_private_text(tmp_path, 'u_request', '40004', 'corrected-owner', new_code)
+    verified = await_http_state(client, BINDING_ENDPOINT, lambda data: data['ownerPeerId'] == '40004')
+    assert verified['challengeStatus'] == 'idle' and verified['senderPeerId'] is None
+    assert client.get('/api/social/accounts').json()['accounts'][0]['ownerPeerId'] == '40004'
+    assert client.get('/api/meeting').json()['activation'] == 'dormant'
+    assert not db.query("SELECT 1 FROM inbox WHERE source='qq'")
+    assert not db.query("SELECT 1 FROM outbox")
+
+
+@pytest.mark.parametrize('title_qq_client', ['qr_required'], indirect=True)
+def test_title_cannot_issue_owner_code_when_cached_qq_requires_login(title_qq_client):
+    client, _ = title_qq_client
+    challenge = client.post(BINDING_ENDPOINT, json={'peerId': '20002'})
+    assert challenge.status_code == 409
+    assert challenge.json() == {'detail': {'code':'QQ_LOGIN_REQUIRED'}}
+    status = client.get(BINDING_ENDPOINT).json()
+    assert status['ownerPeerId'] is None and status['challengeStatus'] == 'idle'
+    assert client.get('/api/meeting').json()['activation'] == 'dormant'
+
+
+@pytest.mark.parametrize('title_qq_client', ['cached'], indirect=True)
+def test_booted_chat_keeps_qq_proofs_out_of_normal_inbox(title_qq_client, tmp_path, monkeypatch):
+    from app.core import llm
+
+    client, _ = title_qq_client
+    with db.tx() as conn:
+        conn.execute("UPDATE meta SET value=? WHERE key='intro_v1'",
+                     (json.dumps({'version': 1, 'phase': 'completed', 'languageConfirmed': True}),))
+    prompts = []
+    def model(_config, messages, **kwargs):
+        prompts.append(messages)
+        yield {'type': 'text', 'delta': 'Synthetic normal reply.'}
+    monkeypatch.setattr(llm, 'chat_stream', model)
+
+    entered = client.post('/api/meeting/enter', json={'clientId':'qa-chat-window'})
+    entered.raise_for_status()
+    assert entered.json()['activation'] == 'active'
+    await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['status'] == 'connected')
+
+    issued = client.post(BINDING_ENDPOINT, json={'peerId':'20002'})
+    issued.raise_for_status()
+    code = issued.json()['challenge']
+    sdk_private_text(tmp_path, 'u_peer', '20002', 'chat-proof', code)
+    await_http_state(client, BINDING_ENDPOINT, lambda status: status['ownerPeerId'] == '20002')
+    sdk_private_text(tmp_path, 'u_peer', '20002', 'normal-chat', 'Ordinary private message')
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if db.query("SELECT 1 FROM inbox WHERE text='Ordinary private message' AND status='completed'"):
+            break
+        time.sleep(.02)
+    assert [tuple(row) for row in db.query("SELECT text,status FROM inbox WHERE source='qq'")] == [
+        ('Ordinary private message','completed')
+    ]
+    assert len(prompts) == 1 and code not in json.dumps(prompts)
+    assert client.get('/api/meeting').json()['activation'] == 'active'

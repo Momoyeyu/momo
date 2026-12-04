@@ -211,7 +211,7 @@ test('identity and unresolved records are read-only with no manual owner or deli
   await page.route(/\/api\/social\/accounts\/qq\/records$/,route=>{
     reads++;return route.fulfill({json:{records:[{commandId:'unknown-command',peerId:'peer',status:delivered?'completed':'unknown',executorQuiescent:true}]}});
   });
-  await page.route(/\/api\/social\/accounts\/qq\/(reconcile|resume|owner-challenge)$/,route=>{mutations.push(route.request().url());return route.abort();});
+  await page.route(/\/api\/social\/accounts\/qq\/(reconcile|resume|owner-challenge)$/,route=>{if(route.request().method()==='GET')return route.fulfill({json:{ownerPeerId:account.ownerPeerId,challengeStatus:'idle',peerId:null,senderPeerId:null,expiresAt:null}});mutations.push(route.request().url());return route.abort();});
   const dialog=await openQQ(page);await expect(dialog.getByText('已核验玩家：verified-owner',{exact:true})).toBeVisible();await noExtraControls(page);
   await dialog.getByRole('tab',{name:'记录',exact:true}).click();await expect(dialog.getByText('unknown-command',{exact:true})).toBeVisible();
   await expect(dialog.getByText('结果未知',{exact:true})).toBeVisible();await expect(dialog.getByRole('button',{name:/标记|结束未知|重发/})).toHaveCount(0);expect(mutations).toEqual([]);
@@ -219,4 +219,50 @@ test('identity and unresolved records are read-only with no manual owner or deli
   const before=reads;delivered=true;
   await expect(dialog.getByText('操作完成',{exact:true})).toBeVisible({timeout:15000});
   expect(reads).toBeGreaterThan(before);expect(mutations).toEqual([]);
+});
+
+test('title settings display a live code, identify a sender mismatch, and complete a fresh verification',async({page,request})=>{
+  const base=(await(await request.get('/api/social/accounts')).json()).accounts[0];
+  let owner:string|null=null;
+  let target:string|null=null;
+  let state:'idle'|'waiting'|'sender_mismatch'='idle';
+  let listening=false;
+  const numbers:string[]=[];
+  const expiry=Math.floor(Date.now()/1000)+300;
+  await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[{...base,enabled:true,expectedSelfId:'10001',ownerPeerId:owner}],providers:[]}}));
+  await page.route(/\/api\/social\/accounts\/qq\/runtime$/,route=>route.fulfill({json:connected()}));
+  await page.route(/\/api\/social\/accounts\/qq\/owner-challenge$/,route=>{
+    if(route.request().method()==='POST'){
+      if(!listening)return route.fulfill({status:409,json:{detail:{code:'QQ_LISTENER_UNAVAILABLE'}}});
+      target=route.request().postDataJSON().peerId;
+      numbers.push(target!);
+      state='waiting';
+      return route.fulfill({json:{challenge:'momo-link-fixture-'+numbers.length,expiresAt:expiry}});
+    }
+    return route.fulfill({json:{ownerPeerId:owner,challengeStatus:state,peerId:target,expiresAt:target?expiry:null,
+      senderPeerId:state==='sender_mismatch'?'30003':null}});
+  });
+  const dialog=await openQQ(page);
+  const input=dialog.getByLabel('我的 QQ 号',{exact:true});
+  await input.fill('20002');
+  const issue=dialog.getByRole('button',{name:'生成验证码',exact:true});
+  await issue.click();
+  await expect(dialog.getByText(/QQ 验证监听已断开/)).toBeVisible();
+  await expect(dialog.locator('.qq-binding-code')).toHaveCount(0);
+  listening=true;
+  await issue.click();
+  await expect(dialog.locator('.qq-binding-code code')).toHaveText('momo-link-fixture-1');
+  state='sender_mismatch';
+  await expect(dialog.getByText(/发送账号是 30003/)).toBeVisible();
+  await expect(dialog.getByText(/已核验玩家/)).toHaveCount(0);
+  await dialog.getByRole('button',{name:'用此号码重新验证'}).click();
+  await expect(input).toHaveValue('30003');
+  await expect(dialog.locator('.qq-binding-code code')).toHaveText('momo-link-fixture-2');
+  expect(numbers).toEqual(['20002','30003']);
+  owner=target;
+  state='idle';
+  target=null;
+  await expect(dialog.getByText('已核验玩家：30003')).toBeVisible();
+  await expect(dialog.locator('.qq-binding-code')).toHaveCount(0);
+  expect((await(await request.get('/api/meeting')).json()).activation).toBe('dormant');
 });

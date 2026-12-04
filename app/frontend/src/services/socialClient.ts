@@ -1,4 +1,5 @@
 import {apiJson,jsonInit} from './http';
+import {runtimeFetch} from './runtime';
 import {createSocialPreferenceWriter,permissionPatch,type SocialPreferencePatch} from './socialPreferences';
 
 export type SocialProvider='qq';
@@ -73,8 +74,20 @@ export async function socialRecords(provider:SocialProvider,signal?:AbortSignal)
 export function reconcileSocialRecord(provider:SocialProvider,commandId:string,outcome:'completed'|'failed'|'closed_unknown'):Promise<unknown> {
   return apiJson(`/api/social/accounts/${provider}/reconcile`,jsonInit('POST',{commandId,outcome}));
 }
-export function ownerChallenge(provider:SocialProvider,peerId:string):Promise<{challenge:string;expiresAt:string|number}> {
-  return apiJson(`/api/social/accounts/${provider}/owner-challenge`,jsonInit('POST',{peerId}));
+export interface QQOwnerBindingState {
+  ownerPeerId:string|null;
+  senderPeerId?:string|null;
+  challengeStatus:'idle'|'waiting'|'sender_mismatch'|'expired'|'unavailable';
+  peerId:string|null;
+  expiresAt:number|null;
+}
+export async function ownerChallenge(provider:SocialProvider,peerId:string):Promise<{challenge:string;expiresAt:number}> {
+  const response=await runtimeFetch(`/api/social/accounts/${provider}/owner-challenge`,jsonInit('POST',{peerId}));
+  if(!response.ok){
+    const reason=await response.json().catch(()=>null);
+    throw new Error(reason?.detail?.code??'QQ_BINDING_FAILED');
+  }
+  return response.json();
 }
 export async function retiredSocialRecords(signal?:AbortSignal):Promise<RetiredSocialRecord[]> {
   const result=await apiJson<{records:RetiredSocialRecord[]}>('/api/social/accounts/retired/records',{signal});
@@ -99,6 +112,6 @@ export function removeQQMedia(mediaId:string,signal?:AbortSignal):Promise<unknow
   return apiJson(`/api/social/accounts/qq/media/${encodeURIComponent(mediaId)}`,{method:'DELETE',signal});
 }
 
-export function ownerBinding(signal:AbortSignal):Promise<{ownerPeerId:string|null}> {
-  return apiJson('/api/social/accounts/qq/owner-challenge',{signal});
+export function ownerBinding(signal:AbortSignal):Promise<QQOwnerBindingState> {
+  return apiJson('/api/social/accounts/qq/owner-challenge',{signal,cache:'no-store'});
 }
