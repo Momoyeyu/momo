@@ -121,6 +121,6 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         </article>)}
       </section>
     </div></div>
-    <footer className="social-modal-footer"><span className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>
+    <footer className="social-modal-footer"><span style={{visibility:tab==='permissions'?'visible':'hidden'}} className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>
   </>;
 }

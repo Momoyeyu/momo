@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "fef7f3931769e39fb93015d1a62e5b4c57a62fb3",
+  "revision": "85ba9b8066c05765894a9401e46cae371750e358",
   "checks": [
-    "021 verified by successful GitHub CI and QQ SDK fixtures"
+    "021 isolated signed-application test and GitHub checks"
   ],
   "files": {
     "app/.env.example": {
@@ -3523,7 +3523,7 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "94bdbf5f7de0c053e3c4aab135b1bcf17d2b3dbdc2af4c5958182833ed704f94",
+      "sha256": "6b26e50ddd478549647ba9263865ebdf9a77cfdd4fe880a1337929006fd28296",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQIdentitySettings.tsx": {
