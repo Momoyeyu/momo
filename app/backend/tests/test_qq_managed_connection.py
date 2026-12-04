@@ -52,7 +52,16 @@ def test_explicit_managed_connection_binds_first_native_identity_without_grantin
     assert "credential" not in config
 
 
-def test_native_connection_preserves_owner_proof_and_private_scope(native_host):
+def test_first_login_discards_a_preconfigured_number_matching_momo_itself(native_host):
+    from conftest import set_qq_owner
+    store = SocialAccounts()
+    set_qq_owner(store, "10001")
+    connected = store.connect("qq")
+    assert connected["expectedSelfId"] == "10001"
+    assert connected["ownerPeerId"] is None
+
+
+def test_native_connection_preserves_owner_and_discards_legacy_challenge(native_host):
     store = SocialAccounts()
     store.put("qq", {"accountId": "qq-main", "expectedSelfId": "10001", "allowlist": [{"peerId": "20002"}], "allowlistEnabled": True})
     data = store._read()
@@ -61,7 +70,8 @@ def test_native_connection_preserves_owner_proof_and_private_scope(native_host):
     old = copy.deepcopy(data["qq"])
     account = store.connect("qq", transport="managed")
     saved = store._read()["qq"]
-    for key in ("accountId", "expectedSelfId", "ownerPeerId", "ownerChallenge", "permissions", "allowlist", "allowlistEnabled"):
+    assert "ownerChallenge" not in saved
+    for key in ("accountId", "expectedSelfId", "ownerPeerId", "permissions", "allowlist", "allowlistEnabled"):
         assert saved[key] == old[key]
     assert account["transport"] == "managed"
     assert account["policyRevision"] > old["policyRevision"]
@@ -181,7 +191,7 @@ def test_enable_automatically_releases_resolved_quarantine_with_native_health_an
     account = store.connect("qq")
     assert account["enabled"] is True and account["quarantined"] is False
     after = store._read()["qq"]
-    for key in ("accountId", "expectedSelfId", "ownerPeerId", "ownerChallenge", "permissions", "allowlist", "allowlistEnabled"):
+    for key in ("accountId", "expectedSelfId", "ownerPeerId", "permissions", "allowlist", "allowlistEnabled"):
         assert after[key] == before[key]
     assert account["status"] == "connected"
     assert runtime.mode == "dormant"

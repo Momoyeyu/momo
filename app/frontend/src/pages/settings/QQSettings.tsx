@@ -48,12 +48,12 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
     observer.current=observation;observation.start();
     return()=>{observer.current=null;observation.dispose();setRuntimeBusy(false);};
   },[refresh]);
-  const updatePreferences=(next:SocialAccount)=>{
-    if(alive.current)setAccount(current=>current&&next.policyRevision>=current.policyRevision?{...current,permissions:next.permissions,allowlistEnabled:next.allowlistEnabled,allowlist:next.allowlist,proactivePolicy:next.proactivePolicy,groupAllowlist:next.groupAllowlist,policyRevision:next.policyRevision}:current);
+  const updateAccount=(next:SocialAccount)=>{
+    if(!alive.current)return;
+    accountRead.current++;
+    setAccount(current=>current && current.accountId===next.accountId && current.expectedSelfId===next.expectedSelfId
+      && next.policyRevision>=current.policyRevision ? next : current);
   };
-  const updateOwner=useCallback((ownerPeerId:string|undefined)=>{
-    if(alive.current)setAccount(current=>current?{...current,ownerPeerId}:current);
-  },[]);
   const run=async(action:'begin'|'forget')=>{
     if(actionLock.current||!observer.current||!runtime||(action==='begin'?runtime.connected:!runtime.connected))return;
     actionLock.current=true;setPendingAction(action);setPending(true);setError(false);
@@ -79,7 +79,7 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
       <QQAccountSettings account={account} runtime={runtime} runtimeError={runtimeError}
         busy={busy} pendingAction={pendingAction} onLogin={()=>void run('begin')}
         onLogout={()=>void run('forget')}
-        onAccountChanged={updatePreferences} onOwnerChanged={updateOwner}/>
+        onAccountChanged={updateAccount} refresh={refresh}/>
     </Suspense>:!error&&loading}
   </Modal>;
 }

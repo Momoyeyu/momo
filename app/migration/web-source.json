@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "37b814f9cab2bbaa5aad00fa21cad3fb8260c857",
+  "revision": "1044f05e2761fc16ad8f6e8ee18529050e1d1aa5",
   "checks": [
-    "https://github.com/Momoyeyu/momo-web/actions/runs/47398470912"
+    "https://github.com/Momoyeyu/momo-web/actions/runs/47435973457"
   ],
   "files": {
     "app/.env.example": {
@@ -128,7 +128,7 @@
     },
     "app/backend/app/api/social.py": {
       "source": "backend/app/api/social.py",
-      "sha256": "619049f17f1a2ee8a75ba5fc04968bb06d2d0a0545d82906bb15e7c48e35aca5",
+      "sha256": "3942bd4be4e6c5ac72c9c673906cdde4d4b9b92973bcfb5b28ac08a5e9fdd5a4",
       "mode": 33188
     },
     "app/backend/app/api/social_media.py": {
@@ -318,7 +318,7 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "e5299f284bfcbb140de85b59d14c22bd668caa26e3c42a14ed7abbb1439d8eff",
+      "sha256": "7f83b26fe9cfd852aecd85b2d19f3fa857384780fbb0a4e271ad772e8a8afb30",
       "mode": 33188
     },
     "app/backend/app/services/dialogue_input.py": {
@@ -403,7 +403,7 @@
     },
     "app/backend/app/services/qq_context.py": {
       "source": "backend/app/services/qq_context.py",
-      "sha256": "4748529e2d55332039a7cc49b0e0a6b700ff16b9a03d9e6cd1308d5e7c0f1793",
+      "sha256": "11cd568d36b792b4ce6d50a14365a94000dd6e61cdf8595d176ee1bc8c130166",
       "mode": 33188
     },
     "app/backend/app/services/qq_group_relevance.py": {
@@ -428,7 +428,7 @@
     },
     "app/backend/app/services/social.py": {
       "source": "backend/app/services/social.py",
-      "sha256": "02128ca55f7c4609cbecb7aeb8b47027490804185b4a321dfbbb51540a3f60cb",
+      "sha256": "d3794ebe2f1ae8784894b2be932f3b27dfd9bc3a72310884966368db05aaf529",
       "mode": 33188
     },
     "app/backend/app/services/social_actions.py": {
@@ -468,7 +468,7 @@
     },
     "app/backend/app/services/turn_context.py": {
       "source": "backend/app/services/turn_context.py",
-      "sha256": "37d5ce4cf51ec0a48d1940f75edebde1ca04e316621be895b0cbee678f0cdffe",
+      "sha256": "7e69939cce70850bc583a2285a1580f179ebd7beeee659e1f371d304ffef26e2",
       "mode": 33188
     },
     "app/backend/app/services/vision.py": {
@@ -483,7 +483,7 @@
     },
     "app/backend/openapi.json": {
       "source": "backend/openapi.json",
-      "sha256": "82f13f3cc486fc6918ab01075826b075fc6f759a0a9b7a098ecdc44a6895e60a",
+      "sha256": "5cf371427c38b4bba7c74a1a5f1a7f2ef73dddcb720642f99af6cdcdddc8a446",
       "mode": 33188
     },
     "app/backend/pyproject.toml": {
@@ -583,7 +583,7 @@
     },
     "app/backend/tests/conftest.py": {
       "source": "backend/tests/conftest.py",
-      "sha256": "d0daca1607fd3200ebf8f9654f69d6a7a020fd29873742a3184546fa6d4d0cef",
+      "sha256": "8582ea0d6d578ffc5c79a0afceab04f7c5f5e23a4ca9db76c1ec1bb9047b8317",
       "mode": 33188
     },
     "app/backend/tests/fixtures/embedding_recall.json": {
@@ -858,7 +858,7 @@
     },
     "app/backend/tests/test_qq_actions_integration.py": {
       "source": "backend/tests/test_qq_actions_integration.py",
-      "sha256": "6b01dd2a669754f5f6b5fba4c0518edd07df23c03c6e32fd4d20e4692bda8b0a",
+      "sha256": "01bbe05887c0e46ecdd6418fffad923069d77c7f590ee3815331e64ea1766efb",
       "mode": 33188
     },
     "app/backend/tests/test_qq_boot_restore.py": {
@@ -878,7 +878,7 @@
     },
     "app/backend/tests/test_qq_identity.py": {
       "source": "backend/tests/test_qq_identity.py",
-      "sha256": "9154500c6ef6df78346b2f33de93c6e181d941d0b56fc0b157e2e34cb20da2fb",
+      "sha256": "d4090a8e9048a5cd79f1a8e19a72f72414e15cfb9cbeec495215212a5a12b3f2",
       "mode": 33188
     },
     "app/backend/tests/test_qq_install.py": {
@@ -888,7 +888,7 @@
     },
     "app/backend/tests/test_qq_managed_connection.py": {
       "source": "backend/tests/test_qq_managed_connection.py",
-      "sha256": "6e53d29d68dd7a47c119d1fa4a7c3cc0e07ffc35fbd998a3cbed3de6b58cd31b",
+      "sha256": "3b977135485e563e39ebeb362022056d32d4900dd4dac1bcc7434663a60bd617",
       "mode": 33188
     },
     "app/backend/tests/test_qq_runtime_api.py": {
@@ -943,17 +943,17 @@
     },
     "app/backend/tests/test_social_accounts.py": {
       "source": "backend/tests/test_social_accounts.py",
-      "sha256": "56661938345fd5b30a2f54515b062ef9c785c834986c4fe871e383abc2460c79",
+      "sha256": "22976f5e46a3a192ff135d25042c6347a01c55a460a6b9f57379507b40906372",
       "mode": 33188
     },
     "app/backend/tests/test_social_api.py": {
       "source": "backend/tests/test_social_api.py",
-      "sha256": "9a3972e31caaf1b92d9d3b1e02ba361f3ddde38ecd3100f62910acd021cdd138",
+      "sha256": "0ea9b568c7d505f5a56c8beef92d8e57abb1e9cfdbd4956b057f04f5dec7a7cd",
       "mode": 33188
     },
     "app/backend/tests/test_social_attention.py": {
       "source": "backend/tests/test_social_attention.py",
-      "sha256": "66e061d8d197e514fc0fb794436755bdb1988e6a60eafef695067d538714e5c6",
+      "sha256": "46e4c3f3ffbf36485e77b9832a8a9945e4071d20a4cc69340f9bfc6a741545c4",
       "mode": 33188
     },
     "app/backend/tests/test_social_media.py": {
@@ -1133,12 +1133,12 @@
     },
     "app/frontend/e2e/25-qq-managed-login.spec.ts": {
       "source": "frontend/e2e/25-qq-managed-login.spec.ts",
-      "sha256": "fa5009013e6a36c7ad9e6d84169143337a299ca7e968ca78b16ddd9e132b4fad",
+      "sha256": "0fef664986ea3c2b9679db40da47c199fb5af3277616e96f376f50a6b5751795",
       "mode": 33188
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "0fe61ab22e16f0292b35a931252e50b6717ec2410a7732f710aeadef7b4a079d",
+      "sha256": "2c10cd29f33f8f08adc88469f87c03567db9031946ef1e82e3e4394b811d3942",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
@@ -2923,12 +2923,12 @@
     },
     "app/frontend/src/api/schema.d.ts": {
       "source": "frontend/src/api/schema.d.ts",
-      "sha256": "e414257655c21ee1cd127081d42eaea4a6dd5d3f7e73a4f61e0bfc434534e849",
+      "sha256": "8ac83aeef5a3288efa084986584e0bb1f3c27ad6ab5868b5aeb3d91761ef1dc2",
       "mode": 33188
     },
     "app/frontend/src/api/schema.sha256": {
       "source": "frontend/src/api/schema.sha256",
-      "sha256": "51d17a42734fe8ca22542d33650e105c7a2a63cf6522457d068d19c3ad7cf0aa",
+      "sha256": "f58093dedf7a97d13bd96d0ff8bf89fcb24b5fa9ce0644efbbde0d3fe8fa9047",
       "mode": 33188
     },
     "app/frontend/src/api/schema.test.ts": {
@@ -3178,7 +3178,7 @@
     },
     "app/frontend/src/i18n/en.ts": {
       "source": "frontend/src/i18n/en.ts",
-      "sha256": "49cca43a8b13dcc14faffee181d5221266cdab2a63ed7ee4754ba0df8c087796",
+      "sha256": "693522ee56a065e4648feced9d34a11799a154055978ec5cdbf8ec1060c021e0",
       "mode": 33188
     },
     "app/frontend/src/i18n/index.ts": {
@@ -3188,7 +3188,7 @@
     },
     "app/frontend/src/i18n/ja.ts": {
       "source": "frontend/src/i18n/ja.ts",
-      "sha256": "62525f14e34f42a969ec7c64b4d3071ef55d222e58f074e65f4fbde6991d5ae2",
+      "sha256": "8fbffd3c1141974a395109115bfccdd7f936d4f9875f798662e7f7c8867e4ce2",
       "mode": 33188
     },
     "app/frontend/src/i18n/lang.test.ts": {
@@ -3198,7 +3198,7 @@
     },
     "app/frontend/src/i18n/zh.ts": {
       "source": "frontend/src/i18n/zh.ts",
-      "sha256": "c50a600a5732f9f4af578f3f206bb5f99a57fdf726f216de5f327818949d8473",
+      "sha256": "0585c8ba1e625591ecc29c5a99a935c5372968f75d2caaa7293cb97eb4d38a96",
       "mode": 33188
     },
     "app/frontend/src/lib/asr.ts": {
@@ -3543,7 +3543,7 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "1329d76b20115d32960b9797afe0416bde040009c5e0aa5f290dd0c456a014ce",
+      "sha256": "9a92518c4f6eef6fcf8fb83747ab039e441b7bcb41ad309d80af86609cbf3a74",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
@@ -3563,7 +3563,7 @@
     },
     "app/frontend/src/pages/settings/QQOwnerBinding.tsx": {
       "source": "frontend/src/pages/settings/QQOwnerBinding.tsx",
-      "sha256": "bc3ee485c8ca50da95d851f20f28a25a740eb51659a180846399ffa1fdec8846",
+      "sha256": "83d6cadf79454364bc5f72b08b27e50b179b08e47f0c142f191a7c038b3e7c01",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQScopeEditor.tsx": {
@@ -3573,7 +3573,7 @@
     },
     "app/frontend/src/pages/settings/QQSettings.tsx": {
       "source": "frontend/src/pages/settings/QQSettings.tsx",
-      "sha256": "7fa5cae5ccce428b39965bfe26a70aa3e12c6899fb3e81ee5e14a7f0a70c4bd5",
+      "sha256": "45e62ba277ea3952a92fba7f7ea2a5426680976f5775ff6860680a4954d8f679",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
@@ -3838,7 +3838,7 @@
     },
     "app/frontend/src/services/socialClient.ts": {
       "source": "frontend/src/services/socialClient.ts",
-      "sha256": "a499632aa88251d3c41efaccc9ba9c0f805f2b976f9dcd3de863c128a0d93990",
+      "sha256": "8e7153c3a03b16fe4986b4ca9c18a1a9fa739c91675af80d4dd7210f3e778897",
       "mode": 33188
     },
     "app/frontend/src/services/socialPreferences.test.ts": {
@@ -3983,7 +3983,7 @@
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "8b4e1cbf9f88c384a1569292f9d9b7c2c822545d38f0a51d9419197e52293ce9",
+      "sha256": "4925d38aadcfe52c9885b67b4f3ae64d592ed30f341bb3f9a458590a68b71dd6",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {
@@ -4888,7 +4888,7 @@
     },
     "app/plugin-host/src/host.mjs": {
       "source": "plugin-host/src/host.mjs",
-      "sha256": "923b82252dfaf5658493e0f092e4c960c5e30ecd4a250d3979808931d9ff3313",
+      "sha256": "1dceb767ec0ac848f8d4bef08a62f14a4a9072e5fc4255a22f4f48d65cf786f7",
       "mode": 33188
     },
     "app/plugin-host/src/index.mjs": {
@@ -5038,7 +5038,7 @@
     },
     "app/plugin-host/test/qq-host-runtime.test.mjs": {
       "source": "plugin-host/test/qq-host-runtime.test.mjs",
-      "sha256": "d687c132385794bf179f22eda4a12f2844adff493524a4a760b1a11a36d8152c",
+      "sha256": "a2ca5a74807fab2f29227d746f89cdc659cb23c5f38c3089e63f794e58cf0601",
       "mode": 33188
     },
     "app/plugin-host/test/qq-invocation.test.mjs": {

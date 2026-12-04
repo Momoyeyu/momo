@@ -1603,18 +1603,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/social/accounts/{provider}/owner-challenge": {
+    "/api/social/accounts/{provider}/owner": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Owner Binding */
-        get: operations["owner_binding_api_social_accounts__provider__owner_challenge_get"];
-        put?: never;
-        /** Owner Challenge */
-        post: operations["owner_challenge_api_social_accounts__provider__owner_challenge_post"];
+        get?: never;
+        /** Save Owner */
+        put: operations["save_owner_api_social_accounts__provider__owner_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2371,10 +2370,16 @@ export interface components {
              */
             plugin: "computer" | "browser";
         };
-        /** OwnerChallengeIn */
-        OwnerChallengeIn: {
+        /** OwnerAccountIn */
+        OwnerAccountIn: {
+            /** Accountid */
+            accountId: string;
+            /** Expectedselfid */
+            expectedSelfId: string;
             /** Peerid */
-            peerId: string;
+            peerId: string | null;
+            /** Policyrevision */
+            policyRevision: number;
         };
         /** PermissionIn */
         PermissionIn: {
@@ -5747,38 +5752,7 @@ export interface operations {
             };
         };
     };
-    owner_binding_api_social_accounts__provider__owner_challenge_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                provider: "qq";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    owner_challenge_api_social_accounts__provider__owner_challenge_post: {
+    save_owner_api_social_accounts__provider__owner_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -5789,7 +5763,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OwnerChallengeIn"];
+                "application/json": components["schemas"]["OwnerAccountIn"];
             };
         };
         responses: {

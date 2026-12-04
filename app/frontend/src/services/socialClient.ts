@@ -1,5 +1,4 @@
 import {apiJson,jsonInit} from './http';
-import {runtimeFetch} from './runtime';
 import {createSocialPreferenceWriter,permissionPatch,type SocialPreferencePatch} from './socialPreferences';
 
 export type SocialProvider='qq';
@@ -10,7 +9,7 @@ export interface SocialPeer {peerId:string;label?:string}
 export interface SocialAccount {
   provider:SocialProvider;id:string;enabled:boolean;accountId:string;expectedSelfId:string;selfNickname?:string;
   permissions:SocialPermissions;
-  allowlistEnabled:boolean;allowlist:SocialPeer[];ownerPeerId?:string;
+  allowlistEnabled:boolean;allowlist:SocialPeer[];ownerPeerId?:string|null;
   proactivePolicy?:SocialProactivePolicy;groupAllowlist?:SocialPeer[];
   status:string;actualSelfId?:string;policyRevision:number;error?:string;
   transport:'managed';
@@ -31,7 +30,7 @@ export interface RetiredSocialRecord {
 }
 export const SOCIAL_PROVIDERS:readonly SocialProvider[]=['qq'];
 export function accountDraft(account:SocialAccount):SocialDraft {
-  // Login identity and verified owner bindings are not editable policy fields.
+  // Owner identity is saved separately from permission edits.
   return {enabled:account.enabled,expectedSelfId:account.expectedSelfId,permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),proactivePolicy:account.proactivePolicy?{...account.proactivePolicy,recipientIds:[...account.proactivePolicy.recipientIds]}:undefined,groupAllowlist:account.groupAllowlist?.map(peer=>({...peer}))};
 }
 export async function socialAccounts(signal?:AbortSignal):Promise<{accounts:SocialAccount[];providers:unknown[]}> {
@@ -74,20 +73,9 @@ export async function socialRecords(provider:SocialProvider,signal?:AbortSignal)
 export function reconcileSocialRecord(provider:SocialProvider,commandId:string,outcome:'completed'|'failed'|'closed_unknown'):Promise<unknown> {
   return apiJson(`/api/social/accounts/${provider}/reconcile`,jsonInit('POST',{commandId,outcome}));
 }
-export interface QQOwnerBindingState {
-  ownerPeerId:string|null;
-  senderPeerId?:string|null;
-  challengeStatus:'idle'|'waiting'|'sender_mismatch'|'expired'|'unavailable';
-  peerId:string|null;
-  expiresAt:number|null;
-}
-export async function ownerChallenge(provider:SocialProvider,peerId:string):Promise<{challenge:string;expiresAt:number}> {
-  const response=await runtimeFetch(`/api/social/accounts/${provider}/owner-challenge`,jsonInit('POST',{peerId}));
-  if(!response.ok){
-    const reason=await response.json().catch(()=>null);
-    throw new Error(reason?.detail?.code??'QQ_BINDING_FAILED');
-  }
-  return response.json();
+export function saveQQOwner(account:SocialAccount,peerId:string|null):Promise<SocialAccount> {
+  const {accountId,expectedSelfId,policyRevision}=account;
+  return apiJson('/api/social/accounts/qq/owner',jsonInit('PUT',{peerId,accountId,expectedSelfId,policyRevision}));
 }
 export async function retiredSocialRecords(signal?:AbortSignal):Promise<RetiredSocialRecord[]> {
   const result=await apiJson<{records:RetiredSocialRecord[]}>('/api/social/accounts/retired/records',{signal});
@@ -110,10 +98,6 @@ export function uploadQQMedia(file:File,signal?:AbortSignal):Promise<QQMedia>{
 }
 export function removeQQMedia(mediaId:string,signal?:AbortSignal):Promise<unknown>{
   return apiJson(`/api/social/accounts/qq/media/${encodeURIComponent(mediaId)}`,{method:'DELETE',signal});
-}
-
-export function ownerBinding(signal:AbortSignal):Promise<QQOwnerBindingState> {
-  return apiJson('/api/social/accounts/qq/owner-challenge',{signal,cache:'no-store'});
 }
 
 interface QQNames {

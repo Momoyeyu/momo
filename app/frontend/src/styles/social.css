@@ -114,13 +114,7 @@
 .social-media-size { color:var(--text-faint);font-size:11px;flex:none; }
 
 .qq-identity-form { display:grid; gap:10px; min-width:0; margin-top:28px; }
-.qq-identity-form label { display:block; color:var(--text-dim); font-size:13px; }
-.qq-binding-code { display:grid; gap:8px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
-.qq-binding-code p { color:var(--text-dim); font-size:13px; margin:0; }
-.qq-binding-copy { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.qq-binding-copy button { flex:none; }
-.qq-binding-code code { color:var(--accent); overflow-wrap:anywhere; user-select:text; }
+.qq-identity-form label, .qq-owner-label { display:block; color:var(--text-dim); font-size:13px; }
 .qq-owner-summary { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.qq-owner-actions { display:flex; justify-content:flex-end; gap:10px; }
 .qq-owner-summary p { margin:0; overflow-wrap:anywhere; }
-.qq-binding-retry { justify-self:start; }
-.qq-identity-feedback { color:var(--text-dim); font-size:12px; min-height:1.5em; }

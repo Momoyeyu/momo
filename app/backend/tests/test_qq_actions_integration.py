@@ -371,7 +371,12 @@ def title_qq_client(native_qq_environment, monkeypatch, request):
 
 
 QQ_ENDPOINT = '/api/social/accounts/qq'
-BINDING_ENDPOINT = QQ_ENDPOINT + '/owner-challenge'
+def save_owner(client, peer):
+    account = client.get('/api/social/accounts').json()['accounts'][0]
+    body = {key: account[key] for key in ('accountId', 'expectedSelfId', 'policyRevision')}
+    response = client.put(QQ_ENDPOINT + '/owner', json={**body, 'peerId': peer})
+    response.raise_for_status()
+    return response.json()
 
 
 def sdk_private_text(tmp_path, uid, uin, message_id, text):
@@ -459,59 +464,24 @@ def await_http_state(client, endpoint, predicate):
         time.sleep(.02)
 
 
-@pytest.mark.parametrize('title_qq_client', ['interactive', 'cached'], indirect=True)
-def test_title_owner_binding_from_native_private_message_over_http(title_qq_client, tmp_path):
+@pytest.mark.parametrize('title_qq_client', ['interactive', 'cached', 'qr_required'], indirect=True)
+def test_title_owner_setting_saves_without_starting_qq_or_chat(title_qq_client):
     client, login_mode = title_qq_client
-    if login_mode == 'interactive':
-        # Fresh login through the same HTTP entry point as QQ settings.
-        client.post(QQ_ENDPOINT + '/runtime/begin', json={}).raise_for_status()
-        await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['enabled'])
-    challenge = client.post(BINDING_ENDPOINT, json={'peerId': '20002'})
-    challenge.raise_for_status()
-    code = challenge.json()['challenge']
-    initial = client.get(BINDING_ENDPOINT).json()
-    assert initial['ownerPeerId'] is None and initial['challengeStatus'] == 'waiting'
-    if login_mode == 'cached':
-        # The challenge POST restored the signed-in account with no begin, Boot,
-        # or general-channel subscription. Only a real SDK login can issue the code.
-        trace = (tmp_path / 'native' / 'sdk-calls.ndjson').read_text()
-        assert '"quickLoginWithUin"' in trace
-        assert coordinator.runtime.host.request('channels.health', {'pluginId':'momo-qq'})['status'] != 'connected'
-
-    sdk_private_text(tmp_path, 'u_request', '40004', 'wrong-sender', code)
-    mismatch = await_http_state(client, BINDING_ENDPOINT, lambda data: data['challengeStatus'] == 'sender_mismatch')
-    assert mismatch['ownerPeerId'] is None and mismatch['senderPeerId'] == '40004'
-
-    new = client.post(BINDING_ENDPOINT, json={'peerId': mismatch['senderPeerId']})
-    new.raise_for_status()
-    new_code = new.json()['challenge']
-    assert new_code != code
-    sdk_private_text(tmp_path, 'u_request', '40004', 'old-proof-after-correction', code)
-    sdk_private_text(tmp_path, 'u_peer', '20002', 'new-proof-wrong-sender', new_code)
-    still_pending = await_http_state(client, BINDING_ENDPOINT, lambda data: data['challengeStatus'] == 'sender_mismatch')
-    assert still_pending['ownerPeerId'] is None and still_pending['senderPeerId'] == '20002'
-    sdk_private_text(tmp_path, 'u_request', '40004', 'corrected-owner', new_code)
-    verified = await_http_state(client, BINDING_ENDPOINT, lambda data: data['ownerPeerId'] == '40004')
-    assert verified['challengeStatus'] == 'idle' and verified['senderPeerId'] is None
-    assert client.get('/api/social/accounts').json()['accounts'][0]['ownerPeerId'] == '40004'
+    assert save_owner(client, '20002')['ownerPeerId'] == '20002'
+    assert save_owner(client, None)['ownerPeerId'] is None
+    assert save_owner(client, '40004')['ownerPeerId'] == '40004'
+    assert client.get(QQ_ENDPOINT + '/runtime').json()['running'] is False
     assert client.get('/api/meeting').json()['activation'] == 'dormant'
     assert not db.query("SELECT 1 FROM inbox WHERE source='qq'")
     assert not db.query("SELECT 1 FROM outbox")
-
-
-@pytest.mark.parametrize('title_qq_client', ['qr_required'], indirect=True)
-def test_title_cannot_issue_owner_code_when_cached_qq_requires_login(title_qq_client):
-    client, _ = title_qq_client
-    challenge = client.post(BINDING_ENDPOINT, json={'peerId': '20002'})
-    assert challenge.status_code == 409
-    assert challenge.json() == {'detail': {'code':'QQ_LOGIN_REQUIRED'}}
-    status = client.get(BINDING_ENDPOINT).json()
-    assert status['ownerPeerId'] is None and status['challengeStatus'] == 'idle'
-    assert client.get('/api/meeting').json()['activation'] == 'dormant'
+    if login_mode == 'interactive':
+        client.post(QQ_ENDPOINT + '/runtime/begin', json={}).raise_for_status()
+        state = await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['enabled'])
+        assert state['accounts'][0]['ownerPeerId'] == '40004'
 
 
 @pytest.mark.parametrize('title_qq_client', ['cached'], indirect=True)
-def test_booted_chat_keeps_qq_proofs_out_of_normal_inbox(title_qq_client, tmp_path, monkeypatch):
+def test_booted_chat_uses_local_owner_setting_and_ignores_replayed_codes(title_qq_client, tmp_path, monkeypatch):
     from app.core import llm
 
     client, _ = title_qq_client
@@ -529,11 +499,9 @@ def test_booted_chat_keeps_qq_proofs_out_of_normal_inbox(title_qq_client, tmp_pa
     assert entered.json()['activation'] == 'active'
     await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['status'] == 'connected')
 
-    issued = client.post(BINDING_ENDPOINT, json={'peerId':'20002'})
-    issued.raise_for_status()
-    code = issued.json()['challenge']
-    sdk_private_text(tmp_path, 'u_peer', '20002', 'chat-proof', code)
-    await_http_state(client, BINDING_ENDPOINT, lambda status: status['ownerPeerId'] == '20002')
+    assert save_owner(client, '20002')['ownerPeerId'] == '20002'
+    code = 'momo-link-' + 'x' * 24
+    sdk_private_text(tmp_path, 'u_request', '40004', 'retired-proof', code)
     sdk_private_text(tmp_path, 'u_peer', '20002', 'normal-chat', 'Ordinary private message')
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
@@ -543,6 +511,8 @@ def test_booted_chat_keeps_qq_proofs_out_of_normal_inbox(title_qq_client, tmp_pa
     assert [tuple(row) for row in db.query("SELECT text,status FROM inbox WHERE source='qq'")] == [
         ('Ordinary private message','completed')
     ]
+    assert client.get('/api/social/accounts').json()['accounts'][0]['ownerPeerId'] == '20002'
+    assert db.query("SELECT audience FROM inbox WHERE source='qq'")[0]['audience'] == 'owner'
     assert len(prompts) == 1 and code not in json.dumps(prompts)
     assert client.get('/api/meeting').json()['activation'] == 'active'
 
@@ -621,8 +591,9 @@ def test_title_settings_resolve_only_persisted_names_without_boot(title_qq_clien
         'permissions':{'groups':True},'groupAllowlist':[{'peerId':'30003'}],
     })
     assert chosen.is_success, chosen.text
-    assert client.post(BINDING_ENDPOINT, json={'peerId':'20002'}).is_success
-    assert coordinator.runtime.host.request('channels.health',{'pluginId':'momo-qq'})['status'] != 'connected'
+    client.post(QQ_ENDPOINT+'/runtime/begin', json={}).raise_for_status()
+    await_http_state(client, '/api/social/accounts', lambda data: data['accounts'][0]['status'] == 'connected')
+    assert save_owner(client, '20002')['ownerPeerId'] == '20002'
     body = {'selfId':'10001','peerIds':['20002','group:30003','40004','group:50005']}
     named = client.post(QQ_ENDPOINT+'/names',json=body)
     assert named.is_success, named.text
@@ -631,5 +602,7 @@ def test_title_settings_resolve_only_persisted_names_without_boot(title_qq_clien
         {'peerId':'20002','nickname':'Fixture u_peer'},
         {'peerId':'group:30003','groupName':'Fixture group'},
     ]
+    client.post(QQ_ENDPOINT+'/disconnect').raise_for_status()
+    assert coordinator.runtime.host.request('channels.health', {'pluginId':'momo-qq'})['status'] != 'connected'
+    assert client.post(QQ_ENDPOINT+'/names', json=body).json() == named.json()
     assert client.get('/api/meeting').json()['activation'] == 'dormant'
-    assert coordinator.runtime.host.request('channels.health',{'pluginId':'momo-qq'})['status'] != 'connected'

@@ -49,7 +49,7 @@ def test_retired_provider_routes_reject_before_account_access():
         ("post", "/wechat/connect", None),
         ("post", "/wechat/disconnect", None),
         ("post", "/wechat/resume", None),
-        ("post", "/wechat/owner-challenge", {"peerId": "old-peer"}),
+        ("put", "/wechat/owner", {"peerId": "23456", "accountId": "qq-main", "expectedSelfId": "", "policyRevision": 0}),
         ("get", "/wechat/records", None),
         ("post", "/wechat/reconcile", {"commandId": "old-command", "outcome": "closed_unknown"}),
     ]:
@@ -64,3 +64,19 @@ def test_qq_allowlist_api_rejects_malformed_numbers_atomically(peer):
     response = client.put('/api/social/accounts/qq', json={'allowlist': [{'peerId': '12345'}, {'peerId': peer}]})
     assert response.status_code == 422
     assert client.get('/api/social/accounts').json()['accounts'][0]['allowlist'] == before
+
+def test_owner_route_requires_local_auth_and_valid_current_identity(monkeypatch):
+    monkeypatch.setenv('MOMO_DESKTOP_TOKEN', 'local-private-capability')
+    client = TestClient(app)
+    headers = {'x-momo-token': 'local-private-capability'}
+    path = '/api/social/accounts/qq/owner'
+    client.put('/api/social/accounts/qq', headers=headers, json={'expectedSelfId':'10001'}).raise_for_status()
+    snapshot = client.get('/api/social/accounts', headers=headers).json()['accounts'][0]
+    body = {key: snapshot[key] for key in ('accountId','expectedSelfId','policyRevision')}
+    assert client.put(path, json={**body, 'peerId':'20002'}).status_code == 403
+    for value in ('10001', 'abc', '', '１２３４５', '00001', '1234', '1234567890123'):
+        assert client.put(path, headers=headers, json={**body,'peerId':value}).status_code == 422
+    for stale in ({'accountId':'other'}, {'expectedSelfId':'30003'}, {'policyRevision':0}):
+        assert client.put(path, headers=headers, json={**body, **stale, 'peerId':'20002'}).status_code == 409
+    assert client.get('/api/social/accounts', headers=headers).json()['accounts'][0]['ownerPeerId'] is None
+    assert client.post('/api/social/accounts/qq/owner-challenge', headers=headers, json={'peerId':'20002'}).status_code == 404

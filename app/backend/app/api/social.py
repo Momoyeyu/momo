@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
-from ..services.social import social, SocialError, QQBindingError, QQRuntimeError
+from ..services.social import social, SocialError, QQAccountChanged, QQRuntimeError
 from ..services.coordinator import runtime, CoordinationError
 
 router = APIRouter(prefix="/api/social/accounts")
@@ -79,9 +79,12 @@ class NamesIn(BaseModel):
         return values
 
 
-class OwnerChallengeIn(BaseModel):
+class OwnerAccountIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    peerId: str = Field(min_length=1, max_length=160)
+    peerId: str | None = Field(pattern=r"^[1-9][0-9]{4,11}$")
+    accountId: str = Field(min_length=1, max_length=160)
+    expectedSelfId: str = Field(max_length=160)
+    policyRevision: int = Field(ge=0, strict=True)
 
 
 class ReconcileIn(BaseModel):
@@ -236,19 +239,16 @@ def account_names(provider: Provider, body: NamesIn, response: Response):
             "conversations": [{"peerId": peer, **profile} for peer, profile in profiles.items()]}
 
 
-@router.post("/{provider}/owner-challenge")
-def owner_challenge(provider: Provider, body: OwnerChallengeIn, response: Response):
+@router.put("/{provider}/owner")
+def save_owner(provider: Provider, body: OwnerAccountIn, response: Response):
     response.headers["Cache-Control"] = "no-store"
     try:
-        return social.owner_challenge(provider, body.peerId)
-    except QQBindingError as error:
-        raise HTTPException(409, {"code": error.code}, headers={"Cache-Control": "no-store"}) from error
-
-
-@router.get("/{provider}/owner-challenge")
-def owner_binding(provider: Provider, response: Response):
-    response.headers["Cache-Control"] = "no-store"
-    return call(lambda: social.owner_binding_status(provider))
+        return social.set_owner(provider, body.peerId, account_id=body.accountId,
+                                expected_self_id=body.expectedSelfId, policy_revision=body.policyRevision)
+    except QQAccountChanged as error:
+        raise HTTPException(409, str(error)) from error
+    except SocialError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.get("/{provider}/records")

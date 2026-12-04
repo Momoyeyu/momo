@@ -146,7 +146,7 @@ test('QQ settings show native account, contact and group names while policy uses
   const dialog=await openModSettings(page,'QQ');
   await expect(dialog.locator('.qq-login-identity')).toHaveText('月桃');
   await expect(dialog.locator('.qq-signed-in')).not.toContainText('10001');
-  await expect(dialog.getByText('已核验玩家：小岚',{exact:true})).toBeVisible();
+  await expect(dialog.getByRole('region',{name:'我的 QQ 号'}).getByText('小岚',{exact:true})).toBeVisible();
   await expect(dialog.locator('#qq-owner-number')).toHaveCount(0);
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const labels=dialog.locator('.social-contact-list li > span');

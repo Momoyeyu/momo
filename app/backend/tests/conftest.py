@@ -62,28 +62,7 @@ def enabled_minecraft_mod(monkeypatch, tmp_path):
     monkeypatch.setattr(mods, "integration_root", lambda ident: tmp_path if ident == "momo.minecraft" else existing(ident))
 
 
-@pytest.fixture
-def owner_proof_channel(monkeypatch):
-    """Isolate account storage tests from the native QQ transport."""
-    import hashlib
-    from app.services.social import SocialAccounts
-
-    def request(store, method, params):
-        if method == "qq.runtime.watchOwnerProof":
-            return {"ready": True, "hostInstance": "proof-fixture"}
-        assert method == "qq.runtime.ownerProofStatus"
-        return {"listening": True}
-
-    monkeypatch.setattr(SocialAccounts, "_proof_rpc", request)
-
-    def deliver(store, sender, code):
-        account = store._account("qq")
-        pending = account["ownerChallenge"]
-        store.handle_owner_proof({
-            "accountId": account["accountId"], "selfId": account["expectedSelfId"],
-            "peerId": pending["peerId"], "senderPeerId": sender,
-            "proofHash": hashlib.sha256(code.encode()).hexdigest(),
-            "hostInstance": "proof-fixture",
-        })
-
-    return deliver
+def set_qq_owner(store, peer_id, snapshot=None):
+    account = snapshot if snapshot is not None else store.get("qq")
+    return store.set_owner("qq", peer_id, account_id=account["accountId"],
+                           expected_self_id=account["expectedSelfId"], policy_revision=account["policyRevision"])

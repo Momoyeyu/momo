@@ -205,8 +205,6 @@ export class PluginHost {
       case 'channels.send': return this.sendChannel(params);
       case 'channels.action': return this.actionChannel(params);
       case 'channels.ack': return this.ackChannel(params);
-      case 'qq.runtime.watchOwnerProof': return this.watchOwnerProof(params);
-      case 'qq.runtime.ownerProofStatus': return { listening: this.ownerProofReady(params.proofHash) };
       case 'qq.runtime.status': return this.qqRuntime.status({ authenticatedDetail: params.authenticatedDetail === true, restoreDetail: params.restoreDetail === true });
       case 'qq.runtime.begin': return this.qqRuntimeAction('begin', { ownerAction: params.ownerAction === true, expectedSelfId: params.expectedSelfId });
       case 'qq.runtime.restore': return this.qqRuntimeAction('restore', { ownerAction: params.ownerAction === true, expectedSelfId: params.expectedSelfId, expectedAttemptId: params.expectedAttemptId, expectedLoginRevision: params.expectedLoginRevision });
@@ -274,7 +272,6 @@ export class PluginHost {
 
   async qqRuntimeAction(method, params) {
     const { QQRuntimeError } = this.qqModule;
-    if (['begin','refreshQR','forget','stop','cancel'].includes(method)) this.clearOwnerProof();
     try {
       if (method === 'forget') {
         if (params?.ownerAction !== true) throw new QQRuntimeError('OWNER_ACTION_REQUIRED');
@@ -294,82 +291,6 @@ export class PluginHost {
     catch (cause) {
       const safe = cause instanceof QQRuntimeError ? cause : new QQRuntimeError('RUNTIME_FAILED');
       throw new HostError(safe.code, safe.message);
-    }
-  }
-
-  clearOwnerProof() {
-    const watch = this.ownerProof;
-    this.ownerProof = null;
-    if (watch) {
-      clearTimeout(watch.timer);
-      watch.unsubscribe?.();
-    }
-  }
-
-  ownerProofReady(proofHash) {
-    const watch = this.ownerProof;
-    if (!watch || watch.proofHash !== proofHash || watch.runtime !== this.qqRuntime ||
-        this.closed || this.retiringMods.has('momo.qq') || this.now() >= watch.expiresAt) return false;
-    const status = watch.runtime.status();
-    return Boolean(watch.unsubscribe && status.connected && status.actualSelfId === watch.selfId &&
-      status.attemptId === watch.attemptId);
-  }
-
-  async watchOwnerProof({ accountId, selfId, peerId, proofHash, expiresAt }) {
-    if (!opaque(accountId) || !/^[1-9][0-9]{0,19}$/.test(selfId) || !/^[1-9][0-9]{0,19}$/.test(peerId) ||
-        selfId === peerId || !/^[0-9a-f]{64}$/.test(proofHash) || !Number.isSafeInteger(expiresAt) ||
-        expiresAt <= this.now() || expiresAt > this.now() + 301000) fail('INPUT', 'Invalid QQ proof request');
-    const runtime = this.qqRuntime;
-    this.clearOwnerProof();
-    const watch = { runtime, selfId, proofHash, expiresAt };
-    this.ownerProof = watch;
-    watch.timer = setTimeout(() => { if (this.ownerProof === watch) this.clearOwnerProof(); }, expiresAt - this.now());
-    watch.timer.unref();
-    let restored;
-    try {
-      let status = runtime.status({ restoreDetail: true });
-      if (!status.connected && !status.running && status.executorQuiescent) {
-        restored = await runtime.restore({ ownerAction:true, expectedSelfId:selfId, expectedAttemptId:status.attemptId,
-          expectedLoginRevision:status.loginRevision });
-      }
-      const deadline = performance.now() + 20000;
-      while (this.ownerProof === watch) {
-        status = runtime.status({ authenticatedDetail:true });
-        if (status.connected) break;
-        if (status.qr || !status.running || !['preparing','connecting','verifying','qr_pending'].includes(status.status) ||
-            performance.now() >= deadline) fail('QQ_LOGIN_REQUIRED', 'Log in to the bound QQ account');
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      if (this.ownerProof !== watch || this.closed || this.retiringMods.has('momo.qq') || this.qqRuntime !== runtime)
-        fail('ATTEMPT_CANCELLED', 'QQ verification was withdrawn');
-      if (!status.connected || !status.attemptId || status.actualSelfId !== selfId)
-        fail('QQ_LOGIN_REQUIRED', 'Log in to the bound QQ account');
-      watch.attemptId = status.attemptId;
-      watch.unsubscribe = runtime.onNativeEvent(event => {
-        if (!this.ownerProofReady(proofHash) || event?.post_type !== 'message' || event.message_type !== 'private' ||
-            event.sub_type !== 'friend' || String(event.self_id) !== selfId || !/^[1-9][0-9]{0,19}$/.test(String(event.user_id)) ||
-            String(event.user_id) === selfId || !Array.isArray(event.message) || !event.message.length ||
-            event.message.length > 64 || !event.message.every(part => part?.type === 'text' && typeof part.data?.text === 'string')) return;
-        const text = event.message.map(part => part.data.text).join('').trim();
-        if (!/^momo-link-[A-Za-z0-9_-]{24}$/.test(text) ||
-            createHash('sha256').update(text).digest('hex') !== proofHash) return;
-        const senderMatches = String(event.user_id) === peerId;
-        if (senderMatches) this.clearOwnerProof();
-        this.event('qq.ownerProof', { accountId, selfId, peerId, proofHash, senderPeerId:String(event.user_id), hostInstance:this.hostInstance });
-      });
-      return { ready: true, hostInstance: this.hostInstance };
-    } catch (error) {
-      if (this.ownerProof === watch) {
-        this.clearOwnerProof();
-        // A cached verification attempt can land on a QR prompt. Only retire
-        // that same unverified attempt, never a manual login or active channel.
-        if (restored?.attemptId && this.qqRuntime === runtime && !this.plugins.get('momo-qq')?.connected) {
-          const current = runtime.status({ restoreDetail:true });
-          if (!current.connected && current.attemptId === restored.attemptId && current.loginRevision === restored.loginRevision)
-            await runtime.stop();
-        }
-      }
-      throw error;
     }
   }
 

@@ -27,9 +27,9 @@ const RECORD_ACTIONS=new Map([
   ['automatic.reply','reply'],
 ]);
 const preferences=(account:SocialAccount)=>({permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
-export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onAccountChanged,onOwnerChanged}:{
+export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onAccountChanged,refresh}:{
   account:SocialAccount;runtime:QQRuntimeState|null;runtimeError:QQLoginErrorCode|null;busy:boolean;pendingAction:QQRuntimeAction|null;
-  onLogin:()=>void;onLogout:()=>void;onAccountChanged:(account:SocialAccount)=>void;onOwnerChanged:(id:string|undefined)=>void;
+  onLogin:()=>void;onLogout:()=>void;onAccountChanged:(account:SocialAccount)=>void;refresh:()=>Promise<void>;
 }){
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
@@ -99,7 +99,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
           messagingPaused={!account.enabled && account.status!=='quarantined' && !!account.expectedSelfId && account.expectedSelfId===runtime?.actualSelfId}
           onLogin={onLogin} onLogout={onLogout}/>
         {account.error?<p className="social-error">{account.error}</p>:null}
-        <QQOwnerBinding ownerName={account.ownerPeerId?names.get(account.ownerPeerId):undefined} key={account.expectedSelfId} account={account} active={tab==='account'} onOwnerChanged={onOwnerChanged}/>
+        <QQOwnerBinding ownerName={account.ownerPeerId?names.get(account.ownerPeerId):undefined} key={JSON.stringify([account.accountId,account.expectedSelfId,account.ownerPeerId])} account={account} onAccountChanged={onAccountChanged} refresh={refresh}/>
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
       </section>
       <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">

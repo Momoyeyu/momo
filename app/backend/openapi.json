@@ -1252,20 +1252,45 @@
         "title": "Owner",
         "type": "object"
       },
-      "OwnerChallengeIn": {
+      "OwnerAccountIn": {
         "additionalProperties": false,
         "properties": {
-          "peerId": {
+          "accountId": {
             "maxLength": 160,
             "minLength": 1,
-            "title": "Peerid",
+            "title": "Accountid",
             "type": "string"
+          },
+          "expectedSelfId": {
+            "maxLength": 160,
+            "title": "Expectedselfid",
+            "type": "string"
+          },
+          "peerId": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{4,11}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peerid"
+          },
+          "policyRevision": {
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
           }
         },
         "required": [
-          "peerId"
+          "peerId",
+          "accountId",
+          "expectedSelfId",
+          "policyRevision"
         ],
-        "title": "OwnerChallengeIn",
+        "title": "OwnerAccountIn",
         "type": "object"
       },
       "PermissionIn": {
@@ -5738,45 +5763,9 @@
         "summary": "Account Names"
       }
     },
-    "/api/social/accounts/{provider}/owner-challenge": {
-      "get": {
-        "operationId": "owner_binding_api_social_accounts__provider__owner_challenge_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "provider",
-            "required": true,
-            "schema": {
-              "const": "qq",
-              "title": "Provider",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Owner Binding"
-      },
-      "post": {
-        "operationId": "owner_challenge_api_social_accounts__provider__owner_challenge_post",
+    "/api/social/accounts/{provider}/owner": {
+      "put": {
+        "operationId": "save_owner_api_social_accounts__provider__owner_put",
         "parameters": [
           {
             "in": "path",
@@ -5793,7 +5782,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OwnerChallengeIn"
+                "$ref": "#/components/schemas/OwnerAccountIn"
               }
             }
           },
@@ -5819,7 +5808,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Owner Challenge"
+        "summary": "Save Owner"
       }
     },
     "/api/social/accounts/{provider}/reconcile": {
