@@ -2,7 +2,7 @@
 .social-modal-heading { flex:none; display:flex; align-items:center; gap:12px; margin-bottom:19px; }
 .social-modal-heading h2 { font-size:22px; margin:0; }
 .social-modal-heading > span { font-size:13px; }
-.social-tabs {flex-wrap:nowrap;}
+.settings-view-tabs.social-tabs {flex-wrap:nowrap;border-bottom:0;}
 .social-tabs > button {flex:1; min-width:0;}
 /* The translated tab track owns horizontal positioning. Focus must not scroll its clipping parent. */
 .social-viewport { overflow:clip; flex:1; min-height:0; }
@@ -11,10 +11,13 @@
 .social-modal .opt-row { min-height:54px; }
 .social-modal .opt-label { width:160px; font-size:13px; }
 .social-modal input { min-width:0; width:100%; font-size:13px; }
-.qq-login { display:grid;grid-template-columns:190px minmax(0,1fr);gap:24px;margin-bottom:20px;padding:4px 0 20px;border-bottom:1px solid var(--line); }
+.qq-login { display:grid;grid-template-columns:190px minmax(0,1fr);gap:24px;padding:4px 0; }
 .qq-login-visual { position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:214px;padding:14px 7px 30px;border:1px solid var(--line);border-radius:13px;background:rgba(231,190,119,.025);overflow:hidden; }
 .qq-login-symbol { width:70px;height:70px;color:var(--text-faint); }
-.qq-login-visual.is-connected .qq-login-symbol { color:var(--accent); }
+.qq-signed-in { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:6px 0; }
+.qq-signed-in > svg { width:30px; height:30px; color:var(--accent); }
+.qq-signed-in p { margin:0; }
+.qq-signed-in .qq-login-identity { margin-top:4px; }
 .qq-login-visual-label,.qq-login-expiry { position:absolute;bottom:12px;left:4px;right:4px;text-align:center;font-size:11px;color:var(--text-dim); }
 .qq-login-visual.has-qr { background:#fff;border-color:#fff; }
 .qq-login-visual img { display:block;max-width:100%;height:auto;image-rendering:pixelated; }
@@ -29,7 +32,6 @@
 .qq-login-chat-state { color:var(--accent);font-size:12px;line-height:1.7;margin:10px 0 0; }
 .qq-login-actions { display:flex;flex-wrap:wrap;gap:8px;margin-top:14px; }
 .qq-login-actions > button { min-width:0; }
-.qq-login-footnote { font-size:11px;line-height:1.7;color:var(--text-faint);margin:12px 0 0; }
 .social-connection-state { display:flex; align-items:center; gap:12px; margin-bottom:18px;padding:12px 14px;background:rgba(231,190,119,.035);border:1px solid var(--line);border-radius:10px; }
 .social-connection-state > div { display:flex; flex-direction:column;gap:5px; }
 .social-connection-state strong { font-size:14px; }
@@ -57,7 +59,7 @@
 .social-empty-policy { font-size:12px;color:var(--accent);margin:8px 0 0; }
 .social-unsupported { margin-top:20px;padding-top:14px;border-top:1px solid var(--line); }
 .social-unsupported > div { display:flex;justify-content:space-between;font-size:12px;color:var(--text-faint);padding:8px 0; }
-.social-modal-footer { display:flex;justify-content:flex-end;gap:12px;flex:none;border-top:1px solid var(--line);padding-top:18px;margin-top:14px; }
+.social-modal-footer { display:flex;justify-content:flex-end;gap:12px;flex:none;padding-top:12px; }
 .social-error { font-size:12px;color:var(--danger);line-height:1.6;margin:10px 0;overflow-wrap:anywhere; }
 .social-empty-records { color:var(--text-dim);font-size:13px;padding:40px 0;text-align:center; }
 .social-record { padding:16px 0;border-bottom:1px solid var(--line); }
@@ -110,9 +112,8 @@
 .social-media-name { min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .social-media-size { color:var(--text-faint);font-size:11px;flex:none; }
 
-.qq-identity-form { display:grid; gap:10px; min-width:0; }
+.qq-identity-form { display:grid; gap:10px; min-width:0; margin-top:28px; }
 .qq-identity-form label { display:block; color:var(--text-dim); font-size:13px; }
-.qq-identity-form:has(#qq-owner-number) { border-top:1px solid var(--line); margin-top:14px; padding-top:16px; }
 .qq-binding-code { display:grid; gap:8px; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
 .qq-binding-code p { color:var(--text-dim); font-size:13px; margin:0; }
 .qq-binding-code code { color:var(--accent); overflow-wrap:anywhere; user-select:text; }

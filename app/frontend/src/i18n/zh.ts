@@ -66,20 +66,21 @@ export const zh = {
   social: {
   "login": {
     "loggingIn": "正在登录…",
+    "signedInPaused": "QQ 已登录，收发暂停",
+    "resumeHint": "退出并重新登录 QQ 后，可按已保存的权限恢复收发。",
     "loginFirst": "请先登录 QQ，再启用聊天。",
     "chatConnected": "QQ 聊天已连接",
     "chatConnecting": "已启用，正在连接 QQ 聊天…",
     "chatQuarantined": "QQ 聊天已暂停，请核对执行记录。",
     "forgetting": "正在退出登录…",
     "title": "登录 QQ",
-    "hint": "momo 使用独立的 QQ 登录。关闭窗口会保留登录；退出登录会清除本机凭据。登录不会启动 momo 或自动开放消息权限。",
+    "hint": "登录后按「权限」中的设置收发消息。关闭窗口会保留登录，退出登录会清除本机凭据。",
     "qrAlt": "用手机 QQ 扫描此二维码登录 momo 的账号",
     "scan": "用 momo 的手机 QQ 扫码，并在手机上确认登录。",
     "expires": "{seconds} 秒后过期",
     "privateAccount": "独立账号会话",
     "verified": "账号已核验",
     "begin": "登录 QQ",
-    "permissionNote": "登录与聊天权限独立；收发范围在「权限」中设置。",
     "forget": "退出登录",
     "states": {
       "preparing": "正在准备 QQ 登录…",
@@ -123,7 +124,6 @@ export const zh = {
   "providers": {
     "qq": "QQ"
   },
-  "enableProvider": "启用 {provider} 收发",
   "noAccount": "尚未配置账号",
   "configure": "配置",
   "loading": "正在读取…",

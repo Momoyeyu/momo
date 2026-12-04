@@ -9,8 +9,8 @@ const messagingSwitch=(page:Page)=>page.locator('#social-panel-account [role=swi
 const noExtraControls=async(page:Page)=>{
   const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});
   await expect(dialog.getByRole('button',{name:/^(刷新二维码|重新扫码|取消登录|保存并启用 QQ 聊天|保存|取消|核对后恢复新消息|生成核验口令|检查核验结果)$/})).toHaveCount(0);
-  await expect(messagingSwitch(page)).toHaveCount(1);
-  await expect(dialog.locator('#social-panel-account input')).toHaveCount(0);
+  await expect(messagingSwitch(page)).toHaveCount(0);
+  await expect(dialog.getByLabel('我的 QQ 号',{exact:true})).toBeVisible();
 };
 
 test.beforeEach(async ({page}) => { await mockEnabledMod(page,'QQ'); });
@@ -55,7 +55,7 @@ test('a failed initial account read recovers automatically without a Retry actio
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled({timeout:15000});
   expect(reads).toBeGreaterThanOrEqual(2);
   await expect(dialog.getByRole('button',{name:'重试',exact:true})).toHaveCount(0);
-  await expect(messagingSwitch(page)).toBeDisabled();
+  await expect(messagingSwitch(page)).toHaveCount(0);
 });
 
 test('unknown native status offers no lifecycle action and cannot enable QQ',async({page})=>{
@@ -66,19 +66,18 @@ test('unknown native status offers no lifecycle action and cannot enable QQ',asy
   const dialog=await openQQ(page);
   await expect(dialog.getByText('正在读取登录状态…',{exact:true})).toBeVisible();
   await expect(dialog.getByRole('button',{name:/^(登录 QQ|退出登录)$/})).toHaveCount(0);
-  await expect(messagingSwitch(page)).toBeDisabled();
+  await expect(messagingSwitch(page)).toHaveCount(0);
   await expect.poll(()=>typeof release).toBe('function');release!();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled();
 });
 
-test('Login is auth-only and supports a cached session without promising a QR',async({page,request})=>{
+test('A verified login needs only one user action with a cached session',async({page,request})=>{
   let runtime=state();const actions:string[]=[];let connects=0;
   await page.route(/\/api\/social\/accounts\/qq\/connect$/,route=>{connects++;return route.abort();});
   await page.route(/\/api\/social\/accounts\/qq\/runtime(?:\/[^/?]+)?$/,async route=>{
     if(route.request().method()==='POST'){actions.push(route.request().url().split('/').at(-1)!);expect(route.request().postDataJSON()).toEqual({});runtime=connected();}
     await route.fulfill({json:runtime});
   });
-  const original=(await (await request.get('/api/social/accounts')).json()).accounts;
   const dialog=await openQQ(page);await noExtraControls(page);
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toHaveCount(0);
   await dialog.getByRole('button',{name:'登录 QQ',exact:true}).click();
@@ -88,7 +87,6 @@ test('Login is auth-only and supports a cached session without promising a QR',a
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toHaveCount(0);
   await expect(dialog.locator('.qq-login img')).toHaveCount(0);
   expect(actions).toEqual(['begin']);expect(connects).toBe(0);
-  expect((await (await request.get('/api/social/accounts')).json()).accounts).toEqual(original);
   expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
 });
 
@@ -124,7 +122,7 @@ test('resource and identity errors remain safe and never offer Logout or enable 
   await dialog.getByRole('button',{name:'登录 QQ',exact:true}).click();
   await expect(dialog.getByRole('alert').filter({hasText:'登录账号与已绑定账号不同'})).toBeVisible();
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toHaveCount(0);await expect(dialog).not.toContainText('/private/session-token');
-  await expect(messagingSwitch(page)).toBeDisabled();
+  await expect(messagingSwitch(page)).toHaveCount(0);
   await page.screenshot({path:info.outputPath('qq-login-error.png')});
 });
 
@@ -144,7 +142,7 @@ test('Logout immediately disables the plugin and clears login with one action, w
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeDisabled();release!();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled();
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toHaveCount(0);
-  await expect(messagingSwitch(page)).toHaveAttribute('aria-checked','false');
+  await expect(messagingSwitch(page)).toHaveCount(0);
   expect(actions).toEqual(['forget']);expect(connects).toBe(0);expect(account.permissions).toEqual(initial.permissions);await noExtraControls(page);
   await page.screenshot({path:info.outputPath('qq-logged-out.png')});
 });
@@ -159,23 +157,10 @@ for(const disabled of [true,false])test(`failed Logout re-reads actual ${disable
   });
   const dialog=await openQQ(page);await dialog.getByRole('button',{name:'退出登录',exact:true}).click();
   await expect(dialog.getByRole('alert').filter({hasText:'未能移除登录会话'})).toBeVisible();
-  await expect(messagingSwitch(page)).toHaveAttribute('aria-checked',String(!disabled));
-});
-
-test('the sole plugin switch turns ON only when logged in; OFF stays available after native disconnect',async({page,request})=>{
-  const initial=(await (await request.get('/api/social/accounts')).json()).accounts[0];
-  let account={...initial,enabled:false,expectedSelfId:'123456',status:'disabled'};let runtime=state();const actions:string[]=[];
-  await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
-  await page.route(/\/api\/social\/accounts\/qq\/runtime$/,route=>route.fulfill({json:runtime}));
-  await page.route(/\/api\/social\/accounts\/qq\/(connect|disconnect)$/,async route=>{
-    const action=route.request().url().split('/').at(-1)!;actions.push(action);expect(route.request().postDataJSON()).toEqual({});
-    account={...account,enabled:action==='connect',status:action==='connect'?'connected':'disabled'};await route.fulfill({json:account});
-  });
-  await openModSettings(page,'QQ');const enabled=messagingSwitch(page);await expect(enabled).toBeDisabled();
-  runtime=connected();await expect(enabled).toBeEnabled();await enabled.click();await expect(enabled).toHaveAttribute('aria-checked','true');
-  runtime=state('disconnected');await page.waitForTimeout(1400);await expect(enabled).toBeEnabled();await enabled.click();
-  await expect(enabled).toHaveAttribute('aria-checked','false');await expect(enabled).toBeDisabled();expect(actions).toEqual(['connect','disconnect']);
-  expect(account.permissions).toEqual(initial.permissions);expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
+  await dialog.getByLabel('我的 QQ 号',{exact:true}).fill('654321');
+  const bind=dialog.getByRole('button',{name:'生成验证码',exact:true});
+  if(disabled)await expect(bind).toBeDisabled();
+  else await expect(bind).toBeEnabled();
 });
 
 test('permissions autosave only changed fields, serialize newer edits and never reactivate after Logout',async({page,request})=>{
@@ -198,10 +183,10 @@ test('permissions autosave only changed fields, serialize newer edits and never 
   await reply.click();await dialog.getByRole('switch',{name:'收取私聊',exact:true}).click();
   await dialog.getByRole('tab',{name:'账号',exact:true}).click();await dialog.getByRole('button',{name:'退出登录',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled();release!();
-  await expect.poll(()=>writes.length).toBe(2);await expect(dialog.locator('.social-save-state')).toContainText('已保存');
+  await expect.poll(()=>writes.length).toBe(2);await expect(dialog.locator('.social-modal-footer')).toHaveCount(0);
   expect(writes).toEqual([{permissions:{reply:false}},{permissions:{reply:true,receive:false}}]);
-  expect(account.enabled).toBe(false);expect(connects).toBe(0);await expect(messagingSwitch(page)).toHaveAttribute('aria-checked','false');
-  await dialog.getByRole('tab',{name:'权限',exact:true}).click();await expect(reply).toHaveAttribute('aria-checked','true');
+  expect(account.enabled).toBe(false);expect(connects).toBe(0);await expect(messagingSwitch(page)).toHaveCount(0);
+  await dialog.getByRole('tab',{name:'权限',exact:true}).click();await expect(dialog.locator('.social-save-state')).toContainText('已保存');await expect(reply).toHaveAttribute('aria-checked','true');
   await expect(dialog.getByRole('switch',{name:'收取私聊',exact:true})).toHaveAttribute('aria-checked','false');
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
 });
@@ -214,7 +199,7 @@ test('a rejected preference save reads actual settings and rolls back only the f
   const dialog=await openQQ(page);await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const before=reads;const reply=dialog.getByRole('switch',{name:'回复文字',exact:true});await reply.click();
   await expect(dialog.getByRole('alert')).toContainText('未能保存');await expect(reply).toHaveAttribute('aria-checked','true');expect(reads).toBeGreaterThan(before);
-  await expect(messagingSwitch(page)).toHaveAttribute('aria-checked','false');
+  await expect(messagingSwitch(page)).toHaveCount(0);
 });
 
 test('identity and unresolved records are read-only with no manual owner or delivery recovery workflow',async({page,request})=>{

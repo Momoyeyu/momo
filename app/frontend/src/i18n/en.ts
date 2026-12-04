@@ -66,20 +66,21 @@ export const en: Dict = {
   social: {
   "login": {
     "loggingIn": "Signing in…",
+    "signedInPaused": "Signed in · Messaging paused",
+    "resumeHint": "Sign out and sign in again to resume messaging with your saved permissions.",
     "loginFirst": "Sign in to QQ before enabling chat.",
     "chatConnected": "QQ chat connected",
     "chatConnecting": "Enabled. Connecting QQ chat…",
     "chatQuarantined": "QQ chat is paused. Review the operation records.",
     "forgetting": "Signing out…",
     "title": "Sign in to QQ",
-    "hint": "momo uses a separate QQ sign-in. Closing the window keeps it; signing out clears local credentials. Signing in does not Boot momo or grant message permissions.",
+    "hint": "Once signed in, momo uses the access selected under Permissions. Closing this window keeps the session. Signing out clears its credentials from this device.",
     "qrAlt": "Scan this QR code with mobile QQ to sign in to momo’s account",
     "scan": "Scan with momo’s mobile QQ account, then confirm on the phone.",
     "expires": "Expires in {seconds}s",
     "privateAccount": "Separate account session",
     "verified": "Account verified",
     "begin": "Sign in to QQ",
-    "permissionNote": "Sign-in and chat permissions are separate. Set message access under Permissions.",
     "forget": "Sign out",
     "states": {
       "preparing": "Preparing QQ sign-in…",
@@ -123,7 +124,6 @@ export const en: Dict = {
   "providers": {
     "qq": "QQ"
   },
-  "enableProvider": "Enable {provider} messaging",
   "noAccount": "No account configured",
   "configure": "Configure",
   "loading": "Loading…",

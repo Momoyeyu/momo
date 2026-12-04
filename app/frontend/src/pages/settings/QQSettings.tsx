@@ -1,6 +1,6 @@
 import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
-import {connectSocialAccount,socialAccounts,type SocialAccount} from '../../services/socialClient';
+import {socialAccounts,type SocialAccount} from '../../services/socialClient';
 import {observeQQRuntime,type QQLoginErrorCode,type QQRuntimeAction,type QQRuntimeState} from '../../services/qqRuntimeClient';
 import DialogBackButton from '../../ui/DialogBackButton';
 import Modal from '../../ui/Modal';
@@ -9,7 +9,7 @@ import '../../styles/social.css';
 const QQAccountSettings=lazy(()=>import('./QQAccountSettings'));
 export default function QQSettings({onClose}:{onClose:()=>void}){
   const t=useT();const [account,setAccount]=useState<SocialAccount|null>(null);
-  const [error,setError]=useState(false);const [actionError,setActionError]=useState(false);const [pending,setPending]=useState(false);
+  const [error,setError]=useState(false);const [pending,setPending]=useState(false);
   const [runtime,setRuntime]=useState<QQRuntimeState|null>(null);
   const [runtimeError,setRuntimeError]=useState<QQLoginErrorCode|null>(null);
   const [runtimeBusy,setRuntimeBusy]=useState(false);
@@ -48,9 +48,6 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
     observer.current=observation;observation.start();
     return()=>{observer.current=null;observation.dispose();setRuntimeBusy(false);};
   },[refresh]);
-  const updateAccount=(next:SocialAccount)=>{
-    if(alive.current){accountRead.current++;setAccount(next);}
-  };
   const updatePreferences=(next:SocialAccount)=>{
     if(alive.current)setAccount(current=>current&&next.policyRevision>=current.policyRevision?{...current,permissions:next.permissions,allowlistEnabled:next.allowlistEnabled,allowlist:next.allowlist,proactivePolicy:next.proactivePolicy,groupAllowlist:next.groupAllowlist,policyRevision:next.policyRevision}:current);
   };
@@ -59,7 +56,7 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
   },[]);
   const run=async(action:'begin'|'forget')=>{
     if(actionLock.current||!observer.current||!runtime||(action==='begin'?runtime.connected:!runtime.connected))return;
-    actionLock.current=true;setPendingAction(action);setPending(true);setError(false);setActionError(false);
+    actionLock.current=true;setPendingAction(action);setPending(true);setError(false);
     try{await observer.current.act(action);}
     finally{
       // Forget may disable business even when credential removal fails. Read
@@ -67,13 +64,6 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
       try{await refresh();}catch{if(alive.current)setError(true);}
       actionLock.current=false;if(alive.current){setPending(false);setPendingAction(null);}
     }
-  };
-  const toggle=async(enabled:boolean)=>{
-    if(!account||actionLock.current||(enabled&&!runtime?.connected))return;
-    actionLock.current=true;setPending(true);setError(false);setActionError(false);
-    try{updateAccount(await connectSocialAccount(account.provider,enabled));}
-    catch{if(alive.current)setActionError(true);try{await refresh();}catch{/* Keep the operation error visible. */}}
-    finally{actionLock.current=false;if(alive.current)setPending(false);}
   };
   const busy=pending||runtimeBusy;
   const provider=t('social.providers.qq');
@@ -84,11 +74,11 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
       <h2>{provider}</h2>
       <span className="muted">{t('social.accountSettings')}</span>
     </header>
-    {(error||actionError)&&<p role="alert" className="social-error">{t(actionError?'social.actionError':'social.loadError')}</p>}
+    {error&&<p role="alert" className="social-error">{t('social.loadError')}</p>}
     {account?<Suspense fallback={loading}>
       <QQAccountSettings account={account} runtime={runtime} runtimeError={runtimeError}
         busy={busy} pendingAction={pendingAction} onLogin={()=>void run('begin')}
-        onLogout={()=>void run('forget')} onToggle={enabled=>void toggle(enabled)}
+        onLogout={()=>void run('forget')}
         onAccountChanged={updatePreferences} onOwnerChanged={updateOwner}/>
     </Suspense>:!error&&loading}
   </Modal>;

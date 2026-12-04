@@ -116,6 +116,11 @@ def _identifier(value, label="identity"):
     return value.strip()
 
 
+# The native login owner keeps its QR/retry intent alive for up to five minutes.
+QQ_LOGIN_TIMEOUT = 300
+QQ_LOGIN_POLL = 0.75
+
+
 class SocialAccounts:
     def __init__(self):
         self.lock = threading.RLock()
@@ -221,6 +226,7 @@ class SocialAccounts:
 
     def invalidate_mod_authority(self):
         with self.lock:
+            self._qq_login_revision += 1
             data = self._read()
             if "qq" in data:
                 data["qq"]["policyRevision"] += 1
@@ -242,15 +248,29 @@ class SocialAccounts:
             return {key: account.get(key) for key in ("id", "accountId", "expectedSelfId", "transport")}
 
     def managed_qq_runtime(self, action="status"):
-        """Local-user login management is independent of Boot and message grants.
-
-        The host owns engine/session lifecycle. Login never grants messaging;
-        explicit logout withdraws business without changing grants or identity.
-        """
+        """Explicit login connects the verified QQ account using its saved policy."""
+        from .coordinator import runtime
         if os.environ.get("MOMO_DESKTOP_TOKEN") and sys.platform != "darwin":
             raise QQRuntimeError("PLATFORM_UNSUPPORTED")
+        if action in {"begin", "refresh"}:
+            with self.lock:
+                if self._qq_logging_out:
+                    raise QQRuntimeError("RUNTIME_NOT_QUIESCENT")
+                self._qq_login_revision += 1
+                host = runtime.host
+                owner = (host, getattr(host, "host_instance", None), self._qq_login_revision)
+            result = self._request_qq_runtime(action)
+            if result["connected"] and result["attemptId"]:
+                self.connect("qq", _login_owner=owner, _attempt=result["attemptId"])
+            elif result["running"]:
+                threading.Thread(target=self._await_login, args=(owner,),
+                                 name="momo-qq-login", daemon=True).start()
+            return result
         if action != "forget":
-            return self._request_qq_runtime(action, bind_identity=True)
+            if action in {"cancel", "stop"}:
+                with self.lock:
+                    self._qq_login_revision += 1
+            return self._request_qq_runtime(action, bind_identity=action == "status")
         with self.lock:
             if self._qq_logging_out:
                 raise QQRuntimeError("RUNTIME_NOT_QUIESCENT")
@@ -269,6 +289,33 @@ class SocialAccounts:
         finally:
             with self.lock:
                 self._qq_logging_out = False
+
+    def _owns_login(self, owner):
+        from .coordinator import runtime
+        host, instance, revision = owner
+        return (runtime.started and host is not None and runtime.host is host
+                and getattr(host, "host_instance", None) == instance
+                and not runtime.closed.is_set() and not self._qq_logging_out
+                and self._qq_login_revision == revision)
+
+    def _await_login(self, owner):
+        # A QR may be scanned after the user closes settings. Read only the
+        # native status here; an HTTP status poll never expresses login intent.
+        deadline = time.monotonic() + QQ_LOGIN_TIMEOUT
+        from .coordinator import runtime
+        while time.monotonic() < deadline and not runtime.closed.wait(QQ_LOGIN_POLL):
+            with self.lock:
+                if not self._owns_login(owner):
+                    return
+            try:
+                status = self._request_qq_runtime("status")
+                if status["connected"] and status["attemptId"]:
+                    self.connect("qq", _login_owner=owner, _attempt=status["attemptId"])
+                    return
+                if status["status"] in {"idle", "cancelled", "stopped", "identity_mismatch"}:
+                    return
+            except SocialError:
+                return
 
     def _request_qq_runtime(self, action, *, bind_identity=False):
         from .coordinator import runtime
@@ -399,6 +446,8 @@ class SocialAccounts:
             if any(p != provider and row.get("accountId") == account["accountId"] for p, row in data.items()):
                 raise SocialError("Each channel account needs a distinct identity")
             rebound = any(account[k] != old[k] for k in ("accountId", "expectedSelfId"))
+            if rebound or values.get("enabled") is False:
+                self._qq_login_revision += 1
             if rebound:
                 account["ownerPeerId"] = None
                 account.pop("ownerChallenge", None)
@@ -553,6 +602,7 @@ class SocialAccounts:
 
     def quarantine(self, provider):
         with self.lock:
+            self._qq_login_revision += 1
             data = self._read()
             account = data.get(provider, self._default(provider))
             account["quarantined"] = True
@@ -561,48 +611,67 @@ class SocialAccounts:
             self._write(data)
         self._refresh()
 
-    def connect(self, provider, *, transport=None):
+    def connect(self, provider, *, transport=None, _login_owner=None, _attempt=None):
         if os.environ.get("MOMO_DESKTOP_TOKEN") and sys.platform != "darwin":
             raise SocialError("QQ is not supported on this platform")
         from .coordinator import runtime
         with self.lock:
+            if _login_owner is not None and not self._owns_login(_login_owner):
+                raise QQRuntimeError("ATTEMPT_CANCELLED")
             if self._qq_logging_out:
                 raise SocialError("QQ logout is in progress; log in again before enabling chat")
             data = self._read()
             original = copy.deepcopy(data.get(provider, self._default(provider)))
         if transport not in {None, "managed"}:
             raise SocialError("Unsupported QQ transport")
-        account = copy.deepcopy(original)
+        if _login_owner is not None and original.get("quarantined"):
+            raise SocialError("Reconcile and resume this QQ account before messaging")
         # No account lock is held while the RPC reader may admit messages.
         # Bind and enable together below, preserving this snapshot's strict CAS.
         native = self._request_qq_runtime("status")
+        if _attempt is not None and native["attemptId"] != _attempt:
+            raise QQRuntimeError("ATTEMPT_CANCELLED")
         if not native["connected"] or not native.get("actualSelfId"):
             raise SocialError("Log in to the managed QQ account before enabling chat")
-        if account["expectedSelfId"] and native["actualSelfId"] != account["expectedSelfId"]:
+        if original["expectedSelfId"] and native["actualSelfId"] != original["expectedSelfId"]:
             raise SocialError("The logged-in QQ account does not match the bound account")
-        if not account["expectedSelfId"]:
-            account["expectedSelfId"] = native["actualSelfId"]
-            account["ownerPeerId"] = None
-            account.pop("ownerChallenge", None)
         if runtime.started:
             for row in runtime._unresolved_commands():
                 try:
                     payload = json.loads(row["payload"])
                     params = payload.get("params", payload)
-                    blocked = params.get("accountId") == account["accountId"]
+                    blocked = params.get("accountId") == original["accountId"]
                 except (ValueError, TypeError, AttributeError):
                     blocked = True
                 if blocked:
                     raise SocialError("Reconcile this account's pending operation before changing its connection")
+        if _login_owner is not None and original["enabled"]:
+            active = self.get(provider)
+            if (active["status"] == "connected" and active.get("actualSelfId") == native["actualSelfId"]
+                and active["policyRevision"] == original["policyRevision"]):
+                return active
         with self.lock:
+            if _login_owner is not None and not self._owns_login(_login_owner):
+                raise QQRuntimeError("ATTEMPT_CANCELLED")
             if self._qq_logging_out:
                 raise SocialError("QQ logout is in progress; log in again before enabling chat")
             data = self._read()
             current = data.get(provider, self._default(provider))
-            if current != original:
+            if _login_owner is not None and current.get("quarantined"):
+                raise SocialError("Reconcile and resume this QQ account before messaging")
+            if _login_owner is None and current != original:
                 raise SocialError("QQ settings changed while verifying the account; try connecting again")
+            # An explicit QR may complete while a status poll pins this same
+            # identity or the player edits their grants. Keep the latest policy.
+            if current.get("expectedSelfId") not in ("", native["actualSelfId"]):
+                raise QQRuntimeError("ACCOUNT_MISMATCH")
+            account = current
+            if not account["expectedSelfId"]:
+                account["expectedSelfId"] = native["actualSelfId"]
+                account["ownerPeerId"] = None
+                account.pop("ownerChallenge", None)
             account.update({"transport": "managed", "enabled": True, "quarantined": False,
-                            "policyRevision": int(original["policyRevision"]) + 1})
+                            "policyRevision": int(current["policyRevision"]) + 1})
             data[provider] = account
             self._write(data)
         try:

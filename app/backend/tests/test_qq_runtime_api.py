@@ -1,6 +1,7 @@
-"""Local account login has no authority to activate momo or grant messaging."""
+"""Local login binds the QQ channel while preserving activation and account grants."""
 import copy
 import time
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +48,7 @@ def private_host(monkeypatch):
         return copy.deepcopy(response)
 
     monkeypatch.setattr(runtime, "started", True)
+    monkeypatch.setattr(runtime, "closed", threading.Event())
     monkeypatch.setattr(runtime, "host", SimpleNamespace(request=request))
     monkeypatch.setattr(runtime, "mode", "dormant")
     return calls, response
@@ -91,11 +93,9 @@ def test_first_login_does_not_require_external_endpoint_or_enabled_plugin(privat
     assert runtime.mode == "dormant"
 
 
-@pytest.mark.parametrize("action", ["begin", "status"])
-def test_authenticated_native_login_binds_blank_identity_without_enabling_plugin(action, private_host):
+def test_status_binds_authenticated_identity_without_enabling_a_channel(private_host):
     private_host[1].update(status="connected", connected=True, actualSelfId="10001", qr=None)
-    response = (TestClient(app).get("/api/social/accounts/qq/runtime") if action == "status"
-                else TestClient(app).post("/api/social/accounts/qq/runtime/begin"))
+    response = TestClient(app).get("/api/social/accounts/qq/runtime")
     assert response.status_code == 200
     saved = social._read()["qq"]
     assert saved["expectedSelfId"] == "10001"
@@ -105,8 +105,6 @@ def test_authenticated_native_login_binds_blank_identity_without_enabling_plugin
     before = social._path().read_bytes()
     TestClient(app).get("/api/social/accounts/qq/runtime")
     assert social._path().read_bytes() == before
-    TestClient(app).post("/api/social/accounts/qq/runtime/begin")
-    assert private_host[0][-1] == ("qq.runtime.begin", {"ownerAction": True, "expectedSelfId": "10001"}, 35)
     assert social.native_restore_binding() is None
     assert runtime.mode == "dormant"
 
@@ -372,3 +370,75 @@ def test_retired_provider_cannot_access_native_login_actions(private_host):
     assert client.get("/api/social/accounts/wechat/runtime").status_code == 422
     assert client.post("/api/social/accounts/wechat/runtime/begin").status_code == 422
     assert not private_host[0]
+
+
+def test_explicit_login_configures_chat_once_with_existing_policy(private_host, monkeypatch):
+    from app.services.social import PERMISSIONS
+    account = social._default("qq")
+    account.update(expectedSelfId="10001", allowlistEnabled=True, allowlist=[], permissions={**PERMISSIONS, "reply": False})
+    social._write({"qq": account})
+    ready = login_status(status="connected", connected=True, actualSelfId="10001", qr=None)
+    refreshes = []
+    monkeypatch.setattr(runtime, "_unresolved_commands", lambda: [])
+    monkeypatch.setattr(social, "_refresh", lambda: refreshes.append(social.host_configs()))
+    monkeypatch.setattr(social, "_health", lambda _: {"status": "connected", "actualSelfId": "10001"})
+    private_host[1].update(ready)
+    assert social.managed_qq_runtime()["connected"]
+    assert not social.get("qq")["enabled"]
+    assert social.managed_qq_runtime("begin")["connected"]
+    assert social.get("qq")["enabled"]
+    assert len(refreshes) == 1
+    config, = refreshes[0]
+    assert config["permissions"] == account["permissions"]
+    assert config["allowlistEnabled"] and not config["allowlist"]
+    assert runtime.mode == "dormant"
+    social.managed_qq_runtime()
+    social.managed_qq_runtime("begin")
+    assert len(refreshes) == 1
+
+
+def test_qr_login_can_finish_after_settings_closes(private_host, monkeypatch):
+    configured = threading.Event()
+    monkeypatch.setattr(runtime, "_unresolved_commands", lambda: [])
+    monkeypatch.setattr(social, "_refresh", configured.set)
+    monkeypatch.setattr(social, "_health", lambda _: {"status": "connected", "actualSelfId": "10001"})
+    assert social.managed_qq_runtime("begin")["status"] == "qr_pending"
+    private_host[1].update(status="connected", connected=True, actualSelfId="10001", qr=None)
+    assert configured.wait(3)
+    assert social.get("qq")["enabled"]
+    assert social.get("qq")["expectedSelfId"] == "10001"
+    assert runtime.mode == "dormant"
+
+
+@pytest.mark.parametrize("revoke", ["disconnect", "forget", "quarantine", "ledger_quarantine", "replace_host"])
+def test_revoke_during_automatic_login_connection_cannot_reenable_chat(private_host, monkeypatch, revoke):
+    from app.services.social import SocialError
+    ready = login_status(status="connected", connected=True, actualSelfId="10001", qr=None)
+    monkeypatch.setattr(social, "_refresh", lambda: None)
+    monkeypatch.setattr(runtime, "_unresolved_commands", lambda: [])
+
+    def request(method, params, timeout):
+        if method == "qq.runtime.begin":
+            return ready
+        if method == "qq.runtime.forget":
+            return logged_out_status()
+        assert method == "qq.runtime.status"
+        if revoke == "forget":
+            social.managed_qq_runtime("forget")
+        elif revoke == "disconnect":
+            social.disconnect("qq")
+        elif revoke == "quarantine":
+            social.quarantine("qq")
+        elif revoke == "ledger_quarantine":
+            account = social._account("qq")
+            account.update(quarantined=True, policyRevision=account["policyRevision"] + 1)
+            social._write({"qq": account})
+        else:
+            monkeypatch.setattr(runtime, "host", SimpleNamespace(request=lambda *a, **k: ready))
+        return ready
+
+    monkeypatch.setattr(runtime.host, "request", request)
+    with pytest.raises(SocialError):
+        social.managed_qq_runtime("begin")
+    assert not social._account("qq")["enabled"]
+    assert not social.host_configs()

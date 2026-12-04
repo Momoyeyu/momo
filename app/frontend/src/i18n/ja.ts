@@ -66,20 +66,21 @@ export const ja: Dict = {
   social: {
   "login": {
     "loggingIn": "ログイン中…",
+    "signedInPaused": "QQ にログイン中 · 送受信は停止中",
+    "resumeHint": "いったんログアウトして再度ログインすると、設定済みの権限で送受信を再開できます。",
     "loginFirst": "チャットを有効にする前に QQ にログインしてください。",
     "chatConnected": "QQ の会話に接続済み",
     "chatConnecting": "有効です。QQ の会話に接続中…",
     "chatQuarantined": "QQ の会話は一時停止中です。実行記録を確認してください。",
     "forgetting": "ログアウト中…",
     "title": "QQ にログイン",
-    "hint": "momo 専用の QQ ログインを使います。画面を閉じても保持され、ログアウトすると端末内の認証情報を削除します。ログインだけでは momo の起動や送受信の許可は行いません。",
+    "hint": "ログイン後は「権限」の設定に従ってメッセージを送受信します。画面を閉じてもログインは維持され、ログアウトするとこの端末の認証情報を削除します。",
     "qrAlt": "スマートフォンの QQ で読み取り、momo のアカウントにログイン",
     "scan": "momo 用のスマートフォンの QQ で読み取り、ログインを確認してください。",
     "expires": "あと {seconds} 秒で期限切れ",
     "privateAccount": "専用アカウントのセッション",
     "verified": "アカウント確認済み",
     "begin": "QQ にログイン",
-    "permissionNote": "ログインと会話の権限は別です。送受信の範囲は「権限」で設定できます。",
     "forget": "ログアウト",
     "states": {
       "preparing": "QQ ログインを準備中…",
@@ -123,7 +124,6 @@ export const ja: Dict = {
   "providers": {
     "qq": "QQ"
   },
-  "enableProvider": "{provider} の送受信を有効にする",
   "noAccount": "アカウント未設定",
   "configure": "設定",
   "loading": "読み込み中…",

@@ -22,9 +22,9 @@ const RECORD_ACTIONS=new Map([
   ['automatic.reply','reply'],
 ]);
 const preferences=(account:SocialAccount)=>({permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
-export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onToggle,onAccountChanged,onOwnerChanged}:{
+export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onAccountChanged,onOwnerChanged}:{
   account:SocialAccount;runtime:QQRuntimeState|null;runtimeError:QQLoginErrorCode|null;busy:boolean;pendingAction:QQRuntimeAction|null;
-  onLogin:()=>void;onLogout:()=>void;onToggle:(enabled:boolean)=>void;onAccountChanged:(account:SocialAccount)=>void;onOwnerChanged:(id:string|undefined)=>void;
+  onLogin:()=>void;onLogout:()=>void;onAccountChanged:(account:SocialAccount)=>void;onOwnerChanged:(id:string|undefined)=>void;
 }){
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
@@ -73,17 +73,14 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
     event.preventDefault();setTab(TABS[next]!);buttons.current[next]?.focus();
   };
   const index=TABS.indexOf(tab);
-  const messagingLabel=t('social.enableProvider',{provider:t(`social.providers.${provider}`)});
   return <>
     <nav className="settings-view-tabs social-tabs" role="tablist" aria-label={t('social.accountSettings')}>{TABS.map((id,i)=><button type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</button>)}</nav>
     {saveError?<p role="alert" className="social-error">{t('social.saveError')}</p>:null}
     <div className="social-viewport"><div className="social-track" style={{transform:`translateX(${-index*100}%)`}}>
       <section id="social-panel-account" role="tabpanel" aria-labelledby="social-tab-account" aria-hidden={tab!=='account'} inert={tab!=='account'} className="social-pane">
-        <QQLoginPanel runtime={runtime} error={runtimeError} busy={busy} pendingAction={pendingAction} onLogin={onLogin} onLogout={onLogout}/>
-        <FieldRow label={messagingLabel}>
-          <Switch title={messagingLabel} on={account.enabled}
-            disabled={busy||(!account.enabled&&!runtime?.connected)} onChange={onToggle}/>
-        </FieldRow>
+        <QQLoginPanel runtime={runtime} error={runtimeError} busy={busy} pendingAction={pendingAction}
+          messagingPaused={!account.enabled && account.status!=='quarantined' && !!account.expectedSelfId && account.expectedSelfId===runtime?.actualSelfId}
+          onLogin={onLogin} onLogout={onLogout}/>
         {account.error?<p className="social-error">{account.error}</p>:null}
         <QQOwnerBinding key={account.expectedSelfId} account={account} active={tab==='account'} onOwnerChanged={onOwnerChanged}/>
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
@@ -116,6 +113,6 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         </article>)}
       </section>
     </div></div>
-    <footer className="social-modal-footer"><span style={{visibility:tab==='permissions'?'visible':'hidden'}} className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>
+    {tab==='permissions'&&<footer className="social-modal-footer"><span className={`social-save-state${saveError?' is-error':''}`} role="status">{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>}
   </>;
 }

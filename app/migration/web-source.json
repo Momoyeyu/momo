@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "450521b9b3412790a33fc92bfa84b6a4ddaa5b02",
+  "revision": "b374eb3e56631a835d85457a4715892c97f6447b",
   "checks": [
-    "Web CI passed; Node 24.22.3 QQ codec and signed Mac preview verified"
+    "Web CI 47374116777 passed; QQ account settings verified in browser at two window sizes"
   ],
   "files": {
     "app/.env.example": {
@@ -418,7 +418,7 @@
     },
     "app/backend/app/services/social.py": {
       "source": "backend/app/services/social.py",
-      "sha256": "dc3f09ea3e856b27e7e613eee2aac8b16d8c915c0398720dcea6b369fbd609e0",
+      "sha256": "cdae183216c394b7c4590f01201ea986c236856418f1aafd8be31680decd544f",
       "mode": 33188
     },
     "app/backend/app/services/social_actions.py": {
@@ -878,7 +878,7 @@
     },
     "app/backend/tests/test_qq_runtime_api.py": {
       "source": "backend/tests/test_qq_runtime_api.py",
-      "sha256": "e3c16bf9a59bb6c5697e9a7d042ff05a8108a8e080eb672a76e98c269c5852a4",
+      "sha256": "64893c37f66e8b9e1ed291004da0b8f2430e992c9f337f25f2327564b7837488",
       "mode": 33188
     },
     "app/backend/tests/test_qq_runtime_startup.py": {
@@ -1118,7 +1118,7 @@
     },
     "app/frontend/e2e/25-qq-managed-login.spec.ts": {
       "source": "frontend/e2e/25-qq-managed-login.spec.ts",
-      "sha256": "6a2a0eba6f6421f7781d358f95c775779454d94166f04f5f4623bb5729912147",
+      "sha256": "ca80bb213e8690df9d10f7bab1403b2a2e8bada4a076b1dbd434005bb49a2de4",
       "mode": 33188
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
@@ -3163,7 +3163,7 @@
     },
     "app/frontend/src/i18n/en.ts": {
       "source": "frontend/src/i18n/en.ts",
-      "sha256": "40918876435e6a30fae2eb73b7e87e44ab19f311c335a09c6e561458f7f29787",
+      "sha256": "b69d7bac9e95e3eed1a56dab9957503eb7264cb5b49e52ff56c40380bd0e5437",
       "mode": 33188
     },
     "app/frontend/src/i18n/index.ts": {
@@ -3173,7 +3173,7 @@
     },
     "app/frontend/src/i18n/ja.ts": {
       "source": "frontend/src/i18n/ja.ts",
-      "sha256": "5e915ad6f393dcccd836937670c0b8f499677e82236648f0bc949f87f498ab5f",
+      "sha256": "1321d4cf9eb5e524fe8793f9129e85537216b832087603e91966333b83c599d2",
       "mode": 33188
     },
     "app/frontend/src/i18n/lang.test.ts": {
@@ -3183,7 +3183,7 @@
     },
     "app/frontend/src/i18n/zh.ts": {
       "source": "frontend/src/i18n/zh.ts",
-      "sha256": "bbf7b0d6c992576f1a7874b201e25bf7dd189abc4b041c9de0638bc9dfefffc8",
+      "sha256": "a4c5283bd6e47d4771f1671c9ee2f7d14137c6429da984eb8749489a93e6db3c",
       "mode": 33188
     },
     "app/frontend/src/lib/asr.ts": {
@@ -3523,17 +3523,17 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "85017ebeb523b8e4723392b643c4be03bf62efa7f1a267023663176e8c50a8dc",
+      "sha256": "42e7ada32ef9b3dc12ed18ec7638ce4c934b511cd16243e939c5bf6781c8d9b4",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.test.tsx",
-      "sha256": "db3db3015d8e388639a1e6ad730b47b7bdf97bde6ec9581a6dd5a2876b88c306",
+      "sha256": "e61c0d785a7467316248278781f784407b6992d54006c17d2bde50e2ad17c3cf",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.tsx",
-      "sha256": "081d11e968e8196610db43c9dd5d79860f1dfbe2479582c79d8919989324547e",
+      "sha256": "65f9e4e0fa9383fafc7ab29f0694fb43b0fa6b0efe795173ed0dcac65d011b0e",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQMediaLibrary.tsx": {
@@ -3553,7 +3553,7 @@
     },
     "app/frontend/src/pages/settings/QQSettings.tsx": {
       "source": "frontend/src/pages/settings/QQSettings.tsx",
-      "sha256": "1078f54716f11900c2bcc17385c4b5d15d5c180aae63c43dde181d588d2b1c95",
+      "sha256": "7fa5cae5ccce428b39965bfe26a70aa3e12c6899fb3e81ee5e14a7f0a70c4bd5",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
@@ -3958,7 +3958,7 @@
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "1b698a6c64b435fbb2670fd878b4c6ed812bdb72a76f7a5b2437ebf6c473b8b0",
+      "sha256": "33c30dda00b5318e85006ae9976ab4ae97fdd861c8a77c51293e3277c3b30def",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {
