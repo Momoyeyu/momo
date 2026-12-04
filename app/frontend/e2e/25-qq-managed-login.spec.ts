@@ -1,6 +1,7 @@
 import {mockEnabledMod,openModSettings} from './mod-fixtures';
 import {test,expect,type Page} from './fixtures';
-const PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+// Encodes the inert text “momo-ui-test” for realistic QR sizing and contrast.
+const PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB0AAAAdCAAAAABz+DjTAAAAhElEQVR42r2SSxbAIAgDc/9L048kRqHdtSy0COkLo4i3wLdVjDh3z1TNxrtD2Vx4fkmY7dVQD3ptW80VOvcqPVO5eLYBgTqv5O7atDQ9iGDVAvrr2FxLG2mNTG0YMZwfsVkUT/R3ZA7KHTmZynkeRK0mip2VYNB78zYINRaSG+Pf3vNjHMMWZLiC/aFnAAAAAElFTkSuQmCC';
 const state=(status='idle')=>({provider:'qq',status,running:false,connected:false,actualSelfId:null as string|null,attemptId:null as string|null,error:null as string|null,executorQuiescent:true,qr:null as null|{dataUrl:string;expiresAt:number}});
 const connected=()=>({...state('connected'),running:true,connected:true,executorQuiescent:false,actualSelfId:'123456',attemptId:'authenticated'});
 const pending=(id='attempt-1',expiresAt=Date.now()+60000)=>({...state('qr_pending'),running:true,executorQuiescent:false,attemptId:id,qr:{dataUrl:PNG,expiresAt}});
@@ -10,7 +11,7 @@ const noExtraControls=async(page:Page)=>{
   const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});
   await expect(dialog.getByRole('button',{name:/^(刷新二维码|重新扫码|取消登录|保存并启用 QQ 聊天|取消|核对后恢复新消息|生成核验口令|检查核验结果)$/})).toHaveCount(0);
   await expect(messagingSwitch(page)).toHaveCount(0);
-  await expect(dialog.getByLabel('我的 QQ 号',{exact:true})).toBeVisible();
+  await expect(dialog.getByText('我的 QQ 号',{exact:true})).toBeVisible();
 };
 
 test.beforeEach(async ({page}) => { await mockEnabledMod(page,'QQ'); });
@@ -85,7 +86,7 @@ test('A verified login needs only one user action with a cached session',async({
   await expect(dialog.getByText('实际登录身份尚未核验',{exact:true})).toHaveCount(0);
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toBeEnabled();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toHaveCount(0);
-  await expect(dialog.locator('.qq-login img')).toHaveCount(0);
+  await expect(dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true})).toHaveCount(0);
   expect(actions).toEqual(['begin']);expect(connects).toBe(0);
   expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
 });
@@ -98,16 +99,23 @@ test('QR automatically updates through one shared observer; tabs and Close never
     await route.fulfill({json:runtime});
   });
   let dialog=await openQQ(page);await dialog.getByRole('button',{name:'登录 QQ',exact:true}).click();
-  await expect(dialog.locator('.qq-login img')).toBeVisible();await noExtraControls(page);
+  await expect(dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true})).toBeVisible();await noExtraControls(page);
   await expect(dialog.getByRole('button',{name:'正在登录…',exact:true})).toBeDisabled();
-  await page.screenshot({path:info.outputPath('qq-login-qr.png')});
+  const qr=dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true});
+  const viewport=page.viewportSize()!;
+  for(const width of [1280,960]){
+    await page.setViewportSize({width,height:width*9/16});
+    await expect(qr).toBeInViewport({ratio:1});
+    await page.screenshot({path:info.outputPath(`qq-login-qr-${width}.png`)});
+  }
+  await page.setViewportSize(viewport);
   runtime=pending('attempt-2',Date.now()+90000);
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const before=reads;await page.waitForTimeout(1500);expect(reads-before).toBeLessThanOrEqual(2);
   await dialog.getByRole('tab',{name:'账号',exact:true}).click();
   await expect(dialog.locator('.qq-login-expiry')).toContainText(/8\d 秒后过期/);
   await dialog.getByRole('button',{name:'返回',exact:true}).click();await expect(dialog).toHaveCount(0);
-  dialog=await openQQ(page);await expect(dialog.locator('.qq-login img')).toBeVisible();
+  dialog=await openQQ(page);await expect(dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true})).toBeVisible();
   expect(maxInFlight).toBe(1);expect(actions).toEqual(['begin']);
   expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
 });
@@ -144,7 +152,12 @@ test('Logout immediately disables the plugin and clears login with one action, w
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toHaveCount(0);
   await expect(messagingSwitch(page)).toHaveCount(0);
   expect(actions).toEqual(['forget']);expect(connects).toBe(0);expect(account.permissions).toEqual(initial.permissions);await noExtraControls(page);
-  await page.screenshot({path:info.outputPath('qq-logged-out.png')});
+  for(const width of [1280,960]){
+    await page.setViewportSize({width,height:width*9/16});
+    await expect(dialog.getByRole('textbox',{name:'我的 QQ 号',exact:true})).toBeInViewport({ratio:1});
+    await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeInViewport({ratio:1});
+    await page.screenshot({path:info.outputPath(`qq-logged-out-${width}.png`)});
+  }
 });
 
 for(const disabled of [true,false])test(`failed Logout re-reads actual ${disabled?'OFF':'still ON'} state`,async({page,request})=>{
@@ -238,7 +251,7 @@ test('player saves, changes and clears their QQ number in title settings before 
   await dialog.getByRole('button',{name:'编辑',exact:true}).click();
   await expect(input).toHaveValue('20002');
   await input.fill('30003');
-  await save.click();
+  await input.press('Enter');
   await expect.poll(actualOwner).toBe('30003');
   await dialog.getByRole('button',{name:'编辑',exact:true}).click();
   await expect(input).toHaveValue('30003');

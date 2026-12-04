@@ -11,27 +11,57 @@
 .social-modal .opt-row { min-height:54px; }
 .social-modal .opt-label { width:160px; font-size:13px; }
 .social-modal input { min-width:0; width:100%; font-size:13px; }
-.qq-login { display:grid;grid-template-columns:190px minmax(0,1fr);gap:24px;padding:4px 0; }
-.qq-login-visual { position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;min-height:214px;padding:14px 7px 30px;border:1px solid var(--line);border-radius:13px;background:rgba(231,190,119,.025);overflow:hidden; }
-.qq-login-symbol { width:70px;height:70px;color:var(--text-faint); }
-.qq-signed-in { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:6px 0; }
-.qq-signed-in > svg { width:30px; height:30px; color:var(--accent); }
-.qq-signed-in p { margin:0; }
-.qq-signed-in .qq-login-identity { margin-bottom:4px; font-size:16px; font-weight:600; overflow-wrap:anywhere; }
-.qq-login-visual-label,.qq-login-expiry { position:absolute;bottom:12px;left:4px;right:4px;text-align:center;font-size:11px;color:var(--text-dim); }
-.qq-login-visual.has-qr { background:#fff;border-color:#fff; }
-.qq-login-visual img { display:block;max-width:100%;height:auto;image-rendering:pixelated; }
-.qq-login-expiry { color:#615a69;font-variant-numeric:tabular-nums; }
-.qq-login-content { min-width:0;padding:6px 0; }
-.qq-login-heading { display:flex;align-items:center;gap:8px; }
-.qq-login-heading h3 { margin:0;font-size:16px;font-weight:600; }
-.qq-login-state { margin:14px 0 8px;font-size:13px;line-height:1.7;overflow-wrap:anywhere; }
-.qq-login-state.is-error { color:var(--danger); }
-.qq-login-instruction,.qq-login-identity { font-size:12px;line-height:1.7;color:var(--text-dim);margin:6px 0; }
-.qq-login-identity { color:var(--accent);font-variant-numeric:tabular-nums; }
-.qq-login-chat-state { color:var(--accent);font-size:12px;line-height:1.7;margin:10px 0 0; }
-.qq-login-actions { display:flex;flex-wrap:wrap;gap:8px;margin-top:14px; }
-.qq-login-actions > button { min-width:0; }
+/* The account form follows the same label / value / action alignment as Settings. */
+.modal-box.qq-settings:not(:has(.social-pane[aria-hidden="false"])) {
+  width:min(620px, calc(100% - 32px)); height:auto;
+}
+.modal-box.qq-settings:has(.qq-account-pane[aria-hidden="false"]) {
+  width:min(620px, calc(100% - 32px)); height:auto; padding:20px 24px;
+}
+.qq-settings:has(.qq-account-pane[aria-hidden="false"]) .social-modal-heading { margin-bottom:10px; }
+.qq-settings:has(.qq-account-pane[aria-hidden="false"]) .social-viewport {
+  flex:0 1 auto; overflow-x:hidden; overflow-y:auto;
+}
+.qq-settings:has(.qq-account-pane[aria-hidden="false"]) .social-track { height:auto; align-items:flex-start; }
+.qq-settings:has(.qq-account-pane[aria-hidden="false"]) .social-pane[aria-hidden="true"] { height:0; padding-block:0; }
+.social-pane.qq-account-pane { height:auto; padding:12px 0 0; scrollbar-gutter:auto; container-type:inline-size; }
+.qq-account-pane :is(.opt-row, .qq-scan) { display:grid; grid-template-columns:minmax(104px, .36fr) minmax(0, 1fr); column-gap:16px; }
+.qq-account-pane .opt-row {
+  align-items:center; min-height:60px; gap:16px; padding:10px 0; border:0;
+}
+.qq-settings .qq-account-pane .opt-label { width:auto; white-space:normal; letter-spacing:.04em; }
+.qq-account-pane .opt-ctl { min-width:0; gap:12px; justify-content:space-between; }
+.qq-account-pane .qq-owner { border-top:1px solid var(--line-soft); }
+.qq-account-pane .config-action { --action-width:88px; }
+.qq-account-value, .qq-owner-field { min-width:0; }
+.qq-account-value { margin:0; font-size:14px; line-height:1.45; overflow-wrap:anywhere; }
+.qq-account-value p, .qq-scan-copy p { margin:0; }
+.qq-login-state { color:var(--text-dim); }
+.qq-state-error { color:var(--danger); }
+.qq-login-identity, .qq-owner-name { color:var(--text); font-weight:600; }
+.qq-login-identity::before {
+  display:inline-block; content:""; vertical-align:.14em; margin-inline-end:.55em;
+  width:6px; height:6px; border-radius:50%; background:var(--accent);
+}
+.qq-owner-field { flex:1; }
+.qq-owner-field input { font-variant-numeric:tabular-nums; }
+.qq-owner-field input[aria-invalid="true"] { border-color:var(--danger); }
+.qq-owner-field .social-error { margin:4px 0 0; }
+.qq-owner-actions { display:flex; gap:4px; align-items:center; flex:none; }
+.qq-scan { padding:4px 0 18px; }
+.qq-scan-content { grid-column:2; display:flex; align-items:center; gap:18px; }
+.qq-scan img { width:156px; height:156px; max-width:100%; object-fit:contain; background:white; border-radius:4px; image-rendering:pixelated; }
+.qq-scan-copy { min-width:0; text-wrap:pretty; color:var(--text); font-size:13px; line-height:1.6; }
+.qq-login-expiry { display:block; color:var(--text-dim); font-size:12px; margin-block-start:4px; font-variant-numeric:tabular-nums; }
+@container (max-width:440px) {
+  .qq-account-pane :is(.opt-row, .qq-scan) { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .qq-scan-content { grid-column:1; }
+}
+@container (max-width:310px) {
+  .qq-owner-form .opt-ctl, .qq-scan-content { flex-wrap:wrap; }
+  .qq-owner-field { min-width:min(100%, 14ch); }
+  .qq-owner-actions { margin-inline-start:auto; }
+}
 .social-connection-state { display:flex; align-items:center; gap:12px; margin-bottom:18px;padding:12px 14px;background:rgba(231,190,119,.035);border:1px solid var(--line);border-radius:10px; }
 .social-connection-state > div { display:flex; flex-direction:column;gap:5px; }
 .social-connection-state strong { font-size:14px; }
@@ -81,7 +111,7 @@
 .social-retired-confirm { display:flex;align-items:flex-start;gap:8px;max-width:70ch;margin:14px 0;color:var(--text-dim);font-size:12px;line-height:1.7;cursor:pointer; }
 .social-retired-confirm > .check-control { flex:none;margin-top:2px; }
 @media(max-width:900px) { .social-modal .opt-label { width:125px; }.social-allowlist-editor{padding-left:125px;} }
-@media(max-width:620px) { .qq-login { grid-template-columns:158px minmax(0,1fr);gap:16px; }.qq-login-visual { min-height:190px; }.social-modal { width:calc(100% - 32px);padding:22px 20px; } }
+@media(max-width:620px) { .social-modal { width:calc(100% - 32px);padding:22px 20px; } }
 @media(prefers-reduced-motion:reduce) { .social-track { transition:none; } }
 
 .social-save-state { flex:1;align-self:center;color:var(--text-faint);font-size:11px;line-height:1.6; }
@@ -112,9 +142,3 @@
 .social-media-list li { display:flex;align-items:center;gap:12px;min-width:0;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px; }
 .social-media-name { min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .social-media-size { color:var(--text-faint);font-size:11px;flex:none; }
-
-.qq-identity-form { display:grid; gap:10px; min-width:0; margin-top:28px; }
-.qq-identity-form label, .qq-owner-label { display:block; color:var(--text-dim); font-size:13px; }
-.qq-owner-summary { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-.qq-owner-actions { display:flex; justify-content:flex-end; gap:10px; }
-.qq-owner-summary p { margin:0; overflow-wrap:anywhere; }

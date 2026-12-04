@@ -68,7 +68,7 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
   const busy=pending||runtimeBusy;
   const provider=t('social.providers.qq');
   const loading=<p role="status">{t('social.loading')}</p>;
-  return <Modal className="social-modal" label={t('social.modalTitle',{provider})} onClose={onClose}>
+  return <Modal className="social-modal qq-settings" label={t('social.modalTitle',{provider})} onClose={onClose}>
     <header className="settings-dialog-heading social-modal-heading">
       <DialogBackButton onClick={onClose}/>
       <h2>{provider}</h2>

@@ -94,7 +94,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
     <nav className="settings-view-tabs social-tabs" role="tablist" aria-label={t('social.accountSettings')}>{TABS.map((id,i)=><button type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</button>)}</nav>
     {saveError?<p role="alert" className="social-error">{t('social.saveError')}</p>:null}
     <div className="social-viewport"><div className="social-track" style={{transform:`translateX(${-index*100}%)`}}>
-      <section id="social-panel-account" role="tabpanel" aria-labelledby="social-tab-account" aria-hidden={tab!=='account'} inert={tab!=='account'} className="social-pane">
+      <section id="social-panel-account" role="tabpanel" aria-labelledby="social-tab-account" aria-hidden={tab!=='account'} inert={tab!=='account'} className="social-pane qq-account-pane">
         <QQLoginPanel selfNickname={runtime?.actualSelfId===account.expectedSelfId?account.selfNickname:undefined} runtime={runtime} error={runtimeError} busy={busy} pendingAction={pendingAction}
           messagingPaused={!account.enabled && account.status!=='quarantined' && !!account.expectedSelfId && account.expectedSelfId===runtime?.actualSelfId}
           onLogin={onLogin} onLogout={onLogout}/>

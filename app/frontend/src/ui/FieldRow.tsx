@@ -5,6 +5,7 @@ import "../styles/controls.css";
 
 export default function FieldRow({
   label,
+  htmlFor,
   hint,
   extra,
   required,
@@ -12,6 +13,7 @@ export default function FieldRow({
   children,
 }: {
   label: string;
+  htmlFor?: string;
   /** 标签旁的小问号说明（悬停展开，不占版面）。 */
   hint?: string;
   /** 控件末尾小字（尽量别用：说明优先走 hint）。 */
@@ -25,7 +27,7 @@ export default function FieldRow({
   return (
     <div className={`opt-row${top ? " top" : ""}`}>
       <span className="opt-label">
-        {label}
+        {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : label}
         {required && <span className="req">*</span>}
         {hint && <Hint text={hint} side="down" />}
       </span>

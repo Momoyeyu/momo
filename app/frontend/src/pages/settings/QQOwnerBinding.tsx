@@ -3,6 +3,8 @@ import {useT} from '../../i18n';
 import {qqDisplayName} from '../../lib/qqDisplayName';
 import {saveQQOwner,type SocialAccount} from '../../services/socialClient';
 import Button from '../../ui/Button';
+import FieldRow from '../../ui/FieldRow';
+import IconButton from '../../ui/IconButton';
 
 const qqNumber = /^[1-9][0-9]{4,11}$/;
 
@@ -41,34 +43,41 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
     }
   };
 
+  const label = t('social.myQQ');
   if (account.ownerPeerId && !editing) {
-    return <section className="qq-identity-form" aria-label={t('social.myQQ')}>
-      <span className="qq-owner-label">{t('social.myQQ')}</span>
-      <div className="qq-owner-summary">
-        <p role="status">{qqDisplayName(account.ownerPeerId,ownerName) || t('social.ownerConfigured')}</p>
-        <Button size="sm" variant="ghost" onClick={()=>{
+    return <section className="qq-owner" aria-label={label}>
+      <FieldRow label={label}>
+        <p className="qq-account-value qq-owner-name" role="status">{qqDisplayName(account.ownerPeerId,ownerName) || t('social.ownerConfigured')}</p>
+        <IconButton icon="edit" label={t('common.edit')} tip={t('common.edit')} onClick={()=>{
           setNumber(account.ownerPeerId!);
           setError('');
           setEditing(true);
-        }}>{t('common.edit')}</Button>
-      </div>
+        }}/>
+      </FieldRow>
     </section>;
   }
-  return <form className="qq-identity-form" onSubmit={event=>{
+  return <form className="qq-owner qq-owner-form" onSubmit={event=>{
     event.preventDefault();
     if (valid && peer !== account.ownerPeerId) void save(peer);
   }}>
-    <label htmlFor="qq-owner-number">{t('social.myQQ')}</label>
-    <div className="social-contact-add">
-      <input id="qq-owner-number" type="text" inputMode="numeric" autoComplete="off"
-        aria-invalid={!!peer && !valid} placeholder={t('social.contactPlaceholder')}
-        value={number} disabled={saving} onChange={event=>{setNumber(event.target.value);setError('');}}/>
-      <Button size="sm" type="submit" disabled={saving || !valid || peer === account.ownerPeerId}>{t('common.save')}</Button>
-    </div>
-    {editing && account.ownerPeerId && <div className="qq-owner-actions">
-      <Button size="sm" variant="ghost" disabled={saving} onClick={()=>void save(null)}>{t('social.clearOwner')}</Button>
-      <Button size="sm" variant="ghost" disabled={saving} onClick={()=>{setEditing(false);setError('');}}>{t('common.cancel')}</Button>
-    </div>}
-    {(error || ownAccount) && <p role="alert" className="social-error">{t(error || 'social.ownerIsSelf')}</p>}
+    <FieldRow label={label} htmlFor="qq-owner-number">
+      <div className="qq-owner-field">
+        <input id="qq-owner-number" type="text" inputMode="numeric" autoComplete="off"
+          aria-invalid={!!peer && !valid} placeholder={t('social.contactPlaceholder')}
+          aria-describedby={error || ownAccount ? 'qq-owner-error' : undefined}
+          value={number} disabled={saving} autoFocus={editing}
+          onChange={event=>{setNumber(event.target.value);setError('');}}/>
+        {(error || ownAccount) && <p id="qq-owner-error" role="alert" className="social-error">{t(error || 'social.ownerIsSelf')}</p>}
+      </div>
+      <div className="qq-owner-actions">
+        {editing && account.ownerPeerId && <>
+          <IconButton icon="trash" label={t('social.clearOwner')} tip={t('social.clearOwner')} danger disabled={saving} onClick={()=>void save(null)}/>
+          <IconButton icon="close" label={t('common.cancel')} tip={t('common.cancel')} disabled={saving}
+            onClick={()=>{setEditing(false);setError('');}}/>
+        </>}
+        <Button className="config-action" variant="ghost" size="sm" type="submit"
+          disabled={saving || !valid || peer === account.ownerPeerId}>{t('common.save')}</Button>
+      </div>
+    </FieldRow>
   </form>;
 }

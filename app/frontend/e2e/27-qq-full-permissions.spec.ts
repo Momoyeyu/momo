@@ -122,7 +122,7 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
   }
 });
 
-test('QQ settings show native account, contact and group names while policy uses numeric IDs',async({page,request})=>{
+test('QQ settings show native account, contact and group names while policy uses numeric IDs',async({page,request},info)=>{
   const initial=(await(await request.get('/api/social/accounts')).json()).accounts[0];
   const account={...initial,accountId:'qq-main',expectedSelfId:'10001',actualSelfId:'10001',
     enabled:true,selfNickname:'月桃',ownerPeerId:'20002',status:'connected',allowlistEnabled:true,
@@ -144,10 +144,30 @@ test('QQ settings show native account, contact and group names while policy uses
     ].filter(row=>query.peerIds.includes(row.peerId))}});
   });
   const dialog=await openModSettings(page,'QQ');
-  await expect(dialog.locator('.qq-login-identity')).toHaveText('月桃');
-  await expect(dialog.locator('.qq-signed-in')).not.toContainText('10001');
-  await expect(dialog.getByRole('region',{name:'我的 QQ 号'}).getByText('小岚',{exact:true})).toBeVisible();
+  await expect(dialog.getByRole('region',{name:'momo 的 QQ',exact:true}).getByText('月桃',{exact:true})).toBeVisible();
+  const accountPanel=dialog.getByRole('tabpanel',{name:'账号',exact:true});
+  await expect(accountPanel).not.toContainText('10001');
+  const owner=accountPanel.getByRole('region',{name:'我的 QQ 号',exact:true});
+  await expect(owner.getByText('小岚',{exact:true})).toBeVisible();
   await expect(dialog.locator('#qq-owner-number')).toHaveCount(0);
+  for(const width of [1280,960]){
+    await page.setViewportSize({width,height:width*9/16});
+    await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toBeInViewport({ratio:1});
+    const edit=owner.getByRole('button',{name:'编辑',exact:true});
+    await expect(edit).toBeInViewport({ratio:1});
+    await page.screenshot({path:info.outputPath(`qq-account-saved-${width}.png`)});
+    await edit.click();
+    const number=dialog.getByRole('textbox',{name:'我的 QQ 号',exact:true});
+    await expect(number).toHaveValue('20002');
+    await number.fill('23456');
+    for(const label of ['保存','清除','取消']){
+      await expect(dialog.getByRole('button',{name:label,exact:true})).toBeInViewport({ratio:1});
+    }
+    await page.screenshot({path:info.outputPath(`qq-account-edit-${width}.png`)});
+    await dialog.getByRole('button',{name:'取消',exact:true}).click();
+    await expect(accountPanel.getByText('小岚',{exact:true})).toBeVisible();
+    await expect(number).toHaveCount(0);
+  }
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const labels=dialog.locator('.social-contact-list li > span');
   await expect(labels).toHaveText(['小岚','阿木','周末联机']);

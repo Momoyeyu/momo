@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "1044f05e2761fc16ad8f6e8ee18529050e1d1aa5",
+  "revision": "6bba724bc509e4b92e416967ae00ca0870a1e61e",
   "checks": [
-    "https://github.com/Momoyeyu/momo-web/actions/runs/47435973457"
+    "https://github.com/Momoyeyu/momo-web/actions/runs/47439934673"
   ],
   "files": {
     "app/.env.example": {
@@ -1133,12 +1133,12 @@
     },
     "app/frontend/e2e/25-qq-managed-login.spec.ts": {
       "source": "frontend/e2e/25-qq-managed-login.spec.ts",
-      "sha256": "0fef664986ea3c2b9679db40da47c199fb5af3277616e96f376f50a6b5751795",
+      "sha256": "790cc3317f78ca420f1afc398efde673fd040124585a69cb7535a2884d5a9c59",
       "mode": 33188
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "2c10cd29f33f8f08adc88469f87c03567db9031946ef1e82e3e4394b811d3942",
+      "sha256": "e57fc62cf8a838c4acda9dea96b4778b4fef0fa6ee4e8179fcb0524f3ee7d8fd",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
@@ -3178,7 +3178,7 @@
     },
     "app/frontend/src/i18n/en.ts": {
       "source": "frontend/src/i18n/en.ts",
-      "sha256": "693522ee56a065e4648feced9d34a11799a154055978ec5cdbf8ec1060c021e0",
+      "sha256": "e2b489e1cb4f13da59d348be7baaebadaa15036a77d5724c240f4fc3f49c32f4",
       "mode": 33188
     },
     "app/frontend/src/i18n/index.ts": {
@@ -3188,7 +3188,7 @@
     },
     "app/frontend/src/i18n/ja.ts": {
       "source": "frontend/src/i18n/ja.ts",
-      "sha256": "8fbffd3c1141974a395109115bfccdd7f936d4f9875f798662e7f7c8867e4ce2",
+      "sha256": "8b9f72986dcb6ea8d00181427fd0c89a3a44ed94813b1cb57c3ab51b951679cd",
       "mode": 33188
     },
     "app/frontend/src/i18n/lang.test.ts": {
@@ -3198,7 +3198,7 @@
     },
     "app/frontend/src/i18n/zh.ts": {
       "source": "frontend/src/i18n/zh.ts",
-      "sha256": "0585c8ba1e625591ecc29c5a99a935c5372968f75d2caaa7293cb97eb4d38a96",
+      "sha256": "3ec94237a5cb622d4f8f2adf59c2027f02399aea49653a9f129e3d765ec1179c",
       "mode": 33188
     },
     "app/frontend/src/lib/asr.ts": {
@@ -3543,17 +3543,17 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "9a92518c4f6eef6fcf8fb83747ab039e441b7bcb41ad309d80af86609cbf3a74",
+      "sha256": "21196694bb5374422c93a729f299c3e030863b88b083ecbb17db57409456dbaa",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.test.tsx",
-      "sha256": "5153defa013e39009121d62893c44cc89fea03792874d311c4495100ca9f4aa9",
+      "sha256": "99d154ef40e0e141bffea2f90d7f03426bada636b6e9778ce9593085a38335fb",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.tsx",
-      "sha256": "d1393c64a80ab6fbe7da866300c8688d49dfbcc41ff862ba168f1fab641b85be",
+      "sha256": "959c1d6b480e6b6d3c789c001b79936fc2a1f919f925e5b3731f560a74d9d20e",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQMediaLibrary.tsx": {
@@ -3563,7 +3563,7 @@
     },
     "app/frontend/src/pages/settings/QQOwnerBinding.tsx": {
       "source": "frontend/src/pages/settings/QQOwnerBinding.tsx",
-      "sha256": "83d6cadf79454364bc5f72b08b27e50b179b08e47f0c142f191a7c038b3e7c01",
+      "sha256": "9faf4adebd45f7c5e90e37f3bc7292a05a1dae090918683f872b81f29404afbf",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQScopeEditor.tsx": {
@@ -3573,7 +3573,7 @@
     },
     "app/frontend/src/pages/settings/QQSettings.tsx": {
       "source": "frontend/src/pages/settings/QQSettings.tsx",
-      "sha256": "45e62ba277ea3952a92fba7f7ea2a5426680976f5775ff6860680a4954d8f679",
+      "sha256": "5ccdac4b332deaa6a4427e6e01d71add18f006c24360f7ba033f4829654af75a",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
@@ -3983,7 +3983,7 @@
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "4925d38aadcfe52c9885b67b4f3ae64d592ed30f341bb3f9a458590a68b71dd6",
+      "sha256": "deba663b70f489d28012f04e676ea8fc3a321f02304dd30f40a193180adcd5dc",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {
@@ -4033,7 +4033,7 @@
     },
     "app/frontend/src/ui/FieldRow.tsx": {
       "source": "frontend/src/ui/FieldRow.tsx",
-      "sha256": "ad0a70e0f81c46b564109a5a480708f48ea6b2e4c2a25a03af098894c0cf81d1",
+      "sha256": "7cfbada937d8a66a63ef4bc7e302c8932ca881014d87458c943437f6fcab49e8",
       "mode": 33188
     },
     "app/frontend/src/ui/Hint.test.tsx": {
