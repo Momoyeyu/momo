@@ -588,22 +588,65 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (elements.length === 1 && elements[0].elementType === 7) throw issue('INPUT');
     return { elements };
   }
+  async function contactUid(peerId, requireConnection) {
+    if (!isId(peerId) || peerId === self.uin) throw issue('INPUT');
+    const get = async () => {
+      const converter = session.getUixConvertService();
+      if (typeof converter.getUid === 'function') {
+        let result;
+        try { result = await converter.getUid([peerId]); } catch { /* Try the authenticated profile index. */ }
+        requireConnection();
+        const direct = result?.uidInfo instanceof Map ? result.uidInfo.get(peerId) : undefined;
+        if (isUid(direct)) return direct;
+      }
+      const index = await session.getProfileService().getUidByUin('momo-contact-profile', [peerId]);
+      requireConnection();
+      return index instanceof Map ? index.get(peerId) : undefined;
+    };
+    let uid = await get();
+    if (!isUid(uid) && typeof session.getBuddyService().getBuddyListV2 === 'function') {
+      const buddies = await session.getBuddyService().getBuddyListV2('0', true, 0);
+      requireConnection();
+      uid = await get();
+      // Some native account stores can enumerate friends before the UIN-to-UID
+      // index is ready. Invert only the provider's authenticated friend rows.
+      const rows = buddies?.data;
+      if (!isUid(uid) && Array.isArray(rows) && rows.length <= 1000) {
+        const candidates = [...new Set(rows.flatMap(row =>
+          Array.isArray(row?.buddyUids) ? row.buddyUids.filter(isUid) : []
+        ))];
+        if (candidates.length > 10000) throw issue('INBOX_CAPACITY');
+        for (let index = 0; index < candidates.length; index += 200) {
+          const batch = candidates.slice(index, index + 200);
+          const result = await session.getUixConvertService().getUin(batch);
+          requireConnection();
+          if (!(result?.uinInfo instanceof Map)) throw issue('PROVIDER_REJECTED');
+          uid = batch.find(candidate => String(result.uinInfo.get(candidate) ?? '') === peerId);
+          if (uid) break;
+        }
+      }
+    }
+    if (!isUid(uid) || uid === self.uid) {
+      diagnostic('contact_lookup', 1);
+      throw issue('PEER_UNVERIFIED');
+    }
+    return uid;
+  }
   async function readFriendRemark(uid, requireConnection) {
     const service = session.getBuddyService();
     if (typeof service.getBuddyRemark !== 'function') return undefined;
     const remarks = await service.getBuddyRemark([uid]);
     requireConnection();
     if (!(remarks instanceof Map)) throw issue('PROVIDER_REJECTED');
-    return typeof remarks.get(uid) === 'string' ? remarks.get(uid) : '';
+    return typeof remarks.get(uid) === 'string' ? remarks.get(uid) : undefined;
   }
   async function fullAction(action,p,echo,requireConnection,admission){
     await verifyLiveIdentity();requireConnection();
     const scope=p.scopePeerIds===undefined?null:Array.isArray(p.scopePeerIds)&&p.scopePeerIds.length<=200&&p.scopePeerIds.every(id=>action==='groups.list'?!!groupCode(id):isId(id))?new Set(p.scopePeerIds):(()=>{throw issue('INPUT');})();
     if (action === 'contacts.get' || action === 'contacts.remark') {
-      const peer = await nativePeer(p.peerId, requireConnection);
-      if (peer.chatType !== 1) throw issue('INPUT');
-      const uid = peer.peerUid;
+      const uid = await contactUid(p.peerId, requireConnection);
       if (action === 'contacts.remark') {
+        if (!isFriend(uid)) throw issue('PEER_UNVERIFIED');
         if (typeof p.remark !== 'string' || p.remark.length > 80 || p.remark.includes('\0')) throw issue('INPUT');
         const service = session.getBuddyService();
         if (typeof service.setBuddyRemark !== 'function' || typeof service.getBuddyRemark !== 'function') throw issue('PROVIDER_REJECTED');
@@ -619,13 +662,28 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         }
         throw issue('OUTCOME_UNKNOWN');
       }
+      let remark = await readFriendRemark(uid, requireConnection);
+      if (!isFriend(uid) && !remark && typeof session.getBuddyService().getBuddyListV2 === 'function') {
+        await session.getBuddyService().getBuddyListV2('0', true, 0);
+        requireConnection();
+        remark = await readFriendRemark(uid, requireConnection);
+      }
       const records = await session.getProfileService().getCoreAndBaseInfo('nodeStore', [uid]);
       requireConnection();
       const profile = records instanceof Map ? records.get(uid) : null;
       const core = profile?.coreInfo ?? profile;
-      if (core?.uin !== p.peerId || (core.uid !== undefined && core.uid !== uid) || !isFriend(uid)) throw issue('PEER_UNVERIFIED');
-      const remark = await readFriendRemark(uid, requireConnection);
-      reply(echo, { peerId: core.uin, nickname: trimText(core.nick, 160), remark: trimText(remark ?? core.remark, 160) });
+      if ((core?.uin && core.uin !== '0' && String(core.uin) !== p.peerId) ||
+          (core?.uid && core.uid !== uid)) {
+        diagnostic('contact_lookup', 2);
+        throw issue('PEER_UNVERIFIED');
+      }
+      const label = trimText(remark ?? core?.remark, 160);
+      if (!isFriend(uid) && !label) {
+        diagnostic('contact_lookup', 3);
+        throw issue('PEER_UNVERIFIED');
+      }
+      diagnostic('contact_lookup', label ? 4 : 5);
+      reply(echo, { peerId: p.peerId, nickname: trimText(core?.nick, 160), remark: label });
       return;
     }
     if(action==='contacts.list'){

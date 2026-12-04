@@ -22,7 +22,8 @@ export async function decodeIncomingVoice(result) {
 }
 
 export async function encodeOutgoingVoice(dataBase64) {
-  const bytes = Buffer.from(dataBase64, 'base64');
+  // WAV chunk offsets are relative to the backing array, including Node's pooled buffers.
+  const bytes = Uint8Array.from(Buffer.from(dataBase64, 'base64'));
   const {encode, getWavFileInfo} = await import('silk-wasm');
   const {fmt, chunkInfo} = getWavFileInfo(bytes);
   const pcm = chunkInfo.find(chunk => chunk.chunkId === 'data');

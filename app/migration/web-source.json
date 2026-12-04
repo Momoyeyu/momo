@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "a652c39a52eb538c00097d5f5c6f5d73ed51175a",
+  "revision": "450521b9b3412790a33fc92bfa84b6a4ddaa5b02",
   "checks": [
-    "a652c39 verified by QQ native codec and Cordis fixtures"
+    "Web CI passed; Node 24.22.3 QQ codec and signed Mac preview verified"
   ],
   "files": {
     "app/.env.example": {
@@ -4903,7 +4903,7 @@
     },
     "app/plugin-host/src/qq-native-worker.cjs": {
       "source": "plugin-host/src/qq-native-worker.cjs",
-      "sha256": "1f2a96ad2e81c4ebee1bec8e00e5a10c4a50a23791540aa86854021256267221",
+      "sha256": "0c4c51efc9ca96332e041840dd0bbb8f80317be43dd740848b4e57b1f4093897",
       "mode": 33188
     },
     "app/plugin-host/src/qq-operations.mjs": {
@@ -4918,12 +4918,12 @@
     },
     "app/plugin-host/src/qq-runtime.mjs": {
       "source": "plugin-host/src/qq-runtime.mjs",
-      "sha256": "12e08d43ba3c1d97fc904618808ec77a5a07e9387e2443463b0e1f4ed965695c",
+      "sha256": "9c47e53b04d43900f3abbcfc23a122342021b6a3d1d416217018decb6d3bb412",
       "mode": 33188
     },
     "app/plugin-host/src/qq-voice.mjs": {
       "source": "plugin-host/src/qq-voice.mjs",
-      "sha256": "0ac3b1c35e944da36e7d5d744814a08cf25c4d44be51fe6b66c215831e161ad1",
+      "sha256": "e8d3de0dd9945c96b4acb6cdd47d4f3585803857dbf385aa36198408e4293d32",
       "mode": 33188
     },
     "app/plugin-host/test/fixtures/installed-qq.mjs": {
@@ -5033,7 +5033,7 @@
     },
     "app/plugin-host/test/qq-native-worker.test.mjs": {
       "source": "plugin-host/test/qq-native-worker.test.mjs",
-      "sha256": "6a4e9b83c98574411550747583ad8e2b34ffa88d89bfcb7528180efa3cc95f96",
+      "sha256": "5c491226b3e91e22801d93a17f513259a6c4db79a0a91ba874f3db5482e3b131",
       "mode": 33188
     },
     "app/plugin-host/test/qq-resources.test.mjs": {
@@ -5087,8 +5087,6 @@
       "mode": 33188
     }
   },
-  "deleted": [
-    "app/frontend/src/pages/settings/QQIdentitySettings.tsx"
-  ],
+  "deleted": [],
   "bootstrapRevision": "13022fbf859dda454258b299e96b81284b3d3d59"
 }

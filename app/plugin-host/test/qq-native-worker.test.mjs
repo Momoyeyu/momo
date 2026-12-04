@@ -738,3 +738,18 @@ test('friend remarks arrive as native metadata, separate from nickname and text'
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(inboundEvents(f)[0].data.sender, { user_id: '654321', nickname: '昵称', remark: '好友备注' });
 });
+
+test('QQ friend remark lookup uses the authenticated friend list while contact indexes are cold', async () => {
+  const f = fixture();
+  await f.auth();
+  f.uix.getUid = async () => ({uidInfo:new Map()});
+  f.buddy.getBuddyListV2 = async () => ({result:0,data:[{buddyUids:['u_peer']}]});
+  f.profile.getUidByUin = () => new Map();
+  f.profile.getCoreAndBaseInfo = () => new Map();
+  f.buddy.isBuddy = () => false;
+  f.buddy.getBuddyRemark = uids => new Map(uids.map(uid=>[uid,'已存在的备注']));
+  await f.worker.request('onebot',{action:'contacts.get',echo:'exact-friend',params:{peerId:'654321'}});
+  const reply=f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='exact-friend').data;
+  assert.deepEqual(reply.data,{peerId:'654321',nickname:'',remark:'已存在的备注'});
+  await expectNativeRejected(f,{action:'contacts.remark',echo:'stranger-write',params:{peerId:'654321',remark:'试写'}},'PEER_UNVERIFIED');
+});
