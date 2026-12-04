@@ -209,37 +209,34 @@ def execute_tool(name: str, args: dict[str, Any]) -> str:
 def run_call(
     call: dict[str, Any], ext: ExtTools | None = None, *, origin='direct'
 ) -> ToolResultMessage:
-    """执行一条 tool_calls 元素，返回 role=tool 的消息。
+    """Admit, execute and project every tool call through the same boundary."""
+    from .social_tools import NAMES as QQ_TOOLS, posthook
 
-    call 的静态形状是 models.ToolCall，但它来自模型输出，故仍做运行时兜底：
-    参数不是合法 JSON 时回一句说明文本，而不是让整回合炸掉。
-    ext：本回合的 MCP 拓展工具表；名字命中时转发给对应 server
-    （失败已由 ExtTools.call 文本化），否则走内置工具。
-    """
-    fn = call.get("function") or {}
-    name = str(fn.get("name") or "")
-    if origin=='minecraft_event':
-        if name not in GAME_EVENT_TOOLS:
-            return {'role':'tool','tool_call_id':call.get('id') or '',
-                    'content':json.dumps({'ok':False,'code':'GAME_ORIGIN_DENIED','error':'An autonomous game event may only use granted game skills, recall or add game memories, and read time. It cannot send external messages, invoke extensions, control other apps or change owner preferences.'})}
-        ext=None  # Even an extension advertising an allowed builtin name cannot shadow it.
-    raw_args = fn.get("arguments") or "{}"
-    try:
-        args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-        if not isinstance(args, dict):
-            args = {}
-    except Exception:
-        return {
-            "role": "tool",
-            "tool_call_id": call.get("id") or "",
-            "content": "工具参数解析失败",
-        }
-    if ext is not None and ext.has(name):
+    name = str((call.get("function") or {}).get("name") or "")
+    args, denial = _tool_prehook(call, name, origin)
+    if denial is not None:
+        content = denial
+    elif ext is not None and origin != "minecraft_event" and name not in QQ_TOOLS and ext.has(name):
         content = ext.call(name, args)
     else:
         content = execute_tool(name, args)
-    return {
-        "role": "tool",
-        "tool_call_id": call.get("id") or "",
-        "content": content,
-    }
+    return {"role": "tool", "tool_call_id": call.get("id") or "", "content": posthook(name, content)}
+
+
+def _tool_prehook(call, name, origin):
+    if origin == "minecraft_event" and name not in GAME_EVENT_TOOLS:
+        return {}, json.dumps({
+            "ok": False, "code": "GAME_ORIGIN_DENIED",
+            "error": "An autonomous game event may only use granted game skills, recall or add game memories, and read time. It cannot send external messages, invoke extensions, control other apps or change owner preferences.",
+        })
+    raw_args = (call.get("function") or {}).get("arguments") or "{}"
+    try:
+        args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+        if isinstance(args, dict):
+            return args, None
+    except (ValueError, TypeError):
+        pass
+    from .social_tools import NAMES as QQ_TOOLS
+    if name in QQ_TOOLS:
+        return {}, json.dumps({"ok": False, "code": "QQ_ARGUMENTS_INVALID"})
+    return {}, "工具参数解析失败"

@@ -697,3 +697,32 @@ test('market and system faces resolve authenticated element artwork, ignoring ar
     'https://qzonestyle.gtimg.cn/qzone/em/e100.gif','https://qzonestyle.gtimg.cn/qzone/em/e100.gif',
     'https://media.giphy.com/media/synthetic123/giphy.gif']);
 });
+
+test('QQ group triggers use typed native elements and retain the actual sender', async () => {
+  const f = fixture();
+  await f.auth();
+  let groupListener;
+  f.nativeSession.getGroupService = () => ({
+    addKernelGroupListener: listener => { groupListener = listener; },
+    getGroupList: () => queueMicrotask(() => groupListener.onGroupListUpdate(0, [{ groupCode: '30003' }])),
+  });
+  f.buddy.isBuddy = () => false;
+  const raw = { chatType: 2, peerUid: '30003', senderUid: 'u_peer', senderUin: '654321',
+    msgTime: '1', sendNickName: '同名', sendMemberName: '主人', peerName: '试验群' };
+  f.messages().onRecvMsg([
+    { ...raw, msgId: '300', elements: [{ elementType: 1, textElement: { content: '@momo', atType: 0 } }] },
+    { ...raw, msgId: '301', elements: [
+      { elementType: 7, replyElement: { replayMsgId: '210', replayMsgSeq: '44', senderUidStr: 'u_self' } },
+      { elementType: 1, textElement: { content: '@momo こんにちは', atType: 2, atNtUid: 'u_self' } },
+    ] },
+  ]);
+  await new Promise(resolve => setImmediate(resolve));
+  const [simulated, actual] = inboundEvents(f).map(frame => frame.data);
+  assert.equal(simulated.mentioned_self, false);
+  assert.equal(actual.mentioned_self, true);
+  assert.equal(actual.user_id, '654321');
+  assert.equal(actual.sender.nickname, '同名');
+  assert.equal(actual.sender.card, '主人');
+  assert.equal(actual.reply_message_id, '210');
+  assert.equal(actual.reply_sequence, '44');
+});

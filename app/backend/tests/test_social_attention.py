@@ -1,5 +1,6 @@
 """One activated brain, actual presentation ownership, and private peer context."""
 
+import json
 import threading
 import time
 from contextlib import contextmanager
@@ -497,7 +498,7 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
         deadline = time.monotonic() + 2
         while core.active and time.monotonic() < deadline:
             time.sleep(.01)
-        assert prompts == ["remote question", "local hello", "remote question"]
+        assert [json.loads(prompts[0])["body"], prompts[1], json.loads(prompts[2])["body"]] == ["remote question", "local hello", "remote question"]
         assert len(db.query("SELECT * FROM messages WHERE role='user' AND text='remote question'")) == 1
         assert db.query("SELECT status FROM inbox WHERE source='qq'")[0]["status"] == "completed"
     finally:

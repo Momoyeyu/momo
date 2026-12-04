@@ -52,12 +52,12 @@ def _params(action, values):
     if not isinstance(values,dict):
         raise SocialError('QQ operation arguments must be an object')
     allowed = {
-        'contacts.list': {'limit','cursor'}, 'history.list': {'peerId','groupId','limit','beforeMessageId'},
+        'contacts.list': {'limit','cursor'}, 'history.list': {'peerId','groupId','limit','beforeMessageId','messageId'},
         'private.send': {'peerId','text'}, 'group.send': {'peerId','groupId','text'},
         'media.send': {'peerId','groupId','mediaId','text'},
         'media.fetch': {'peerId','groupId','messageId','elementId'}, 'media.incoming': {'peerId','messageId','elementId'},
         'friends.listRequests': {'limit','cursor'}, 'friends.respond': {'requestId','peerId','approve','reason'},
-        'groups.list': {'limit','cursor'}, 'groups.members': {'peerId','groupId','limit','cursor'},
+        'groups.list': {'limit','cursor'}, 'groups.members': {'peerId','groupId','limit','cursor','memberId'},
         'groups.manage': {'peerId','groupId','operation','memberId','name','durationSeconds','enabled'},
     }[action]
     if set(values)-allowed:
@@ -95,6 +95,14 @@ def _params(action, values):
     for name in ('cursor','beforeMessageId'):
         if name in params:
             params[name]=_token(params[name],name)
+    if action == 'history.list' and 'messageId' in params:
+        if 'beforeMessageId' in params:
+            raise SocialError('Choose an exact message or a page')
+        params['messageId'] = _token(params['messageId'], 'message reference')
+    if action == 'groups.members' and 'memberId' in params:
+        if 'cursor' in params:
+            raise SocialError('Choose an exact member or a page')
+        params['memberId'] = _id(params['memberId'], 'member number')
     if action=='friends.respond':
         request_id=params.get('requestId')
         if not isinstance(request_id,str) or not re.fullmatch(r'u_[A-Za-z0-9_-]{1,128}:[0-9]{1,20}',request_id):
@@ -278,17 +286,32 @@ def filter_action_result(store, authorization, result):
             key='requests'
         elif action=='groups.members':
             rows=page('members')
-            items=[_public_row(row,('peerId','name','card','role')) for row in rows[:100]]
+            from .qq_context import person
+            peer = auth['peerId']
+            items = []
+            for row in rows:
+                member = row.get('peerId') if isinstance(row, dict) else None
+                if not isinstance(member, str) or not re.fullmatch(r'[1-9][0-9]{0,19}', member):
+                    continue
+                if auth['params'].get('memberId', member) != member or not store._peer_allowed(account, member):
+                    continue
+                fields = _public_row(row, ('name', 'card', 'role'))
+                items.append({**person(account, peer, member, {'nickname': fields.get('name', ''), 'groupCard': fields.get('card', '')}), 'role': fields.get('role')})
             key='members'
         elif action=='history.list':
             rows=page('messages')
+            from .qq_context import metadata, project
             remaining_text=32000
             items=[]
             for row in rows:
                 if authorization.get('peerId','').startswith('group:') and account['allowlistEnabled'] and (not isinstance(row,dict) or row.get('senderId')!=account['expectedSelfId'] and not store._peer_allowed(account,row.get('senderId'))):
                     continue
                 clean=_public_row(row,('messageId','senderId','text','at','time'))
-                if clean is None:
+                if (clean is None or not isinstance(clean.get('senderId'),str)
+                    or not re.fullmatch(r'[1-9][0-9]{0,19}',clean['senderId'])
+                    or not isinstance(clean.get('messageId'),str)
+                    or auth['params'].get('messageId',clean['messageId']) != clean['messageId']
+                    or (not auth['peerId'].startswith('group:') and clean['senderId'] not in {auth['peerId'], account['expectedSelfId']})):
                     continue
                 if isinstance(clean.get('text'),str):
                     clean['text']=clean['text'][:remaining_text]
@@ -307,9 +330,12 @@ def filter_action_result(store, authorization, result):
                         if type(ref.get('size',0)) is not int or not 0<=ref.get('size',0)<=10*1024*1024:
                             continue
                         refs.append(ref)
-                if refs:
-                    clean['attachments']=refs
-                items.append(clean)
+                item = project(account, auth['peerId'], clean['senderId'], clean['messageId'],
+                               clean.get('text', ''), metadata(row), refs)
+                if clean.get('time'):
+                    notice = item.pop("handlingNotice")
+                    item.update(time=clean["time"], handlingNotice=notice)
+                items.append(item)
             key='messages'
         elif action in {'media.fetch','media.incoming'}:
             encoded=result.get('dataBase64')

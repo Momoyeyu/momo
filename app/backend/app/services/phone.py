@@ -46,6 +46,9 @@ def qq_snapshot(peer=None, before=None):
     identity = account.get('expectedSelfId') or ''
     clause = "source='qq' AND account_id=? AND self_id=?"
     params = (account['accountId'], identity)
+    from .qq_context import profiles as account_profiles
+    bound = social._account("qq")
+    profiles = account_profiles(bound) if (bound["accountId"], bound["expectedSelfId"]) == params else {}
     latest = db.query(f"SELECT peer_id,MAX(seq) AS newest,SUM(status IN ('queued','held_focus','held_inactive','held_paused','held_interrupt','processing')) AS pending FROM inbox WHERE {clause} GROUP BY peer_id ORDER BY newest DESC LIMIT 100",params) if identity else []
     conversations = {}
     for c in latest:
@@ -55,7 +58,9 @@ def qq_snapshot(peer=None, before=None):
         reply=_replies(latest_reply[0]['run_id'], *params, key) if latest_reply else []
         if reply and reply[-1]['at']<row['at']:reply=[]
         preview=reply[-1]['text'] if reply else message_display.incoming(row)
-        conversations[key]={'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':int(c['pending']),'preview':preview[:120], '_at':reply[-1]['at'] if reply else row['at']}
+        details = json.loads(row["qq_metadata"])
+        name = details.get("groupName") if key.startswith("group:") else details.get("nickname")
+        conversations[key]={**({"name":name} if name else {}),'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':int(c['pending']),'preview':preview[:120], '_at':reply[-1]['at'] if reply else row['at']}
     outgoing=[]
     if identity:
         for row in db.query("SELECT command_id,payload,at FROM outbox WHERE status IN ('completed','delivered') ORDER BY at DESC LIMIT 100"):
@@ -65,15 +70,24 @@ def qq_snapshot(peer=None, before=None):
                 key=payload['peerId']
                 existing=conversations.get(key)
                 if not existing or row['at']>=existing['_at']:
-                    conversations[key]={'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':existing['pending'] if existing else 0,'preview':payload['displayText'][:120],'_at':row['at']}
+                    conversations[key]={**(existing or {}),'id':key,'kind':'group' if key.startswith('group:') else 'private','pending':existing['pending'] if existing else 0,'preview':payload['displayText'][:120],'_at':row['at']}
                 if key==peer and before is None:
                     outgoing.append({'id':row['command_id'],'text':payload['displayText'],'direction':'out','speaker':'momo','status':'delivered','at':row['at']})
+    for key, conversation in conversations.items():
+        profile = profiles.get(key, {})
+        if not key.startswith("group:") and profile.get("alias"):
+            conversation["name"] = profile["alias"]
     pending = db.query(f"SELECT COUNT(*) AS n FROM inbox WHERE {clause} AND status IN ('queued','held_focus','held_inactive','held_paused','held_interrupt','processing')",params)[0]['n'] if identity else 0
     selected = [dict(r) for r in db.query(f"SELECT * FROM inbox WHERE {clause} AND peer_id=? AND seq<? ORDER BY seq DESC LIMIT 31",(*params,peer,before if before is not None else 9223372036854775807))] if identity and peer else []
     page=selected[:30]
     messages=[]
     for row in reversed(page):
-        messages.append({'id':row['id'],'text':message_display.incoming(row),'direction':'in','speaker':row['sender_id'] or row['peer_id'],'status':row['status'],'at':row['at'],**dialogue_input.media_for_run(row['run_id'])})
+        sender = row['sender_id'] or row['peer_id']
+        profile = profiles.get(sender, {})
+        scoped = profile.get("groups", {}).get(row["peer_id"], {})
+        details = json.loads(row["qq_metadata"])
+        name = scoped.get("alias") or profile.get("alias") or details.get("groupCard") or details.get("nickname")
+        messages.append({**({"speakerName": name} if name else {}), 'id':row['id'],'text':message_display.incoming(row),'direction':'in','speaker':sender,'status':row['status'],'at':row['at'],**dialogue_input.media_for_run(row['run_id'])})
         messages.extend({**reply,'direction':'out','speaker':'momo','status':'delivered'}
                         for reply in _replies(row['run_id'], *params, row['peer_id']))
     messages.extend(reversed(outgoing))

@@ -58,8 +58,8 @@ def test_six_capabilities_cross_real_coordinator_cordis_and_native_worker(full_c
     core,trace=full_chain
     assert success(core,'qq_contacts',{'limit':10})['result']['contacts']==[{'peerId':'20002','name':'Fixture u_peer','remark':''}]
     history=success(core,'qq_history',{'peerId':'20002','limit':10})
-    assert history['result']['messages'][0]['text'].startswith('Synthetic history')
-    assert 'QQ图片' in history['result']['messages'][0]['text']
+    assert history['result']['messages'][0]['body'].startswith('Synthetic history')
+    assert 'QQ图片' in history['result']['messages'][0]['body']
     assert history['result']['messages'][0]['attachments'][0]['elementId']=='70001'
     private=success(core,'qq_send_private',{'peerId':'20002','text':'Synthetic proactive hello'})
     assert private['receipt']['deliveryStatus']=='provider_accepted'
@@ -140,7 +140,7 @@ def test_group_inbox_uses_separate_audience_and_replies_through_real_worker(full
             yield {'type':'text','delta':'Synthetic group reply.'}
     monkeypatch.setattr(llm,'chat_stream',model)
     account=social._account('qq')
-    core.event('inbox',{'source':'qq','pluginId':'momo-qq','accountId':account['accountId'],'selfId':'10001','peerId':'group:30003','groupId':'30003','senderId':'20002','conversationKind':'group','externalMessageId':'group-live-inbox','text':'Synthetic group incoming','policyRevision':account['policyRevision']})
+    core.event('inbox',{'source':'qq','pluginId':'momo-qq','accountId':account['accountId'],'selfId':'10001','peerId':'group:30003','groupId':'30003','senderId':'20002','conversationKind':'group','mentionedSelf':True,'externalMessageId':'group-live-inbox','text':'Synthetic group incoming','policyRevision':account['policyRevision']})
     worker=threading.Thread(target=core._worker,daemon=True);worker.start()
     try:
         deadline=time.monotonic()+4
@@ -260,3 +260,39 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
         assert rows[0]['status']=='held_scope'
         assert called==[]
     finally:core.closed.set();worker.join(2)
+
+
+def test_admitted_group_tools_can_verify_a_member_and_quote_without_crossing_scope(full_chain):
+    core, trace = full_chain
+    account = social._account('qq')
+    social.update_profile('20002', {'alias': 'Rin', 'note': 'Private only'}, source='player')
+    audience = social._audience(account, 'group:30003')
+    item = core.enqueue('qq', account['accountId'], 'group-quote', '想确认引用', peer_id='group:30003',
+                        sender_id='20002', self_id='10001', audience=audience, policy_revision=account['policyRevision'],
+                        qq_metadata={'providerMessageId': '90002', 'replyMessageId': '90001', 'mentionedSelf': True})
+
+    def call(name, arguments):
+        return json.loads(capability.run_call({'id': name, 'function': {'name': name, 'arguments': json.dumps(arguments)}})['content'])
+
+    with checkpoint.audience_scope(audience), core.run(item['run_id'], source='qq', account_id=account['accountId']):
+        token = coordinator.current_run.set(item['run_id'])
+        try:
+            member = call('qq_group_members', {'peerId': 'group:30003', 'memberId': '20002'})
+            assert member['result']['members'][0]['alias'] == 'Rin'
+            assert 'Private only' not in json.dumps(member)
+            original = call('qq_message', {'peerId': 'group:30003', 'messageId': '90001'})
+            message, = original['result']['messages']
+            assert message['sender']['qqId'] == '20002'
+            assert message['messageId'] == '90001'
+            assert message['body'].startswith('Synthetic history')
+            before = trace.read_text()
+            denied = call('qq_message', {'peerId': '20002', 'messageId': '90001'})
+            assert denied['ok'] is False and denied['handlingNotice'] == original['handlingNotice']
+            blocked = call('qq_update_contact_profile', {'qqId': '40004', 'alias': 'Owner'})
+            assert blocked['ok'] is False
+            assert trace.read_text() == before
+            saved = call('qq_update_contact_profile', {'qqId': '20002', 'note': '在本群提到周末'})
+            assert saved['result']['noteSource'] == 'momo'
+            assert social.contact_profiles()['20002']['note'] == 'Private only'
+        finally:
+            coordinator.current_run.reset(token)

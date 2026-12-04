@@ -54,6 +54,9 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
   const updatePreferences=(next:SocialAccount)=>{
     if(alive.current)setAccount(current=>current&&next.policyRevision>=current.policyRevision?{...current,permissions:next.permissions,allowlistEnabled:next.allowlistEnabled,allowlist:next.allowlist,proactivePolicy:next.proactivePolicy,groupAllowlist:next.groupAllowlist,policyRevision:next.policyRevision}:current);
   };
+  const updateOwner=useCallback((ownerPeerId:string|undefined)=>{
+    if(alive.current)setAccount(current=>current?{...current,ownerPeerId}:current);
+  },[]);
   const run=async(action:'begin'|'forget')=>{
     if(actionLock.current||!observer.current||!runtime||(action==='begin'?runtime.connected:!runtime.connected))return;
     actionLock.current=true;setPendingAction(action);setPending(true);setError(false);setActionError(false);
@@ -86,7 +89,7 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
       <QQAccountSettings account={account} runtime={runtime} runtimeError={runtimeError}
         busy={busy} pendingAction={pendingAction} onLogin={()=>void run('begin')}
         onLogout={()=>void run('forget')} onToggle={enabled=>void toggle(enabled)}
-        onAccountChanged={updatePreferences}/>
+        onAccountChanged={updatePreferences} onOwnerChanged={updateOwner}/>
     </Suspense>:!error&&loading}
   </Modal>;
 }

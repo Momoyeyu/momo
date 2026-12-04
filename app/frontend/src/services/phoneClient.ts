@@ -1,11 +1,11 @@
 import type {ImageRef} from '../lib/types';
 import {apiJson} from './http';
-export interface PhoneMessage {id:string;text:string;voices?:string[]; images?:ImageRef[];direction:'in'|'out';speaker:string;status:string;at:string}
+export interface PhoneMessage {id:string;text:string;voices?:string[]; images?:ImageRef[];direction:'in'|'out';speaker:string;speakerName?:string;status:string;at:string}
 export interface PhoneDraft {runId:string;segmentId:string;text:string;phase:'typing'|'sending'}
 export interface PhoneActivity {eventId?:string;runId?:string;peerId?:string;source:string;toolSource?:string;accountId?:string}
 export interface PhoneSnapshot {
  apps:{id:string;provider:string;name:string;enabled:boolean;pending:number}[];accountKey:string;pending:number;
- conversations:{id:string;kind:'private'|'group';pending:number;preview:string}[];
+ conversations:{id:string;name?:string;kind:'private'|'group';pending:number;preview:string}[];
  messages:PhoneMessage[];operations:{id:string;status:string;action:string;segmentId?:string;runId?:string}[];hasMore:boolean;nextBefore:number|null;
  activity:PhoneActivity|null;
  lastActivity?:PhoneActivity|null;

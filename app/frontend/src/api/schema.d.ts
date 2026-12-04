@@ -1552,6 +1552,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/social/accounts/{provider}/contact-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Contact Profiles */
+        get: operations["contact_profiles_api_social_accounts__provider__contact_profiles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/social/accounts/{provider}/contact-profiles/{peer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Contact Profile */
+        put: operations["update_contact_profile_api_social_accounts__provider__contact_profiles__peer__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/social/accounts/{provider}/disconnect": {
         parameters: {
             query?: never;
@@ -1576,7 +1610,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Owner Binding */
+        get: operations["owner_binding_api_social_accounts__provider__owner_challenge_get"];
         put?: never;
         /** Owner Challenge */
         post: operations["owner_challenge_api_social_accounts__provider__owner_challenge_post"];
@@ -2150,6 +2185,17 @@ export interface components {
             label: string;
             /** Peerid */
             peerId: string;
+        };
+        /** ContactProfileIn */
+        ContactProfileIn: {
+            /** Alias */
+            alias: string;
+            /** Groupid */
+            groupId?: string | null;
+            /** Note */
+            note: string;
+            /** Selfid */
+            selfId: string;
         };
         /** ControlIn */
         ControlIn: {
@@ -5600,7 +5646,107 @@ export interface operations {
             };
         };
     };
+    contact_profiles_api_social_accounts__provider__contact_profiles_get: {
+        parameters: {
+            query: {
+                selfId: string;
+            };
+            header?: never;
+            path: {
+                provider: "qq";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_contact_profile_api_social_accounts__provider__contact_profiles__peer__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "qq";
+                peer: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactProfileIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     disconnect_api_social_accounts__provider__disconnect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "qq";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    owner_binding_api_social_accounts__provider__owner_challenge_get: {
         parameters: {
             query?: never;
             header?: never;

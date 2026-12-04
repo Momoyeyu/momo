@@ -473,7 +473,14 @@ export class PluginHost {
         if (!mutation) checkCurrent();
         // Native operation results are returned privately; only original
         // command facts are broadcast as receipts (never bytes/contact lists).
-        return {result,receipt:this.receipt(command,'completed',{deliveryStatus:mutation?(result?.deliveryStatus ?? 'provider_accepted'):'queried',...(typeof result?.externalMessageId==='string'&&result.externalMessageId.length<=200?{externalMessageId:result.externalMessageId}:{})})};
+        const facts = { deliveryStatus: mutation ? result?.deliveryStatus ?? 'provider_accepted' : 'queried' };
+        if (typeof result?.externalMessageId === 'string' && result.externalMessageId.length <= 200) {
+          facts.externalMessageId = result.externalMessageId;
+        }
+        if (typeof result?.externalMessageSequence === 'string' && /^[1-9][0-9]{0,24}$/.test(result.externalMessageSequence)) {
+          facts.externalMessageSequence = result.externalMessageSequence;
+        }
+        return { result, receipt: this.receipt(command, 'completed', facts) };
       } catch(cause) {
         if (mutation && cause?.submitted === true) {
           this.unresolved.set(command.commandId,command);this.paused=true;this.awaitingGrant=false;

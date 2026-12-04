@@ -438,6 +438,66 @@ class SocialAccounts:
         return "owner" if not peer.startswith("group:") and account.get("ownerPeerId") == peer else "social:" + hashlib.sha256(
             json.dumps([account["provider"], account["accountId"], peer], separators=(",", ":")).encode()).hexdigest()
 
+    def contact_profiles(self, *, self_id=None):
+        from .qq_context import profiles
+        with self.lock:
+            account = self._account("qq")
+            if self_id is not None and self_id != account["expectedSelfId"]:
+                raise SocialError("QQ account changed")
+            return copy.deepcopy(profiles(account))
+
+    def update_profile(self, peer_id, patch, *, source, group=None, self_id=None, revision=None):
+        from .social_actions import _id
+        from .qq_context import profiles
+        peer_id = _id(peer_id, "contact number")
+        if not isinstance(patch, dict) or not patch or set(patch) - {"alias", "note"}:
+            raise SocialError("Choose a QQ contact alias or note")
+        for key, value in patch.items():
+            if not isinstance(value, str) or len(value) > (80 if key == "alias" else 1000) or "\x00" in value:
+                raise SocialError("Invalid QQ contact alias or note")
+        with self.lock:
+            data = self._read()
+            account = data.get("qq", self._default("qq"))
+            identity = account["expectedSelfId"]
+            if (not identity or peer_id == identity or self_id is not None and self_id != identity
+                or revision is not None and revision != account["policyRevision"]
+                or group is not None and not self._scope_allowed(account, group)):
+                raise SocialError("QQ account or contact changed")
+            current = profiles(account).copy()
+            profile = copy.deepcopy(current.get(peer_id, {}))
+            group_profiles = profile.get("groups", {})
+            target = group_profiles.get(group, {}) if group else profile
+            for key, value in patch.items():
+                origin = key + "Source"
+                if source == "momo" and target.get(origin) == "player":
+                    raise SocialError("This QQ contact field is managed by the local player")
+                if value.strip():
+                    target.update({key: value.strip(), origin: source})
+                else:
+                    target.pop(key, None)
+                    target.pop(origin, None)
+            if group:
+                if target:
+                    group_profiles[group] = target
+                else:
+                    group_profiles.pop(group, None)
+                if len(group_profiles) > 200:
+                    raise SocialError("QQ group profile limit reached")
+                if group_profiles:
+                    profile["groups"] = group_profiles
+                else:
+                    profile.pop("groups", None)
+            if profile:
+                current[peer_id] = profile
+            else:
+                current.pop(peer_id, None)
+            if len(current) > 2000:
+                raise SocialError("QQ contact profile limit reached")
+            account.setdefault("contactProfiles", {})[identity] = current
+            data["qq"] = account
+            self._write(data)
+            return copy.deepcopy(target)
+
     def authorize_event(self, event):
         if not mods.integration_root("momo.qq"):
             return None
@@ -495,9 +555,15 @@ class SocialAccounts:
                     data[provider] = account
                     self._write(data)
                     return None
+            from .qq_context import accepted_quote, metadata
+            details = metadata(event)
+            reply = account["permissions"]["reply"]
+            if kind == "group":
+                reply = reply and (details.get("mentionedSelf") is True
+                                   or accepted_quote(account, peer, details.get("replyMessageId"), details.get("replySequence")))
             audience = self._audience(account, peer)
-            return {**event, "policyRevision": account["policyRevision"], "audience": audience,
-                    "pluginId": account["id"], "allowReply": account["permissions"]["reply"]}
+            return {**event, "qqMetadata": details, "policyRevision": account["policyRevision"], "audience": audience,
+                    "pluginId": account["id"], "allowReply": reply}
 
     def authorize_send(self, account_id, peer_id, revision, *, audience):
         if not mods.integration_root("momo.qq"):
@@ -525,11 +591,12 @@ class SocialAccounts:
         return filter_action_result(self, authorization, result)
 
     def owner_challenge(self, provider, peer_id):
-        peer = _identifier(peer_id, "contact identity")
+        from .social_actions import _id
+        peer = _id(peer_id, "contact number")
         with self.lock:
             data = self._read()
             account = data.get(provider, self._default(provider))
-            if not account["enabled"] or not account["permissions"]["receive"] or not self._peer_allowed(account, peer):
+            if not account["enabled"] or account.get("quarantined") or peer == account["expectedSelfId"] or not account["permissions"]["receive"] or not self._peer_allowed(account, peer):
                 raise SocialError("Enable receiving from this contact before linking identity")
             challenge = "momo-link-" + secrets.token_urlsafe(18)
             expires = time.time() + 300

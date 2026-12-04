@@ -73,7 +73,7 @@ class Coordinator:
                 source TEXT NOT NULL, account_id TEXT NOT NULL, external_id TEXT NOT NULL,
                 text TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT NOT NULL,
                 at TEXT NOT NULL, UNIQUE(source,account_id,external_id))""")
-            additions = {"peer_id": "TEXT NOT NULL DEFAULT ''", "sender_id": "TEXT NOT NULL DEFAULT ''", "self_id": "TEXT NOT NULL DEFAULT ''", "audience": "TEXT NOT NULL DEFAULT 'owner'", "policy_revision": "TEXT NOT NULL DEFAULT ''", "raw_external_id": "TEXT NOT NULL DEFAULT ''", "retry_of": "TEXT NOT NULL DEFAULT ''", "attachments": "TEXT NOT NULL DEFAULT '[]'", "display_text": "TEXT"}
+            additions = {"peer_id": "TEXT NOT NULL DEFAULT ''", "sender_id": "TEXT NOT NULL DEFAULT ''", "self_id": "TEXT NOT NULL DEFAULT ''", "audience": "TEXT NOT NULL DEFAULT 'owner'", "policy_revision": "TEXT NOT NULL DEFAULT ''", "raw_external_id": "TEXT NOT NULL DEFAULT ''", "retry_of": "TEXT NOT NULL DEFAULT ''", "attachments": "TEXT NOT NULL DEFAULT '[]'", "display_text": "TEXT", "qq_metadata": "TEXT NOT NULL DEFAULT '{}'"}
             columns = {r["name"] for r in c.execute("PRAGMA table_info(inbox)")}
             for name, declaration in additions.items():
                 if name not in columns:
@@ -81,6 +81,13 @@ class Coordinator:
             c.execute("""CREATE TABLE IF NOT EXISTS outbox (
                 command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, epoch INTEGER NOT NULL,
                 status TEXT NOT NULL, payload TEXT NOT NULL, receipt TEXT, at TEXT NOT NULL)""")
+            c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
+            c.execute("""CREATE INDEX IF NOT EXISTS qq_observed_scope
+                ON inbox(account_id,self_id,peer_id,seq) WHERE status='observed'""")
+            c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_message
+                ON outbox(json_extract(receipt,'$.externalMessageId')) WHERE status IN ('completed','delivered')""")
+            c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_sequence
+                ON outbox(json_extract(receipt,'$.externalMessageSequence')) WHERE status IN ('completed','delivered')""")
             c.execute("CREATE TABLE IF NOT EXISTS command_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,command_id TEXT NOT NULL,receipt TEXT NOT NULL,at TEXT NOT NULL)")
 
     def start(self):
@@ -324,9 +331,17 @@ class Coordinator:
         elif name == "inbox":
             if data.get("source") in {"qq"}:
                 from .social import social
+                self.schema()
                 normalized = social.authorize_event(data)
                 if normalized:
-                    self.enqueue(normalized["source"], normalized["accountId"], normalized["externalMessageId"], normalized["text"], peer_id=normalized["peerId"], sender_id=normalized["senderId"], self_id=normalized["selfId"], audience=normalized["audience"], policy_revision=str(normalized["policyRevision"]), attachments=normalized.get("attachments", []), display_text=normalized.get("displayText"))
+                    self.enqueue(
+                        normalized["source"], normalized["accountId"], normalized["externalMessageId"], normalized["text"],
+                        peer_id=normalized["peerId"], sender_id=normalized["senderId"], self_id=normalized["selfId"],
+                        audience=normalized["audience"], policy_revision=str(normalized["policyRevision"]),
+                        attachments=normalized.get("attachments", []), display_text=normalized.get("displayText"),
+                        qq_metadata=normalized["qqMetadata"],
+                        observed=normalized["conversationKind"] == "group" and not normalized["allowReply"],
+                    )
                 if data.get("inboxId") and self.host:
                     def ack():
                         try:
@@ -360,7 +375,7 @@ class Coordinator:
             return "held_interrupt"
         return "queued"
 
-    def enqueue(self, source, account, external_id, text, *, peer_id="", sender_id="", self_id="", audience="owner", policy_revision="", attachments=None, display_text=None):
+    def enqueue(self, source, account, external_id, text, *, peer_id="", sender_id="", self_id="", audience="owner", policy_revision="", attachments=None, display_text=None, qq_metadata=None, observed=False):
         if source not in {"meeting", "qq", "virtual"}:
             raise CoordinationError("Unsupported message source")
         if len(str(text).encode('utf-8')) > 262144:
@@ -369,15 +384,21 @@ class Coordinator:
         # Provider ids are local to an account AND peer, never globally unique.
         canonical = json.dumps([self_id, peer_id, external_id], ensure_ascii=False, separators=(",", ":")) if peer_id else str(external_id)
         with self.condition:
-            pending_status = self._pending_status(source)
+            pending_status = "observed" if observed else self._pending_status(source)
             with db.tx() as c:
                 duplicate = c.execute("SELECT id FROM inbox WHERE source=? AND account_id=? AND external_id=?", (source, account, canonical)).fetchone()
                 pending = c.execute("SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')").fetchone()
-                if not duplicate and (pending[0] >= 128 or pending[1] + len(str(text).encode('utf-8')) > 2097152):
+                if not observed and not duplicate and (pending[0] >= 128 or pending[1] + len(str(text).encode('utf-8')) > 2097152):
                     raise CoordinationError("Message inbox is full; please retry later")
                 inserted = c.execute("INSERT OR IGNORE INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,sender_id,self_id,audience,policy_revision,raw_external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (uuid.uuid4().hex, source, account, canonical, text, pending_status, uuid.uuid4().hex, db.now_iso(), peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id)))
+                if inserted.rowcount and observed:
+                    c.execute("""DELETE FROM inbox WHERE source='qq' AND status='observed'
+                        AND account_id=? AND self_id=? AND peer_id=? AND seq NOT IN (
+                            SELECT seq FROM inbox WHERE source='qq' AND status='observed'
+                            AND account_id=? AND self_id=? AND peer_id=? ORDER BY seq DESC LIMIT 100
+                        )""", (account, self_id, peer_id, account, self_id, peer_id))
                 if inserted.rowcount:
-                    c.execute("UPDATE inbox SET attachments=?,display_text=? WHERE source=? AND account_id=? AND external_id=?", (json.dumps(attachments or []), display_text, source, account, canonical))
+                    c.execute("UPDATE inbox SET attachments=?,display_text=?,qq_metadata=? WHERE source=? AND account_id=? AND external_id=?", (json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False), source, account, canonical))
                 row = c.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", (source, account, canonical)).fetchone()
             self.condition.notify_all()
         return dict(row) | {"acceptedNew": inserted.rowcount == 1}
@@ -1034,7 +1055,7 @@ class Coordinator:
 
     def social_action(self, action, arguments):
         """Model QQ actions share the active run, never a channel-owned brain."""
-        from .social import social
+        from .social import SocialError, social
         from . import checkpoint, social_media
         run_id = current_run.get()
         with self.condition:
@@ -1054,7 +1075,20 @@ class Coordinator:
                 if not local or social._account('qq').get('permissions',{}).get('media') is not True or not social._account('qq').get('enabled'):
                     raise CoordinationError("QQ media library is not granted")
                 return {'items': social_media.listing()}
-            authorization = social.authorize_action(action,arguments,audience=checkpoint.audience(),local_owner=local)
+            incoming = rows[0]
+            if not local and incoming["source"] != "qq":
+                raise CoordinationError("QQ tools require a QQ conversation or the local player")
+            if action in {"profile.read", "profile.write"}:
+                with social.lock:
+                    return self._qq_profile_action(action, arguments, local, incoming, social)
+            revision = incoming["policy_revision"]
+            if not local and not (revision.isascii() and revision.isdigit()):
+                raise SocialError("QQ conversation authorization is unavailable")
+            scope = {} if local else {"account_id": incoming["account_id"], "revision": int(revision)}
+            authorization = social.authorize_action(action, arguments, audience=checkpoint.audience(), local_owner=local, **scope)
+            if not local and (authorization["peerId"] != incoming["peer_id"]
+                              or authorization["expectedSelfId"] != incoming["self_id"]):
+                raise CoordinationError("QQ operation cannot access another conversation")
         native_args = dict(authorization['params'])
         if action == 'media.send':
             native_args.pop('mediaId',None)
@@ -1076,6 +1110,41 @@ class Coordinator:
         # Receipts describe the original operation, not a fabricated read/sent
         # claim. Query bytes/contact data are never copied into event receipts.
         return {'result':filtered,'receipt':{k:receipt[k] for k in ('commandId','status','deliveryStatus','externalMessageId') if k in receipt}}
+
+    @staticmethod
+    def _qq_profile_action(action, arguments, local, incoming, social):
+        from .qq_context import person, profiles
+        from .social_actions import _id
+
+        if set(arguments) - ({"qqId", "alias", "note"} if action == "profile.write" else {"qqId"}):
+            raise CoordinationError("Invalid QQ contact profile arguments")
+        sender = _id(arguments.get("qqId"), "contact number")
+        account = social._account("qq")
+        if not account["enabled"] or account.get("quarantined") or not account["permissions"].get("contacts"):
+            raise CoordinationError("QQ contact profiles are not granted")
+        if local:
+            peer = sender
+            known = (sender == account.get("ownerPeerId") or sender in profiles(account)
+                     or any(item["peerId"] == sender for item in account["allowlist"])
+                     or bool(db.query("""SELECT 1 FROM inbox WHERE source='qq' AND account_id=?
+                                    AND self_id=? AND sender_id=? LIMIT 1""",
+                                      (account["accountId"], account["expectedSelfId"], sender))))
+            if not known or not social._peer_allowed(account, sender):
+                raise CoordinationError("This contact is outside the known QQ scope")
+        else:
+            peer = incoming["peer_id"]
+            if (sender != incoming["sender_id"] or incoming["account_id"] != account["accountId"]
+                or incoming["self_id"] != account["expectedSelfId"]
+                or incoming["policy_revision"] != str(account["policyRevision"])
+                or incoming["audience"] != social._audience(account, peer)
+                or not social._scope_allowed(account, peer) or not social._peer_allowed(account, sender)):
+                raise CoordinationError("This contact is outside the admitted QQ conversation")
+        if action == "profile.write":
+            patch = {key: arguments[key] for key in ("alias", "note") if key in arguments}
+            social.update_profile(sender, patch, source="momo", group=peer if peer.startswith("group:") else None,
+                                  self_id=account["expectedSelfId"], revision=account["policyRevision"])
+            account = social._account("qq")
+        return {"result": person(account, peer, sender, {})}
 
     def command(self, method, params, run_id=None):
         run_id = run_id or current_run.get()
@@ -1209,7 +1278,7 @@ class Coordinator:
                     if first["source"] in {"qq"}:
                         from .social import social
                         from .turn_context import validate_plugin_context
-                        incoming = {"source": first["source"], "accountId": first["account_id"], "peerId": first["peer_id"], "senderId": first["sender_id"], "selfId": first["self_id"], "conversationKind": "group" if first["peer_id"].startswith("group:") else "private", "groupId": first["peer_id"][6:] if first["peer_id"].startswith("group:") else None, "externalMessageId": first["raw_external_id"], "text": first["text"], "policyRevision": int(first["policy_revision"] or 0), "attachments": json.loads(first["attachments"])}
+                        incoming = {"source": first["source"], "accountId": first["account_id"], "peerId": first["peer_id"], "senderId": first["sender_id"], "selfId": first["self_id"], "conversationKind": "group" if first["peer_id"].startswith("group:") else "private", "groupId": first["peer_id"][6:] if first["peer_id"].startswith("group:") else None, "externalMessageId": first["raw_external_id"], "text": first["text"], "policyRevision": int(first["policy_revision"] or 0), "attachments": json.loads(first["attachments"]), **json.loads(first["qq_metadata"])}
                         normalized = social.authorize_event(incoming)
                         if normalized is None or normalized["audience"] != first["audience"] or not normalized["allowReply"]:
                             self.inbox_status(first["id"], "held_scope")
@@ -1254,7 +1323,16 @@ class Coordinator:
                                 if normalized is None or normalized['audience'] != first['audience'] or not normalized['allowReply']:
                                     self.inbox_status(first['id'], 'held_scope')
                                     continue
-                        events = list(turn.run_turn(content, run_id=rid, source=first["source"], external_message_id=json.dumps([first["account_id"], first["peer_id"], first["external_id"]]), audience=first["audience"], retry_of=first["retry_of"] or None, plugin_context=plugin_context, expected_generation=run_generation))
+                        def verify_authority(*, refresh=False):
+                            if not self.valid_run(rid) or self.epoch != run_epoch:
+                                raise CoordinationError("QQ conversation was withdrawn")
+                            if refresh:
+                                current = social.authorize_event(incoming)
+                                if current is None or not current["allowReply"] or current["audience"] != first["audience"]:
+                                    raise CoordinationError("QQ conversation authorization changed")
+
+                        events = list(turn.run_turn(content, run_id=rid, source=first["source"], external_message_id=json.dumps([first["account_id"], first["peer_id"], first["external_id"]]), audience=first["audience"], retry_of=first["retry_of"] or None, plugin_context=plugin_context, expected_generation=run_generation,
+                                                    validate_event=verify_authority if first["source"] == "qq" else None))
                     finally:
                         current_run.reset(token)
                     reply = "".join(e.get("text", "") for e in events if e["t"] == "sentence")

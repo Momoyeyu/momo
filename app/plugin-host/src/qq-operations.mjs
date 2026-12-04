@@ -12,11 +12,11 @@ export function qqOperationParams(operation,input){
  if(!input||typeof input!=='object'||Array.isArray(input))return bad();
  const accepted={
   get_login_info:[],send_private_msg:['user_id','message'],
-  'contacts.list':['limit','cursor','scopePeerIds'],'history.list':['peerId','limit','beforeMessageId'],
+  'contacts.list':['limit','cursor','scopePeerIds'],'history.list':['peerId','limit','beforeMessageId','messageId'],
   'private.send':['peerId','text'],'group.send':['peerId','text'],
   'media.send':['peerId','name','mime','dataBase64'],'media.fetch':['peerId','messageId','elementId'],'media.incoming':['peerId','messageId','elementId'],
   'friends.listRequests':['limit','cursor','scopePeerIds'],'friends.respond':['peerId','requestId','approve','reason'],
-  'groups.list':['limit','cursor','scopePeerIds'],'groups.members':['peerId','limit','cursor'],
+  'groups.list':['limit','cursor','scopePeerIds'],'groups.members':['peerId','limit','cursor','memberId'],
   'groups.manage':['peerId','operation','name','memberId','durationSeconds','enabled'],
  }[operation];
  if(!accepted||Object.keys(input).some(key=>!accepted.includes(key)))return bad();
@@ -29,6 +29,8 @@ export function qqOperationParams(operation,input){
  if(operation==='private.send'&&!id(p.peerId))return bad();
  if(operation==='send_private_msg'&&(!id(p.user_id)||!str(p.message,32000)||!p.message.trim()))return bad();
  if(['private.send','group.send'].includes(operation)&&(!str(p.text,32000)||!p.text.trim()))return bad();
+ if(operation==='history.list'&&p.messageId!==undefined&&(!str(p.messageId,160)||p.beforeMessageId!==undefined))return bad();
+ if(operation==='groups.members'&&p.memberId!==undefined&&(!id(p.memberId)||p.cursor!==undefined))return bad();
  if(p.beforeMessageId!==undefined&&!str(p.beforeMessageId,200))return bad();
  if(operation==='media.send'&&(!str(p.name,160)||/[\\/\x00-\x1f]/.test(p.name)||!str(p.mime,100)||!str(p.dataBase64,12*1024*1024)||!/^[A-Za-z0-9+/]+={0,2}$/.test(p.dataBase64)))return bad();
  if(['media.fetch','media.incoming'].includes(operation)&&(!str(p.messageId,200)||!str(p.elementId,200)))return bad();

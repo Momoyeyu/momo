@@ -10,8 +10,9 @@ import Select from '../../ui/Select';
 import QQScopeEditor from './QQScopeEditor';
 import QQMediaLibrary from './QQMediaLibrary';
 import QQLoginPanel from './QQLoginPanel';
+import {QQOwnerBinding,QQContactProfiles} from './QQIdentitySettings';
 
-const TABS=['account','permissions','records'] as const;
+const TABS=['account','contacts','permissions','records'] as const;
 const PERMISSION_GROUPS:{id:string;permissions:SocialPermission[]}[]=[{id:'messages',permissions:['receive','reply','media']},{id:'account',permissions:['proactive','contacts','history','friendRequests']},{id:'groups',permissions:['groups','groupManagement']}];
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 const RECORD_ACTIONS=new Map([
@@ -22,9 +23,9 @@ const RECORD_ACTIONS=new Map([
   ['automatic.reply','reply'],
 ]);
 const preferences=(account:SocialAccount)=>({permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
-export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onToggle,onAccountChanged}:{
+export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onToggle,onAccountChanged,onOwnerChanged}:{
   account:SocialAccount;runtime:QQRuntimeState|null;runtimeError:QQLoginErrorCode|null;busy:boolean;pendingAction:QQRuntimeAction|null;
-  onLogin:()=>void;onLogout:()=>void;onToggle:(enabled:boolean)=>void;onAccountChanged:(account:SocialAccount)=>void;
+  onLogin:()=>void;onLogout:()=>void;onToggle:(enabled:boolean)=>void;onAccountChanged:(account:SocialAccount)=>void;onOwnerChanged:(id:string|undefined)=>void;
 }){
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
@@ -85,8 +86,11 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
             disabled={busy||(!account.enabled&&!runtime?.connected)} onChange={onToggle}/>
         </FieldRow>
         {account.error?<p className="social-error">{account.error}</p>:null}
-        {account.ownerPeerId?<p className="social-help">{t('social.ownerVerified',{id:account.ownerPeerId})}</p>:null}
+        <QQOwnerBinding key={account.expectedSelfId} account={account} active={tab==='account'} onOwnerChanged={onOwnerChanged}/>
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
+      </section>
+      <section id="social-panel-contacts" role="tabpanel" aria-labelledby="social-tab-contacts" aria-hidden={tab!=='contacts'} inert={tab!=='contacts'} className="social-pane">
+        {tab==='contacts'&&<QQContactProfiles key={account.expectedSelfId} account={account}/>}
       </section>
       <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">
         <div className="social-permission-heading"><h3>{t('social.messagePermissions')}</h3><Hint text={t('social.permissionsHint')} side="down"/></div>

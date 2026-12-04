@@ -150,7 +150,13 @@ def test_native_shapes_preserve_only_scoped_group_and_history_media_references()
     assert store.filter_action_result(groups,{'groups':[{'peerId':'group:30003','name':'group','role':'member'},{'peerId':'group:40004','name':'other'}]})=={'groups':[{'peerId':'group:30003','name':'group','role':'member'}]}
     history=store.authorize_action('history.list',{'peerId':'group:30003'},local_owner=True)
     result=store.filter_action_result(history,{'messages':[{'messageId':'m1','senderId':'20002','time':123,'text':'','nativeToken':'secret','attachments':[{'elementId':'e1','kind':'image','name':'photo','size':42,'path':'/private/secret'},{'elementId':'e2','kind':'image','size':20*1024*1024}]}]})
-    assert result=={'messages':[{'messageId':'m1','senderId':'20002','time':123,'text':'','attachments':[{'elementId':'e1','kind':'image','name':'photo','size':42}]}]}
+    message, = result["messages"]
+    assert message["sender"]["qqId"] == "20002"
+    assert message["messageId"] == "m1"
+    assert message["source"]["conversationId"] == "group:30003"
+    assert message["body"] == ""
+    assert message["attachments"] == [{"elementId":"e1","kind":"image","name":"photo","size":42}]
+    assert "nativeToken" not in message
     incoming={**event(),'text':'','attachments':[{'elementId':'e1','messageId':'m1','kind':'image','name':'photo','size':42}]}
     assert store.authorize_event(incoming)
 

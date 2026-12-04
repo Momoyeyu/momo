@@ -159,7 +159,7 @@ export class QQChannel extends PersonalChannel {
       this.rpcPending.delete(event.echo); clearTimeout(entry.timer); entry.cleanup?.();
       this.releaseNativeSubscription();
       const success = event.status === 'ok' && event.retcode === 0;
-      if (entry.expired) { if (entry.submitted) this.onLateReceipt({ commandId: entry.commandId, status: success ? 'completed' : 'failed', deliveryStatus: success ? 'provider_accepted' : 'provider_rejected', externalMessageId: success ? String(event.data?.message_id ?? '') : undefined }); }
+      if (entry.expired) { if (entry.submitted) this.onLateReceipt({ commandId: entry.commandId, status: success ? 'completed' : 'failed', deliveryStatus: success ? 'provider_accepted' : 'provider_rejected', externalMessageId: success ? String(event.data?.message_id ?? '') : undefined, ...(success && event.data?.message_seq ? { externalMessageSequence: event.data.message_seq } : {}) }); }
       else if (success) entry.resolve(event.data ?? {});
       else entry.reject(error(['INPUT','FORBIDDEN','PEER_UNVERIFIED'].includes(event.data?.errorCode)?event.data.errorCode:'PROVIDER_REJECTED', 'QQ account rejected the operation'));
       return;
@@ -185,12 +185,21 @@ export class QQChannel extends PersonalChannel {
     if(!visible.length)visible.push('[QQ消息：内容暂无法读取]');
     let text=visible.join('');if(text.length>15900||parts.length>256)text=text.slice(0,15900)+'[QQ消息较长，部分内容未展开]';
     if(!text.trim())text='[QQ空白消息]';
-    this.receive({selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000),...(attachments.length?{attachments}:{} )});
+    const display = {
+      nickname: event.sender?.nickname,
+      groupCard: event.sender?.card,
+      groupName: event.group_name,
+      providerMessageId: String(event.message_id ?? id),
+      mentionedSelf: event.mentioned_self === true,
+      replyMessageId: event.reply_message_id,
+      replySequence: event.reply_sequence,
+    };
+    this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000),...(attachments.length?{attachments}:{} )});
   }
   async send({ peerId, text, commandId, signal, beforeDispatch }) {
     if(qqGroup(peerId)){
       this.check(peerId,'reply');this.activeSends++;
-      try{this.assertIdentity((await this.rpc('get_login_info',{},{signal})).user_id);const data=await this.rpc('group.send',{peerId,text},{signal,commandId,beforeDispatch:()=>{this.check(peerId,'reply');beforeDispatch();}});return{deliveryStatus:'provider_accepted',externalMessageId:String(data.message_id??'')};}finally{this.activeSends--;}
+      try{this.assertIdentity((await this.rpc('get_login_info',{},{signal})).user_id);const data=await this.rpc('group.send',{peerId,text},{signal,commandId,beforeDispatch:()=>{this.check(peerId,'reply');beforeDispatch();}});return{deliveryStatus:'provider_accepted',externalMessageId:String(data.message_id??''),...(data.message_seq?{externalMessageSequence:data.message_seq}:{})};}finally{this.activeSends--;}
     }
     this.check(peerId, 'reply');
     this.activeSends++;
@@ -240,7 +249,7 @@ export class QQChannel extends PersonalChannel {
       if(operation==='friends.listRequests'&&Array.isArray(data.requests)&&this.config.allowlistEnabled)data.requests=data.requests.filter(row=>this.config.allowlist.includes(row.peerId));
       if(operation==='groups.list'&&Array.isArray(data.groups)){const ids=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId);data.groups=data.groups.filter(row=>ids.includes(row.peerId)||ids.includes(qqGroup(row.peerId)));}
       if(operation==='media.incoming'&&data.mime==='audio/silk')return decodeIncomingVoice(data);
-      return mutating?{...data,deliveryStatus:'provider_accepted',...(data.message_id?{externalMessageId:String(data.message_id)}:{})}:data;
+      return mutating?{...data,deliveryStatus:'provider_accepted',...(data.message_id?{externalMessageId:String(data.message_id),...(data.message_seq?{externalMessageSequence:data.message_seq}:{})}:{})}:data;
     }finally{if(mutating)this.activeSends--;}
   }
   async stop() {

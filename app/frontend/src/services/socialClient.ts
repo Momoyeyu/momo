@@ -100,3 +100,21 @@ export function uploadQQMedia(file:File,signal?:AbortSignal):Promise<QQMedia>{
 export function removeQQMedia(mediaId:string,signal?:AbortSignal):Promise<unknown>{
   return apiJson(`/api/social/accounts/qq/media/${encodeURIComponent(mediaId)}`,{method:'DELETE',signal});
 }
+
+export interface QQContactProfile {
+  alias?:string;
+  note?:string;
+  aliasSource?:'player'|'momo';
+  noteSource?:'player'|'momo';
+  groups?:Record<string,QQContactProfile>;
+}
+export function ownerBinding(signal:AbortSignal):Promise<{ownerPeerId:string|null}> {
+  return apiJson('/api/social/accounts/qq/owner-challenge',{signal});
+}
+export function qqContactProfiles(selfId:string,signal?:AbortSignal):Promise<{profiles:Record<string,QQContactProfile>}> {
+  return apiJson('/api/social/accounts/qq/contact-profiles?'+new URLSearchParams({selfId}),{signal});
+}
+export function saveQQContactProfile(selfId:string,qqId:string,groupId:string|undefined,alias:string,note:string):Promise<QQContactProfile> {
+  return apiJson('/api/social/accounts/qq/contact-profiles/'+encodeURIComponent(qqId),
+    jsonInit('PUT',{selfId,groupId,alias,note}));
+}
