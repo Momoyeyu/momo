@@ -108,6 +108,9 @@ export class SqliteSessionManager {
     const entry = this.getEntry(id);
     if (entry?.type !== "message" || entry.message.role !== "toolResult") throw new Error("Unknown tool result");
     let note = "Large tool output retained in this run. Read a page with harness_result_read, entryId=" + id;
+    if (entry.message.momoResultContext) {
+      note = JSON.stringify({entryId:id, reader:"harness_result_read", ...entry.message.momoResultContext});
+    }
     if (entry.message.toolName === "harness_result_read") {
       // Shorten a requested page in place. A reference to the page itself would
       // create an endless chain of handles instead of advancing the original.
@@ -119,7 +122,8 @@ export class SqliteSessionManager {
       }
       const preview = textPage(page.text, 0, 64);
       const nextOffset = preview.nextOffset === undefined ? page.nextOffset : (args.offset ?? 0) + preview.nextOffset;
-      note = JSON.stringify({entryId:args.entryId, text:preview.text, nextOffset});
+      const source = this.byId.get(args.entryId);
+      note = JSON.stringify({entryId:args.entryId, ...source?.message?.momoResultContext, text:preview.text, nextOffset});
     }
     return this.append("context_edit", {targetId:id, replacement:{content:[{type:"text",text:note}]}});
   }
@@ -132,7 +136,7 @@ export class SqliteSessionManager {
       throw new Error("Invalid tool result page");
     }
     const text = entry.message.content.map((part: any) => part.type === "text" ? part.text : "[Image content]").join("\n");
-    return textPage(text, offset, limit);
+    return {...entry.message.momoResultContext, ...textPage(text, offset, limit)};
   }
 
   branch(id: string) {

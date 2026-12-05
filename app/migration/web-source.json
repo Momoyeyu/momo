@@ -1,7 +1,7 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "1eff1c9ecd78ec52afd3575895395036d3a43627",
+  "revision": "d01d30d4fcfbb398db89765eb8cfbdfb58620a7d",
   "checks": [
     "Active request recovery, compacted history, and paged tool reads verified with isolated Pi and QQ fixtures"
   ],
@@ -308,7 +308,7 @@
     },
     "app/backend/app/services/computer_tools.py": {
       "source": "backend/app/services/computer_tools.py",
-      "sha256": "646ed18a2f30dce7e4caf003167f1652c882098fa621008585d3ec237ba21186",
+      "sha256": "3967892c14b5bf369bc4ec2a870c2984e05e438d9ae70f41f5149efb9ce61669",
       "mode": 33188
     },
     "app/backend/app/services/context_policy.py": {
@@ -673,7 +673,7 @@
     },
     "app/backend/tests/test_computer_tools.py": {
       "source": "backend/tests/test_computer_tools.py",
-      "sha256": "459280bd6fdd814da2b7faea117098837393f2827888bc00f5e0eb6f49a2ecc0",
+      "sha256": "932562299223a07f1f486bc5d90874422edd517a3596707f79eed98742445ffb",
       "mode": 33188
     },
     "app/backend/tests/test_context_policy.py": {
@@ -4268,7 +4268,7 @@
     },
     "app/harness/src/extensions/qq.ts": {
       "source": "harness/src/extensions/qq.ts",
-      "sha256": "37e228278769a319346f3fb97f52504a2d429c4459b670e2f18a03f9a12315d8",
+      "sha256": "2c033efa443483ad6fd9866c37e95183e999a1b4c2d2370863df0e0eebfc6930",
       "mode": 33188
     },
     "app/harness/src/extensions/registry.ts": {
@@ -4298,12 +4298,12 @@
     },
     "app/harness/src/session-manager.ts": {
       "source": "harness/src/session-manager.ts",
-      "sha256": "afca9d7e6f52e7de575b53eb0d69f5ec01b794166564e98eb3299f5dcab48a30",
+      "sha256": "642884636feae889af9013025171cf5e694dd70b33c115658920d8946c656fcf",
       "mode": 33188
     },
     "app/harness/src/session.ts": {
       "source": "harness/src/session.ts",
-      "sha256": "3198c7eee87d81bceeaaa2fb000e2093a62305657826777f34ebb7446df7cbf7",
+      "sha256": "02ef97ac9cbd9a8840b910c4ba40d8e81aacc916b0bf67ec61ba009e7711a50c",
       "mode": 33188
     },
     "app/harness/src/storage.ts": {
@@ -4323,7 +4323,7 @@
     },
     "app/harness/test/protocol.test.mjs": {
       "source": "harness/test/protocol.test.mjs",
-      "sha256": "cb7cb3c39930f0d81c437a6946fd730c368db87738ea03f3a11dedd5a527e497",
+      "sha256": "f2549eadf87159e5d517b83b038eeb15c1c368c622af1a38e5ebf9b63e62e829",
       "mode": 33188
     },
     "app/harness/test/storage.test.mjs": {

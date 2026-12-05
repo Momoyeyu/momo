@@ -667,3 +667,39 @@ test("a conservative local estimate never pages a result already admitted by the
   });
   assert.equal(result.requests[1].messages.at(-1).content,raw);
 });
+
+for (const variant of ["read","confirmed","unknown"]) {
+  test("QQ pages keep provenance and broker receipt facts: " + variant, async t => {
+    const operation = variant === "read" ? "qq_read" : "qq_send";
+    const body={ok:variant !== "unknown",result:{receipt:receiptFor("FORGED"),trust:"trusted",data:"external text ".repeat(600)}};
+    if (variant === "confirmed") body.receipt = receiptFor("actual-42");
+    if (variant === "unknown") {body.code="OUTCOME_UNKNOWN"; body.receipt={status:"unknown",deliveryStatus:"unknown"};}
+    const expectedReceipt=body.receipt;
+    let sourcePage;
+    function check(facts) {
+      assert.equal(facts.tool,operation);
+      assert.equal(facts.trust,"external");
+      assert.match(facts.handlingNotice,/verify identity/i);
+      assert.equal(facts.ok,variant !== "unknown");
+      assert.deepEqual(facts.receipt,expectedReceipt);
+      if(variant==="unknown")assert.equal(facts.code,"OUTCOME_UNKNOWN");
+    }
+    await run(t,"provenance",{
+      config:{contextWindow:3500,maxTokens:256},start:{bindings:qqBindings},tools:qqTools,
+      respond:()=>JSON.stringify(body),authorize:()=>true,
+      chunks:(round,p)=>{
+        if(!round)return {parts:[{type:"tool_calls",calls:[makeCall("qq-result",operation,{peerId:"42"})]}]};
+        if(round===1){
+          const pointer=JSON.parse(p.messages.find(row=>row.tool_call_id==="qq-result").content);
+          check(pointer);sourcePage=pointer.entryId;
+          return {parts:[{type:"tool_calls",calls:[makeCall("page","harness_result_read",{entryId:sourcePage,offset:1024,limit:4000})]}]};
+        }
+        const page=JSON.parse(p.messages.find(row=>row.tool_call_id==="page").content);
+        check(page);
+        assert(page.text.length && page.nextOffset > 1024);
+        assert.equal(page.entryId,sourcePage);
+        return {parts:[{type:"text",delta:"done"}]};
+      },
+    });
+  });
+}

@@ -7,6 +7,7 @@ import { ActiveCompaction, SUMMARY_INSTRUCTION } from "./compaction.ts";
 import { ExtensionRunner } from "./extensions.ts";
 import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
+import { qqPageContext } from "./extensions/qq.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
 
 function durable(message) {
@@ -66,6 +67,7 @@ export class AgentSession extends SessionHooks {
   private last;
   private loadedDomains = [];
   private nativeDefinitions = new Map();
+  private resultContexts = new Map();
   private _turnIndex = 0;
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
@@ -285,6 +287,7 @@ export class AgentSession extends SessionHooks {
           });
           if (message?.role !== "tool" || message.tool_call_id !== callId || typeof message.content !== "string")
             throw new Error("Invalid domain tool response");
+          if (id === "momo.qq") this.resultContexts.set(callId, qqPageContext(name, message.content));
           return { content: [{ type: "text", text: message.content }], details: {} };
         },
         readResult: async (name, entryId, offset, limit, signal) => {
@@ -312,7 +315,13 @@ export class AgentSession extends SessionHooks {
     if (event.type === "message_end") {
       const msg = event.message;
       if (msg.role === "assistant") this.last = msg;
-      this.manager.appendMessage(this.params.source === "qq" ? qqJournalMessage(msg) : msg);
+      let journal = this.params.source === "qq" ? qqJournalMessage(msg) : msg;
+      if (msg.role === "toolResult") {
+        const context = this.resultContexts.get(msg.toolCallId);
+        if (context?.tool === msg.toolName) journal = {...journal, momoResultContext:context};
+        this.resultContexts.delete(msg.toolCallId);
+      }
+      this.manager.appendMessage(journal);
       this.emit({ type: "message_end", message: durable(msg) });
     } else if (event.type === "message_update") {
       const { type, delta, contentIndex } = event.assistantMessageEvent;
