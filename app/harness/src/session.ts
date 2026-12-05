@@ -14,6 +14,38 @@ function durable(message) {
   return { ...message, content: message.content.filter((p) => p.type !== "thinking") };
 }
 
+// Match the QQ recipient projection for providers that encode a leading private
+// block in ordinary text. Tags quoted in the public answer remain literal.
+function qqPublicText(text: string): string {
+  const prefix = /\s*<(think|analysis)>/iy;
+  const tags = /<(\/?)(think|analysis)>/gi;
+  let offset = 0;
+  while (true) {
+    prefix.lastIndex = offset;
+    const first = prefix.exec(text);
+    if (!first) return offset ? text.slice(offset).trimStart() : text;
+    const stack = [first[1].toLowerCase()];
+    tags.lastIndex = prefix.lastIndex;
+    while (stack.length) {
+      const tag = tags.exec(text);
+      if (!tag) return "";
+      const name = tag[2].toLowerCase();
+      if (!tag[1]) stack.push(name);
+      else if (stack.pop() !== name) return "";
+    }
+    offset = tags.lastIndex;
+  }
+}
+
+function qqJournalMessage(message) {
+  if (message.role !== "assistant") return message;
+  const calls = message.content.filter(part => part.type === "toolCall");
+  if (calls.length || message.stopReason !== "stop") return {...message, content: calls};
+  // The model can use several text parts for one tag or one sentence.
+  const text = qqPublicText(message.content.filter(part => part.type === "text").map(part => part.text).join(""));
+  return {...message, content: text ? [{type:"text", text}] : []};
+}
+
 // Headless AgentSession assembly: keep upstream tool interception and Agent,
 // replace CLI resources, SessionManager persistence and compaction policies.
 export class AgentSession extends SessionHooks {
@@ -105,7 +137,7 @@ export class AgentSession extends SessionHooks {
         this.admittedReads = new Set(
           p.tools.filter((t) => this.readOffers.has(t.function.name)).map((t) => t.function.name),
         );
-        this.refreshTools(nextSchemas, p.bindings ?? params.bindings);
+        this.refreshTools(nextSchemas, p.bindings ?? params.bindings, p.readOnlyTools ?? params.readOnlyTools);
         const activeNames = new Set(p.tools.map((t) => t.function.name));
         this.agent.state.tools = this._extensionRunner.getTools().filter((t) => activeNames.has(t.name));
         this.prepared = { ...p, config: p.config ?? params.config };
@@ -177,7 +209,7 @@ export class AgentSession extends SessionHooks {
       ({ event }) => this.emit({ type: "extension_error", event }),
     );
     for (const { id, factory } of this.factories) this._extensionRunner.attach(id, factory);
-    this.refreshTools(this.schemas, params.bindings);
+    this.refreshTools(this.schemas, params.bindings, params.readOnlyTools);
     this._installAgentToolHooks();
     this.agent.subscribe((event) => this.consume(event));
   }
@@ -201,8 +233,8 @@ export class AgentSession extends SessionHooks {
   _dispatchTurnEndBoundary(message, toolResults) {
     return this._extensionRunner.emit({ type: "turn_end", turnIndex: this._turnIndex, message, toolResults });
   }
-  refreshTools(schemas, bindings = {}) {
-    const key = JSON.stringify([schemas, bindings, [...this.admittedReads]]);
+  refreshTools(schemas, bindings = {}, readOnlyTools = []) {
+    const key = JSON.stringify([schemas, bindings, readOnlyTools, [...this.admittedReads]]);
     if (this._extensionRunner.loadoutKey === key) return;
     this.schemas = schemas;
     this.allowed = new Set(schemas.map((item) => item.function.name));
@@ -210,6 +242,7 @@ export class AgentSession extends SessionHooks {
       (ext) => !this.loadedDomains.includes(ext),
     );
     this.loadedDomains = [];
+    const parallelReads = new Set(readOnlyTools);
     const groups = new Map();
     for (const schema of schemas) {
       const id = Object.hasOwn(bindings ?? {}, schema.function.name) ? bindings[schema.function.name] : "momo";
@@ -232,6 +265,7 @@ export class AgentSession extends SessionHooks {
       };
       const host = {
         schemas: items,
+        isReadOnly: (name) => parallelReads.has(name),
         check,
         invoke: async (callId, name, args, signal) => {
           check(name);
@@ -269,7 +303,7 @@ export class AgentSession extends SessionHooks {
     if (event.type === "message_end") {
       const msg = event.message;
       if (msg.role === "assistant") this.last = msg;
-      this.manager.appendMessage(msg);
+      this.manager.appendMessage(this.params.source === "qq" ? qqJournalMessage(msg) : msg);
       this.emit({ type: "message_end", message: durable(msg) });
     } else if (event.type === "message_update") {
       const { type, delta, contentIndex } = event.assistantMessageEvent;

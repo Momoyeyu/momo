@@ -67,7 +67,7 @@ def _period_breaks(acc: str, i: int) -> bool | None:
     """
     if i > 0 and acc[i - 1].isdigit():
         return False
-    nxt = acc[i + 1 :]
+    nxt = acc[i + 1 : i + 9]  # The same bounded lookahead for streamed and complete replies.
     if not nxt:
         return None  # 最后一个字符是 "."：等下个增量（flush 时按结尾收尾）
     j = 0
@@ -90,6 +90,8 @@ class SentenceStream:
         self, weak_min_len: int = WEAK_MIN_LEN, hard_max_len: int = HARD_MAX_LEN,
         *, model_boundaries: bool = False
     ) -> None:
+        if hard_max_len < 1:
+            raise ValueError("hard_max_len must be positive")
         self.weak_min_len = weak_min_len
         self.hard_max_len = hard_max_len
         self._act = ActStream()
@@ -97,6 +99,7 @@ class SentenceStream:
         self.invalid_boundaries = False
         self._started = False
         self._starts_segment = False
+        self._scan = 0  # Index of the first character whose boundary is still undecided.
         self._acc = ""  # 已剥离指令、尚未成句的正文
         self._cues: list[Cue] = []  # 正文上的指令（offset 相对 _acc 起点）
         self._stack: list[str] = []  # 成对符号嵌套状态
@@ -154,14 +157,18 @@ class SentenceStream:
     # ---------- 正文切句 ----------
 
     def _feed(self, text: str) -> list[Sentence]:
-        if not text:
-            return []
-        self._acc += text
-        return self._drain(final=False)
+        out = []
+        start = 0
+        while start < len(text):
+            end = min(len(text), start + self.hard_max_len - len(self._acc))
+            self._acc += text[start:end]
+            out.extend(self._drain(final=False))
+            start = end
+        return out
 
     def _drain(self, final: bool) -> list[Sentence]:
         out: list[Sentence] = []
-        i = 0
+        i = self._scan
         while i < len(self._acc):
             ch = self._acc[i]
             if ch in PAIRS:
@@ -192,21 +199,14 @@ class SentenceStream:
                     i += 1  # 连写：把断点让给后面那个标点
                     continue
                 s = self._seal(i + 1)
-                if s is None:
-                    break  # 整段都是标点：留着与后续正文合并
-                out.append(s)
+                if s is not None:
+                    out.append(s)
                 i = 0
                 continue
             i += 1
 
-        # 硬上限：可循环触发多次
-        while not final and len(self._acc) >= self.hard_max_len:
-            s = self._seal(self.hard_max_len)
-            if s is None:
-                break
-            out.append(s)
-
-        if final:
+        self._scan = i
+        if final or len(self._acc) == self.hard_max_len:
             s = self._seal(len(self._acc))
             if s is not None:
                 out.append(s)
@@ -239,6 +239,7 @@ class SentenceStream:
                 keep.append(replace(d, offset=d.offset - pos))
         self._cues = keep
         self._acc = self._acc[pos:]
+        self._scan = 0
         # 断句后重置嵌套状态：未闭合的引号不应永久压制断句
         self._stack = []
         self._star = False

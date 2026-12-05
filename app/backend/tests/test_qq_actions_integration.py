@@ -172,6 +172,12 @@ def test_group_inbox_uses_separate_audience_and_replies_through_real_worker(full
             if rows and rows[0]['status'] in {'completed','failed','interrupted','held_scope'}:break
             time.sleep(.02)
         assert rows and rows[0]['audience']!='owner'
+        if model_result != 'success':
+            assert rows[0]['status'] == 'failed' and rows[0]['failure_code']
+            assert not db.query("SELECT 1 FROM messages WHERE run_id=? AND role='assistant'", (rows[0]['run_id'],))
+            assert not db.query("SELECT 1 FROM outbox WHERE run_id=? AND json_extract(payload,'$.method') IN ('channels.action','channels.send')", (rows[0]['run_id'],))
+            assert not any('sendMsg' in line for line in trace.read_text().splitlines())
+            return
         assert rows[0]['status']=='completed',dict(rows[0])
         replies = db.query("SELECT text FROM messages WHERE run_id=? AND role='assistant' AND visible=1", (rows[0]['run_id'],))
         assert len(replies)==1 and replies[0]['text']
@@ -1091,3 +1097,104 @@ def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection
     finally:
         core.closed.set()
         worker.join(2)
+
+
+def test_qq_final_can_be_only_a_confirmed_tool_send(full_chain, monkeypatch):
+    import threading
+    from app.core import llm
+
+    core, trace = full_chain
+    rounds = []
+    def provider(_cfg, messages, **kw):
+        rounds.append(messages)
+        if len(rounds) == 1:
+            yield {'type':'text','delta':'Private selection note. Never publish this.'}
+            yield {'type':'tool_calls','calls':[{'type':'function','id':'face-reply','function':{
+                'name':'qq_send','arguments':json.dumps({'peerId':'20002','parts':[{'type':'face','faceId':14}]})}}]}
+        elif len(rounds) == 2:
+            receipt = json.loads(next(m['content'] for m in messages if m.get('tool_call_id')=='face-reply'))
+            assert receipt['receipt']['deliveryStatus'] == 'provider_accepted'
+            # The face already answers the sender. The model returns a clean, empty final message.
+        else:
+            pytest.fail('A confirmed reply must not be sent through an empty-answer retry')
+
+    monkeypatch.setattr(llm, 'chat_stream', provider)
+    worker = threading.Thread(target=core._worker, daemon=True)
+    worker.start()
+    try:
+        account = social._account('qq')
+        core.event('inbox', {'source':'qq', 'pluginId':'momo-qq','accountId':account['accountId'],'selfId':'10001',
+            'peerId':'20002','senderId':'20002','conversationKind':'private','externalMessageId':'face-only-qq',
+            'text':'Send a smiling face.', 'policyRevision':account['policyRevision']})
+        deadline = time.monotonic()+5
+        while time.monotonic() < deadline:
+            rows = db.query("SELECT status,run_id FROM inbox WHERE raw_external_id='face-only-qq'")
+            if rows and rows[0]['status'] in {'completed','failed','interrupted','unknown'}:
+                break
+            time.sleep(.02)
+        assert rows and rows[0]['status'] == 'completed'
+        writes = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+        assert [row['elementTypes'] for row in writes] == [[6]]
+        assert len(rounds)==2
+        assert not db.query("SELECT 1 FROM messages WHERE run_id=? AND role='assistant' AND text LIKE '%Private selection%'", (rows[0]['run_id'],))
+    finally:
+        core.closed.set()
+        with core.condition: core.condition.notify_all()
+        worker.join(3)
+
+
+def test_received_qq_sticker_fits_real_tools_before_provider(full_chain, monkeypatch):
+    """A 1254px sticker used to trip the 32k preflight despite successful download."""
+    import io
+    from PIL import Image, ImageDraw
+    from app.core import llm, state
+    from app.services import vision, turn, qq_context
+    from app.services.context_policy import Budget, estimate_request
+    from test_vision import configured
+
+    core, _ = full_chain
+    cfg = configured()
+    account = social._account('qq')
+    peer = '20002'
+    audience = social._audience(account, peer)
+    image = Image.new('RGB', (1254, 1254), 'white')
+    ImageDraw.Draw(image).rectangle((300, 340, 900, 940), fill='blue')
+    encoded = io.BytesIO()
+    image.save(encoded, 'PNG')
+    scope = dict(source='qq', accountId=account['accountId'], selfId='10001', peerId=peer, elementId='35000')
+    stored = vision.store(encoded.getvalue(), scope=scope, audience=audience)
+    ref = dict(elementId='35000',messageId='91001',kind='image',name='fixture sticker',size=694050)
+    row = core.enqueue('qq', account['accountId'], '91001', '[QQ sticker]', peer_id=peer,
+                       sender_id=peer, self_id='10001', audience=audience, policy_revision=account['policyRevision'],
+                       attachments=[ref], qq_metadata={'parts':[{'type':'sticker',**ref}]})
+    config = state.load()
+    context = core.host.request('plugins.promptContext', {'pluginId':'momo-qq', 'source':'qq',
+        'accountId':account['accountId'], 'peerId':peer, 'policyRevision':account['policyRevision']})
+    actual = []
+    def provider(_cfg, messages, tools, **kwargs):
+        assert {'qq_read', 'qq_send', 'qq_manage'} <= {t['function']['name'] for t in tools}
+        pixels = [p for msg in messages if isinstance(msg.get('content'),list)
+                  for p in msg['content'] if p['type']=='image_url']
+        part, = pixels
+        assert 'vision_max_edge' not in part
+        raw = base64.b64decode(part['image_url']['url'].split(',',1)[1])
+        with Image.open(io.BytesIO(raw)) as delivered:
+            assert max(delivered.size) <= 1024
+            assert delivered.getpixel((delivered.width//2,delivered.height//2))[2] > 230
+            actual.append(delivered.size)
+        yield {'type':'text','delta':'图片里有蓝色方块。'}
+    monkeypatch.setattr(llm, 'chat_stream', provider)
+    token = coordinator.current_run.set(row['run_id'])
+    try:
+        with checkpoint.audience_scope(audience):
+            before = turn.build_messages(config, qq_context.model_input(row['run_id'], row['text']),
+                presentation=None, source='qq', image_ids=[stored['id']], plugin_context=context)
+            decls = [tool for tool in turn.TOOLS if tool['function']['name'] != 'attention_control'] + social_tools.declarations(source='qq')
+            assert estimate_request(before,decls) > Budget.from_config(cfg).safe
+            events = list(turn.run_turn(row['text'], source='qq', run_id=row['run_id'], audience=audience,
+                                        image_ids=[stored['id']], plugin_context=context))
+            assert actual and not [e for e in events if e['t']=='error'], events
+            assert ''.join(e['text'] for e in events if e['t']=='sentence') == '图片里有蓝色方块。'
+            assert vision.metadata(stored['id'],audience)['width'] == 1254
+    finally:
+        coordinator.current_run.reset(token)

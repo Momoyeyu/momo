@@ -452,3 +452,171 @@ test("the bundled session reader is offered only after offload and rechecks perm
   assert.equal(permits, 2);
   assert.equal(runResult.calls.length, 1);
 });
+
+const qqTools = ["qq_read", "qq_send", "qq_manage"].map((name) => ({
+  type: "function",
+  function: { name, description: name, parameters: { type: "object" } },
+}));
+const qqBindings = Object.fromEntries(qqTools.map(({ function: tool }) => [tool.name, "momo.qq"]));
+const receiptFor = (id) => ({
+  status: "completed",
+  deliveryStatus: "provider_accepted",
+  externalMessageId: id,
+});
+const qqText = (id) =>
+  makeCall(id, "qq_send", {
+    peerId: "42",
+    parts: [{ type: "text", text: id }],
+  });
+
+test("a QQ write serializes its Pi batch through the previous result and receipt", async (t) => {
+  const r = await run(t, "ordered", {
+    start: { bindings: qqBindings },
+    tools: qqTools,
+    chunks: [
+      {
+        parts: [
+          {
+            type: "tool_calls",
+            calls: [
+              makeCall("list", "qq_read", { operation: "favorite_stickers" }),
+              makeCall("save", "qq_manage", { operation: "collect_sticker" }),
+              qqText("line-a"),
+              qqText("line-b"),
+            ],
+          },
+        ],
+      },
+      { parts: [{ type: "text", delta: "done" }] },
+    ],
+    respond: (call) =>
+      JSON.stringify(call.function.name === "qq_send" ? { receipt: receiptFor(call.id) } : { ok: true }),
+  });
+  const execution = r.events
+    .filter((e) => ["tool_execution_start", "tool_execution_end"].includes(e.type))
+    .map((e) => [e.type, e.toolCallId]);
+  assert.deepEqual(
+    execution,
+    ["list", "save", "line-a", "line-b"].flatMap((id) => [
+      ["tool_execution_start", id],
+      ["tool_execution_end", id],
+    ]),
+  );
+});
+
+test("two independent QQ reads retain Pi parallel batch execution", async (t) => {
+  const r = await run(t, "parallel-reads", {
+    start: { bindings: qqBindings },
+    tools: qqTools,
+    chunks: [
+      {
+        parts: [
+          {
+            type: "tool_calls",
+            calls: ["a", "b"].map((id) => makeCall(id, "qq_read", { operation: "friend", peerId: id })),
+          },
+        ],
+      },
+      { parts: [{ type: "text", delta: "done" }] },
+    ],
+    respond: () => '{"ok":true}',
+  });
+  const execution = r.events.filter((e) => e.type === "tool_execution_start" || e.type === "tool_execution_end");
+  assert.deepEqual(
+    execution.slice(0, 2).map((e) => e.type),
+    ["tool_execution_start", "tool_execution_start"],
+  );
+  assert.deepEqual(
+    r.requests[1].messages.filter((row) => row.role === "tool").map((row) => row.tool_call_id),
+    ["a", "b"],
+  );
+});
+
+test("a sticker being inspected is not sent until the model has seen the preview result", async (t) => {
+  const stickerId = "a".repeat(64);
+  const preview = makeCall("preview", "qq_read", {
+    operation: "sticker_preview",
+    stickerId,
+  });
+  const sticker = (id) =>
+    makeCall(id, "qq_send", {
+      peerId: "42",
+      parts: [{ type: "sticker", stickerId }],
+    });
+  const r = await run(t, "sticker-dependency", {
+    start: { bindings: qqBindings },
+    tools: qqTools,
+    chunks: [
+      {
+        parts: [{ type: "tool_calls", calls: [sticker("too-early"), preview] }],
+      },
+      { parts: [{ type: "tool_calls", calls: [sticker("selected")] }] },
+      { parts: [{ type: "text", delta: "done" }] },
+    ],
+    respond: (call) =>
+      JSON.stringify(
+        call.function.name === "qq_read"
+          ? { result: { previewStatus: "ready", previewId: "scoped-preview" } }
+          : { receipt: receiptFor(call.id) },
+      ),
+  });
+  assert.deepEqual(
+    r.calls.map((call) => call.id),
+    ["preview", "selected"],
+  );
+  assert.match(r.requests[1].messages.find((row) => row.tool_call_id === "too-early").content, /preview/i);
+  assert.equal(
+    JSON.parse(r.requests[1].messages.find((row) => row.tool_call_id === "preview").content).result.previewStatus,
+    "ready",
+  );
+  assert.equal(JSON.parse(r.requests[2].messages.find((row) => row.tool_call_id === "selected").content).ok, true);
+});
+
+test("an unconfirmed QQ receipt never marks a send successful or releases the next same-peer send", async (t) => {
+  const r = await run(t, "unknown", {
+    start: { bindings: qqBindings },
+    tools: qqTools,
+    chunks: [
+      {
+        parts: [{ type: "tool_calls", calls: [qqText("unknown"), qqText("next")] }],
+      },
+      { parts: [{ type: "text", delta: "done" }] },
+    ],
+    respond: () =>
+      JSON.stringify({
+        result: { status: "queued" },
+        receipt: { status: "unknown" },
+      }),
+  });
+  assert.deepEqual(
+    r.calls.map((call) => call.id),
+    ["unknown"],
+  );
+  const result = JSON.parse(r.requests[1].messages.find((row) => row.tool_call_id === "unknown").content);
+  assert.equal(result.ok, false);
+  assert.equal(result.receipt.status, "unknown");
+  assert.match(r.requests[1].messages.find((row) => row.tool_call_id === "next").content, /confirm/i);
+});
+
+test("domain writes and unannotated MCP calls are serial; read-only hints stay out of provider schemas", async (t) => {
+  const definitions = ["memory_search", "memory_add", "remote_read", "remote_unknown"].map(name => ({
+    type:"function", function:{name, description:name, parameters:{type:"object"}},
+  }));
+  const r = await run(t,"domain-order",{
+    start:{bindings:{memory_add:"momo.memory",memory_search:"momo.memory",remote_read:"mcp.test",remote_unknown:"mcp.test"},
+           readOnlyTools:["memory_search","remote_read"]}, tools:definitions,
+    chunks:[
+      {parts:[{type:"tool_calls",calls:[makeCall("a","memory_search",{}),makeCall("b","remote_read",{})]}]},
+      {parts:[{type:"tool_calls",calls:[makeCall("c","memory_add",{}),makeCall("d","memory_search",{})]}]},
+      {parts:[{type:"tool_calls",calls:[makeCall("e","remote_unknown",{}),makeCall("f","remote_read",{})]}]},
+      {parts:[{type:"text",delta:"done"}]},
+    ],
+  });
+  assert.deepEqual(r.events.filter(e=>e.type === "tool_execution_start" || e.type==="tool_execution_end")
+    .map(e=>[e.toolCallId,e.type.endsWith("start")?"start":"end"]).slice(0,2),[["a","start"],["b","start"]]);
+  const sequential = r.events.filter(e=>["c","d","e","f"].includes(e.toolCallId) &&
+    (e.type==="tool_execution_start"||e.type==="tool_execution_end"));
+  assert.deepEqual(sequential.map(e=>[e.toolCallId,e.type]),["c","d","e","f"].flatMap(id=>[
+    [id,"tool_execution_start"],[id,"tool_execution_end"]]));
+  assert(!JSON.stringify(r.requests[0].tools).includes("readOnly"));
+});

@@ -1,10 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "cee157093a1dae393534e0df84015523a420ae23",
+  "revision": "0d9c17839bdaad2e51f68c571a603c6e8d13bfc2",
   "checks": [
-    "Pi runtime and provider verification; signed QQ protocol and SQLite migration",
-    "217 browser cases passed across full sweep and targeted reruns; 11 environmental opt-ins"
+    "QQ audience projection and ordered tool receipts verified with isolated regression fixtures"
   ],
   "files": {
     "app/.env.example": {
@@ -194,7 +193,7 @@
     },
     "app/backend/app/core/mcp.py": {
       "source": "backend/app/core/mcp.py",
-      "sha256": "ce522669c4425e1f600ece1db8c7bcad67a701a242729514d314d518dfd4239f",
+      "sha256": "9f542556dab51b1bd4c0e541c03f0610bf074fa27a1cd77fd5aa426adc50b065",
       "mode": 33188
     },
     "app/backend/app/core/performance.py": {
@@ -219,7 +218,7 @@
     },
     "app/backend/app/core/sentences.py": {
       "source": "backend/app/core/sentences.py",
-      "sha256": "abe524426fb1f4c896017d9df05cdf9572eeef6ca1ef3fe40b5c526c7e69099a",
+      "sha256": "b388da352d7573856c20f1c729bafc391d872463bdc8df82227b1ce51fef0545",
       "mode": 33188
     },
     "app/backend/app/core/state.py": {
@@ -289,7 +288,7 @@
     },
     "app/backend/app/services/capability.py": {
       "source": "backend/app/services/capability.py",
-      "sha256": "793116f6d5f27aac2c1794d8e7c28e10054b34442bf03bfcac5364d8a686ea5b",
+      "sha256": "621e47de190c1bb2b85b709142a1b464c36e852c2185d329de701f6bdf474634",
       "mode": 33188
     },
     "app/backend/app/services/checkpoint.py": {
@@ -319,7 +318,7 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "89d4a5369b494353dd30729cc0208ed2fb0ee59fa0c9c8206cce11ed2f75f196",
+      "sha256": "c660382ea81b85e21fca2f5280a0f70e6479bb08202cd3768dceae760a497421",
       "mode": 33188
     },
     "app/backend/app/services/dialogue_history.py": {
@@ -417,6 +416,11 @@
       "sha256": "55169d4bb3824df0e38775b6f0714f48a4258aebaa6d6c1541c1d5a4cfced671",
       "mode": 33188
     },
+    "app/backend/app/services/qq_delivery.py": {
+      "source": "backend/app/services/qq_delivery.py",
+      "sha256": "74a41975f44ef5e7bc65701decef6cc5cfafc4de37c4ffcd25f93139980b6ff1",
+      "mode": 33188
+    },
     "app/backend/app/services/qq_group_relevance.py": {
       "source": "backend/app/services/qq_group_relevance.py",
       "sha256": "ae90086dd7ac7c34b9acef584a674e84e6ab5741c85f90559ab9013c715111ae",
@@ -427,9 +431,14 @@
       "sha256": "b9cbbe8ac32179b9e545bd257b6eada9577cc2bf0dc4c695dc5ffc474321a566",
       "mode": 33188
     },
+    "app/backend/app/services/qq_output.py": {
+      "source": "backend/app/services/qq_output.py",
+      "sha256": "e5eb3a9881896bb4e5a45a29326551568248b3f0caaf31e45678286262d651c4",
+      "mode": 33188
+    },
     "app/backend/app/services/qq_reply.py": {
       "source": "backend/app/services/qq_reply.py",
-      "sha256": "7e629c128a649b97a5420ea78aae2b82135bdd4b3374dead02df50429cefc8a0",
+      "sha256": "3e5ba08cb5137b459971dea9fa36b338b4d344d86a0c4a08e1e4323c682f97ad",
       "mode": 33188
     },
     "app/backend/app/services/qq_video.py": {
@@ -479,7 +488,7 @@
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "9925a01d35fa3cb92422dbe88fb463f34f0ad9731a65e01fe1a613c1982a3b09",
+      "sha256": "f98dcb169c106e27f0c04a30c38a5876cbafb0fd49c37edab68c16b934bf88d2",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
@@ -489,7 +498,7 @@
     },
     "app/backend/app/services/vision.py": {
       "source": "backend/app/services/vision.py",
-      "sha256": "6d987a89686b6adafd55ab54ad6ee76ee942d2bde00afe3181603f4b8e2f7470",
+      "sha256": "1a6cb6d147e1e026fd3960c7de42f73546b8ad8083bffa488ce268c839e7498a",
       "mode": 33188
     },
     "app/backend/desktop.py": {
@@ -724,7 +733,7 @@
     },
     "app/backend/tests/test_extend.py": {
       "source": "backend/tests/test_extend.py",
-      "sha256": "e2b98538ec4d487a5d8efe6ac7f715392c59f0080f238cfe64a3612306095f20",
+      "sha256": "fdca65a75ee19bdf4ba9aa15ad5e92f1be27c366ab54b8a2084f81c8a0e0f81d",
       "mode": 33188
     },
     "app/backend/tests/test_game_origin.py": {
@@ -919,12 +928,17 @@
     },
     "app/backend/tests/test_qq_actions_integration.py": {
       "source": "backend/tests/test_qq_actions_integration.py",
-      "sha256": "b8fcfd4a9c40f22460fe0fc9fde5f027344b381a2ab198f6ed401f16817942c9",
+      "sha256": "6bf816a93f239f66225a6be06d4658229b0cb4e02a50ff4478bdc24000e1a623",
       "mode": 33188
     },
     "app/backend/tests/test_qq_boot_restore.py": {
       "source": "backend/tests/test_qq_boot_restore.py",
       "sha256": "752a44fc5fb8e3d861e14e0b2de44b5ade3f126da618a0072e21f9f1f3070ec4",
+      "mode": 33188
+    },
+    "app/backend/tests/test_qq_delivery.py": {
+      "source": "backend/tests/test_qq_delivery.py",
+      "sha256": "11fa32f40368fb28e191a34a8579283735212ab68e069f8a54c0cc15387a7397",
       "mode": 33188
     },
     "app/backend/tests/test_qq_full_policy.py": {
@@ -947,9 +961,19 @@
       "sha256": "51908be6991f96c9c1a514f4216938f8cdcaa1272f69483b0bc13f4f7d82c046",
       "mode": 33188
     },
+    "app/backend/tests/test_qq_journal.py": {
+      "source": "backend/tests/test_qq_journal.py",
+      "sha256": "cba6de6d0e7ac8be0aca65e651c84695d3edbac4cbe843e5590d35645b30818a",
+      "mode": 33188
+    },
     "app/backend/tests/test_qq_managed_connection.py": {
       "source": "backend/tests/test_qq_managed_connection.py",
       "sha256": "3b977135485e563e39ebeb362022056d32d4900dd4dac1bcc7434663a60bd617",
+      "mode": 33188
+    },
+    "app/backend/tests/test_qq_output.py": {
+      "source": "backend/tests/test_qq_output.py",
+      "sha256": "bca17944de7a50e0344cace0733063c61e58160ae74d1b1a2f5c66daa2badcd5",
       "mode": 33188
     },
     "app/backend/tests/test_qq_runtime_api.py": {
@@ -1004,7 +1028,7 @@
     },
     "app/backend/tests/test_sentences.py": {
       "source": "backend/tests/test_sentences.py",
-      "sha256": "6a4076294be4aed4ce329ba06182da9b8c5c965c42d52a2270d21ca22cf60f94",
+      "sha256": "d2865cfe9ae213e1f3042e93038ad454eb1057dc24e5cb2617f409dec506f91d",
       "mode": 33188
     },
     "app/backend/tests/test_social_accounts.py": {
@@ -4234,12 +4258,12 @@
     },
     "app/harness/src/extensions.ts": {
       "source": "harness/src/extensions.ts",
-      "sha256": "38bcf8ca05af35e9e66c05e5f16307a5be5273b9145da26aa81d2921eb6e9ff1",
+      "sha256": "f9fa150c7bf71e8d68a368463ddcb34e4ce805c8e4098d66c6f46d383b8841ee",
       "mode": 33188
     },
     "app/harness/src/extensions/qq.ts": {
       "source": "harness/src/extensions/qq.ts",
-      "sha256": "5a267794aa4d5659df3e3bde75198db92fa90170cc57aa0f05ecfd621ffa7f07",
+      "sha256": "37e228278769a319346f3fb97f52504a2d429c4459b670e2f18a03f9a12315d8",
       "mode": 33188
     },
     "app/harness/src/extensions/registry.ts": {
@@ -4274,7 +4298,7 @@
     },
     "app/harness/src/session.ts": {
       "source": "harness/src/session.ts",
-      "sha256": "f86e94351f756300be6c4678b186a2834ab88540f5da3b274c99e4216913744e",
+      "sha256": "c1e3f6bb7d6e3378cc9bbe3b01cb6a64432ee548bc199d06cfd27773e84fd09f",
       "mode": 33188
     },
     "app/harness/src/storage.ts": {
@@ -4289,12 +4313,12 @@
     },
     "app/harness/test/differential.test.mjs": {
       "source": "harness/test/differential.test.mjs",
-      "sha256": "fa34df16e2e095eb60ec2dee2b036511d4d02c6d2e0d5426e251d7f46c7ccf69",
+      "sha256": "261e7cc7d4a022ed44e5f7ffb81c2cdb7ce572f7ba492968fb022ebbafb9b9d2",
       "mode": 33188
     },
     "app/harness/test/protocol.test.mjs": {
       "source": "harness/test/protocol.test.mjs",
-      "sha256": "171f8c2b813d27242b05d9d9947fb8005f8aa0350e1efd106bca222a624b2ce5",
+      "sha256": "5931a16d8c2713b9782616c319fcc8b952232e6ce45bc4d33d7d4e90edca0572",
       "mode": 33188
     },
     "app/harness/test/storage.test.mjs": {
@@ -5504,7 +5528,7 @@
     },
     "app/plugin-host/src/host.mjs": {
       "source": "plugin-host/src/host.mjs",
-      "sha256": "2f2ed7f47b4a1c027a2c9a12fdc521cc0807efc276c6d6e9aff5edaad7461bbb",
+      "sha256": "1caf5742b447c5aa9d27eb992366fe94463404f72851ddaf8eb06220a171997b",
       "mode": 33188
     },
     "app/plugin-host/src/index.mjs": {
@@ -5604,7 +5628,7 @@
     },
     "app/plugin-host/test/host.test.mjs": {
       "source": "plugin-host/test/host.test.mjs",
-      "sha256": "06be83637973e4fb7c6c9c7eccc2b07c156a23beeee59adbf3fa10674e491612",
+      "sha256": "0c0641bd2fc6bee774de935dbed7397139be86565429a58b5a85451a5e5c5155",
       "mode": 33188
     },
     "app/plugin-host/test/minecraft-adapter.test.mjs": {

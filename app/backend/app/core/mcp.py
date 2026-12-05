@@ -100,6 +100,7 @@ class _Source:
 class ExtTools:
     def __init__(self):
         self.decls = []
+        self.read_only_names = set()
         self._routes = {}
 
     def add_source(self, src, taken):
@@ -114,6 +115,8 @@ class ExtTools:
                 str(_field(tool, "name", "")),
                 src.fingerprint,
             )
+            if _field(_field(tool, "annotations", {}), "readOnlyHint") is True:
+                self.read_only_names.add(name)
             self.decls.append(decl)
 
     def extension_ids(self):

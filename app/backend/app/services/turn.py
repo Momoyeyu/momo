@@ -154,8 +154,6 @@ def _run_turn(
             state["settings"]["extensions"] if source == "meeting" and checkpoint.audience() == "owner" and not intro.restricted() else [], [] if intro.restricted() else builtin_names())
         with tool_scope as ext_tools:
             for event in react(messages, ext_tools, state, gen, at, presentation, source=source, observation_only=observation is not None and observation.get("kind")!="minecraft",game_event=game_event,validate_event=validate_event):
-                if source == 'qq' and event['t'] == 'error' and not spoken:
-                    break
                 if event['t'] == 'sentence' and event.get('text'):
                     spoken = True
                 if event["t"] == "error":
@@ -164,8 +162,6 @@ def _run_turn(
                     # cannot pick up an unanswered, failed input.
                     checkpoint.discard_unanswered_turn(gen, at)
                 yield event
-            if source == 'qq' and not spoken and checkpoint.generation() == gen and not checkpoint.pi_revoked(active_run_id) and not _event_revoked(validate_event,refresh=True):
-                yield from _remote_fallback(state, gen, at)
     except pi_transport.HarnessDisconnected as error:
         errored = True
         checkpoint.discard_unanswered_turn(gen, at)
@@ -174,12 +170,9 @@ def _run_turn(
     except (llm.LlmError, vision.VisionError) as e:
         if checkpoint.generation() != gen or checkpoint.pi_revoked(active_run_id) or _event_revoked(validate_event,refresh=True):
             return
-        if source == 'qq' and not spoken:
-            yield from _remote_fallback(state, gen, at)
-        else:
-            errored = True
-            checkpoint.discard_unanswered_turn(gen, at)
-            yield _error(str(e))
+        errored = True
+        checkpoint.discard_unanswered_turn(gen, at)
+        yield _error(str(e))
     finally:
         if source == "meeting":
             onboarding.settle_reply(at)
@@ -192,23 +185,15 @@ def _run_turn(
             if errored
             else "completed"
         )
+        if source == 'qq' and not spoken and status != 'interrupted':
+            from .qq_delivery import delivery_outcome
+            delivered = delivery_outcome(active_run_id)
+            if delivered:
+                status = 'shown' if delivered == 'confirmed' else 'unknown'
         checkpoint.finish_turn(gen, at, status)
 
 
 # ==================== 节点实现 ====================
-
-
-def _remote_fallback(state, gen, at):
-    """Stage a reply exactly like generated speech; delivery still needs a live permit."""
-    from .prompt import conversation_lang
-    text = {
-        'zh': '收到你的消息了。刚才回复时出了点问题，可以再试一次吗？',
-        'en': 'I got your message. Something went wrong with my reply. Could we try again?',
-        'ja': 'メッセージは届いたよ。うまく返せなかったから、もう一度お願いしてもいい？',
-    }[conversation_lang(state)]
-    if checkpoint.append_sentence(text, gen, at):
-        yield {'t':'sentence', 'generation':gen, 'no':0, 'text':text, 'at':at,
-               'cues':[], **checkpoint.event_metadata(gen, at)}
 
 
 class ContextMessages(list):
@@ -302,6 +287,11 @@ def build_messages(
                 ),
             }
         )
+    if source == "qq":
+        current += ("\nQQ tool rounds are private working steps. Write only the message addressed to the recipient in "
+                    "your final answer. Keep plans, tool-selection commentary and self-instructions out of it. "
+                    "Use an explicit QQ send for a separate message or attachment; if it already answers the request, "
+                    "you may finish without additional text.")
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if observation is None and not intro.restricted():
@@ -439,7 +429,7 @@ def react(
     splitter = SentenceStream(model_boundaries=model_boundaries)
     preview = []
     starts = set()
-    frozen = None
+    qq_final_text: str | None = None
     sequence = 0
 
     def publish(sentences):
@@ -485,33 +475,22 @@ def react(
     live_tools = tools
 
     def delta(text):
-        nonlocal round_text, frozen
-        round_text += text
-        if ack_only:
+        nonlocal round_text
+        if source == "qq":
+            # A provider can emit commentary before the first tool-call delta.
+            # Only the completed assistant message identifies the public text.
             return
-        yield from publish(splitter.push(text))
-        if source == "qq" and not cancelled():
-            from .qq_reply import group_reply
-            marks = None if splitter.invalid_boundaries else starts.copy()
-            draft = splitter.preview()
-            if marks is not None and splitter.preview_starts_segment and draft.strip():
-                marks.add(len(preview))
-            using_model = bool(marks)
-            if frozen is not using_model:
-                try:
-                    candidate = group_reply([*preview, draft], segment_starts=marks)
-                    sealed = group_reply(preview, segment_starts=marks)
-                except ValueError:
-                    frozen = using_model
-                else:
-                    if candidate:
-                        runtime.set_phone_draft(current_run.get(), 0, candidate[0].text, "typing")
-                    if len(sealed) > 1:
-                        frozen = using_model
+        round_text += text
+        if not ack_only:
+            yield from publish(splitter.push(text))
 
     admitted_session_reads = set()
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, measured, live_tools, ack_only, round_text
+        if source == "qq" and qq_final_text == "":
+            from .qq_delivery import delivery_outcome
+            if delivery_outcome(rid) is not None:
+                return {"stop":True}
         if prepared_count >= round_limit:
             if game_event:
                 return {"stop":True}
@@ -571,6 +550,7 @@ def react(
         measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=bool(reservation))
         return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
+                "readOnlyTools":capability.parallel_reads(domain_tools, ext_tools),
                 "callbackModel":callback, "config":model_config}
 
     def dispatch(call, projection=None):
@@ -635,6 +615,7 @@ def react(
     start = {"requestBudgetGuard":True, "retryEmpty":not (observation_only or game_event), "source":source, "runId":scope["runId"], "scope":scope,
              "dbPath":str(state_store.DATA_DIR / "momo.db") if rid else ":memory:", "config":model_config,
              "messages":list(messages), "tools":tools, "bindings":capability.extension_bindings(tools, ext_tools),
+             "readOnlyTools":capability.parallel_reads(tools, ext_tools),
              "callbackModel":callback}
     if cancelled(refresh=True):
         return
@@ -666,6 +647,8 @@ def react(
                         raise llm.LlmError("Unexpected Pi harness callback")
                     continue
                 if frame["type"] == "done":
+                    if source == "qq" and frame.get("stopReason") != "stop":
+                        raise llm.LlmError("QQ response did not finish")
                     break
                 if frame["type"] != "event":
                     continue
@@ -692,12 +675,20 @@ def react(
                     if msg.get("stopReason") == "aborted" or cancelled():
                         return
                     has_calls = any(part.get("type") == "toolCall" for part in msg.get("content", ()))
+                    if source == "qq":
+                        qq_final_text = None
+                        if not has_calls and msg.get("stopReason") == "stop":
+                            from .qq_output import recipient_text
+                            qq_final_text = recipient_text("".join(
+                                part["text"] for part in msg.get("content", ())
+                                if part.get("type") == "text" and isinstance(part.get("text"), str)
+                            ))
                     if has_calls and observation_only:
                         raise llm.LlmError("Observation reactions cannot execute actions")
                     if ack_only:
                         yield from publish(splitter.push(_game_acknowledgement_text(round_text)))
                         break
-                    if has_calls and model_boundaries:
+                    if has_calls and source == "meeting":
                         yield from publish(splitter.finish_model_output())
                     usage = msg.get("usage") or {}
                     raw_usage = {"prompt_tokens":usage.get("input",0) + usage.get("cacheRead",0) + usage.get("cacheWrite",0),
@@ -710,10 +701,18 @@ def react(
                     Policy(cfg, audience, live_tools).record_usage(raw_usage)
         if cancelled() or released:
             return
+        if source == "qq" and qq_final_text:
+            round_text = qq_final_text
+            yield from publish(splitter.push(qq_final_text))
         yield from publish(splitter.flush())
-        if source == "qq" and splitter.invalid_boundaries:
-            yield {"t":"reply_boundary_fallback"}
-        if not sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
+        if source == "qq" and preview and not cancelled(refresh=True):
+            from .qq_reply import group_reply
+            segments = group_reply(preview, segment_starts=None if splitter.invalid_boundaries else starts)
+            if segments:
+                runtime.set_phone_draft(current_run.get(), 0, segments[0].text, "typing")
+            if splitter.invalid_boundaries:
+                yield {"t":"reply_boundary_fallback"}
+        if source != "qq" and not sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
             yield _error(f"llm produced no response within {round_limit} rounds")
         Policy(cfg, audience, live_tools).record_request(estimate(messages, live_tools))
     except pi_transport.HarnessDisconnected:

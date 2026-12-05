@@ -634,6 +634,7 @@ export class PluginHost {
     for (const plugin of this.plugins.values()) {
       if (!plugin.enabled || !plugin.connected) continue;
       for (const tool of plugin.tools) tools.push({ name: `${plugin.id}__${tool.name}`, description: tool.description ?? '', inputSchema: tool.inputSchema, pluginId: plugin.id, originalName: tool.name,
+        ...(tool.annotations?.readOnlyHint === true ? {annotations: {readOnlyHint: true}} : {}),
         ...(plugin.config.bindingFingerprint ? { configurationFingerprint: plugin.config.bindingFingerprint } : {}) });
     }
     return { version: this.toolVersion, tools };

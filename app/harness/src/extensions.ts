@@ -135,6 +135,7 @@ export function createDomainExtension(host) {
         label: definition.name,
         description: definition.description ?? "",
         parameters: definition.parameters ?? { type: "object", properties: {} },
+        executionMode: host.isReadOnly(definition.name) ? "parallel" : "sequential",
         execute: (id, args, signal) => host.invoke(id, definition.name, args, signal),
       });
     }

@@ -121,6 +121,7 @@ async function trace(mode, frames, abortFirst = false) {
       {
         messages: [{ role: "user", content: "run" }],
         tools: [{ type: "function", function: schema }],
+        readOnlyTools: [schema.name],
         config,
         callbackModel: true,
         dbPath: ":memory:",
