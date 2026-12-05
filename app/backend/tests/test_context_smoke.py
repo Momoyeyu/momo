@@ -38,7 +38,8 @@ def test_openai_http_chat_compact_continue(monkeypatch):
         events=list(turn.run_turn('Continue our conversation.'))
         assert any(e.get('t')=='sentence' for e in events)
         assert requests[-1]['stream'] is True
-        assert any('We discussed a shared day.' in m['content'] for m in requests[-1]['messages'])
+        assert all('We discussed a shared day.' not in m['content'] for m in requests[-1]['messages'])
+        assert [m['content'] for m in requests[-1]['messages'] if m['role'] == 'user'] == ['Continue our conversation.']
         assert all(r['max_tokens']==4096 for r in requests)
         assert next(r for r in requests if not r['stream']).get('tools') is None
     finally:

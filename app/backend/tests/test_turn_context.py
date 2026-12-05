@@ -35,7 +35,7 @@ def test_linked_owner_qq_turn_identifies_actual_channel(monkeypatch):
     assert prompt.load_soul() in messages[0]["content"]
 
 
-def test_current_plugin_context_reaches_provider_after_history(monkeypatch):
+def test_current_plugin_context_reaches_provider_without_replaying_history(monkeypatch):
     gen = checkpoint.generation()
     checkpoint.begin_turn("old message", gen, "past", source="qq")
     checkpoint.append_sentence("I was using another app.", gen, "past")
@@ -44,7 +44,8 @@ def test_current_plugin_context_reaches_provider_after_history(monkeypatch):
     assert messages[-1]["role"] == "user"
     assert "Current reply channel: QQ" in messages[-2]["content"]
     assert "automatically delivered" in messages[-2]["content"]
-    assert next(i for i, m in enumerate(messages) if m["role"] == "assistant") < len(messages) - 2
+    assert all(m["role"] != "assistant" for m in messages)
+    assert "I was using another app." not in str(messages)
 
 
 @pytest.mark.parametrize("source", ["wechat", "unrecognized"])
@@ -169,3 +170,16 @@ def test_refresh_usage_bound_counts_duplicate_additions_and_rejects_untracked_pr
     messages.rebuild=lambda:[{'role':'system','content':'different rebuilt context'}]
     messages.refresh()
     assert estimate_request(messages,[])==estimate(messages,[]), 'A stale anchor cannot authorize unrelated prefix edits'
+
+
+@pytest.mark.parametrize("source", ["meeting", "qq"])
+def test_new_turn_does_not_scan_archived_dialogue_or_start_compaction(monkeypatch, source):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Ordinary reply requested archive data without a model tool call")
+
+    monkeypatch.setattr(checkpoint, "context_rows", unexpected)
+    monkeypatch.setattr(checkpoint, "live_summary", unexpected)
+    monkeypatch.setattr(turn.memory, "pins", unexpected)
+    monkeypatch.setattr(turn.compress, "maybe_compress", unexpected)
+    messages, _ = capture(monkeypatch, source=source)
+    assert [m["role"] for m in messages if m["role"] != "system"] == ["user"]

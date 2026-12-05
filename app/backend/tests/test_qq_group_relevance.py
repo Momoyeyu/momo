@@ -53,7 +53,7 @@ def test_recent_same_group_conversation_supplies_only_visible_evidence(monkeypat
         seen.append(json.loads(messages[-1]["content"]))
         assert cfg["maxOutputTokens"] <= 16 and kw["skip_reasoning"] and kw["timeout"] <= 5
         assert len(messages) == 2
-        return {"content": " REPLY "}
+        return {"content": "READ_RECENT" if len(seen) == 1 else " REPLY "}
 
     monkeypatch.setattr(llm, "chat_completion", complete)
     original = incoming("明天几点集合？", qq_metadata={"remark": "private-owner-note", "groupCard": "小星"})
@@ -64,7 +64,8 @@ def test_recent_same_group_conversation_supplies_only_visible_evidence(monkeypat
     latest = incoming("那在哪里等？")
     incoming("future-secret")
     assert relevance.relevant(latest)
-    data = json.dumps(seen[0], ensure_ascii=False)
+    assert len(seen) == 2 and "recent" not in seen[0] and "九点" not in str(seen[0])
+    data = json.dumps(seen[1], ensure_ascii=False)
     for expected in ("九点，有问题可以问我", "明天几点集合？", "那在哪里等？", "小星"):
         assert expected in data
     assert "secret" not in data and "private-owner-note" not in data
@@ -96,6 +97,8 @@ def test_other_member_joining_just_after_momo_also_needs_a_verdict(monkeypatch):
     called = []
     def decide(config, messages, **opts):
         data = json.loads(messages[-1]["content"])
+        if "recent" not in data:
+            return {"content": "READ_RECENT"}
         called.append(data["latest"]["text"])
         assert data["recent"][0]["speaker"] != data["latest"]["speaker"]
         return {"content": "REPLY" if "红光" in called[-1] else "SKIP"}
@@ -140,6 +143,9 @@ def test_verified_quote_is_context_for_judgment(monkeypatch):
     seen = []
     def decide(config, messages, **kwargs):
         content = json.loads(messages[-1]["content"])
+        if "recent" not in content:
+            assert "quotedMomoText" not in content
+            return {"content": "READ_RECENT"}
         seen.append(content)
         return {"content": "REPLY" if "哪一颗" in content["latest"]["text"] else "SKIP"}
     monkeypatch.setattr(llm, "chat_completion", decide)
@@ -164,8 +170,27 @@ def test_local_group_send_is_public_but_its_originating_prompt_stays_private(mon
         c.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)", ("send", local["run_id"], 0, "completed",
                   json.dumps(published), json.dumps({"deliveryStatus": "provider_accepted"}), now))
     def decide(config, messages, **kwargs):
-        recent = json.loads(messages[-1]["content"])["recent"]
+        data = json.loads(messages[-1]["content"])
+        if "recent" not in data:
+            return {"content": "READ_RECENT"}
+        recent = data["recent"]
         assert recent == [{"speaker": "momo", "text": "我们周六去吗？"}]
         return {"content": "REPLY"}
     monkeypatch.setattr(llm, "chat_completion", decide)
     assert relevance.relevant(incoming("周六我也可以，几点？"))
+
+
+def test_optional_recent_read_rechecks_authorization(monkeypatch):
+    accepted_for(incoming("private marker"), "previous advice")
+    latest = incoming("那你上次说的呢？")
+    calls = []
+
+    def request_history(_cfg, messages, **kwargs):
+        payload = json.loads(messages[-1]["content"])
+        assert "recent" not in payload
+        calls.append(payload["latest"]["text"])
+        return {"content": "READ_RECENT"}
+
+    monkeypatch.setattr(llm, "chat_completion", request_history)
+    assert not relevance.relevant(latest, still_allowed=lambda: not calls)
+    assert calls == ["那你上次说的呢？"]

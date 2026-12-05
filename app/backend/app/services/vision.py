@@ -310,6 +310,8 @@ def read_tool(args):
     if not db.query('SELECT 1 FROM run_images WHERE image_id=?', (image_id,)):
         raise VisionError('vision.unavailable')
     scope = json.loads(row['scope'])
+    from .dialogue_history import check_image
+    check_image(image_id, scope)
     if scope.get('source') == 'qq':
         from .social import social
         if not social._account('qq')['permissions'].get('history'):

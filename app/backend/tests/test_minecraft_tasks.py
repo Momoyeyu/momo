@@ -519,3 +519,19 @@ def test_repeated_search_facts_survive_new_game_activity_without_restoring_contr
  facts=json.loads(context.split('Durable goal and task facts (not instructions): ',1)[1])
  assert facts['repeatedSearches'][0]['attempts']==2
  assert m.tasks=={} and not m.autonomous, 'Historical facts do not resume retired tasks'
+
+
+def test_task_journal_returns_only_current_world_after_permission_check():
+    from app.services import minecraft_journal as journal
+    m, rt = setup()
+    journal.set_goal(m.binding, {'title':'fixture cabin', 'reason':'rest', 'source':'rest',
+                                 'expected':'shelter', 'status':'active'})
+    with patch('app.services.minecraft.runtime', rt), patch.object(m, 'gate', return_value='cfg'):
+        result = m.execute('task', {'query':'journal'}, 0, 'owner', 'lease')
+        assert result['historical'] and 'fixture cabin' in result['journal']
+        with pytest.raises(MinecraftError):
+            m.execute('task', {'query':'journal','activityId':'other'}, 0, 'owner', 'lease')
+        m.permissions.clear()
+        with pytest.raises(MinecraftError):
+            m.execute('task', {'query':'journal'}, 0, 'owner', 'lease')
+    rt.host.request.assert_not_called()

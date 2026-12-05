@@ -57,13 +57,14 @@ def test_failed_build_context_keeps_bounded_grounded_diagnostics_including_plan_
  plan={**task,'skill':'plan','evidence':{'steps':[{'skill':'build','state':'failed','result':proof}]}}
  assert Minecraft._task_context(plan)['evidence']['steps'][0]['result']==projected
 
-def test_durable_goal_is_reinjected_only_into_owner_local_context():
+def test_durable_goal_is_retrieved_only_on_demand_in_owner_local_context():
  binding={'world':'private-world','account':'player'}
  goal={'title':'做花园','reason':'好奇','source':'curiosity','expected':'看到花','status':'active'}
  journal.set_goal(binding,goal)
  with patch.object(minecraft,'binding',binding):
   local=turn.build_messages(state.load(),'hello')
-  assert any('做花园' in str(message['content']) for message in local)
+  assert all('做花园' not in str(message['content']) for message in local)
+  assert any("query='journal'" in str(message['content']) for message in local)
   remote=turn.build_messages(state.load(),'hello',source='qq',plugin_context=None)
   assert not any('private-world' in str(message['content']) or '做花园' in str(message['content']) for message in remote)
 

@@ -606,3 +606,55 @@ def test_title_settings_resolve_only_persisted_names_without_boot(title_qq_clien
     assert coordinator.runtime.host.request('channels.health', {'pluginId':'momo-qq'})['status'] != 'connected'
     assert client.post(QQ_ENDPOINT+'/names', json=body).json() == named.json()
     assert client.get('/api/meeting').json()['activation'] == 'dormant'
+
+
+@pytest.mark.parametrize('group', [False, True], ids=['private','group'])
+def test_followup_retrieves_prior_qq_turn_only_via_tool(full_chain, monkeypatch, group):
+    import threading
+    from app.core import llm
+
+    core, _ = full_chain
+    marker = 'Cobalt-Sparrow-73'
+    requests = []
+
+    def model(_cfg, messages, tools, **kwargs):
+        requests.append(json.loads(json.dumps(messages)))
+        assert 'history_read' in [tool['function']['name'] for tool in tools]
+        if len(requests) == 1:
+            yield {'type':'text', 'delta':'Got it.'}
+        elif len(requests) == 2:
+            yield {'type':'tool_calls', 'calls':[{'id':'recall','type':'function','function':{
+                'name':'history_read','arguments':'{"query":"password phrase","limit":2}'}}]}
+        else:
+            yield {'type':'text','delta':'I found the earlier phrase.'}
+
+    monkeypatch.setattr(llm, 'chat_stream', model)
+    account = social._account('qq')
+    peer = 'group:30003' if group else '20002'
+    def deliver(message_id, text):
+        core.event('inbox', {
+            'source':'qq', 'pluginId':'momo-qq', 'accountId':account['accountId'], 'selfId':'10001',
+            'peerId':peer, 'senderId':'20002', 'conversationKind':'group' if group else 'private',
+            'groupId':'30003' if group else None, 'mentionedSelf':group,
+            'externalMessageId':message_id, 'text':text, 'policyRevision':account['policyRevision'],
+        })
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            rows = db.query('SELECT status FROM inbox WHERE raw_external_id=?', (message_id,))
+            if rows and rows[0]['status'] == 'completed':
+                return
+            time.sleep(.02)
+        pytest.fail(f'The isolated QQ message {message_id} was not delivered')
+
+    worker = threading.Thread(target=core._worker, daemon=True)
+    worker.start()
+    try:
+        deliver('first', 'The password phrase for this test is ' + marker)
+        deliver('next', 'Which phrase did I tell you earlier?')
+        assert len(requests) == 3
+        assert 'Which phrase' in str(requests[1]) and marker not in str(requests[1])
+        results = [m for m in requests[2] if m.get('tool_call_id') == 'recall']
+        assert len(results) == 1 and marker in results[0]['content']
+    finally:
+        core.closed.set()
+        worker.join(2)

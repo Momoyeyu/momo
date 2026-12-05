@@ -2,6 +2,22 @@ import pytest
 from app.services.context_policy import Budget, estimate, choose_latest
 
 
+def _maintenance_request(cfg, text, *, source="meeting"):
+    """Build an explicit history-bearing request to exercise legacy summary maintenance."""
+    from app.services import turn
+
+    prefix = turn.build_messages(cfg, '', source=source, for_compact=True)
+    current = turn.build_messages(cfg, text, source=source)
+    # Preserve the live clock, channel instructions and test input beside the
+    # explicitly requested history. This path tests maintenance, never chat.
+    time_anchor_index = next(i for i, m in enumerate(current)
+                             if str(m['content']).startswith('Current player-computer'))
+    messages = turn.ContextMessages([*prefix, *current[time_anchor_index:]])
+    messages.base_count = len(messages)
+    messages.rebuild = lambda: _maintenance_request(cfg, text, source=source)
+    return messages
+
+
 def test_window_relative_budget_and_complete_payload():
     small, big = Budget.from_config({'contextWindow': 16000}), Budget.from_config({'contextWindow': 128000})
     assert small.soft < big.soft
@@ -59,7 +75,7 @@ def test_guard_rebuilds_after_emergency_compaction(monkeypatch):
     cfg['settings']['llm']['contextWindow']=32000
     monkeypatch.setattr(compress,'load_state',lambda:cfg)
     for i in range(30): add_turn('q'*500, 'a'*500, at=str(i))
-    messages=turn.build_messages(cfg,'latest question')
+    messages=_maintenance_request(cfg,'latest question')
     monkeypatch.setattr(compress,'Thread',_InlineThread)
     monkeypatch.setattr(llm,'chat_completion',lambda *a,**k:{'content':'old experiences'})
     compress.guard_request(cfg['settings']['llm'],messages,[],cancelled=lambda:False)
@@ -132,7 +148,7 @@ def test_screenshot_reservation_triggers_real_guard_refresh_without_summarizing_
     cfg = state.load()
     cfg['settings']['llm']['maxOutputTokens'] = 1000
     for i in range(30): add_turn('q'*300, 'a'*300, at=str(i))
-    messages = turn.build_messages(cfg, 'look at the approved window')
+    messages = _maintenance_request(cfg, 'look at the approved window')
     tool_pair = [{'role':'assistant','content':None,'tool_calls':[{'id':'observe-1','type':'function','function':{'name':'computer_observe','arguments':'{}'}}]}, {'role':'tool','tool_call_id':'observe-1','content':'{"pixelsFollow":true}'}]
     messages.extend(tool_pair)
     cfg['settings']['llm']['contextWindow'] = math.ceil((estimate(messages)+1500)/.92)
@@ -168,7 +184,7 @@ def test_hard_guard_compacts_when_every_candidate_exceeds_soft_but_fits_safe(mon
     monkeypatch.setattr(compress,'load_state',lambda:cfg)
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'Header '*2200)
     for i in range(18):add_turn('q'*300,'a'*300,at=str(i))
-    messages=turn.build_messages(cfg,'current question')
+    messages=_maintenance_request(cfg,'current question')
     pair=[{'role':'assistant','content':None,'tool_calls':[{'id':'c1','type':'function','function':{'name':'computer_observe','arguments':'{}'}}]}, {'role':'tool','tool_call_id':'c1','content':'{"pixelsFollow":true}'}]
     messages.extend(pair)
     token=current_run.set('hard-budget-fixture')
@@ -233,7 +249,7 @@ def test_hard_capture_budget_replaces_old_summary_instead_of_counting_both(monke
     with db.tx() as c:c.execute('UPDATE sessions SET summary=? WHERE id=?',(old,db.LIVE_ID))
     monkeypatch.setattr(compress,'load_state',lambda:cfg)
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*15000)
-    messages=turn.build_messages(cfg,'Read the test window.')
+    messages=_maintenance_request(cfg,'Read the test window.')
     pair=[{'role':'assistant','content':None,'tool_calls':[{'id':'capture','type':'function','function':{'name':'computer_observe','arguments':'{}'}}]}]
     messages.extend(pair)
     reservation=[{'role':'user','content':[{'type':'image_url','image_url':{'url':'momo-observation:pending'},'vision_tokens':3072}]}]
@@ -266,7 +282,7 @@ def test_hard_capture_can_shorten_an_old_summary_without_folding_recent_messages
     before=checkpoint.summary_state();original=checkpoint.live_messages()
     monkeypatch.setattr(compress,'load_state',lambda:cfg)
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*header_bytes)
-    messages=turn.build_messages(cfg,'Continue the authorized game.')
+    messages=_maintenance_request(cfg,'Continue the authorized game.')
     reservation=[{'role':'user','content':[{'type':'image_url','image_url':{'url':'momo-observation:pending'},'vision_tokens':1024}]}]
     assert estimate([*messages,*reservation])>Budget.from_config(cfg['settings']['llm']).safe
     requests=[]
@@ -296,7 +312,7 @@ def test_summary_only_recompression_discards_invalid_candidates(monkeypatch,inva
     with db.tx() as c:c.execute('UPDATE sessions SET summary=? WHERE id=?',(old,db.LIVE_ID))
     monkeypatch.setattr(compress,'load_state',lambda:cfg)
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*6500)
-    messages=turn.build_messages(cfg,'Keep the current agreement.')
+    messages=_maintenance_request(cfg,'Keep the current agreement.')
     calls=[]
     def summarize(*args,**kwargs):
         calls.append(True)
@@ -331,7 +347,7 @@ def test_empty_summary_only_result_falls_back_only_for_unchanged_inputs(monkeypa
     original = checkpoint.live_messages()
     monkeypatch.setattr(compress, 'load_state', lambda: cfg)
     monkeypatch.setattr(turn, 'build_system_prompt', lambda *a, **k: 'H' * 4200)
-    messages = turn.build_messages(cfg, 'Continue the authorized game.')
+    messages = _maintenance_request(cfg, 'Continue the authorized game.')
     frame = {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': 'momo-observation:pending'}, 'vision_tokens': 1024}]}
     request = [*messages, frame]
     assert estimate(request) > Budget.from_config(cfg['settings']['llm']).safe
@@ -370,7 +386,7 @@ def test_empty_summary_only_result_falls_back_only_for_unchanged_inputs(monkeypa
     assert len(calls) == 3
     assert checkpoint.summary_state()['cursor'] > before['cursor']
     assert checkpoint.live_messages() == original
-    rebuilt = turn.build_messages(cfg, 'Continue the authorized game.')
+    rebuilt = _maintenance_request(cfg, 'Continue the authorized game.')
     assert estimate([*rebuilt, frame]) <= Budget.from_config(cfg['settings']['llm']).safe
 
 
@@ -385,7 +401,7 @@ def test_summary_only_recompression_keeps_the_contact_audience_separate(monkeypa
         checkpoint.summary_state()
         with db.tx() as c:c.execute('INSERT INTO audience_summaries(audience,summary,cursor,version) VALUES(?,?,?,?)',
                                    ('qq:separate-contact','Contact shared experiences. '*250,-1,0))
-        messages=turn.build_messages(cfg,'Continue.',source='qq')
+        messages=_maintenance_request(cfg,'Continue.',source='qq')
         def summarize(*args,**kwargs):
             assert 'PRIVATE OWNER HISTORY' not in str(args[1])
             assert 'Contact shared experiences.' in str(args[1])
@@ -414,7 +430,7 @@ def test_cold_long_game_history_compacts_without_the_live_avatar_or_tools(monkey
     original = checkpoint.live_messages()
     monkeypatch.setattr(compress, 'load_state', lambda: cfg)
     monkeypatch.setattr(turn, 'build_system_prompt', lambda *a, **k: 'AVATAR CATALOG ' + 'H'*8400)
-    messages = turn.build_messages(cfg, 'Continue the existing authorized goal.')
+    messages = _maintenance_request(cfg, 'Continue the existing authorized goal.')
     goal = {'role':'system','content':'AUTHORITATIVE LIVE GOAL ' + 'g'*4800}
     messages.append(goal)
     tools = [{'type':'function','function':{'name':'minecraft_submit','description':'t'*6400,'parameters':{'type':'object'}}}]

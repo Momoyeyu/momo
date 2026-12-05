@@ -425,7 +425,14 @@ class Coordinator:
                 current = social.authorize_event(incoming)
                 if not current or not current["reviewGroupRelevance"]:
                     continue
-                if not qq_group_relevance.relevant(row, self_quote=current["quotesSelf"]):
+                def review_allowed():
+                    with self.condition:
+                        if not self._group_review_current(epoch, expires):
+                            return False
+                    admission = social.authorize_event(incoming)
+                    return bool(admission and admission["reviewGroupRelevance"] and admission["audience"] == row["audience"])
+
+                if not qq_group_relevance.relevant(row, self_quote=current["quotesSelf"], still_allowed=review_allowed):
                     continue
                 with self.condition:
                     if not self._group_review_current(epoch, expires):

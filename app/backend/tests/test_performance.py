@@ -113,7 +113,7 @@ def test_surrounding_whitespace_does_not_erase_control_only_output():
     assert out[0].cues[0].payload == {"expression": None}
 
 
-def test_performance_reminder_is_after_old_dialogue_without_changing_stored_history():
+def test_performance_reminder_precedes_input_without_replaying_stored_history():
     from app.core.state import normalize_state
     from app.services import checkpoint, turn
 
@@ -132,9 +132,9 @@ def test_performance_reminder_is_after_old_dialogue_without_changing_stored_hist
         "expressionState": {"name": None, "intensity": 0},
     }
     messages = turn.build_messages(normalize_state({}), "now", catalog)
-    old_reply = next(i for i, message in enumerate(messages) if message["role"] == "assistant")
+    assert all(message["role"] != "assistant" for message in messages)
     reminder = next(i for i, message in enumerate(messages) if message["role"] == "system" and "Live performance mode remains active" in message["content"])
-    assert old_reply < reminder < len(messages) - 1
+    assert reminder < len(messages) - 1
     assert "<|ACT " in messages[reminder]["content"]
     assert "Current reply channel: chat" in messages[-2]["content"]
     assert messages[-1] == {"role": "user", "content": "now"}

@@ -91,7 +91,7 @@ def test_group_review_stays_silent_until_approved_and_current(monkeypatch, relat
     entered, release = threading.Event(), threading.Event()
     calls = []
 
-    def check(row, *, self_quote):
+    def check(row, *, self_quote, still_allowed):
         assert not self_quote
         calls.append(row["raw_external_id"])
         entered.set()

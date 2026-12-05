@@ -114,7 +114,7 @@ def envelope(account, row, *, body=None):
                    row["text"] if body is None else body, display, json.loads(row["attachments"]))
 
 
-def model_input(run_id, body, *, recent=False, account=None):
+def model_input(run_id, body, *, account=None):
     from .social import social
 
     if not run_id or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
@@ -125,14 +125,4 @@ def model_input(run_id, body, *, recent=False, account=None):
     row = rows[0]
     if account is None:
         account = social._account("qq")
-    current = envelope(account, row, body=body)
-    if recent and row["peer_id"].startswith("group:"):
-        observed = db.query("""SELECT * FROM inbox WHERE source='qq' AND status='observed'
-            AND account_id=? AND self_id=? AND peer_id=? AND audience=? AND policy_revision=?
-            AND seq<? AND datetime(at)>datetime('now','-30 minutes') ORDER BY seq DESC LIMIT 8""",
-                            (row["account_id"], row["self_id"], row["peer_id"], row["audience"],
-                             row["policy_revision"], row["seq"]))
-        if observed:
-            current["recentGroupMessages"] = [envelope(account, item, body=item["text"][:800]) for item in reversed(observed)]
-            current["handlingNotice"] = current.pop("handlingNotice")
-    return encode(current)
+    return encode(envelope(account, row, body=body))

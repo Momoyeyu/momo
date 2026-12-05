@@ -1,6 +1,7 @@
 """Decide whether an unmentioned group message invites a reply from momo."""
 import json
 import re
+import time
 import unicodedata
 
 from ..core import db, llm, state
@@ -16,7 +17,9 @@ isReplyToMomo means the latest message quotes a verified post from momo. Inspect
 SKIP when people are chatting with each other, talking about momo in the third person, quoting someone to address a third person,
 addressing the group generally, changing subjects, or when the intended listener is unclear.
 A shared topic or a name appearing somewhere in the text is insufficient. Read speaker labels and turn order.
-Output exactly REPLY or SKIP. Do not answer the conversation."""
+When a follow-up or quote depends on what was said before, request READ_RECENT to inspect recent messages
+from this group. If recent messages are already supplied, decide with that evidence.
+Output exactly REPLY, SKIP, or READ_RECENT. Do not answer the conversation."""
 BROADCAST = re.compile(r"@\s*(?:全体成员|全體成員|所有人|全員|everyone\b|all\b)", re.IGNORECASE)
 
 
@@ -76,8 +79,8 @@ def _recent(row):
           "now": row["at"], "generation": checkpoint.generation()})
 
 
-def relevant(row, *, self_quote=False, self_nickname=""):
-    """One tool-free decision, only for plausible candidates. Runs on the background screener."""
+def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: True):
+    """Judge the new message; disclose recent group text only on an explicit lookup. Runs on the background screener."""
     if row["source"] != "qq" or not row["peer_id"].startswith("group:"):
         return False
     details = json.loads(row["qq_metadata"])
@@ -116,24 +119,37 @@ def relevant(row, *, self_quote=False, self_nickname=""):
         label = speakers.setdefault(sender, f"member-{len(speakers)}")
         return {"speaker": label, **({"groupDisplayName": name[:60]} if name else {}), "text": body}
 
-    recent = [utterance(item["speaker"], item["name"], item["body"]) for item in reversed(prior)]
-    content = {"momoNames": names, "recent": recent,
+    content = {"momoNames": names,
                "latest": utterance(row["sender_id"], details.get("groupCard") or details.get("nickname"), text[:1200])}
     if self_quote:
         content["isReplyToMomo"] = True
-        for item in prior:
-            if item["speaker"] is None and (
-                (item["message_id"] and item["message_id"] == details.get("replyMessageId"))
-                or (item["sequence"] and item["sequence"] == details.get("replySequence"))
-            ):
-                content["quotedMomoText"] = item["body"]
-                break
+
     cfg = {**state.load()["settings"]["llm"], "maxOutputTokens": 12}
+    deadline = time.monotonic() + 4
+
+    def decision():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not still_allowed():
+            return "SKIP"
+        messages = [{"role": "system", "content": SYSTEM},
+                    {"role": "user", "content": json.dumps(content, ensure_ascii=False)}]
+        result = llm.chat_completion(cfg, messages, skip_reasoning=True, timeout=remaining)
+        answer = result.get("content")
+        return answer.strip() if isinstance(answer, str) and not result.get("tool_calls") else "SKIP"
+
     try:
-        result = llm.chat_completion(cfg, [{"role": "system", "content": SYSTEM},
-                                          {"role": "user", "content": json.dumps(content, ensure_ascii=False)}],
-                                     skip_reasoning=True, timeout=4.0)
+        answer = decision()
+        if answer == "READ_RECENT" and prior:
+            content["recent"] = [utterance(item["speaker"], item["name"], item["body"]) for item in reversed(prior)]
+            if self_quote:
+                for item in prior:
+                    if item["speaker"] is None and (
+                        (item["message_id"] and item["message_id"] == details.get("replyMessageId"))
+                        or (item["sequence"] and item["sequence"] == details.get("replySequence"))
+                    ):
+                        content["quotedMomoText"] = item["body"]
+                        break
+            answer = decision()
+        return answer == "REPLY"
     except llm.LlmError:
         return False
-    answer = result.get("content")
-    return isinstance(answer, str) and answer.strip() == "REPLY" and not result.get("tool_calls")

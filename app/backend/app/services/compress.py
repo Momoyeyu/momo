@@ -77,6 +77,14 @@ def guard_request(cfg, messages, tools, *, cancelled, extra_messages=()):
     budget = Budget.from_config(cfg)
     from .context_policy import estimate_request
     size = estimate_request(messages, tools, extra_messages=extra_messages)
+    if getattr(messages, 'current_turn_only', False):
+        # Summarising archived dialogue cannot shrink a request that contains
+        # only the current input, instructions and this turn's tool results.
+        if budget.output >= budget.window:
+            raise llm.LlmError('Model output reserve exceeds its context window')
+        if size > budget.safe:
+            raise llm.LlmError('Current turn exceeds the configured context budget')
+        return
     if size > budget.safe and hasattr(messages, 'refresh'):
         # A soft worker may have published BEFORE this guard took its first
         # version snapshot. Synchronize once now; waiting only for a subsequent

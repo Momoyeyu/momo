@@ -52,7 +52,7 @@ def test_history_compact_reopen_backup():
     checkpoint.begin_turn('look',gen,at);rid=checkpoint.current_run(gen,at);vision.bind(rid,[item['id']],'owner')
     checkpoint.append_sentence('It is red.',gen,at);checkpoint.acknowledge(rid,'It is red.',gen);checkpoint.finish_turn(gen,at)
     assert checkpoint.live_messages()[0]['images'][0]['id']==item['id']
-    assert 'momo-image:'+item['id'] in json.dumps(turn.build_messages(state.load(),'what color?'))
+    assert item['id'] not in json.dumps(turn.build_messages(state.load(),'what color?'))
     compact=turn.build_messages(state.load(),'',for_compact=True)
     assert item['id'] in json.dumps(compact) and 'image_url' not in json.dumps(compact)
     assert json.loads(vision.read_tool({'imageId':item['id']}))=={'imageId':item['id']}
@@ -209,7 +209,7 @@ def test_turn_observation_followup_keeps_saved_image_costs_and_reservation(monke
             yield {'type':'text','delta':'The approved window is visible.'}
     monkeypatch.setattr(turn.llm,'chat_stream',stream)
     token=current_run.set('observe-turn')
-    try: events=list(turn.run_turn('Observe the approved window.'))
+    try: events=list(turn.run_turn('Observe the approved window.', image_ids=[item['id']]))
     finally: current_run.reset(token)
     assert not [e for e in events if e['t']=='error']
     assert any(e.get('text')=='The approved window is visible.' for e in events)
@@ -382,7 +382,7 @@ def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
                  f"History reply {index}. " + "较早回复。" * 90)
     history_count = len(checkpoint.context_rows(limit=None))
     messages = turn.build_messages(values, 'Describe the latest picture.', source='qq', image_ids=[item['id']])
-    assert estimate(messages) > Budget.from_config(cfg).safe
+    assert estimate(messages) <= Budget.from_config(cfg).safe
     calls = []
 
     def stream(_cfg, request, **kwargs):
@@ -403,5 +403,5 @@ def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
     assert any(part.get('type') == 'image_url' and part['image_url']['url'].startswith('data:image/jpeg;')
                for part in calls[0][-1]['content'])
     assert 'History question 0.' not in str(calls[0])
-    assert 'History question 19.' in str(calls[0])
+    assert 'History question 19.' not in str(calls[0])
     assert len(checkpoint.context_rows(limit=None)) >= history_count

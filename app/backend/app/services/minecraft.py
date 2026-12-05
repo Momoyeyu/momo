@@ -167,6 +167,10 @@ class Minecraft:
                 if (generation != self.generation or self.epoch != runtime.epoch or not self.binding
                         or fingerprint != self.fingerprint or capability not in self.permissions or 'game.observe' not in self.permissions):
                     raise MinecraftError('Minecraft grant revoked or capability denied')
+                if action == 'task' and arguments.get('query') == 'journal':
+                    if arguments.get('taskId') or arguments.get('activityId'):
+                        raise MinecraftError('Journal reads use the current world binding', code='MINECRAFT_INPUT')
+                    return {'historical': True, 'journal': self.goal_context()}
                 if (self.paused or self.suspended) and action in {'submit','play','follow','chat'}:raise MinecraftError('Minecraft gameplay paused',code='MINECRAFT_PAUSED')
                 if action in {'observe','chat','play','follow'} and time.monotonic() - self.budget_window >= 60:
                     self.actions = 0
