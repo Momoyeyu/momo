@@ -1,7 +1,8 @@
 // Test-only deterministic SDK boundary. The worker and IPC below are production code.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),readline=require('node:readline');
-const {createNativeWorker}=require('../../src/qq-native-worker.cjs');
+const signedRoot = process.env.QQ_FIXTURE_SIGNED_ROOT;
+const {createNativeWorker} = require(signedRoot ? path.join(signedRoot, 'src/qq-native-worker.cjs') : '../../src/qq-native-worker.cjs');
 const dataRoot=process.argv[2];fs.mkdirSync(dataRoot,{recursive:true,mode:0o700});
 const write=value=>process.stdout.write('MOMO_QQ_IPC '+JSON.stringify(value)+'\n');
 const trace=(method,args={})=>fs.appendFileSync(path.join(dataRoot,'sdk-calls.ndjson'),JSON.stringify({method,...args})+'\n');
@@ -55,6 +56,14 @@ const msg = {
     return {result:0,msgList:seqs.includes('42')?[{...original,msgSeq:'40'},original]:[]};
   },
   getMsgsIncludeSelf(peer) {trace('getMsgsIncludeSelf',{peerUid:peer.peerUid});return {result:0,msgList:history(peer)};},
+  forwardMsg(ids,src,dests) {
+    const [dst]=dests;
+    const original=this.getMsgsByMsgId(src,ids).msgList.find(row=>ids.includes(row.msgId));
+    trace('forwardMsg',{ids,source:src.peerUid,target:dst.peerUid,types:original?.elements.map(element=>element.elementType)});
+    if (!original) return {result:1};
+    queueMicrotask(()=>msgListener.onMsgInfoListUpdate([{...dst,senderUid:'u_self',sendStatus:2,msgId:'90299'}]));
+    return {result:0,detailErr:new Map()};
+  },
   multiForwardMsgWithComment(rows,src,dst) {
     trace('multiForwardMsgWithComment',{ids:rows.map(row=>row.msgId),samePeer:src.peerUid===dst.peerUid});
     queueMicrotask(()=>msgListener.onMsgInfoListUpdate([{...dst,senderUid:'u_self',sendStatus:2,msgId:'90199'}]));
@@ -68,6 +77,7 @@ const msg = {
   getMsgsByMsgId(peer, ids) {
     trace('getMsgsByMsgId',{peerUid:peer.peerUid});
     let records=history(peer);
+    if (ids.includes('90098')) records=[{...peer,msgId:'90098',senderUid:'u_outside',senderUin:'40004',elements:[{elementType:10,arkElement:{}}]}];
     if (ids.includes('90097')) records=[...records,{...peer,msgId:'90097',senderUid:'u_peer',senderUin:'20002',
       elements:[{elementType:16,elementId:'72097',multiForwardMsgElement:{resId:'fixture-forward'}}]}].filter(row=>ids.includes(row.msgId));
     if (ids.includes('90011')) records=[stickerRecord(peer)];

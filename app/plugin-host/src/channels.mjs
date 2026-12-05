@@ -128,7 +128,9 @@ export class QQChannel extends PersonalChannel {
         reject(error(submitted ? 'OUTCOME_UNKNOWN' : code, submitted ? 'QQ send outcome is unknown' : 'QQ account query did not finish', submitted));
       };
       entry.expire = expire;
-      entry.timer = setTimeout(() => expire('TIMEOUT'), Math.max(50, Math.min(Number(this.config.timeoutMs) || 10000, 30000)));
+      const forward=action==='message.send' && ['forward','forward_single'].includes(params.parts?.[0]?.type);
+      const timeout=this.config.timeoutMs ?? (forward ? 30000 : 10000);
+      entry.timer=setTimeout(()=>expire('TIMEOUT'),Math.max(50,Math.min(Number(timeout)||10000,30000)));
       entry.cancelNative=()=>entry.cancelPromise??=(typeof this.nativeRuntime.cancelChannel==='function'?Promise.resolve(this.nativeRuntime.cancelChannel(echo)):Promise.resolve());
       entry.abort = () => {void entry.cancelNative().catch(()=>{});expire('CANCELLED');};
       if (signal?.aborted) { clearTimeout(entry.timer); reject(error('CANCELLED', 'QQ request was stopped')); return; }
@@ -240,6 +242,11 @@ export class QQChannel extends PersonalChannel {
     if(this.config.permissions?.[permission]!==true)throw error('FORBIDDEN','QQ action permission was not granted');
     if(['media.send','message.send'].includes(operation)&&replyMode)this.check(params.peerId,'reply');
     if(['private.send','group.send','media.send','message.send'].includes(operation)&&!(['media.send','message.send'].includes(operation)&&replyMode)&&!this.proactiveAllowed(params.peerId))throw error('FORBIDDEN','Proactive QQ scope, quiet hours or quota does not allow this action');
+    if(operation==='message.send' && ['forward_single','forward'].includes(params.parts?.[0]?.type)) {
+      const source=params.parts[0].sourcePeerId ?? params.peerId;
+      if(replyMode && source!==params.peerId)throw error('FORBIDDEN','An incoming turn may only forward its own conversation');
+      this.check(source,'history');
+    }
     const group=qqGroup(params.peerId);
     if(group){
       const ids=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId);
@@ -250,9 +257,10 @@ export class QQChannel extends PersonalChannel {
     if(input&&Object.hasOwn(input,'scopePeerIds'))throw error('INPUT','QQ query scopes are owned by account policy');
     const params=qqOperationParams(operation,input);
     if(['contacts.list','friends.listRequests'].includes(operation)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
-    if (qqGroup(params.peerId) && this.config.allowlistEnabled && (
+    const forwardSource = operation==='message.send' && params.parts[0].type==='forward_single' ? params.parts[0].sourcePeerId : undefined;
+    if (qqGroup(forwardSource ?? params.peerId) && this.config.allowlistEnabled && (
       ['stickers.collect','media.incoming','media.fetch','groups.members'].includes(operation) ||
-      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward'].includes(part.type))) ||
+      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward','forward_single'].includes(part.type))) ||
       (operation === 'history.list' && params.forwardElementId))) {
       params.scopePeerIds = [...this.config.allowlist];
     }

@@ -77,7 +77,7 @@ def listing():
         return [_public(json.loads(p.read_bytes())) for p in sorted((_root() / "installed").glob("*.json"))]
 
 
-def integration_root(ident):
+def _active_integration(ident):
     if ident not in mod_bundle.OFFICIAL or ident in _retiring:
         return None
     # Reader and host callbacks must never wait for a pending stop RPC.
@@ -86,8 +86,23 @@ def integration_root(ident):
     except (OSError, ValueError):
         return None
     if record and record["enabled"] and record["manifest"].get("kind") == "integration":
-        return _directory(record)
+        return record
     return None
+
+
+def integration_root(ident):
+    record = _active_integration(ident)
+    return _directory(record) if record else None
+
+
+def integration_version(ident):
+    record = _active_integration(ident)
+    if not record:
+        return ()
+    version = record['manifest'].get('version')
+    if not isinstance(version, str) or not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', version):
+        return ()
+    return tuple(map(int, version.split('.')))
 
 
 def _binding(record):
@@ -202,7 +217,7 @@ def restore(host):
 
 # Published assets from the independent momo-plugin repository.
 _OFFICIAL_CATALOG = (
-    {"id": "momo.qq", "name": "QQ", "version": "1.0.0", "platforms": ("darwin-arm64",)},
+    {"id": "momo.qq", "name": "QQ", "version": "1.1.11", "platforms": ("darwin-arm64",)},
     {"id": "momo.minecraft", "name": "Minecraft", "version": "1.0.0", "platforms": ("darwin-arm64",)},
 )
 

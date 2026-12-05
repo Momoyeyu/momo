@@ -45,6 +45,14 @@ def metadata(event):
                     and (key != "url" or value.lower().startswith(("http://", "https://")))):
                     clean[key] = value[:min(remaining, 3000 if key == "text" else 2048 if key == "url" else 160)]
                     remaining -= len(clean[key])
+            if isinstance(part.get("urls"), list):
+                urls = []
+                for link in part["urls"][:8]:
+                    if isinstance(link, str) and len(link) <= min(2048, remaining) and link.lower().startswith(("https://", "http://")):
+                        urls.append(link)
+                        remaining -= len(link)
+                if urls:
+                    clean["urls"] = urls
             for key in ("nativeType", "partIndex", "faceId", "size"):
                 value = part.get(key)
                 if type(value) is int and 0 <= value <= 9007199254740991:

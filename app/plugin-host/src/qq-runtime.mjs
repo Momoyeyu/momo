@@ -13,6 +13,7 @@ const workerDiagnosticPhases = new Set([
   'qr_authenticated', 'session_init', 'session_configured', 'startup_started', 'session_ready', 'telemetry_ready', 'msf_status', 'msf_notification', 'msf_snapshot',
   'identity_begin', 'identity_end', 'native_failure', 'login_failure', 'qr_failure', 'cached_login_failure',
   'inbound_batch', 'inbound_rejected', 'inbound_accepted', 'outbound_update',
+  'forward_prepare', 'forward_prepared', 'forward_dispatch', 'forward_verified',
   'media_lookup_begin', 'media_lookup_ready', 'media_download_result', 'media_download_path', 'contact_lookup',
 ]);
 const diagnosticPhases = new Set([...workerDiagnosticPhases, 'resource_begin', 'resource_ready', 'process_started', 'process_exit', 'request_timeout']);
@@ -491,7 +492,8 @@ export class QQRuntimeManager {
       const timer = setTimeout(() => {
         this.#diagnostic('request_timeout', params.attemptId);
         this.#pending.delete(id); reject(failure('RUNTIME_TIMEOUT'));
-      }, this.#requestTimeout);
+      }, method==='onebot' && params.action==='message.send' && ['forward','forward_single'].includes(params.params?.parts?.[0]?.type)
+          ? Math.max(this.#requestTimeout,30000) : this.#requestTimeout);
       this.#pending.set(id, { method, attemptId: params.attemptId, resolve, reject, timer });
       try {
         onDispatch();

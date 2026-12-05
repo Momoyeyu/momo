@@ -1195,7 +1195,9 @@ class Coordinator:
                 media = social_media.payload(part["mediaId"], audience=checkpoint.audience(), expected=authorization)
                 if part["type"] == "video":
                     from .qq_video import pack_video
-                    native_args["parts"] = [pack_video(media)]
+                    from .mods import integration_version
+                    native_cover = (integration_version('momo.qq') or ()) >= (1, 1, 9)
+                    native_args["parts"] = [pack_video(media, native_cover=native_cover)]
                 elif part["type"] == "voice":
                     native_args["parts"] = [{"type": "voice", "dataBase64": media["dataBase64"]}]
                 else:
@@ -1265,7 +1267,7 @@ class Coordinator:
                 payload["displayText"] = params.get("arguments", {}).get("text", "")
             if method == "channels.action" and params.get("action") == "message.send":
                 parts = params["authorizationArguments"]["parts"]
-                fallback = {"sticker":"[QQ表情包]", "attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]", "quote":"[QQ引用]", "forward":"[QQ聊天记录]", "video":"[QQ视频]"}
+                fallback = {"sticker":"[QQ表情包]", "attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]", "quote":"[QQ引用]", "forward":"[QQ聊天记录]", "forward_single":"[QQ转发消息]", "video":"[QQ视频]"}
                 payload["displayText"] = "".join(
                     part["text"] if part["type"] == "text" else f"[QQ表情 #{part['faceId']}]"
                     if part["type"] == "face" else fallback[part["type"]] for part in parts

@@ -1100,3 +1100,170 @@ test('QQ uploads use the image path allocated by the native media service', asyn
   assert.equal(fs.readFileSync(allocated).toString('base64'), dataBase64);
   assert.equal(picture.picType, 2000);
 });
+
+
+test('QQ opens native recent history first and pages backward past an inclusive anchor', async () => {
+  const f=fixture(); await f.auth();
+  const record=id=>({chatType:1,peerUid:'u_peer',senderUid:'u_peer',senderUin:'654321',
+    msgId:String(id),msgSeq:String(id),msgTime:String(id),elements:[{elementType:1,textElement:{content:'test'}}]});
+  f.msg.getAioFirstViewLatestMsgs = async (peer,count) => {
+    assert.equal(peer.peerUid,'u_peer'); assert.equal(count,2);
+    return {result:0,msgList:[record(3),record(4)],needContinueGetMsg:true};
+  };
+  f.msg.getMsgsByMsgId = async (peer,ids) => ({result:0,msgList:ids.map(record)});
+  f.msg.getMsgsIncludeSelf = async (peer,anchor,count,backward) => {
+    assert.equal(peer.peerUid,'u_peer'); assert.equal(count,3);
+    if (anchor === '1') return {result:0,msgList:[record(1), record(2)]};
+    assert.equal(anchor,'3');
+    return {result:0,msgList:backward ? [record(1),record(2),record(3)] : [record(3),record(4)]};
+  };
+  const read = async (echo,extra) => {
+    await f.worker.request('onebot',{action:'history.list',echo,params:{peerId:'654321',limit:2,...extra}});
+    return f.frames.find(frame=>frame.data?.echo===echo).data.data;
+  };
+  const first=await read('first-page',{});
+  assert.deepEqual(first.messages.map(row=>row.messageId),['3','4']); assert.equal(first.cursor,'3');
+  const previous=await read('previous-page',{beforeMessageId:first.cursor});
+  assert.deepEqual(previous.messages.map(row=>row.messageId),['1','2']);
+  assert.deepEqual(await read('earliest-page',{beforeMessageId:'1'}), {messages:[]});
+});
+
+test('single forward preserves the native source and waits for its own delivery receipt', async () => {
+  for (const type of [2,3,10,11,15,16,777]) {
+    const f=fixture(); await f.auth();
+    const original=inboundRecord({msgId:'251',senderUin:'654321',elements:[{elementType:type,elementId:'631'}]});
+    f.msg.getMsgsByMsgId=()=>({result:0,msgList:[original]});
+    f.msg.multiForwardMsgWithComment=()=>assert.fail('A single forward must keep its native message type');
+    const forwards=[];
+    f.msg.forwardMsg=(ids,src,dests,attrs)=>{
+      forwards.push({ids,src,dests,attrs}); return {result:0,detailErr:new Map()};
+    };
+    await f.worker.request('onebot',{action:'message.send',echo:'single',params:{peerId:'654321',parts:[{type:'forward_single',messageId:'251'}]}});
+    assert.equal(forwards.length,1);
+    assert.deepEqual(forwards[0].ids,['251']);assert.equal(forwards[0].src.peerUid,'u_peer');
+    assert.equal(forwards[0].dests.length,1);assert.ok(forwards[0].attrs instanceof Map);
+    assert.equal(f.calls.filter(row=>row[0]==='send').length,0);
+    assert.equal(f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='single'),undefined);
+    f.messages().onMsgInfoListUpdate([{...forwards[0].dests[0],senderUid:'u_self',sendStatus:2,msgId:'952'}]);
+    assert.equal(f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='single')?.data.data.message_id,'952');
+  }
+});
+
+test('single forwarding rejects mismatched source records and reports native per-message failure without a retry', async () => {
+  const f=fixture(); await f.auth();
+  let submissions=0;
+  f.msg.forwardMsg=()=>{submissions++;return {result:0,detailErr:new Map([['251',9]])};};
+  const p={peerId:'654321',parts:[{type:'forward_single',messageId:'251'}]};
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:[inboundRecord({peerUid:'u_wrong',msgId:'251'})]});
+  await expectNativeRejected(f,{action:'message.send',echo:'wrong-source',params:p},'PEER_UNVERIFIED');
+  assert.equal(submissions,0);
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:[inboundRecord({senderUin:'654321',msgId:'251'})]});
+  await f.worker.request('onebot',{action:'message.send',echo:'rejected',params:p});
+  const failed=f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='rejected');
+  assert.equal(failed?.data.status,'failed');assert.equal(submissions,1);
+});
+
+test('QQ-built merged card uses correlated sendMsg and never retransmits via a second API', async () => {
+  const f=fixture();await f.auth();
+  f.msg.getMsgsByMsgId=peer=>({result:0,msgList:[{...inboundRecord({msgId:'251',senderUin:'654321'}),...peer}]});
+  const card={elementType:10,elementId:'',arkElement:{bytesData:JSON.stringify({
+    app:'com.tencent.multimsg',meta:{detail:{resid:'native-opaque-resource',uniseq:'native-record'}}})}};
+  f.msg.buildMultiForwardMsg=({srcMsgIds,srcContact})=>{
+    assert.deepEqual(srcMsgIds,['251']);assert.equal(srcContact.peerUid,'u_peer');
+    return {result:0,rspInfo:{elements:[card]}};
+  };
+  f.msg.multiForwardMsgWithComment=()=>assert.fail('Never issue a second platform write');
+  await f.worker.request('onebot',{action:'message.send',echo:'built',params:{peerId:'654321',parts:[{type:'forward',messageIds:['251']}]}});
+  const call=f.calls.find(row=>row[0]==='send');
+  assert.ok(call);assert.deepEqual(call[3],[card]);
+  f.messages().onMsgInfoListUpdate([{...call[2],senderUid:'u_self',sendStatus:2,msgId:'952'}]);
+  assert.equal(f.frames.find(x=>x.event==='onebot'&&x.data.echo==='built').data.data.message_id,'952');
+});
+
+test('untagged forward echoes bind to native source IDs and the exact self-authored pending destination', async () => {
+  const f=fixture();await f.auth();
+  f.msg.getMsgsByMsgId=peer=>({result:0,msgList:[{...inboundRecord({msgId:'251',senderUin:'654321'}),...peer}]});
+  f.msg.forwardMsg=()=>({result:0,detailErr:new Map()});
+  await f.worker.request('onebot',{action:'message.send',echo:'untagged',params:{peerId:'654321',parts:[{type:'forward_single',messageId:'251'}]}});
+  const read=()=>f.frames.find(x=>x.event==='onebot'&&x.data.echo==='untagged')?.data;
+  const row={senderUid:'u_self',chatType:1,peerUid:'u_peer',msgId:'800',msgTime:'1',sendStatus:1};
+  const source={srcContact:{chatType:1,peerUid:'u_peer'},srcMsgIds:['251']};
+  f.messages().onAddSendMsg({...row,auxiliaryElements:[{forwardMsgElement:{...source,srcMsgIds:['252']}}]});
+  f.messages().onMsgInfoListUpdate([{...row,sendStatus:2}]);assert.equal(read(),undefined);
+  f.messages().onAddSendMsg({...row,msgId:'801',auxiliaryElements:[{forwardMsgElement:source}]});
+  f.messages().onMsgInfoListUpdate([{...row,msgId:'801',sendStatus:2,senderUid:'u_wrong'}]);assert.equal(read(),undefined);
+  f.messages().onMsgInfoListUpdate([{...row,msgId:'801',sendStatus:2}]);assert.equal(read()?.data.message_id,'801');
+});
+
+test('an overlapping forward with the same native source cannot claim an untagged send', async () => {
+  const f=fixture();await f.auth();
+  let serial=990;
+  f.msg.generateMsgUniqueId=()=>String(++serial);
+  f.msg.getMsgsByMsgId=peer=>({result:0,msgList:[{...inboundRecord({msgId:'251',senderUin:'654321'}),...peer}]});
+  f.msg.forwardMsg=()=>({result:0});
+  for(const echo of ['first-forward','second-forward']) {
+    await f.worker.request('onebot',{action:'message.send',echo,params:{peerId:'654321',parts:[{type:'forward_single',messageId:'251'}]}});
+  }
+  const row={senderUid:'u_self',chatType:1,peerUid:'u_peer',msgId:'788',sendStatus:1,
+    auxiliaryElements:[{forwardMsgElement:{srcContact:{chatType:1,peerUid:'u_peer'},srcMsgIds:['251']}}]};
+  f.messages().onAddSendMsg(row);
+  f.messages().onMsgInfoListUpdate([{...row,sendStatus:2}]);
+  assert.equal(f.frames.some(x=>x.event==='onebot'&&['first-forward','second-forward'].includes(x.data.echo)),false);
+});
+
+test('native history confirms a new untagged merged card only by the ordered originals', async()=>{
+  const f=fixture();await f.auth();
+  const originals=[41,42].map((seq,i)=>({...inboundRecord({msgId:String(201+i)}),msgSeq:String(seq),
+    msgRandom:String(7000+i),msgTime:'1765000000',senderUin:'654321'}));
+  const card=(seq)=>({chatType:1,peerUid:'u_peer',senderUid:'u_self',senderUin:'123456',
+    msgId:String(800+seq),msgSeq:String(seq),sendStatus:2,elements:[{elementType:16,multiForwardMsgElement:{resId:'returned-card'}}]});
+  let sent=false;
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:originals});
+  f.msg.getAioFirstViewLatestMsgs=()=>({result:0,msgList:sent?[card(51),card(52),card(53)]:[card(51)]});
+  f.msg.getMultiMsg=(_peer,id)=>({result:0,msgList:originals.map((r,i)=>({...r,msgId:'900'+i,
+    msgRandom:id==='853'?r.msgRandom:'999999'}))});
+  f.msg.multiForwardMsgWithComment=()=>{sent=true;return {result:0}};
+  await f.worker.request('onebot',{action:'message.send',echo:'history-match',params:{peerId:'654321',parts:[{type:'forward',messageIds:['201','202']}]}});
+  for(let i=0;i<50&&!f.frames.some(x=>x.event==='onebot'&&x.data.echo==='history-match');i++)await new Promise(resolve=>setTimeout(resolve,25));
+  const result=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='history-match');
+  assert.equal(result?.data.data.message_id,'853');
+});
+
+test('history can bind the exact provider-issued merge resource without a callback or readable child IDs', async()=>{
+  const f=fixture();await f.auth();
+  const makeCard=resid=>({elementType:10,arkElement:{bytesData:JSON.stringify({app:'com.tencent.multimsg',meta:{detail:{resid}}})}});
+  f.msg.getMsgsByMsgId=peer=>({result:0,msgList:[{...inboundRecord({msgId:'251',senderUin:'654321'}),...peer}]});
+  f.msg.buildMultiForwardMsg=()=>({result:0,rspInfo:{elements:[makeCard('unique-native-resource')]}});
+  let sent=false;
+  f.msg.sendMsg=()=>{sent=true;return {result:0}};
+  const record=(seq,resid)=>({senderUid:'u_self',peerUid:'u_peer',chatType:1,sendStatus:2,msgId:String(800+seq),msgSeq:String(seq),elements:[makeCard(resid)]});
+  f.msg.getAioFirstViewLatestMsgs=()=>({result:0,msgList:sent?[record(41,'other-resource'),record(42,'unique-native-resource')]:[record(40,'old-resource')]});
+  await f.worker.request('onebot',{action:'message.send',echo:'resource-poll',params:{peerId:'654321',parts:[{type:'forward',messageIds:['251']}]}});
+  for(let i=0;i<50&&!f.frames.some(x=>x.event==='onebot'&&x.data.echo==='resource-poll');i++)await new Promise(resolve=>setTimeout(resolve,25));
+  const result=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='resource-poll');
+  assert.equal(result?.data.data.message_id,'842');
+});
+
+test('QQ group history correlates only the complete original or reversed sequence, including signed numeric randoms', async()=>{
+  const f=fixture();await f.auth();
+  let groupListener;
+  f.nativeSession.getGroupService=()=>({addKernelGroupListener:fn=>{groupListener=fn;},
+    getGroupList:()=>queueMicrotask(()=>groupListener.onGroupListUpdate(0,[{groupCode:'77777'}]))});
+  const sources=[41,42,43].map((seq,i)=>({chatType:2,peerUid:'77777',msgId:String(201+i),msgSeq:String(seq),
+    msgRandom:String(-7000-i),msgTime:'1765000000',senderUid:'u_peer',senderUin:'654321',elements:[]}));
+  const card=seq=>({chatType:2,peerUid:'77777',senderUid:'u_self',msgId:String(800+seq),msgSeq:String(seq),
+    sendStatus:2,elements:[{elementType:16,multiForwardMsgElement:{resId:'real-resource'}}]});
+  let sent=false;
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:sources});
+  f.msg.getAioFirstViewLatestMsgs=()=>({result:0,msgList:sent?[card(59),card(61),card(62),card(63)]:[card(59)]});
+  f.msg.getMultiMsg=(_peer,id)=>{
+    const order=id==='863'?[2,1,0]:id==='862'?[0,2,1]:[0,1];
+    return {result:0,msgList:order.map(i=>({...sources[i],msgId:String(9990+i),
+      msgRandom:Number(sources[i].msgRandom),peerUid:77777}))};
+  };
+  f.msg.multiForwardMsgWithComment=()=>{sent=true;return {result:0}};
+  await f.worker.request('onebot',{action:'message.send',echo:'reverse-match',params:{peerId:'group:77777',parts:[{type:'forward',messageIds:['201','202','203']}]}});
+  for(let i=0;i<50&&!f.frames.some(x=>x.event==='onebot'&&x.data.echo==='reverse-match');i++)await new Promise(resolve=>setTimeout(resolve,25));
+  const result=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='reverse-match');
+  assert.equal(result?.data.data.message_id,'863');
+});

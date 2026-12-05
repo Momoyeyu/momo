@@ -8,7 +8,7 @@ from itertools import islice
 import av
 
 
-def inspect_mp4(data: bytes) -> dict:
+def inspect_mp4(data: bytes, *, native_cover=False) -> dict:
     if not 12 <= len(data) <= 10 * 1024 * 1024 or data[4:8] != b'ftyp':
         raise ValueError('Expected an MP4 video')
     try:
@@ -35,19 +35,22 @@ def inspect_mp4(data: bytes) -> dict:
                     if frame.width != width or frame.height != height:
                         raise ValueError('Video dimensions changed')
                     image = frame.to_image()
-                    image.thumbnail((640,640))
+                    image.thumbnail((384,384) if native_cover else (640,640))
                     buffer = io.BytesIO()
-                    image.save(buffer, format='JPEG', quality=80)
+                    if native_cover:
+                        image.save(buffer, format='PNG')
+                    else:
+                        image.save(buffer, format='JPEG', quality=80)
                     return {'width':width, 'height':height, 'duration':duration, 'thumbnail':buffer.getvalue()}
     except (av.FFmpegError, OSError, OverflowError) as exc:
         raise ValueError('QQ video could not be decoded') from exc
     raise ValueError('QQ video has no decodable first frame')
 
 
-def pack_video(media: dict) -> dict:
+def pack_video(media: dict, *, native_cover=True) -> dict:
     if media.get('mime') != 'video/mp4':
         raise ValueError('Select an MP4 attachment to send as QQ video')
-    info = inspect_mp4(base64.b64decode(media['dataBase64'], validate=True))
+    info = inspect_mp4(base64.b64decode(media['dataBase64'], validate=True), native_cover=native_cover)
     return {'type':'video', **media, 'width':info['width'], 'height':info['height'],
-            'duration':max(1,round(info['duration'])),
+            'duration':info['duration'] if native_cover else max(1,round(info['duration'])),
             'thumbBase64':base64.b64encode(info['thumbnail']).decode('ascii')}

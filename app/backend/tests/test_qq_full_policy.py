@@ -256,3 +256,37 @@ def test_native_favorite_stickers_use_account_and_conversation_grants():
     store.put('qq', {'permissions':{'groups':False}})
     with pytest.raises(SocialError):
         store.filter_action_result(page, {'stickers':[]})
+
+
+@pytest.mark.parametrize(('version', 'expected', 'sticker', 'exact_message'), [
+    ((1, 0, 0), {'text', 'attachment'}, False, False),
+    ((1, 1, 4), {'text', 'attachment', 'voice', 'face', 'quote', 'mention'}, False, True),
+    ((1, 1, 5), {'text', 'attachment', 'voice', 'face', 'quote', 'mention', 'sticker'}, True, True),
+    ((1, 1, 6), {'text', 'attachment', 'voice', 'face', 'quote', 'mention', 'sticker', 'video', 'forward'}, True, True),
+    ((1, 1, 8), {'text', 'attachment', 'voice', 'face', 'quote', 'mention', 'sticker', 'video', 'forward', 'forward_single'}, True, True),
+])
+def test_qq_capabilities_match_the_installed_mod(version, expected, sticker, exact_message, monkeypatch):
+    import json
+    from app.services import mods, social_tools
+    from app.services.social import social
+
+    account(social, permissions={'proactive': True})
+    monkeypatch.setattr(mods, 'integration_version', lambda ident: version)
+    tools = {t['function']['name']: t['function'] for t in social_tools.declarations()}
+    send = tools['qq_send']['parameters']['properties']['parts']
+    assert {p['properties']['type']['const'] for p in send['items']['oneOf']} == expected
+    reads = {p['properties']['operation']['const']: p['properties'] for p in tools['qq_read']['parameters']['oneOf']}
+    assert ('favorite_stickers' in reads) == sticker
+    assert ('message' in reads) == exact_message
+    if exact_message:
+        assert ('messageSequence' in reads['message']) == (version >= (1, 1, 6))
+    calls = []
+    monkeypatch.setattr(social_tools.runtime, 'social_action', lambda operation, args: calls.append((operation, args)) or {'ok': True})
+    peer = '20002'
+    text = {'type': 'text', 'text': 'test'}
+    assert json.loads(social_tools.execute('qq_send', {'peerId': peer, 'parts': [text]}))['ok']
+    assert calls[-1][0] == ('private.send' if version == (1, 0, 0) else 'message.send')
+    if not sticker:
+        assert json.loads(social_tools.execute('qq_read', {'operation': 'favorite_stickers'}))['code'] == 'QQ_PLUGIN_UPDATE_REQUIRED'
+        assert json.loads(social_tools.execute('qq_send', {'peerId': peer, 'parts':[{'type':'sticker','stickerId':'a'*64}]}))['code'] == 'QQ_PLUGIN_UPDATE_REQUIRED'
+        assert len(calls) == 1

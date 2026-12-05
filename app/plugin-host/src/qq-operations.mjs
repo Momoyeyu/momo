@@ -47,6 +47,10 @@ export function qqOperationParams(operation,input,{packed=false}={}){
    if(!part||typeof part!=='object'||Array.isArray(part))return bad();
    if(part.type==='text'&&Object.keys(part).length===2&&str(part.text,16000)&&part.text.trim())continue;
    if(part.type==='face'&&Object.keys(part).length===2&&Number.isInteger(part.faceId)&&part.faceId>=0&&part.faceId<=2047)continue;
+   if(part.type==='forward_single'&&p.parts.length===1&&
+      Object.keys(part).every(key=>['type','messageId','sourcePeerId'].includes(key))&&
+      typeof part.messageId==='string'&&/^[1-9]\d{0,19}$/.test(part.messageId)&&
+      (part.sourcePeerId===undefined||peer(part.sourcePeerId)))continue;
    if(part.type==='forward'&&p.parts.length===1&&Object.keys(part).length===2&&Array.isArray(part.messageIds)&&
       part.messageIds.length>=1&&part.messageIds.length<=20&&part.messageIds.every(value=>typeof value==='string'&&/^\d{1,20}$/.test(value))&&new Set(part.messageIds).size===part.messageIds.length)continue;
    if(part.type==='sticker'&&p.parts.length===1&&Object.keys(part).length===2&&typeof part.stickerId==='string'&&/^[0-9a-f]{64}$/.test(part.stickerId))continue;
@@ -58,7 +62,7 @@ export function qqOperationParams(operation,input,{packed=false}={}){
         Object.keys(part).length===2))continue;
    if(part.type==='video'&&p.parts.length===1&&Object.keys(part).length===8&&part.mime==='video/mp4'&&
        Number.isSafeInteger(part.width)&&Number.isSafeInteger(part.height)&&Math.min(part.width,part.height)>0&&Math.max(part.width,part.height)<=8192&&
-       Number.isSafeInteger(part.duration)&&part.duration>=1&&part.duration<=86400&&str(part.thumbBase64,768*1024)){
+       Number.isFinite(part.duration)&&part.duration>0&&part.duration<=86400&&str(part.thumbBase64,768*1024)){
     qqOperationParams('media.send',{peerId:p.peerId,name:part.name,mime:part.mime,dataBase64:part.dataBase64});
     continue;
    }

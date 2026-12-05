@@ -1,6 +1,7 @@
 """Reviewed QQ model tools; all execution goes through the one attention owner."""
 from __future__ import annotations
 import json
+from . import mods
 from .social import social
 from .coordinator import runtime
 from .qq_context import EXTERNAL
@@ -60,12 +61,36 @@ SEND_PARTS = {
 }
 
 
+# Tool variants are negotiated against the enabled signed QQ package.
+OP_MIN_VERSION = {
+    'qq_message': (1, 0, 1),
+    'qq_contact_profile': (1, 1, 0), 'qq_set_friend_remark': (1, 1, 0),
+    'qq_favorite_stickers': (1, 1, 5), 'qq_sticker_preview': (1, 1, 5), 'qq_collect_sticker': (1, 1, 5),
+    'qq_forward': (1, 1, 6),
+}
+FIELD_MIN_VERSION = {
+    ('qq_message', 'messageSequence'): (1, 1, 6), ('qq_message', 'partOffset'): (1, 1, 6),
+    ('qq_group_members', 'memberId'): (1, 0, 1),
+}
+PART_MIN_VERSION = {
+    'text': (1, 0, 0), 'attachment': (1, 0, 0),
+    'face': (1, 1, 0), 'mention': (1, 1, 0), 'quote': (1, 1, 0), 'voice': (1, 1, 0),
+    'sticker': (1, 1, 5), 'video': (1, 1, 6), 'forward': (1, 1, 6), 'forward_single': (1, 1, 8),
+}
+
+
+def _available_part(kind, version, local):
+    return kind in PART_MIN_VERSION and version >= PART_MIN_VERSION[kind] and (
+        local or kind != 'text' or version >= (1, 1, 0))
+
+
 def declarations(*, source='meeting'):
-    from . import checkpoint, mods
+    from . import checkpoint
     from .coordinator import current_run
     from ..core import db
 
-    if source not in {'meeting', 'qq'} or not mods.integration_root("momo.qq"):
+    version = mods.integration_version('momo.qq')
+    if source not in {'meeting', 'qq'} or not version:
         return []
     account = social._account('qq')
     if not account.get('enabled') or account.get('quarantined'):
@@ -90,7 +115,14 @@ def declarations(*, source='meeting'):
                 continue
             if peer and not peer.startswith('group:') and label == 'group_members':
                 continue
-            properties = dict(parameters['properties'])
+            if version < OP_MIN_VERSION.get(alias, (1, 0, 0)):
+                continue
+            properties = {key: value for key, value in parameters['properties'].items()
+                          if version >= FIELD_MIN_VERSION.get((alias, key), ())}
+            if alias == 'qq_message' and 'messageSequence' not in properties:
+                description = 'Read the message with this exact messageId from the authorized QQ conversation.'
+            if alias == 'qq_group_members' and 'memberId' not in properties:
+                description = 'Read one page of members of this authorized QQ group.'
             required = list(parameters['required'])
             if 'operation' in properties:
                 properties['groupAction'] = properties.pop('operation')
@@ -107,12 +139,25 @@ def declarations(*, source='meeting'):
     available = [combine('qq_read', READ)]
     if grants['proactive' if local else 'reply']:
         target = {**PEER, 'enum': [peer]} if peer else PEER
-        available.append(tool(
-            'qq_send', 'Forward existing messageIds from this same conversation as one native merged record, or send a QQ message with ordered text, native faces, a group member mention, and an optional leading quote; or a single favorite sticker using stickerId from qq_read favorite_stickers, or a single image/file, MP4 video or PCM WAV voice using a scoped mediaId. '
-            'In an incoming QQ turn, plain final text is sent automatically. Use this tool for an intentional separate message with a face, sticker or attachment. '
-            'Use the exact conversation ID and do not repeat a successful or unknown send.',
-            schema({'peerId': target, 'parts': SEND_PARTS}, ('peerId', 'parts')),
-        ))
+        # Only a local turn may choose a distinct source and destination.
+        fields = {'type': {'const':'forward_single'}, 'messageId': {'type':'string','pattern':'^[1-9][0-9]{0,19}$'}}
+        if local:
+            fields['sourcePeerId'] = PEER
+        variants = [*SEND_PARTS['items']['oneOf'], schema(fields, ('type', 'messageId'))]
+        variants = [item for item in variants if _available_part(item['properties']['type']['const'], version, local)]
+        parts_schema = {**SEND_PARTS, 'items': {'oneOf': variants}}
+        if version < (1, 1, 0):
+            parts_schema['maxItems'] = 1
+        description = ('Send a message within this authorized QQ conversation. In an incoming QQ turn, plain final text '
+                       'is delivered automatically. Choose supported part types from the schema. File-based parts use a scoped '
+                       'mediaId. Never repeat a successful or uncertain send.')
+        if version >= (1, 1, 5):
+            description += ' For a favorite sticker choose a stickerId using qq_read favorite_stickers.'
+        if version >= (1, 1, 6):
+            description += ' Use forward for a merged record of existing messageIds from this same conversation.'
+        if version >= (1, 1, 8):
+            description += ' Use forward_single for an original-type forward of one messageId.'
+        available.append(tool('qq_send', description, schema({'peerId': target, 'parts': parts_schema}, ('peerId', 'parts'))))
     available.append(combine('qq_manage', MANAGE))
     return [item for item in available if item]
 
@@ -131,7 +176,27 @@ def execute(name, args):
             if alias == 'qq_manage_group':
                 args['operation'] = args.pop('groupAction', None)
             return execute(alias, args)
+        version = mods.integration_version('momo.qq')
+        if version < OP_MIN_VERSION.get(name, (1, 0, 0)) or any(
+                version < FIELD_MIN_VERSION.get((name, key), ()) for key in args):
+            return json.dumps({'ok': False, 'code': 'QQ_PLUGIN_UPDATE_REQUIRED'})
         if name == 'qq_send':
+            from . import checkpoint
+            parts = args.get('parts')
+            if not isinstance(parts, list) or not parts or any(not isinstance(p, dict) or p.get('type') not in PART_MIN_VERSION for p in parts):
+                return json.dumps({'ok': False, 'code': 'QQ_ARGUMENTS_INVALID'})
+            local = checkpoint.audience() == 'owner'
+            if any(not _available_part(p['type'], version, local) for p in parts):
+                return json.dumps({'ok': False, 'code': 'QQ_PLUGIN_UPDATE_REQUIRED'})
+            if version < (1, 1, 0):
+                if len(parts) != 1 or set(args) != {'peerId', 'parts'}:
+                    return json.dumps({'ok': False, 'code': 'QQ_ARGUMENTS_INVALID'})
+                part, peer = parts[0], args['peerId']
+                field = 'text' if part['type'] == 'text' else 'mediaId'
+                if set(part) != {'type', field}:
+                    return json.dumps({'ok': False, 'code': 'QQ_ARGUMENTS_INVALID'})
+                action = ('group.send' if peer.startswith('group:') else 'private.send') if field == 'text' else 'media.send'
+                return json.dumps(runtime.social_action(action, {'peerId':peer,field:part[field]}), ensure_ascii=False)
             return json.dumps(runtime.social_action('message.send', args), ensure_ascii=False)
         if name == 'qq_message' and (set(args) - {'partOffset'}) not in ({'peerId', 'messageId'}, {'peerId', 'messageSequence'}):
             return json.dumps({'ok': False, 'code': 'QQ_ARGUMENTS_INVALID'})

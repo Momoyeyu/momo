@@ -30,3 +30,13 @@ def test_rejects_non_video_and_truncated_container():
     for sample in (b'not a movie', b'\x00\x00\x00\x18ftypisom' + bytes(16)):
         with pytest.raises(ValueError):
             inspect_mp4(sample)
+
+
+def test_native_video_uses_png_cover_and_preserves_fractional_duration():
+    import base64
+    from pathlib import Path
+    from app.services.qq_video import pack_video
+    data = (Path(__file__).parent / 'fixtures/qq-color-pattern.mp4').read_bytes()
+    packed = pack_video({'mime':'video/mp4','name':'clip.mp4','dataBase64':base64.b64encode(data).decode()})
+    assert base64.b64decode(packed['thumbBase64']).startswith(b'\x89PNG\r\n\x1a\n')
+    assert packed['duration'] == 0.5

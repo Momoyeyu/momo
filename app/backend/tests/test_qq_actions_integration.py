@@ -13,15 +13,34 @@ from app.services.social import social
 from conftest import configured_native_social
 ROOT=Path(__file__).resolve().parents[2]
 
+@pytest.fixture(scope="session")
+def qq_package(pytestconfig, tmp_path_factory):
+    from app.services import mod_bundle
+    package = pytestconfig.getoption("--qq-package")
+    if not package:
+        return None
+    root = tmp_path_factory.mktemp("qq-signed")
+    with Path(package).open("rb") as archive:
+        manifest = mod_bundle.stage(archive, root)
+    assert manifest["id"] == "momo.qq" and manifest["kind"] == "integration"
+    return root, tuple(map(int, manifest["version"].split(".")))
+
+
 @pytest.fixture
-def native_qq_environment(tmp_path,monkeypatch):
+def native_qq_environment(tmp_path,monkeypatch,qq_package):
     node=shutil.which('node')
     if not node:pytest.skip('Node runtime not installed')
     monkeypatch.setenv('MOMO_NODE',node)
     monkeypatch.setenv('MOMO_PLUGIN_HOST',str(ROOT/'plugin-host/test/fixtures/qq-full-host.mjs'))
     monkeypatch.delenv('MOMO_QQ_RUNTIME_CONFIG',raising=False)
     monkeypatch.setenv('QQ_FIXTURE_ROOT',str(tmp_path))
-    monkeypatch.setattr('app.services.mods.integration_root', lambda _: tmp_path)
+    root, version = qq_package or (tmp_path, (1, 1, 9))
+    if qq_package:
+        monkeypatch.setenv('QQ_FIXTURE_SIGNED_ROOT', str(root))
+    else:
+        monkeypatch.delenv('QQ_FIXTURE_SIGNED_ROOT', raising=False)
+    monkeypatch.setattr('app.services.mods.integration_root', lambda _: root)
+    monkeypatch.setattr('app.services.mods.integration_version', lambda _: version)
 
 
 @pytest.fixture
@@ -438,6 +457,7 @@ def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path,
     ]
     cases.extend([
         (1, "link", {"textElement": {"content": "https://example.org/"}}),
+        (1, "text", {"textElement": {"content": "看看 https://example.org/a 和 https://example.net/b。"}}),
         (10, "card", {"arkElement": {"bytesData": '{"meta":{"detail_1":{"title":"fixture card","url":"https://example.org/app"}},"config":{"token":"hidden-field"}}'}}),
         (8, "system", {"grayTipElement": {"jsonGrayTipElement": {"recentAbstract": "fixture system"}}}),
         (10, "forward", {"arkElement": {"bytesData": '{"app":"com.tencent.multimsg","prompt":"fixture forward"}'}}),
@@ -470,7 +490,7 @@ def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path,
         assert envelope["source"]["conversationId"] == peer and envelope["sender"]["qqId"] == "20002"
         assert envelope["messageId"] == message_id and envelope["body"].strip()
         if kind == "text":
-            assert envelope["body"] == "fixture text"
+            assert envelope["body"] == payload["textElement"]["content"]
         assert [part["type"] for part in envelope["parts"]] == [kind], (native_type, kind)
         part = envelope["parts"][0]
         assert (part["elementId"], part["partIndex"], part["nativeType"]) == (element_id, 0, native_type)
@@ -489,6 +509,8 @@ def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path,
             assert part['url'] == "https://example.org/app"
         if kind == "mention":
             assert part["qqId"] == "40004"
+        if kind == "text" and "https://" in envelope["body"]:
+            assert part["urls"] == ["https://example.org/a", "https://example.net/b"]
         if kind == "link":
             assert part["url"] == "https://example.org/"
         if kind == "quote":
@@ -988,3 +1010,42 @@ def test_native_forward_and_mp4_through_authorized_tools(monkeypatch, request):
     assert result['receipt']['externalMessageId']=='90199'
     writes = [json.loads(line) for line in trace.read_text().splitlines() if '"multiForwardMsgWithComment"' in line]
     assert len(writes)==1 and writes[0]['ids']==['90097','90001'] and writes[0]['samePeer']
+
+
+def test_single_forward_checks_both_conversations_and_preserves_source_type(full_chain):
+    core,trace=full_chain
+    peer='20002'
+    # The authenticated local owner selects a joined group as source and a granted friend as recipient.
+    part={'type':'forward_single','messageId':'90097','sourcePeerId':'group:30003'}
+    sent=success(core,'qq_send',{'peerId':peer,'parts':[part]})
+    assert sent['receipt']['externalMessageId']=='90299'
+    writes=lambda: [json.loads(line) for line in trace.read_text().splitlines() if '"forwardMsg"' in line]
+    assert [(r['source'],r['target'],r['types']) for r in writes()] == [('30003','u_peer',[16])]
+    outside={**part,'sourcePeerId':'group:99999'}
+    assert 'error' in invoke(core,'qq_send',{'peerId':peer,'parts':[outside]})
+    assert len(writes())==1
+
+    account=social._account('qq')
+    audience=social._audience(account,peer)
+    item=core.enqueue('qq',account['accountId'],'forward-scope','forward this message',peer_id=peer,
+                      sender_id=peer,self_id='10001',audience=audience,policy_revision=account['policyRevision'])
+    with checkpoint.audience_scope(audience), core.run(item['run_id'],source='qq',account_id=account['accountId']):
+        token=coordinator.current_run.set(item['run_id'])
+        try:
+            def send(params):
+                call={'id':'forward-test','type':'function','function':{'name':'qq_send','arguments':json.dumps(params)}}
+                return json.loads(capability.run_call(call)['content'])
+            assert 'error' in send({'peerId':peer,'parts':[part]})
+            assert len(writes())==1
+            same=send({'peerId':peer,'parts':[{'type':'forward_single','messageId':'90011'}]})
+            assert same['receipt']['externalMessageId']=='90299'
+        finally:
+            coordinator.current_run.reset(token)
+    assert writes()[-1]['source']==writes()[-1]['target']=='u_peer'
+    assert writes()[-1]['types']==[2]
+
+    social.put('qq',{'allowlistEnabled':True,'allowlist':[{'peerId':'20002'}]})
+    core.configure_host_plugins([])
+    denied=invoke(core,'qq_send',{'peerId':peer,'parts':[{**part,'messageId':'90098'}]})
+    assert denied['ok'] is False
+    assert len(writes())==2

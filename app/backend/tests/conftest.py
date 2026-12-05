@@ -9,6 +9,10 @@ from app.services import checkpoint, memory
 from app.core import embed
 
 
+def pytest_addoption(parser):
+    parser.addoption("--qq-package", help="Run QQ protocol integration tests against this signed .momomod")
+
+
 @pytest.fixture(autouse=True)
 def isolated_data(tmp_path, monkeypatch, request):
     monkeypatch.setattr(state, "DATA_DIR", tmp_path)
@@ -51,6 +55,7 @@ def configured_native_social(store, **changes):
 def enabled_qq_mod(monkeypatch, tmp_path):
     """The account/transport fixtures exercise an already enabled QQ integration."""
     from app.services import mods
+    monkeypatch.setattr(mods, "integration_version", lambda ident: (1, 1, 8) if ident == "momo.qq" else ())
     existing = mods.integration_root
     monkeypatch.setattr(mods, "integration_root", lambda ident: tmp_path if ident == "momo.qq" else existing(ident))
 

@@ -114,6 +114,12 @@ def _params(action, values):
                 _sticker_id(part["stickerId"])
             elif kind in {"attachment", "voice", "video"} and set(part) == {"type", "mediaId"} and len(parts) == 1:
                 _token(part["mediaId"], "media reference")
+            elif kind == "forward_single" and len(parts) == 1 and set(part) in ({"type","messageId"}, {"type","messageId","sourcePeerId"}):
+                if not isinstance(part["messageId"], str) or not re.fullmatch(r"[1-9][0-9]{0,19}",part["messageId"]):
+                    raise SocialError("Choose a native message to forward")
+                if "sourcePeerId" in part:
+                    source = part["sourcePeerId"]
+                    _id(source[6:] if isinstance(source,str) and source.startswith("group:") else source, "forward source")
             elif kind == "forward" and len(parts) == 1 and set(part) == {"type","messageIds"}:
                 ids = part["messageIds"]
                 if (not isinstance(ids,list) or not 1 <= len(ids) <= 20
@@ -252,6 +258,11 @@ def authorize_action(store, action, params, *, account_id=None, revision=None, a
                 raise SocialError('QQ conversation is outside the authorized scope')
             if not local_owner and store._audience(account,peer)!=audience:
                 raise SocialError('QQ operation cannot access another conversation')
+        if action == 'message.send' and params['parts'][0]['type'] in {'forward_single', 'forward'}:
+            source = params['parts'][0].get('sourcePeerId',peer)
+            if (not account['permissions'].get('history') or source == account['expectedSelfId']
+                    or not store._scope_allowed(account,source) or not local_owner and source != peer):
+                raise SocialError('QQ forward source is outside this turn’s authorized history')
         if action == 'media.incoming':
             from .coordinator import current_run
             from ..core import db
@@ -424,10 +435,10 @@ def filter_action_result(store, authorization, result):
                         refs.append(ref)
                 item = project(account, auth['peerId'], clean['senderId'], clean['messageId'],
                                clean.get('text', ''), metadata(row), refs)
+                notice = item.pop('handlingNotice')
                 next_offset = row.get('nextPartOffset')
                 if type(next_offset) is int and auth['params'].get('partOffset', 0) < next_offset <= 2147483647:
-                    notice = item.pop("handlingNotice")
-                    item.update(nextPartOffset=next_offset, handlingNotice=notice)
+                    item['nextPartOffset'] = next_offset
                 if forward_id := auth['params'].get('forwardElementId'):
                     bundle = row.get('forwarded')
                     if not isinstance(bundle,dict) or bundle.get('elementId') != forward_id or not isinstance(bundle.get('items'),list):
@@ -450,8 +461,8 @@ def filter_action_result(store, authorization, result):
                     # This describes the history record; dispatch receipts are written only at send time.
                     item['nativeSendStatus'] = status
                 if clean.get('time'):
-                    notice = item.pop("handlingNotice")
-                    item.update(time=clean["time"], handlingNotice=notice)
+                    item['time'] = clean['time']
+                item['handlingNotice'] = notice
                 items.append(item)
             key='messages'
         elif action in {'media.fetch','media.incoming','stickers.preview'}:

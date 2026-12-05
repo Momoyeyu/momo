@@ -38,3 +38,26 @@ for (const viewport of [{width:1280,height:720},{width:1920,height:1080}]) {
     await expect(page.getByRole('button',{name:'拓展',exact:true})).toHaveCount(0);
   });
 }
+
+test('the official library offers numeric upgrades and preserves newer installed mods', async ({page}) => {
+  const qq = {id:'momo.qq', name:'QQ', version:'1.9.0', kind:'integration', source:'official',
+    platforms:['darwin-arm64'], enabled:true, capabilities:['qq'], resources:[]};
+  const minecraft = {...qq, id:'momo.minecraft', name:'Minecraft', version:'2.0.0', capabilities:['minecraft']};
+  await page.route('**/api/mods', route => route.fulfill({json:{mods:[qq, minecraft]}}));
+  await page.route('**/api/mods/official', route => route.fulfill({json:{mods:[
+    {id:qq.id, name:qq.name, version:'1.10.0', compatible:true},
+    {id:minecraft.id, name:minecraft.name, version:'1.0.0', compatible:true},
+  ]}}));
+  await page.route('**/api/mods/official/momo.qq', route => {
+    expect(route.request().method()).toBe('POST');
+    qq.version='1.10.0';
+    return route.fulfill({json:qq});
+  });
+  await bootChat(page);
+  const library=await openModLibrary(page);
+  await library.getByRole('button',{name:'获取模组'}).click();
+  await expect(library.getByText('Minecraft',{exact:true})).toHaveCount(0);
+  await library.getByRole('button',{name:'更新模组'}).click();
+  await expect(library.getByRole('button',{name:'更新模组'})).toHaveCount(0);
+  expect(qq.version).toBe('1.10.0');
+});
