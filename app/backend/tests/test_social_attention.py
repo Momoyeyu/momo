@@ -780,12 +780,14 @@ def test_turn_rechecks_captured_generation_after_waiting_for_the_single_brain(mo
     inferred = []
 
     class RevokedWhileWaiting:
-        def __enter__(self):
+        def acquire(self, timeout):
+            assert timeout > 0
             with db.tx() as connection:
                 connection.execute("UPDATE sessions SET generation=generation+1 WHERE id='live'")
+            return True
 
-        def __exit__(self, *args):
-            return False
+        def release(self):
+            pass
 
     monkeypatch.setattr(runtime, "reasoning_lock", RevokedWhileWaiting())
     monkeypatch.setattr(llm, "chat_stream", lambda *args, **kwargs: inferred.append(True))

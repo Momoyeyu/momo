@@ -1,7 +1,14 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const resourceNames = ["backend", "models", "node", "plugin-host", "helpers"];
+const resourceNames = [
+  "backend",
+  "models",
+  "node",
+  "plugin-host",
+  "harness",
+  "helpers",
+];
 
 async function normalizeResourceLinks(sourceRoot, destinationRoot) {
   sourceRoot = path.resolve(sourceRoot);

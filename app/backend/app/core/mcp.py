@@ -116,6 +116,9 @@ class ExtTools:
             )
             self.decls.append(decl)
 
+    def extension_ids(self):
+        return {name: 'mcp.' + route[0] for name, route in self._routes.items()}
+
     def has(self, name):
         return name in self._routes
 

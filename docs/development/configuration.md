@@ -5,6 +5,7 @@
 | 变量 | 用途 |
 | --- | --- |
 | MOMO_DATA_DIR | 显式隔离的应用数据目录；桌面壳自动传入 profile/data 路径，测试必须使用临时目录 |
+| MOMO_HARNESS_ENTRY | Web 开发模式可指定编译好的会话内核入口。桌面冻结后端固定使用安装包的 `harness/cli.mjs`。 |
 | MOMO_RESOURCES_DIR | 已安装的只读 ASR / embedding 资源根目录；不含用户数据 |
 | MOMO_ASR_MODELS | 仅开发调试覆盖 ASR 目录，普通用户不需要设置 |
 | MOMO_DESKTOP_TOKEN | 桌面壳临时随机令牌，仅传入子进程环境；不写配置 / URL / 日志 |

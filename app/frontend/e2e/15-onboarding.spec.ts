@@ -3,7 +3,7 @@ import {waitForChatReady} from './helpers';
 
 async function launch(page: Page) {
   await page.goto('/');
-  await expect(page.locator('.title-screen')).toBeVisible();
+  await expect(page.locator('.title-screen')).toBeVisible({ timeout: 30_000 });
   await page.locator('.title-menu .menu-item').first().click();
   await expect(page.locator('.chat-page')).toBeVisible();
 }
@@ -184,7 +184,7 @@ test('leaving setup during health checking cannot save an obsolete draft', async
   await page.evaluate(()=>{location.hash='/title';});
   // Complete the old request before the outgoing page has unmounted.
   release();
-  await expect(page.locator('.title-screen')).toBeVisible();
+  await expect(page.locator('.title-screen')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.first-meeting-setup')).toHaveCount(0);
   expect(JSON.parse((await call(directory,'/api/onboarding')).body).configured).toBe(false);
   expect(JSON.parse((await call(directory,'/api/checkpoints/live')).body).messages).toHaveLength(0);

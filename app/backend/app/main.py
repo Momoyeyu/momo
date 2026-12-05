@@ -49,7 +49,11 @@ async def lifespan(app: FastAPI):
             async with sessions.running():
                 yield
         finally:
-            await __import__("asyncio").to_thread(runtime.close)
+            from .services import pi_transport
+            try:
+                await __import__("asyncio").to_thread(runtime.close)
+            finally:
+                await __import__("asyncio").to_thread(pi_transport.shutdown)
             memory.shutdown_index()
             from .core.mcp import hub
 

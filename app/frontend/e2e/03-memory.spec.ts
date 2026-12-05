@@ -103,7 +103,7 @@ test("点卡片开详情弹窗（只读全文），用返回图标回到列表",
   await card(page, text).click();
   await expect(page.locator(".modal-box:not(.config-modal)")).toBeVisible();
   await expect(page.locator(".modal-body")).toHaveText(text);
-  const back = page.locator(".modal-foot").getByRole("button", {name:"返回",exact:true});
+  const back = page.getByRole("dialog").getByRole("banner").getByRole("button", {name:"返回",exact:true});
   await expect(back.locator("svg")).toBeVisible();
   await back.click();
   await expect(page.locator(".modal-box:not(.config-modal)")).toBeHidden();

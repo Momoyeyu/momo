@@ -226,7 +226,7 @@ def test_observation_capacity_maintenance_finishes_before_fresh_capture(monkeypa
     now=[0];captures=[];requests=[]
     monkeypatch.setattr(computer_tools,'time',SimpleNamespace(monotonic=lambda:now[0]))
     monkeypatch.setattr(computer_tools,'require_local',lambda:'preflight-turn')
-    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[])
+    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}])
     monkeypatch.setattr(native_control,'validate',lambda *_:None)
     monkeypatch.setattr(native_control,'bind_observation',lambda generation,version,dimensions:{'imageWidth':dimensions['width'],'imageHeight':dimensions['height'],'coordinateSpace':'image-pixels'})
     def capture(*args,**kwargs):
@@ -259,7 +259,7 @@ def test_observation_preflight_capacity_failure_never_captures_or_claims_pixels(
     configured()
     captures=[];requests=[]
     monkeypatch.setattr(computer_tools,'require_local',lambda:'denied-preflight')
-    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[])
+    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}])
     monkeypatch.setattr(native_control,'execute',lambda *a,**k:captures.append(True))
     real_guard=turn.compress.guard_request
     def guard(*args,**kwargs):
@@ -292,12 +292,13 @@ def test_default_32k_turn_selects_readable_resolution_with_real_guard(monkeypatc
     configured();values=state.load();values['settings']['llm'].update(contextWindow=32768,maxOutputTokens=4096);state.write_state(values)
     cfg=values['settings']['llm'];budget=Budget.from_config(cfg)
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'')
-    overhead=estimate(turn.build_messages(values,'Observe.'),turn.TOOLS)
+    declared=turn.TOOLS + [{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}]
+    overhead=estimate(turn.build_messages(values,'Observe.'),declared)
     header_size=budget.safe-available-overhead
     monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*header_size)
-    assert estimate(turn.build_messages(values,'Observe.'),turn.TOOLS)==budget.safe-available
+    assert estimate(turn.build_messages(values,'Observe.'),declared)==budget.safe-available
     monkeypatch.setattr(computer_tools,'require_local',lambda:'adaptive-turn')
-    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[])
+    monkeypatch.setattr(computer_tools,'declarations',lambda *_:[{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}])
     # A narrow window may become square before the helper captures it.
     monkeypatch.setattr(native_control,'target',{'bounds':initial_bounds} if initial_bounds else None)
     monkeypatch.setattr(native_control,'validate',lambda *_:None)

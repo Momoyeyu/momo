@@ -126,6 +126,19 @@ def _check_sources(conn, ids):
 
 
 def _suppress_memory_sources(conn, mem_id, protected=()):
+    # Working transcripts may contain copies of recalled facts in tool outputs.
+    # They are private scratch for one run; the canonical, source-filtered event
+    # ledger remains available for the next turn. Invalidate any pending writer
+    # in the same transaction as revoking the old memory sources.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi_harness_sessions'").fetchone():
+        conn.execute("""
+            DELETE FROM pi_harness_entries WHERE run_id IN
+              (SELECT run_id FROM pi_harness_sessions WHERE audience=? AND revoked=0)
+        """, (_audience.get(),))
+        conn.execute("""
+            UPDATE pi_harness_sessions SET revoked=1, leaf_id=NULL, revision=revision+1
+            WHERE audience=? AND revoked=0
+        """, (_audience.get(),))
     ids = [
         r["event_id"]
         for r in conn.execute(

@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 from urllib.parse import urlsplit
@@ -53,13 +52,6 @@ def _thinking_payload(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_
         ]
 
 
-async def _deadline_post(url, payload, headers, seconds):
-    # An HTTP read timeout alone restarts every time the provider trickles bytes.
-    async with asyncio.timeout(seconds):
-        async with httpx.AsyncClient(trust_env=False, timeout=seconds) as client:
-            return await client.post(url, json=payload, headers=headers)
-
-
 def chat_completion(
     llm_cfg: dict[str, Any],
     messages: list[ChatMessage],
@@ -98,39 +90,18 @@ def chat_completion(
     if reasoning_out is not None:
         reasoning_out.clear()
 
-    headers: dict[str, str] = {}
-    key = llm_cfg.get("key") or ""
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-
-    try:
-        endpoint = f"{url}/v1/chat/completions"
-        if timeout is None:
-            resp = httpx.post(endpoint, trust_env=False, json=payload, headers=headers, timeout=TIMEOUT)
-        else:
-            resp = asyncio.run(_deadline_post(endpoint, payload, headers, timeout))
-    except (httpx.TimeoutException, TimeoutError) as e:
-        raise LlmError("llm timeout") from e
-    except httpx.HTTPError as e:
-        raise LlmError("llm unreachable") from e
-
-    if resp.status_code != 200:
-        raise LlmError(f"http {resp.status_code}")
-
-    try:
-        data = resp.json()
-        message = dict(data["choices"][0]["message"])
-        reasoning = message.pop("reasoning_content", None)
-        if reasoning_out is not None and isinstance(reasoning, str):
-            reasoning_out["reasoning_content"] = reasoning
-    except Exception as e:
-        raise LlmError("bad llm response") from e
+    from ..services.pi_transport import complete
+    reply = complete(
+        {"url": url, "key": llm_cfg.get("key") or "", "model": payload["model"],
+         "maxTokens": payload["max_tokens"]},
+        payload, timeout if timeout is not None else TIMEOUT,
+        return_reasoning=reasoning_out is not None,
+    )
+    if reasoning_out is not None:
+        reasoning_out.update(reply.get("reasoning", {}))
     if usage_out is not None:
-        usage_out.clear()
-        usage = data.get("usage")
-        if isinstance(usage, dict):
-            usage_out.update(usage)
-    return message
+        usage_out.update(reply.get("usage", {}))
+    return reply["message"]
 
 
 def chat_stream(

@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import pytest
 
-from app.core import db, state
+from app.core import db, llm, state
 from app.services import checkpoint, memory
 from app.core import embed
 
 
 def pytest_addoption(parser):
     parser.addoption("--qq-package", help="Run QQ protocol integration tests against this signed .momomod")
+
+
+@pytest.fixture(autouse=True)
+def scripted_provider(monkeypatch):
+    """Use the injected transport only for tests that explicitly replace the model."""
+    from app.services import pi_transport
+    original = llm.chat_stream, llm.httpx.stream
+    monkeypatch.setattr(pi_transport, 'callback_model', lambda: (llm.chat_stream, llm.httpx.stream) != original)
 
 
 @pytest.fixture(autouse=True)
@@ -71,3 +79,12 @@ def set_qq_owner(store, peer_id, snapshot=None):
     account = snapshot if snapshot is not None else store.get("qq")
     return store.set_owner("qq", peer_id, account_id=account["accountId"],
                            expected_self_id=account["expectedSelfId"], policy_revision=account["policyRevision"])
+
+
+@pytest.fixture
+def advertised_game_tools(monkeypatch):
+    """Exercise game delivery policies with the same declared schema the model normally sees."""
+    from app.services import computer_tools
+    monkeypatch.setattr(computer_tools, 'declarations', lambda *_:[
+        computer_tools._minecraft_declaration(['stop','submit','task','observe'])
+    ])

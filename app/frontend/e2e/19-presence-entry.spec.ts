@@ -210,6 +210,27 @@ test('Settings opened from browser history returns to Title after the meeting en
   await expect(page).toHaveURL(/#\/title$/);
 });
 
+// Sample the transient canvas in-page; a busy browser may complete the
+// entrance before the next Playwright locator poll. Navigation can interrupt
+// the same visible frame to exercise the actual cancellation path.
+async function bootIntoAscii(page: Page, interrupt = false) {
+  const seen = await page.evaluateHandle(cancel => {
+    const state = {visible: false};
+    const observer = new MutationObserver(() => {
+      const canvas = document.querySelector('.chat-entry-canvas');
+      if (!canvas || !canvas.getBoundingClientRect().width || !canvas.getBoundingClientRect().height) return;
+      observer.disconnect();
+      state.visible = true;
+      if (cancel) location.hash = '/settings';
+    });
+    observer.observe(document.body, {childList:true,subtree:true});
+    return state;
+  }, interrupt);
+  await page.getByRole('button',{name:'启动 boot'}).click();
+  await expect.poll(() => seen.jsonValue().then(state => state.visible)).toBe(true);
+  await seen.dispose();
+}
+
 test('an abandoned Boot releases a late meeting lease without opening Chat', async ({page}) => {
   await fixture(page);
   const requested = Promise.withResolvers<void>();
@@ -235,16 +256,13 @@ test('an abandoned Boot releases a late meeting lease without opening Chat', asy
   expect(await page.evaluate(() => sessionStorage.getItem('momo.meeting-owner.v1'))).toBeNull();
 
   await back.click();
-  await page.getByRole('button',{name:'启动 boot'}).click();
-  await expect(page.locator('.chat-entry-canvas')).toBeVisible();
+  await bootIntoAscii(page);
   await expect(page.locator('.input-row input')).toBeEditable();
 });
 
 test('rapid navigation cancels ASCII; only a new title-to-chat entry replays it', async ({page}) => {
   await fixture(page);
-  await page.getByRole('button',{name:'启动 boot'}).click();
-  await expect(page.locator('.chat-entry-canvas')).toBeVisible();
-  await page.evaluate(() => {location.hash='/settings';});
+  await bootIntoAscii(page,true);
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.settings-page')).toBeVisible();
   await page.evaluate(() => {location.hash='/chat';});
@@ -254,8 +272,7 @@ test('rapid navigation cancels ASCII; only a new title-to-chat entry replays it'
   await expect(page.locator('.page-wrap.is-front')).toHaveCount(0);
   await page.evaluate(() => {location.hash='/title';});
   await expect(page.locator('.title-screen')).toBeVisible();
-  await page.getByRole('button',{name:'启动 boot'}).click();
-  await expect(page.locator('.chat-entry-canvas')).toBeVisible();
+  await bootIntoAscii(page);
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.page-wrap')).toHaveCount(1);
 });

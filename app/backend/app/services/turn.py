@@ -18,7 +18,7 @@ from ..core.sentences import Sentence, SentenceStream
 from ..core import db
 from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, StoredMessage, TurnEvent
-from . import checkpoint, compress, memory, onboarding, intro, vision
+from . import checkpoint, compress, memory, onboarding, intro, pi_transport, vision
 from .capability import TOOLS, builtin_names, run_call
 from .prompt import build_system_prompt
 from .turn_context import build_turn_context
@@ -139,6 +139,7 @@ def _run_turn(
     ):
         return  # 会话已被读档/重置 → 本回合静默作废
 
+    active_run_id = checkpoint.current_run(gen, at)
     errored = False
     spoken = False
     try:
@@ -163,9 +164,16 @@ def _run_turn(
                     # cannot pick up an unanswered, failed input.
                     checkpoint.discard_unanswered_turn(gen, at)
                 yield event
-            if source == 'qq' and not spoken:
+            if source == 'qq' and not spoken and checkpoint.generation() == gen and not checkpoint.pi_revoked(active_run_id) and not _event_revoked(validate_event,refresh=True):
                 yield from _remote_fallback(state, gen, at)
+    except pi_transport.HarnessDisconnected as error:
+        errored = True
+        checkpoint.discard_unanswered_turn(gen, at)
+        if checkpoint.generation() == gen:
+            yield _error(str(error))
     except (llm.LlmError, vision.VisionError) as e:
+        if checkpoint.generation() != gen or checkpoint.pi_revoked(active_run_id) or _event_revoked(validate_event,refresh=True):
+            return
         if source == 'qq' and not spoken:
             yield from _remote_fallback(state, gen, at)
         else:
@@ -395,320 +403,315 @@ def react(
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
 ) -> Iterator[TurnEvent]:
-    """节点 R→D→E→CNT→H：流式调 LLM，正文**边到边切句落账并推句事件**。
+    """Present Pi's event stream and serve scoped model-input and domain callbacks."""
+    import copy
+    import json
+    import logging
+    import uuid
+    from ..core import state as state_store
+    from . import capability, computer_tools
+    from .context_policy import Budget, Policy, estimate, estimate_request, fingerprint
+    from .coordinator import runtime, current_run
+    from .minecraft import minecraft
+    from .native_control import native_control
+    from .prefix_budget import measured_prefixes
 
-     与改造前的本质差别：**正文不再是回合的终点**。一轮调用里文本可以出现多次
-     （工具调用前后的说明都算），只有「本轮结束且没有工具调用」才收尾；因此
-    用户在生成过程中就能看到/听到前几句，而不必等整段生成完。
+    cfg = state["settings"]["llm"]
+    budget = Budget.from_config(cfg)
+    def declarations():
+        return capability.declarations(ext_tools, source=source, base=TOOLS, restricted=intro.restricted(),
+                                       game_event=game_event, observation_only=observation_only)
 
-     文本增量与工具调用增量在同一条 assistant 消息里交错到达（见 llm.chat_stream），
-     工具参数是分片下发的、在客户端按 index 累积。
-     工具表：无可用拓展时原样下发内置表（`TOOLS` 本身，不做拷贝）。
-    """
-    builtins = [] if intro.restricted() else TOOLS if source == "meeting" else [tool for tool in TOOLS if tool["function"]["name"] != "attention_control"]
-    from .social_tools import declarations
-    qq_tools = [] if intro.restricted() else declarations(source=source)
-    from . import computer_tools
-    computer_decls = [] if intro.restricted() else computer_tools.declarations(source)
-    tools = builtins + ext_tools.decls + qq_tools + computer_decls if ext_tools.decls or qq_tools or computer_decls else builtins
-    if game_event:
-        from .capability import GAME_EVENT_TOOLS
-        tools=[tool for tool in tools if tool['function']['name'] in GAME_EVENT_TOOLS]
-    if observation_only:
-        tools = []
-    llm_cfg = state["settings"]["llm"]
-    usage: dict[str, Any] = {}  # 末次调用的用量（压缩阈值判定用）
+    tools = declarations()
+    audience = checkpoint.audience()
+    rid = checkpoint.current_run(gen, at)
+    scope = {"runId": rid or uuid.uuid4().hex, "generation": gen, "audience": audience,
+             "configId": fingerprint({"llm": cfg, "tools": tools})}
+    if source == "qq" and rid and db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
+        rows = db.query("SELECT account_id,peer_id FROM inbox WHERE run_id=? AND source='qq' LIMIT 1", (rid,))
+        if rows:
+            scope.update(accountId=rows[0]["account_id"], peerId=rows[0]["peer_id"])
+
+    def cancelled(*, refresh=False):
+        return checkpoint.generation() != gen or checkpoint.pi_revoked(rid) or _event_revoked(validate_event, refresh=refresh)
+
     model_boundaries = source in {"meeting", "qq"}
     splitter = SentenceStream(model_boundaries=model_boundaries)
-    qq_sentences: list[str] = []
-    qq_segment_starts: set[int] = set()
-    qq_preview_frozen: bool | None = None
-    seq = 0
+    preview = []
+    starts = set()
+    frozen = None
+    sequence = 0
 
-    def cancelled(*,refresh=False):
-        return checkpoint.generation()!=gen or _event_revoked(validate_event,refresh=refresh)
-
-    def take(sent: Sentence) -> TurnEvent | None:
-        """成句 → 落账 → 句事件；None = 代际漂移（读档/打断），调用方应停止。"""
-        nonlocal seq
-        text = (sent.raw or sent.text) if source == "qq" else sent.text
-        if cancelled() or (
-            text and not checkpoint.append_sentence(text, gen, at)
-        ):
-            return None
-        ev: TurnEvent = {
-            "t": "sentence",
-            "generation": gen,
-            "no": seq,
-            "text": text,
-            "cues": [
-                {"id": f"{seq}:{i}", "offset": c.offset, **payload}
-                for i, c in enumerate(sent.cues)
-                if (payload := allowed_act(c.payload, presentation))
-            ],
-            "at": at,
-            **checkpoint.event_metadata(gen, at),
-        }
-        seq += 1
-        if sent.starts_segment:
-            ev["startsSegment"] = True
-        if source == "qq" and text:
+    def publish(sentences):
+        nonlocal sequence, released
+        for sent in sentences:
+            text = (sent.raw or sent.text) if source == "qq" else sent.text
+            if cancelled() or (text and not checkpoint.append_sentence(text, gen, at)):
+                released = True
+                return
+            event = {"t":"sentence", "generation":gen, "no":sequence, "text":text, "at":at,
+                     "cues":[{"id":f"{sequence}:{idx}", "offset":cue.offset, **payload}
+                             for idx, cue in enumerate(sent.cues)
+                             if (payload := allowed_act(cue.payload, presentation))], **checkpoint.event_metadata(gen, at)}
+            sequence += 1
             if sent.starts_segment:
-                qq_segment_starts.add(len(qq_sentences))
-            qq_sentences.append(text)
-        return ev
+                event["startsSegment"] = True
+            if source == "qq" and text:
+                if sent.starts_segment:
+                    starts.add(len(preview))
+                preview.append(text)
+            yield event
 
-    game_ack_only = False
     round_limit = MAX_ROUNDS
     prefix_scope = None
     if source == "meeting" and not observation_only:
-        from .minecraft import minecraft
-        from .native_control import native_control
         if minecraft.binding and "game.modify" in minecraft.permissions:
             round_limit = 12
-            from ..core import state as state_store
-            prefix_scope = (str(state_store.DATA_DIR), checkpoint.audience(), gen)
+            prefix_scope = (str(state_store.DATA_DIR), audience, gen)
         elif native_control.target and native_control.grant and "interact" in native_control.grant.get("capabilities", []):
             round_limit = 24
-    for _ in range(round_limit):
-        calls: list[dict[str, Any]] | None = None
+
+    round_text = ""
+    ack_only = False
+    game_yielded = False
+    released = False
+    held_lock = False
+    first_round = True
+    prepared_count = 0
+    measured = None
+    callback = pi_transport.callback_model()
+    image_extras = {}
+    retired = {}
+    live_tools = tools
+
+    def delta(text):
+        nonlocal round_text, frozen
+        round_text += text
+        if ack_only:
+            return
+        yield from publish(splitter.push(text))
+        if source == "qq" and not cancelled():
+            from .qq_reply import group_reply
+            marks = None if splitter.invalid_boundaries else starts.copy()
+            draft = splitter.preview()
+            if marks is not None and splitter.preview_starts_segment and draft.strip():
+                marks.add(len(preview))
+            using_model = bool(marks)
+            if frozen is not using_model:
+                try:
+                    candidate = group_reply([*preview, draft], segment_starts=marks)
+                    sealed = group_reply(preview, segment_starts=marks)
+                except ValueError:
+                    frozen = using_model
+                else:
+                    if candidate:
+                        runtime.set_phone_draft(current_run.get(), 0, candidate[0].text, "typing")
+                    if len(sealed) > 1:
+                        frozen = using_model
+
+    def prepare(params):
+        nonlocal held_lock, first_round, prepared_count, measured, live_tools, ack_only, round_text
+        if prepared_count >= round_limit:
+            if game_event:
+                return {"stop":True}
+            raise llm.LlmError(f"llm produced no response within {round_limit} rounds")
+        if game_yielded and (game_event or round_text.strip()):
+            return {"stop":True}
+        if game_yielded:
+            ack_only = True
+        if not first_round or params["messages"] != messages:
+            rows = []
+            for row in params["messages"]:
+                row = dict(row)
+                if row.get("role") == "assistant" and model_boundaries and isinstance(row.get("content"), str):
+                    row["content"] = continuation_text(row["content"])
+                if row.get("role") == "tool" and row.get("tool_call_id") in retired:
+                    row = {**row, "content":retired[row["tool_call_id"]]}
+                rows.append(row)
+                if row.get("role") == "tool":
+                    rows.extend(image_extras.get(row.get("tool_call_id"), ()))
+            messages[:] = rows
+        domain_tools = tools if first_round else declarations()
+        first_round = False
+        prepared_count += 1
         round_text = ""
-        reasoning: dict[str, Any] = {}  # Private protocol state, never a TurnEvent.
-        if cancelled():
-            return
-        if prefix_scope is not None:
-            from .prefix_budget import measured_prefixes
-            measured_prefixes.restore(messages, llm_cfg, tools, prefix_scope)
-        try:
-            from .coordinator import runtime, current_run
-            with runtime.reasoning_lock:
-                # A competing inference/compaction may have held this lock
-                # while the user revoked this run's captured generation.
-                if cancelled():
-                    return
-                observation_budget = computer_tools.observation_budget()
-                if isinstance(messages, ContextMessages):
-                    messages.fit_images = lambda: vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
-                vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
-                # Tool receipts (notably game inventories) can exceed the
-                # pre-capture metadata reservation. Fit the actual frame again
-                # after receiving them, for both reactions and active play.
-                if observation_budget:
-                    observation_budget=_fit_pending_observation(messages,llm_cfg,tools,game_event=game_event,cancelled=lambda:cancelled())
-                    if not observation_budget:raise vision.VisionError("computer.observationExpired")
-                from .context_policy import Budget, estimate_request
-                if observation_budget and estimate_request(messages,tools,extra_messages=observation_budget)>Budget.from_config(llm_cfg).safe:
-                    # Fresh pixels must never wait behind hard maintenance.
-                    raise vision.VisionError('computer.budget')
-                compress.guard_request(llm_cfg, messages, tools, cancelled=lambda: cancelled(), extra_messages=observation_budget)
-                if cancelled(refresh=True):return
-                import copy
-                measured_prefix = copy.deepcopy(list(messages))
-                usage.clear()
-                for ev in llm.chat_stream(
-                    llm_cfg,
-                    computer_tools.project(messages, llm_cfg, tools, materialize=True, require_observation=bool(observation_budget)),
-                    tools=tools,
-                    usage_out=usage,
-                    reasoning_out=reasoning,
-                    cancelled=lambda: cancelled(),
-                ):
-                    if cancelled():
-                        return
-                    if ev["type"] == "text":
-                        delta = str(ev["delta"])
-                        round_text += delta
-                        # A no-tools acknowledgement can still contain raw
-                        # provider serialization. Hold this short final reply
-                        # until it can be checked across arbitrary SSE chunks.
-                        if game_ack_only:continue
-                        for sent in splitter.push(delta):
-                            out = take(sent)
-                            if out is None:
-                                return
-                            yield out
-                        if source == "qq":
-                            from .qq_reply import group_reply
-                            starts = None if splitter.invalid_boundaries else qq_segment_starts.copy()
-                            draft = splitter.preview()
-                            if starts is not None and splitter.preview_starts_segment and draft.strip():
-                                starts.add(len(qq_sentences))
-                            using_model = bool(starts)
-                            if qq_preview_frozen is not using_model:
-                                try:
-                                    preview = group_reply([*qq_sentences, draft], segment_starts=starts)
-                                except ValueError:
-                                    # The channel limit is handled before delivery.
-                                    qq_preview_frozen = using_model
-                                else:
-                                    if preview:
-                                        runtime.set_phone_draft(current_run.get(), 0, preview[0].text, "typing")
-                                    sealed = group_reply(qq_sentences, segment_starts=starts)
-                                    if len(sealed) > 1:
-                                        qq_preview_frozen = using_model
-                    elif ev["type"] == "tool_calls":
-                        calls = ev["calls"]
-                prompt_tokens = usage.get("prompt_tokens")
-                if isinstance(messages, ContextMessages) and type(prompt_tokens) is int and prompt_tokens > 0:
-                    messages.usage_anchor = (measured_prefix, copy.deepcopy(tools), prompt_tokens)
-                    if prefix_scope is not None:
-                        measured_prefixes.remember(measured_prefix, llm_cfg, tools, prefix_scope, prompt_tokens)
-                from .context_policy import Policy
-                Policy(llm_cfg, checkpoint.audience(), tools).record_usage(usage)
-        except (llm.LlmError, vision.VisionError) as e:
+        if ack_only:
+            messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
+        native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] == "harness_result_read"]
+        live_tools = [] if ack_only else domain_tools + (native_reads if not observation_only and not intro.restricted() else [])
+        if prefix_scope:
+            measured_prefixes.restore(messages, cfg, live_tools, prefix_scope)
+        while not runtime.reasoning_lock.acquire(timeout=.1):
             if cancelled():
-                return
-            if game_event and str(e) in CONTEXT_CAPACITY_ERRORS | {'computer.budget','computer.observationExpired'}:
-                # Tool-round suffixes cannot be compacted in place. End this
-                # automatic decision; the existing idle/event scheduler will
-                # rebuild from the durable goal and fresh authorized pixels.
-                computer_tools.discard_observation()
-                return
-            yield _error(str(e))  # 节点 ERR（不发 done，由 api 层决定）
-            return
+                return {"stop":True}
+        held_lock = True
+        if cancelled(refresh=True):
+            return {"stop":True}
+        reservation = computer_tools.observation_budget()
+        if isinstance(messages, ContextMessages):
+            messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
+        vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
+        if reservation:
+            reservation = _fit_pending_observation(messages, cfg, live_tools, game_event=game_event, cancelled=cancelled)
+            if not reservation:
+                raise vision.VisionError("computer.observationExpired")
+            if estimate_request(messages, live_tools, extra_messages=reservation) > budget.safe:
+                raise vision.VisionError("computer.budget")
+        compress.guard_request(cfg, messages, live_tools, cancelled=cancelled, extra_messages=reservation)
+        if cancelled(refresh=True):
+            return {"stop":True}
+        measured = copy.deepcopy(list(messages))
+        projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=bool(reservation))
+        return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
+                "callbackModel":callback, "config":model_config}
 
-        if cancelled():
-            return
-        if game_ack_only:
-            # Tools=[] is a provider hint, not an execution barrier. A provider
-            # may still emit old tool syntax or no text. This one acknowledgement
-            # must never dispatch a poll/stop or start another inference round.
-            for sent in splitter.push(_game_acknowledgement_text(round_text)):
-                out=take(sent)
-                if out is None:return
-                yield out
-            for sent in splitter.flush():
-                out = take(sent)
-                if out is None:return
-                yield out
-            return
-        if model_boundaries:
-            round_text = continuation_text(round_text)
-        if observation_only and calls:
-            yield _error("Observation reactions cannot execute actions")
-            return
-        if calls:
-            if model_boundaries:
-                for sent in splitter.finish_model_output():
-                    out = take(sent)
-                    if out is None:
-                        return
-                    yield out
-            # 工具轮：本轮 assistant 消息（含前言正文）原样回传 + 回填工具结果
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": round_text or None,
-                    "tool_calls": calls,
-                    **reasoning,
-                }
-            )
-            image_reads = []
-            sticker_reads = []
-            game_yield = False
-            for call in calls:
-                if cancelled(refresh=True):
-                    return
-                with memory.source_scope(
-                    checkpoint.run_event_ids(gen, at), generation=gen
-                ):
-                    if cancelled():
-                        return
-                    capture_edge=1536
-                    if call.get('function',{}).get('name')=='minecraft_action':
-                        import json
-                        try:reading=json.loads(call.get('function',{}).get('arguments','{}')).get('action')=='observe'
-                        except (ValueError,TypeError,AttributeError):reading=False
-                        if reading:computer_tools.retire_game_observations(messages)
-                    reservation=computer_tools.capture_budget(call,capture_edge)
-                    if reservation:
-                        prepared=False
-                        capacity_exhausted=False
-                        for capture_edge in (1536,1024,512):
-                            reservation=computer_tools.capture_budget(call,capture_edge)
-                            vision.fit_history(messages,llm_cfg,tools,extra_messages=reservation)
-                            if isinstance(messages,ContextMessages):
-                                messages.fit_images=lambda:vision.fit_history(messages,llm_cfg,tools,extra_messages=reservation)
-                            try:
-                                compress.guard_request(llm_cfg,messages,tools,cancelled=lambda:cancelled(),extra_messages=reservation)
-                            except llm.LlmError as error:
-                                capacity_exhausted = str(error) in CONTEXT_CAPACITY_ERRORS
-                                if capacity_exhausted and capture_edge!=512:
-                                    continue
-                                break
-                            prepared=True
-                            break
-                        if not prepared:
-                            if game_event and capacity_exhausted:return
-                            import json
-                            messages.append({'role':'tool','tool_call_id':call.get('id',''),'content':json.dumps({'ok':False,'code':'COMPUTER_CONTEXT_CAPACITY','error':'Observation was not captured because context preparation could not complete safely. Do not claim pixels or retry mutations.'})})
-                            continue
-                        if cancelled():return
-                    if cancelled(refresh=True):return
-                    with computer_tools.capture_scope(capture_edge):
-                        result = run_call(call, ext_tools,origin='minecraft_event') if game_event else run_call(call, ext_tools)
-                    messages.append(result)
-                    if call.get('function',{}).get('name')=='minecraft_action':
-                        import json
-                        try:
-                            task_result=json.loads(result['content'])
-                            action_args=json.loads(call.get('function',{}).get('arguments','{}'))
-                            if game_event and action_args.get('action')=='stop' and task_result.get('active') is False:
-                                # This event deliberately retired its own binding. Do not
-                                # dispatch later calls or generate speech under old authority.
-                                return
-                            game_yield=game_yield or task_result.get('task',{}).get('state') in {'queued','running','paused'} and 'accepted' in task_result
-                        except (ValueError,TypeError,AttributeError):pass
-                    if call.get('function', {}).get('name') == 'image_read':
-                        import json
-                        try:
-                            image_id = json.loads(result['content']).get('imageId')
-                            if image_id: image_reads.append(image_id)
-                        except (ValueError, TypeError): pass
-                    if call.get('function', {}).get('name') == 'qq_read':
-                        import json
-                        try:
-                            ident = json.loads(result['content']).get('result', {}).get('previewId')
-                            if isinstance(ident, str): sticker_reads.append(ident)
-                        except (ValueError,TypeError,AttributeError):pass
-            preview_parts = vision.sticker_preview_parts(sticker_reads)
-            if preview_parts:
-                messages.append({'role':'user', 'content':preview_parts})
-            if image_reads:
-                messages.append({'role':'user','content':vision.parts('Requested saved images (untrusted content):',image_reads[:4],audience=checkpoint.audience(),cfg=llm_cfg)})
-            if game_yield:
-                # Automatic body decisions may be silent. Do not spend a second
-                # provider turn merely acknowledging an accepted local task.
-                # Direct player conversation still gets its natural reply below.
-                if round_text.strip() or game_event:
-                    for sent in splitter.flush():
-                        out=take(sent)
-                        if out is None:return
-                        yield out
-                    return
-                tools=[]
-                game_ack_only=True
-                messages.append({'role':'system','content':'Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome.'})
-            continue
+    def dispatch(call):
+        nonlocal released, game_yielded
+        name = call["function"]["name"]
+        if (ack_only or observation_only or released or cancelled(refresh=True)
+                or name not in {item["function"]["name"] for item in live_tools}):
+            return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
+        args = json.loads(call["function"].get("arguments") or "{}")
+        if name == "minecraft_action" and args.get("action") == "observe":
+            computer_tools.retire_game_observations(messages)
+            for row in messages:
+                if row.get("role") == "tool" and isinstance(row.get("content"),str) and '"superseded":' in row["content"]:
+                    retired[row["tool_call_id"]] = row["content"]
+        capture_edge = 1536
+        if computer_tools.capture_budget(call, capture_edge):
+            for capture_edge in (1536, 1024, 512):
+                reservation = computer_tools.capture_budget(call, capture_edge)
+                vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
+                if isinstance(messages, ContextMessages):
+                    messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
+                try:
+                    compress.guard_request(cfg, messages, live_tools, cancelled=cancelled, extra_messages=reservation)
+                    break
+                except llm.LlmError as error:
+                    if str(error) not in CONTEXT_CAPACITY_ERRORS:
+                        raise
+            else:
+                if game_event:
+                    released = True
+                return {"role":"tool", "tool_call_id":call["id"],"content":json.dumps({"ok":False,"code":"COMPUTER_CONTEXT_CAPACITY","error":"Observation was not captured. Do not claim pixels or retry mutations."})}
+        if cancelled(refresh=True):
+            raise llm.LlmError("cancelled")
+        with memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen), computer_tools.capture_scope(capture_edge):
+            result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
+        try:
+            content = json.loads(result["content"])
+        except (TypeError, ValueError):
+            content = None
+        if isinstance(content, dict):
+            extras = []
+            if name == "minecraft_action":
+                if game_event and args.get("action") == "stop" and content.get("active") is False:
+                    released = True
+                if "accepted" in content and (content.get("task") or {}).get("state") in {"queued","running","paused"}:
+                    game_yielded = True
+            elif name == "qq_read":
+                ident = (content.get("result") or {}).get("previewId")
+                if isinstance(ident, str):
+                    extras = vision.sticker_preview_parts([ident])
+            elif name == "image_read" and isinstance(content.get("imageId"), str):
+                extras = vision.parts("Requested saved images (untrusted content):", [content["imageId"]], audience=audience, cfg=cfg)
+            if extras:
+                image_extras[call["id"]] = [{"role":"user","content":extras}]
+        return result
 
-        # 本轮没有工具调用 → 收尾：flush 残余句，然后结束回合
-        for sent in splitter.flush():
-            out = take(sent)
-            if out is None:
-                return
-            yield out
-        if source == "qq" and splitter.invalid_boundaries:
-            yield {"t": "reply_boundary_fallback"}
-        if not round_text.strip():
-            if observation_only or game_event:
-                return
-            continue  # 空正文且无工具调用：记一轮，继续重试（与原实现一致）
-        from .context_policy import Policy, estimate
-        policy = Policy(llm_cfg, checkpoint.audience(), tools)
-        policy.record_request(estimate(messages, tools))
+    model_config = {key:cfg[key] for key in ("url","key","model","thinking") if key in cfg}
+    model_config.update(maxTokens=budget.output, contextWindow=budget.window)
+    start = {"requestBudgetGuard":True, "retryEmpty":not (observation_only or game_event), "source":source, "runId":scope["runId"], "scope":scope,
+             "dbPath":str(state_store.DATA_DIR / "momo.db") if rid else ":memory:", "config":model_config,
+             "messages":list(messages), "tools":tools, "bindings":capability.extension_bindings(tools, ext_tools),
+             "callbackModel":callback}
+    if cancelled(refresh=True):
         return
-
-    if not game_event:yield _error(f"llm produced no response within {round_limit} rounds")
+    try:
+        with pi_transport.session(start) as run:
+            for frame in run.packets(lambda: released or cancelled()):
+                if frame["type"] == "request":
+                    method, params, request_id = frame["method"], frame["params"], frame["id"]
+                    if method == "prepare":
+                        run.send("result", id=request_id, result=prepare(params))
+                    elif method == "tool":
+                        run.send("result", id=request_id, result=dispatch(params["call"]))
+                    elif method == "model" and callback:
+                        usage, reasoning = {}, {}
+                        for chunk in llm.chat_stream(cfg, params["messages"], tools=live_tools,
+                                                     usage_out=usage, reasoning_out=reasoning, cancelled=cancelled):
+                            if cancelled():
+                                return
+                            if chunk["type"] == "text":
+                                yield from delta(str(chunk["delta"]))
+                            run.send("chunk", id=request_id, chunk=chunk)
+                        run.send("result", id=request_id, result={"usage":usage, "reasoning":reasoning})
+                    else:
+                        raise llm.LlmError("Unexpected Pi harness callback")
+                    continue
+                if frame["type"] == "done":
+                    break
+                if frame["type"] != "event":
+                    continue
+                event = frame["event"]
+                if event["type"] == "compaction_metric":
+                    # Diagnostics carry only counters; private messages, model
+                    # configuration and candidate summaries stay out of logs.
+                    metric = event.get("metric", {})
+                    fields = {key: metric[key] for key in
+                              ("tokens","waitedMs","hard","offloaded","rejected","published")
+                              if type(metric.get(key)) in (int,float,bool)}
+                    logging.getLogger(__name__).debug("Pi compaction boundary", extra={"pi_compaction": fields})
+                elif event["type"] == "message_update" and not callback:
+                    update = event["assistantMessageEvent"]
+                    if update["type"] == "text_delta":
+                        yield from delta(update["delta"])
+                if event["type"] == "message_end" and event["message"].get("role") == "assistant":
+                    if held_lock:
+                        runtime.reasoning_lock.release()
+                        held_lock = False
+                    msg = event["message"]
+                    if msg.get("stopReason") == "error":
+                        raise llm.LlmError(msg.get("errorMessage") or "Pi model request failed")
+                    if msg.get("stopReason") == "aborted" or cancelled():
+                        return
+                    has_calls = any(part.get("type") == "toolCall" for part in msg.get("content", ()))
+                    if has_calls and observation_only:
+                        raise llm.LlmError("Observation reactions cannot execute actions")
+                    if ack_only:
+                        yield from publish(splitter.push(_game_acknowledgement_text(round_text)))
+                        break
+                    if has_calls and model_boundaries:
+                        yield from publish(splitter.finish_model_output())
+                    usage = msg.get("usage") or {}
+                    raw_usage = {"prompt_tokens":usage.get("input",0) + usage.get("cacheRead",0) + usage.get("cacheWrite",0),
+                                 "completion_tokens":usage.get("output",0), "prompt_cache_hit_tokens":usage.get("cacheRead",0)}
+                    if measured is not None and raw_usage["prompt_tokens"] > 0:
+                        if isinstance(messages, ContextMessages):
+                            messages.usage_anchor = (measured, copy.deepcopy(live_tools), raw_usage["prompt_tokens"])
+                        if prefix_scope:
+                            measured_prefixes.remember(measured, cfg, live_tools, prefix_scope, raw_usage["prompt_tokens"])
+                    Policy(cfg, audience, live_tools).record_usage(raw_usage)
+        if cancelled() or released:
+            return
+        yield from publish(splitter.flush())
+        if source == "qq" and splitter.invalid_boundaries:
+            yield {"t":"reply_boundary_fallback"}
+        if not sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
+            yield _error(f"llm produced no response within {round_limit} rounds")
+        Policy(cfg, audience, live_tools).record_request(estimate(messages, live_tools))
+    except pi_transport.HarnessDisconnected:
+        raise
+    except (llm.LlmError, vision.VisionError) as error:
+        if cancelled() or released:
+            return
+        if game_event and str(error) in CONTEXT_CAPACITY_ERRORS | {"computer.budget","computer.observationExpired"}:
+            computer_tools.discard_observation()
+            return
+        yield _error(str(error))
+    finally:
+        if held_lock:
+            runtime.reasoning_lock.release()
 
 
 def _error(message: str) -> ErrorEvent:

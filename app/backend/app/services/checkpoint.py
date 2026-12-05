@@ -315,6 +315,18 @@ def begin_turn(
         return True
 
 
+def pi_revoked(run_id, conn=None) -> bool:
+    """A forget revokes pending generation without erasing an already confirmed receipt."""
+    if not run_id:
+        return False
+    if conn is None:
+        with db._lock:
+            return pi_revoked(run_id, db.conn())
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pi_harness_sessions'").fetchone():
+        return False  # Old save or no Pi run yet.
+    return bool(conn.execute("SELECT 1 FROM pi_harness_sessions WHERE run_id=? AND revoked=1", (run_id,)).fetchone())
+
+
 def append_sentence(
     text: str, gen: int, at: str, *, run_id: str | None = None, visible: bool = False
 ) -> bool:
@@ -329,7 +341,7 @@ def append_sentence(
         ):
             return False
         run = _run(c, gen, at, run_id)
-        if run is None or run["status"] not in {"processing", "generated"}:
+        if run is None or run["status"] not in {"processing", "generated"} or pi_revoked(run["id"], c):
             return False
         _insert(
             c,

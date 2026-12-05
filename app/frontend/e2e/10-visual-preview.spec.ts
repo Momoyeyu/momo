@@ -36,7 +36,7 @@ test('resource editor supports custom checks, both lists, and keyboard close', a
   state.settings.general = { ...state.settings.general, lang: 'zh', voiceInput: false };
   await page.route('**/api/state', route => route.fulfill({ json: state }));
   await page.goto('/#/settings');
-  await page.getByRole('button', { name: '显示', exact: true }).click();
+  await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
   const card = page.locator('.avatar-row').first();
   await card.click();
@@ -54,7 +54,7 @@ test('resource editor supports custom checks, both lists, and keyboard close', a
   const last = dialog.locator('.avatar-res-row').last();
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '关闭', exact: true })).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: '返回', exact: true })).toBeInViewport();
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
 });

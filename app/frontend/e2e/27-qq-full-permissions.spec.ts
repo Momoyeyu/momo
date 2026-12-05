@@ -56,10 +56,15 @@ test('group and contact allowlists keep all 200 entries behind independent compa
     await expect(groupList.getByText('观星社 · 1',{exact:true})).toBeVisible();
     await expect(contactsList.getByRole('listitem')).toHaveCount(6);
     await expect(contactNav).toContainText('1 / 34');
-    const groupRect=(await groupInput.boundingBox())!, contactRect=(await contactInput.boundingBox())!;
-    expect(groupRect.x).toBe(contactRect.x);
-    expect(groupRect.width).toBe(contactRect.width);
-    expect(groupRect.width).toBeLessThan(160);
+    // Both controls share the moving tab panel. Compare their geometry in the
+    // same browser frame, so the tab translation cannot skew their relative x.
+    const sizes = await groupInput.evaluate((group, contact) => {
+      const a = group.getBoundingClientRect(), b = contact!.getBoundingClientRect();
+      return {groupX:a.x, contactX:b.x, groupWidth:a.width, contactWidth:b.width};
+    }, await contactInput.elementHandle());
+    expect(sizes.groupX).toBe(sizes.contactX);
+    expect(sizes.groupWidth).toBe(sizes.contactWidth);
+    expect(sizes.groupWidth).toBeLessThan(160);
     const firstHeight=(await contactsList.boundingBox())!.height;
     await expect(dialog.locator('.social-group-policy').getByRole('button',{name:'添加',exact:true})).toBeDisabled();
     await groupInput.press('Enter');

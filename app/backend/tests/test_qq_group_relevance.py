@@ -120,19 +120,30 @@ def test_provider_confirmation_after_this_message_cannot_wake_it(monkeypatch):
     assert not relevance.relevant(latest)
 
 
-def test_decision_deadline_cancels_an_unfinished_provider_request(monkeypatch):
-    import asyncio
-    import httpx
-    cancelled = []
-    async def stalls(*args, **kw):
+def test_decision_deadline_cancels_an_unfinished_provider_request():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Event, Thread
+    cancelled = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.connection.settimeout(4)
+            if self.connection.recv(1) == b'':
+                cancelled.set()
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
         try:
-            await asyncio.sleep(20)
+            with pytest.raises(llm.LlmError, match="llm timeout"):
+                llm.chat_completion({"url": f"http://127.0.0.1:{server.server_port}", "model":"test"},
+                                    [{"role":"user","content":"hi"}], timeout=.8)
+            assert cancelled.wait(2)
         finally:
-            cancelled.append(True)
-    monkeypatch.setattr(httpx.AsyncClient, "post", stalls)
-    with pytest.raises(llm.LlmError, match="llm timeout"):
-        llm.chat_completion({"url": "http://test.invalid"}, [], timeout=.05)
-    assert cancelled
+            server.shutdown()
 
 
 def test_verified_quote_is_context_for_judgment(monkeypatch):

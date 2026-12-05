@@ -1,0 +1,217 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync, rmSync, renameSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
+import {SqliteSessionStore} from "../src/storage.ts";
+import {SqliteSessionManager} from "../src/session-manager.ts";
+import {ActiveCompaction} from "../src/compaction.ts";
+
+const scope = {runId:"first",audience:"owner",generation:5,configId:"fake-provider"};
+function setup(t) {
+  const dir = mkdtempSync(join(tmpdir(),"momo-pi-session-"));
+  t.after(()=>rmSync(dir,{force:true,recursive:true}));
+  const filename = join(dir,"momo.db");
+  const db = new DatabaseSync(filename);
+  db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY,generation INTEGER); INSERT INTO sessions VALUES('live',5)");
+  t.after(()=>db.close());
+  const open = (values=scope) => {
+    const store = new SqliteSessionStore(filename,values);
+    t.after(()=>store.close());
+    return new SqliteSessionManager(store);
+  };
+  return {db,open,filename};
+}
+const call = (id) => ({role:"assistant",content:[{type:"toolCall",id,name:"read",arguments:{}}]});
+const result = (id, size) => ({role:"toolResult",toolCallId:id,toolName:"read",content:[{type:"text",text:"a".repeat(size)}]});
+
+test("Pi tree, current leaf and paired tool output survive restart; a new run starts empty",t=>{
+  const {open}=setup(t);
+  const a=open();
+  const user=a.appendMessage({role:"user",content:"first"});
+  const one=a.appendMessage(call("a"));
+  const out=a.appendMessage(result("a",80));
+  a.branch(user);
+  a.appendMessage({role:"assistant",content:[{type:"text",text:"second branch"}]});
+  a.branch(out);
+  assert.deepEqual(open().getBranch().map(e=>e.id),[user,one,out]);
+  assert.deepEqual(open().buildSessionContext().messages,a.buildSessionContext().messages);
+  assert.equal(open({...scope,runId:"second"}).getEntries().length,0);
+  assert.throws(()=>open({...scope,audience:"qq:999"}), /scope/);
+  a.resetLeaf();
+  assert.deepEqual(open().buildSessionContext().messages,[]);
+});
+
+test("replaced files, generation changes and overlapping session writers fail closed",t=>{
+  const {open,db,filename}=setup(t);
+  const m=open(), concurrent=open();
+  m.appendMessage({role:"user",content:"world"});
+  assert.throws(()=>concurrent.appendMessage({role:"user",content:"stale"}), /concurrently/);
+  db.exec("UPDATE sessions SET generation=6");
+  assert.throws(()=>m.getEntries(), /generation/);
+  const fresh = open({...scope,generation:6,runId:"fresh"});
+  renameSync(filename,filename+".old");
+  assert.throws(()=>fresh.getEntries());
+});
+
+test("soft compact never awaits the summarizer; atomically retains appended suffix, pairing and SQLite history",async t=>{
+  const m=setup(t).open();
+  m.appendMessage({role:"system",content:"momo"});
+  m.appendMessage({role:"user",content:"identify a tool"});
+  for (const id of ["a","b","c"]) { m.appendMessage(call(id)); m.appendMessage(result(id,1150)); }
+  let release, calls=0;
+  const metrics=[];
+  const compact = new ActiveCompaction({manager:m,store:m.store,windowTokens:5950,reserveTokens:1024,
+    summarize:async()=>{calls++; return new Promise(r=>release=r);},onMetric:x=>metrics.push(x)});
+  t.after(()=>compact.close());
+  assert.deepEqual(await compact.prepare(),{});
+  assert.equal(calls,1);
+  m.appendMessage(call("d")); m.appendMessage(result("d",100));
+  release("Read two documents");
+  await new Promise(r=>setImmediate(r));
+  const {messages}=await compact.prepare();
+  assert.ok(messages?.some(x=>x.role==="compactionSummary"&&x.summary==="Read two documents"));
+  assert.deepEqual(messages?.filter(x=>x.role==="toolResult").map(x=>x.toolCallId),["c","d"]);
+  assert.equal(metrics[0].waitedMs,0);
+  assert.equal(metrics[1].waitedMs,0);
+  assert.ok(m.getEntries().some(e=>e.message?.toolCallId==="a"));
+});
+
+test("branch movement invalidates a frozen prefix even if the old leaf is restored",async t=>{
+  const m=setup(t).open();
+  for (const id of ["a","b","c"]) {m.appendMessage(call(id));m.appendMessage(result(id,900));}
+  let release;
+  const compact = new ActiveCompaction({manager:m,store:m.store,windowTokens:4700,reserveTokens:900,
+    summarize:()=>new Promise(r=>release=r)});
+  t.after(()=>compact.close());
+  await compact.prepare();
+  const leaf=m.getLeafId();
+  m.resetLeaf();m.branch(leaf);
+  release("invalid");
+  await new Promise(r=>setImmediate(r));
+  await compact.prepare();
+  assert.ok(!m.getEntries().some(e=>e.type==="compaction"));
+});
+
+test("oversized current tool result is recoverable in pages without exposing other branches",async t=>{
+  const m=setup(t).open();
+  const user=m.appendMessage({role:"user",content:"read"});
+  m.appendMessage(call("a"));const id=m.appendMessage(result("a",12000));
+  const compact = new ActiveCompaction({manager:m,store:m.store,windowTokens:3000,reserveTokens:800,summarize:async()=>""});
+  t.after(()=>compact.close());
+  const {messages}=await compact.prepare();
+  assert.ok(messages?.at(-1)?.content[0].text.includes(id));
+  assert.equal(m.readResult(id,0,2000).text.length,2000);
+  m.branch(user);
+  assert.throws(()=>m.readResult(id), /Unknown/);
+  assert.throws(()=>m.readResult(user), /Unknown/);
+});
+
+test("single oversized input and hard wait never pass an over-budget request",async t=>{
+  const m=setup(t).open();
+  m.appendMessage({role:"user",content:"x".repeat(20000)});
+  const c = new ActiveCompaction({manager:m,store:m.store,windowTokens:1500,reserveTokens:800,summarize:async()=>""});
+  t.after(()=>c.close());
+  await assert.rejects(c.prepare(), /budget/);
+});
+
+test("private provider chain, secrets and inline pixels stay request-local, even in tool details", t=>{
+  const {open,db}=setup(t), m=open();
+  const msg={...call("x"), reasoning_content:"secret-chain",content:[
+    {type:"thinking", thinking:"private-cot",thinkingSignature:"secret-signature"},
+    {type:"toolCall",id:"x",name:"read",thoughtSignature:"hidden",arguments:{keyId:"public",apiKey:"private-key"}},
+  ]};
+  m.appendMessage(msg);
+  m.appendMessage({...result("x",1),content:[
+    {type:"text",text:"public part"}, {type:"text",text:'{"dataBase64":"binary-in-text","label":"hello"}'},
+    {type:"image",data:"private-image",mimeType:"image/png"}],details:{authorization:"private-token"}});
+  assert.deepEqual(m.buildSessionContext().messages[0],msg);
+  const stored = db.prepare("SELECT body FROM pi_harness_entries").all().map(x=>x.body).join("");
+  for(const privateData of ["private-cot","secret-chain","secret-signature","hidden","private-key","binary-in-text","private-token","private-image"]) {
+    assert.ok(!stored.includes(privateData), privateData);
+  }
+  const rows=open().buildSessionContext().messages;
+  assert.equal(rows[0].content[0].id,"x");
+  assert.equal(rows[1].toolCallId,"x");
+  assert.equal(rows[1].content[0].text,"public part");
+});
+
+test("soft candidate is discarded on forgetting; no expired result can be paged",async t=>{
+  const {open,db}=setup(t), m=open();
+  for(const id of ["a","b","c"]){m.appendMessage(call(id)); m.appendMessage(result(id,900));}
+  let ready;
+  const c=new ActiveCompaction({manager:m,store:m.store,windowTokens:4700,reserveTokens:900,summarize:()=>new Promise(r=>ready=r)});
+  t.after(()=>c.close());
+  await c.prepare();
+  db.exec("UPDATE pi_harness_sessions SET revoked=1");
+  ready("forgotten summary");
+  await new Promise(r=>setImmediate(r));
+  await assert.rejects(c.prepare(),/scope/);
+  assert.throws(()=>m.getBranch(),/scope/);
+});
+
+test("final guarded image materialization can fit a projection whose placeholder estimate exceeds 32k",async t=>{
+  const m=setup(t).open();
+  m.appendMessage({role:"user",content:[{type:"image",data:"x",mimeType:"image/png"},{type:"image",data:"y",mimeType:"image/png"}]});
+  const guarded = new ActiveCompaction({manager:m,store:m.store,windowTokens:32768,reserveTokens:4096,requestBudgetGuard:true,summarize:async()=>""});
+  t.after(()=>guarded.close());
+  assert.deepEqual(await guarded.prepare(),{});
+});
+
+test("compaction retains the folded upstream system prompt, and ignores changed policy",async t=>{
+  const m=setup(t).open();
+  m.appendMessage({role:"system",content:"base",timestamp:1,sections:{persona:"old"}});
+  m.appendMessage({role:"system",content:"next",timestamp:2,sections:{persona:"new"}});
+  for (const id of ["a","b","c"]) {m.appendMessage(call(id));m.appendMessage(result(id,900));}
+  let policy="one", done;
+  const c = new ActiveCompaction({manager:m,store:m.store,windowTokens:4750,reserveTokens:900,
+    policyVersion:()=>policy,summarize:()=>new Promise(r=>done=r)});
+  t.after(()=>c.close());
+  await c.prepare();
+  done("first");
+  policy="two";
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(await c.prepare(),{});
+  done("second");
+  await new Promise(r=>setImmediate(r));
+  const projection=await c.prepare();
+  assert.equal(projection.messages[0].content,"base\n\nnext");
+  assert.equal(projection.messages[0].sections.persona,"new");
+  assert.ok(projection.messages.some(msg=>msg.role==="compactionSummary"&&msg.summary==="second"));
+});
+
+test("200 ordinary streaming steps do not wait for slow background summaries",async t=>{
+  const {open} = setup(t);
+  const m=open();
+  m.appendMessage({role:"user",content:"A long task"});
+  const metrics=[];
+  let calls=0;
+  const compact = new ActiveCompaction({manager:m,store:m.store,windowTokens:26000,reserveTokens:3000,
+    summarize:async()=>{calls++;await new Promise(r=>setTimeout(r,5));return "Synthetic compacted tool steps";},
+    onMetric: x=>metrics.push(x)});
+  t.after(()=>compact.close());
+  for (let i=0;i<200;i++) {
+    const id=String(i);
+    m.appendMessage(call(id));m.appendMessage(result(id,320));
+    await compact.prepare();
+    await new Promise(r=>setTimeout(r,1));
+  }
+  assert.equal(metrics.length,200);
+  assert.ok(calls>2);
+  assert.ok(metrics.filter(x=>x.published).length>2);
+  assert.equal(metrics.filter(x=>x.hard || x.rejected || x.offloaded).length,0);
+  assert.equal(Math.max(...metrics.map(x=>x.waitedMs)),0);
+});
+
+test("a hung summary is bounded on emergency path and prompt cancellation stops a waiter",async t=>{
+  const m=setup(t).open();
+  for(const id of ["a","b","c"]){m.appendMessage(call(id));m.appendMessage(result(id,120));}
+  const c=new ActiveCompaction({manager:m,store:m.store,windowTokens:1024,reserveTokens:300,
+    maxWaitMs:10,summarize:()=>new Promise(()=>{})});
+  t.after(()=>c.close());
+  await assert.rejects(c.prepare(),/timed out/);
+  const pending=c.prepare();
+  c.close();
+  await assert.rejects(pending,/cancelled/);
+});

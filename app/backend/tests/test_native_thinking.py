@@ -71,31 +71,17 @@ def test_stream_reasoning_accumulates_privately_and_clears_previous_round(monkey
 
 
 def test_nonstream_reasoning_and_usage_are_separate(monkeypatch):
+    from app.services import pi_transport
     seen = []
+    def complete(config, payload, timeout, *, return_reasoning):
+        seen.append(payload)
+        assert return_reasoning
+        return {"message":{"role":"assistant","content":"Public"},
+                "reasoning":{"reasoning_content":"private"},"usage":{"prompt_tokens":9}}
 
-    def post(*args, **kwargs):
-        seen.append(kwargs["json"])
-        return llm.httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": "Public",
-                            "reasoning_content": "private",
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 9},
-            },
-        )
-
-    monkeypatch.setattr(llm.httpx, "post", post)
+    monkeypatch.setattr(pi_transport, "complete", complete)
     reasoning, usage = {}, {}
-    result = llm.chat_completion(
-        {**DS, "thinking": True}, [], usage_out=usage, reasoning_out=reasoning
-    )
+    result = llm.chat_completion({**DS, "thinking": True}, [], usage_out=usage, reasoning_out=reasoning)
     assert result == {"role": "assistant", "content": "Public"}
     assert reasoning == {"reasoning_content": "private"}
     assert usage == {"prompt_tokens": 9}
@@ -271,23 +257,14 @@ def test_nonstream_tools_roundtrip_preserves_private_protocol_only_when_requeste
 ):
     payloads = []
 
-    def post(*args, **kwargs):
-        payloads.append(copy.deepcopy(kwargs["json"]))
-        message = {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "",
-            "tool_calls": [
-                {
-                    "id": "c1",
-                    "type": "function",
-                    "function": {"name": "common_time", "arguments": "{}"},
-                }
-            ],
-        }
-        return llm.httpx.Response(200, json={"choices": [{"message": message}]})
+    from app.services import pi_transport
+    def complete(config, payload, timeout, *, return_reasoning):
+        payloads.append(copy.deepcopy(payload))
+        return {"message":{"role":"assistant","content":None,"tool_calls":[
+            {"id":"c1","type":"function","function":{"name":"common_time","arguments":"{}"}}
+        ]}, **({"reasoning":{"reasoning_content":""}} if return_reasoning else {})}
 
-    monkeypatch.setattr(llm.httpx, "post", post)
+    monkeypatch.setattr(pi_transport, "complete", complete)
     reasoning = {}
     tools = [{"type": "function"}]
     reply = llm.chat_completion(
@@ -303,11 +280,12 @@ def test_nonstream_tools_roundtrip_preserves_private_protocol_only_when_requeste
 def test_direct_summary_preserves_the_configured_provider_check(monkeypatch):
     payloads = []
 
-    def post(*args, **kwargs):
-        payloads.append(kwargs["json"])
-        return llm.httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "Summary."}}]})
+    from app.services import pi_transport
+    def complete(config, payload, timeout, *, return_reasoning):
+        payloads.append(payload)
+        return {"message":{"role":"assistant","content":"Summary."}}
 
-    monkeypatch.setattr(llm.httpx, "post", post)
+    monkeypatch.setattr(pi_transport, "complete", complete)
     config = {**DS, "thinking": True}
     messages = [{"role": "user", "content": "Summarize the earlier conversation."}]
     llm.chat_completion(config, messages, skip_reasoning=True)

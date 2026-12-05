@@ -20,7 +20,7 @@ test('resource dialog owns the live canvas and returns it when closed', async ({
   await page.getByRole('button', { name: '全身', exact: true }).click();
   const originalCanvas = await page.locator('.live2d-home canvas').elementHandle();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '显示', exact: true }).click();
+  await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
   await page.locator('.avatar-row').first().click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
@@ -91,7 +91,7 @@ test('previewing an imported model keeps the active avatar and restores it on cl
     const { putBlob } = await import(path);
     await putBlob('preview-import', await (await fetch(`data:application/zip;base64,${data}`)).blob());
   }, encoded);
-  await page.getByRole('button', { name: '显示', exact: true }).click();
+  await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
   await page.locator('.avatar-row', { hasText: 'Preview imported' }).click();
   const dialog = page.getByRole('dialog', { name: /Preview imported/ });

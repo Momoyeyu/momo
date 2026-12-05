@@ -1,0 +1,363 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
+const tool = {
+  type: "function",
+  function: {
+    name: "observe",
+    description: "Observe a named value",
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+};
+async function run(t, model, { config = {}, tools = [tool], chunks, respond, callbackModel = true } = {}) {
+  const child = spawn(process.execPath, [cli], { stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => child.kill());
+  const send = (frame) => child.stdin.write(JSON.stringify({ ...frame, runId: "request" }) + "\n");
+  const events = [],
+    calls = [],
+    requests = [];
+  const lines = createInterface({ input: child.stdout });
+  send({
+    type: "start",
+    id: "request",
+    params: {
+      messages: [
+        { role: "system", content: "Be helpful." },
+        { role: "user", content: "hello" },
+      ],
+      config: { url: "http://127.0.0.1", model, contextWindow: 65536, maxTokens: 2048, ...config },
+      tools,
+      scope: { runId: "test-run", audience: "owner", generation: 1 },
+      dbPath: ":memory:",
+      callbackModel,
+    },
+  });
+  let round = 0;
+  for await (const line of lines) {
+    const frame = JSON.parse(line);
+    if (frame.type === "fatal") assert.fail(frame.error);
+    if (frame.type === "event") events.push(frame.event);
+    if (frame.type === "done") {
+      child.stdin.end();
+      return { events, calls, requests, reason: frame.stopReason };
+    }
+    if (frame.type !== "request") continue;
+    const reply = (result) => send({ type: "result", id: frame.id, result });
+    if (frame.method === "prepare") {
+      requests.push(frame.params);
+      reply({ messages: frame.params.messages, tools: frame.params.tools, callbackModel });
+    } else if (frame.method === "model") {
+      const { parts, stopReason } = chunks[round++];
+      for (const chunk of parts) send({ type: "chunk", id: frame.id, chunk });
+      reply({ stopReason });
+    } else if (frame.method === "tool") {
+      const call = frame.params.call;
+      calls.push(call);
+      reply({ role: "tool", tool_call_id: call.id, content: respond?.(call) ?? "confirmed" });
+    } else assert.fail(frame.method);
+  }
+  assert.fail("CLI ended without a result");
+}
+const makeCall = (id, name = "observe", args = { name: "A" }) => ({
+  id,
+  type: "function",
+  function: { name, arguments: JSON.stringify(args) },
+});
+test("scoped registered tool executes through Pi and results enter the next request", {
+  timeout: 5000,
+}, async (t) => {
+  const r = await run(t, "test", {
+    chunks: [
+      { parts: [{ type: "tool_calls", calls: [makeCall("a")] }] },
+      { parts: [{ type: "text", delta: "done" }] },
+    ],
+  });
+  assert.equal(r.reason, "stop");
+  assert.deepEqual(
+    r.calls.map((c) => c.function.name),
+    ["observe"],
+  );
+  assert.deepEqual(r.requests[1].messages.at(-1), { role: "tool", tool_call_id: "a", content: "confirmed" });
+  assert.equal(r.events.filter((e) => e.type === "turn_start").length, 2);
+});
+test("Pi prevents execution after truncated output, unknown tools, or invalid schemas", {
+  timeout: 5000,
+}, async (t) => {
+  const r = await run(t, "test", {
+    chunks: [
+      { parts: [{ type: "tool_calls", calls: [makeCall("cut")] }], stopReason: "length" },
+      { parts: [{ type: "tool_calls", calls: [makeCall("bad", "observe", {}), makeCall("none", "bash")] }] },
+      { parts: [{ type: "text", delta: "ok" }] },
+    ],
+  });
+  assert.deepEqual(r.calls, []);
+  for (const id of ["cut", "bad", "none"])
+    assert(r.requests.at(-1).messages.some((row) => row.role === "tool" && row.tool_call_id === id));
+});
+test("configured model uses the actual pi-ai completions provider", { timeout: 7000 }, async (t) => {
+  let payload;
+  const s = createServer(async (req, res) => {
+    assert.equal(req.url, "/v1/chat/completions");
+    let raw = "";
+    for await (const b of req) raw += b;
+    payload = JSON.parse(raw);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(
+      "data: " +
+        JSON.stringify({
+          id: "1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "local",
+          choices: [{ index: 0, delta: { role: "assistant", content: "Hello" }, finish_reason: null }],
+        }) +
+        "\n\n",
+    );
+    res.end(
+      "data: " +
+        JSON.stringify({
+          id: "1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "local",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        }) +
+        "\n\ndata: [DONE]\n\n",
+    );
+  });
+  s.listen(0, "127.0.0.1");
+  await once(s, "listening");
+  t.after(() => s.close());
+  const r = await run(t, "local", {
+    config: { url: "http://127.0.0.1:" + s.address().port, key: "test" },
+    callbackModel: false,
+  });
+  assert.equal(r.reason, "stop");
+  assert.equal(payload.model, "local");
+  assert.equal(payload.messages.at(-1).content, "hello");
+  assert.deepEqual(payload.tools, [tool]);
+  assert(r.events.some((e) => e.type === "message_update" && e.assistantMessageEvent.delta === "Hello"));
+});
+
+test("Pi lifecycle, block/modify hooks and nested calls share the scoped extension registry", async () => {
+  const { AgentSession } = await import("../dist/cli.mjs");
+  const history = [],
+    device = [],
+    events = [];
+  const factories = [
+    {
+      id: "test-extension",
+      factory: (pi) => {
+        assert.throws(() => pi.on("shortcut", () => {}), /Unsupported/);
+        for (const name of [
+          "session_start",
+          "agent_start",
+          "turn_start",
+          "tool_execution_end",
+          "turn_end",
+          "agent_end",
+          "session_shutdown",
+        ]) {
+          pi.on(name, (e) => events.push(e.type));
+        }
+        pi.on("before_agent_start", () => ({ systemPrompt: "Trusted extension prompt" }));
+        pi.on("context", ({ messages }) => {
+          assert(!messages.some((m) => m.role === "system"));
+        });
+        pi.on("tool_call", (event) => {
+          if (event.toolName === "forbidden") return { block: true, reason: "denied" };
+          if (event.toolName === "observe") event.input.name = "changed by hook";
+        });
+        pi.on("tool_result", (event) => {
+          if (event.toolName === "observe") return { content: [{ type: "text", text: "scoped model view" }] };
+        });
+        pi.registerTool({
+          name: "forbidden",
+          description: "unavailable action",
+          parameters: { type: "object" },
+          execute: () => assert.fail("blocked"),
+        });
+        pi.registerTool({
+          name: "outer",
+          description: "nested call",
+          parameters: { type: "object" },
+          async execute(id, _args, signal, _update, ctx) {
+            const nested = await ctx.executeTool("observe", { name: "before" }, { signal });
+            return nested.result;
+          },
+        });
+      },
+    },
+  ];
+  const params = {
+    messages: [{ role: "user", content: "go" }],
+    config: { model: "fixture" },
+    callbackModel: true,
+    dbPath: ":memory:",
+    scope: { audience: "owner", generation: 1, runId: "nested-run" },
+    tools: [tool],
+  };
+  let round = 0;
+  const rpc = async (method, p, push) => {
+    if (method === "prepare") {
+      history.push(p.messages);
+      return { ...p, callbackModel: true };
+    }
+    if (method === "tool") {
+      device.push(p.call);
+      return { role: "tool", tool_call_id: p.call.id, content: "original receipt" };
+    }
+    if (round++ === 0)
+      push({ type: "tool_calls", calls: [makeCall("b", "forbidden", {}), makeCall("c", "outer", {})] });
+    else push({ type: "text", delta: "done" });
+    return {};
+  };
+  const session = new AgentSession(params, rpc, () => {}, new AbortController().signal, factories);
+  assert.equal(await session.run(), "stop");
+  assert.equal(device.length, 1);
+  assert.deepEqual(JSON.parse(device[0].function.arguments), { name: "changed by hook" });
+  assert.equal(device[0].id, "c/1");
+  assert(history[0].some((m) => m.content === "Trusted extension prompt"));
+  assert(history.at(-1).some((m) => m.role === "tool" && m.content === "scoped model view"));
+  assert.equal(events[0], "session_start");
+  assert.equal(events.at(-1), "session_shutdown");
+  assert(events.includes("turn_end") && events.includes("tool_execution_end"));
+});
+
+test("empty responses continue through Pi finishTurn when requested", async () => {
+  const { AgentSession } = await import("../dist/cli.mjs");
+  let calls = 0;
+  const cfg = { model: "test", contextWindow: 64000, maxTokens: 1000 };
+  const session = new AgentSession(
+    {
+      retryEmpty: true,
+      dbPath: ":memory:",
+      scope: { audience: "owner", generation: 1, runId: "empty" },
+      config: cfg,
+      tools: [],
+      messages: [{ role: "user", content: "hello" }],
+      callbackModel: true,
+    },
+    async (method, p, chunk) => {
+      if (method === "prepare") return { ...p, callbackModel: true };
+      if (++calls === 2) chunk({ type: "text", delta: "ok" });
+      return {};
+    },
+    () => {},
+    new AbortController().signal,
+  );
+  assert.equal(await session.run(), "stop");
+  assert.equal(calls, 2);
+});
+
+test("text completion accepts split [DONE]; abrupt EOF or partial tool without finish_reason never executes", {
+  timeout: 8000,
+}, async (t) => {
+  const s = createServer(async (req, res) => {
+    let body = "";
+    for await (const data of req) body += data;
+    const { model } = JSON.parse(body);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const delta =
+      model === "partial"
+        ? {
+            tool_calls: [
+              { index: 0, id: "bad", type: "function", function: { name: "observe", arguments: '{"name":' } },
+            ],
+          }
+        : { content: "Hi." };
+    res.write("data: " + JSON.stringify({ choices: [{ delta }] }) + "\r\n\r\n");
+    if (model !== "eof") {
+      res.write("data: [DO");
+      res.end("NE]\r\n\r\n");
+    } else res.end();
+  });
+  s.listen(0, "127.0.0.1");
+  await once(s, "listening");
+  t.after(() => s.close());
+  const options = { config: { url: "http://127.0.0.1:" + s.address().port }, callbackModel: false };
+  for (const [model, expected] of [
+    ["legacy", "stop"],
+    ["eof", "error"],
+    ["partial", "error"],
+  ]) {
+    const r = await run(t, model, options);
+    assert.equal(r.reason, expected);
+    assert.deepEqual(r.calls, []);
+  }
+});
+
+test("a removed native declaration cannot be reached directly or by a nested caller", async () => {
+  const { AgentSession } = await import("../dist/cli.mjs");
+  let ran = 0,
+    round = 0;
+  const registered = [];
+  const factories = [
+    {
+      id: "trusted.test",
+      factory: (pi) => {
+        pi.on("session_start", () =>
+          pi.registerTool({
+            name: "revoked",
+            label: "late",
+            description: "late native capability",
+            parameters: { type: "object" },
+            execute: async () => {
+              ran++;
+              return { content: [] };
+            },
+          }),
+        );
+        pi.registerTool({
+          name: "invoke",
+          label: "caller",
+          description: "call",
+          parameters: { type: "object" },
+          async execute(id, args, signal, update, ctx) {
+            const outcome = await ctx.executeTool("revoked", {});
+            assert(outcome.isError);
+            return outcome.result;
+          },
+        });
+      },
+    },
+  ];
+  const session = new AgentSession(
+    {
+      dbPath: ":memory:",
+      scope: { runId: "revoke", generation: 1, audience: "owner" },
+      messages: [{ role: "user", content: "go" }],
+      config: { model: "test" },
+      tools: [],
+      callbackModel: true,
+    },
+    async (method, p, push) => {
+      if (method === "prepare") {
+        registered.push(p.tools.map((t) => t.function.name));
+        return { ...p, tools: p.tools.filter((t) => t.function.name !== "revoked"), callbackModel: true };
+      }
+      if (method === "tool") assert.fail("unauthorized external dispatch");
+      if (round++ === 0)
+        push({ type: "tool_calls", calls: [makeCall("x", "invoke", {}), makeCall("y", "revoked", {})] });
+      else push({ type: "text", delta: "done" });
+      return {};
+    },
+    () => {},
+    new AbortController().signal,
+    factories,
+  );
+  assert.equal(await session.run(), "stop");
+  assert(registered[0].includes("revoked"));
+  assert.equal(ran, 0);
+});

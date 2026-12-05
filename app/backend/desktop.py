@@ -27,7 +27,15 @@ def main():
         parser.error("Desktop token and nonce are required")
     os.environ["MOMO_DATA_DIR"] = os.path.abspath(args.data_dir)
     os.environ["MOMO_RESOURCES_DIR"] = os.path.abspath(args.resources_dir)
-    helper = Path(args.resources_dir).resolve().parent / "helpers/momo-native-control"
+    runtime_root = Path(args.resources_dir).resolve().parent
+    if getattr(sys, "frozen", False):
+        node = runtime_root / ("node/node.exe" if os.name == "nt" else "node/bin/node")
+        entry = runtime_root / "harness/cli.mjs"
+        if not node.is_file() or not entry.is_file():
+            parser.error("Bundled conversation runtime is missing")
+        os.environ["MOMO_NODE"] = str(node)
+        os.environ["MOMO_HARNESS_ENTRY"] = str(entry)
+    helper = runtime_root / "helpers/momo-native-control"
     if sys.platform == "darwin" and helper.is_file():
         os.environ["MOMO_NATIVE_CONTROL_EXECUTABLE"] = str(helper)
     import uvicorn

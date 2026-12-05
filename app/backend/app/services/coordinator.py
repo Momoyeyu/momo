@@ -1144,9 +1144,10 @@ class Coordinator:
             return True
 
     def valid_run(self, run_id):
+        from .checkpoint import pi_revoked
         with self.condition:
             self._expire()
-            return not self.started or (not self.restoring and self.active == run_id and self.mode == "meeting")
+            return not pi_revoked(run_id) and (not self.started or (not self.restoring and self.active == run_id and self.mode == "meeting"))
 
     def social_action(self, action, arguments):
         """Model QQ actions share the active run, never a channel-owned brain."""

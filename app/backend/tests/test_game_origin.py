@@ -20,7 +20,7 @@ def test_revoked_automatic_decision_cannot_infer_publish_or_dispatch_more_tools(
   models.append(1)
   if edge in {'provider_text','provider_tools'}:valid=False
   if edge=='provider_text':yield {'type':'text','delta':'This never happened.'}
-  else:yield {'type':'tool_calls','calls':[{'id':name,'function':{'name':'memory_add','arguments':'{}'}} for name in ['first','late']]}
+  else:yield {'type':'tool_calls','calls':[{'id':name,'function':{'name':'memory_add','arguments':'{"content":"fixture memory"}'}} for name in ['first','late']]}
  def effect(call,ext,**kwargs):
   nonlocal valid
   effects.append(call['id']);valid=False
@@ -129,7 +129,7 @@ def test_game_event_does_not_open_owner_extensions_and_filters_declarations(monk
  assert not [event for event in events if event['t']=='error']
 
 
-def test_game_event_stops_its_turn_after_releasing_its_binding(monkeypatch):
+def test_game_event_stops_its_turn_after_releasing_its_binding(monkeypatch, advertised_game_tools):
  calls=[]
  def chat(*args,**kwargs):
   assert not calls, 'stopped activity must not start another model request'
@@ -201,7 +201,7 @@ def test_game_frame_revocation_during_maintenance_prevents_recapture(monkeypatch
 
 @pytest.mark.parametrize('automatic',[True,False])
 @pytest.mark.parametrize('speaks',[True,False])
-def test_accepted_autonomous_task_yields_without_forcing_another_model_ack(monkeypatch,automatic,speaks):
+def test_accepted_autonomous_task_yields_without_forcing_another_model_ack(monkeypatch, advertised_game_tools,automatic,speaks):
  calls=[];effects=[]
  def provider(*args,**kwargs):
   calls.append(1)
