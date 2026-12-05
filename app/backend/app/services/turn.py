@@ -22,6 +22,7 @@ from . import checkpoint, compress, memory, onboarding, intro, vision
 from .capability import TOOLS, builtin_names, run_call
 from .prompt import build_system_prompt
 from .turn_context import build_turn_context
+from . import result_pages
 
 MAX_ROUNDS = 5
 CONTEXT_CAPACITY_ERRORS = {
@@ -207,7 +208,7 @@ class ContextMessages(list):
             import copy
             import json
             from difflib import SequenceMatcher
-            from .context_policy import estimate
+            from .context_policy import PrefixUpperBound, estimate
             # Rebuilding is an owned transformation. Keep the WHOLE measured
             # prompt's cost and charge every new/replaced message in full bytes,
             # including previously unmeasured action receipts. No credit for
@@ -216,7 +217,9 @@ class ContextMessages(list):
             matching = SequenceMatcher(None, list(map(key, anchor[0])), list(map(key, self)), autojunk=False)
             retained = {index for block in matching.get_matching_blocks() for index in range(block.b, block.b + block.size)}
             added = [row for index, row in enumerate(self) if index not in retained]
-            self.usage_anchor = (copy.deepcopy(list(self)), anchor[1], anchor[2] + (estimate(added) if added else 0))
+            if added or len(retained) < len(anchor[0]):
+                self.usage_anchor = PrefixUpperBound(copy.deepcopy(list(self)), anchor[1],
+                                                    anchor[2] + (estimate(added) if added else 0))
         if hasattr(self, "fit_images"): self.fit_images()
 
 
@@ -448,26 +451,29 @@ def react(
             qq_sentences.append(text)
         return ev
 
+    pages = result_pages.ResultPages()
     game_ack_only = False
     round_limit = MAX_ROUNDS
-    prefix_scope = None
+    from .prefix_budget import foreground_scope, measured_prefixes
+    prefix_scope = None if observation_only else foreground_scope(
+        source, checkpoint.audience(), gen, checkpoint.current_run(gen, at) if source == "qq" else None)
     if source == "meeting" and not observation_only:
         from .minecraft import minecraft
         from .native_control import native_control
         if minecraft.binding and "game.modify" in minecraft.permissions:
             round_limit = 12
-            from ..core import state as state_store
-            prefix_scope = (str(state_store.DATA_DIR), checkpoint.audience(), gen)
         elif native_control.target and native_control.grant and "interact" in native_control.grant.get("capabilities", []):
             round_limit = 24
-    for _ in range(round_limit):
+    rounds = 0
+    page_rounds = 0
+    while rounds < round_limit:
+        rounds += 1
         calls: list[dict[str, Any]] | None = None
         round_text = ""
         reasoning: dict[str, Any] = {}  # Private protocol state, never a TurnEvent.
         if cancelled():
             return
         if prefix_scope is not None:
-            from .prefix_budget import measured_prefixes
             measured_prefixes.restore(messages, llm_cfg, tools, prefix_scope)
         try:
             from .coordinator import runtime, current_run
@@ -477,6 +483,7 @@ def react(
                 if cancelled():
                     return
                 observation_budget = computer_tools.observation_budget()
+                tools = pages.fit(messages, llm_cfg, tools, observation_budget)
                 if isinstance(messages, ContextMessages):
                     messages.fit_images = lambda: vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
                 vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
@@ -575,6 +582,11 @@ def react(
                     **reasoning,
                 }
             )
+            if (pages.results and page_rounds < MAX_ROUNDS and all(
+                    call.get("function", {}).get("name") == result_pages.NAME for call in calls)):
+                # Reading a retained result is a continuation of the original tool call.
+                page_rounds += 1
+                rounds -= 1
             image_reads = []
             sticker_reads = []
             game_yield = False
@@ -583,6 +595,9 @@ def react(
             for call in calls:
                 if cancelled(refresh=True):
                     return
+                if call.get('function', {}).get('name') == result_pages.NAME:
+                    messages.append(pages.read(call))
+                    continue
                 blocked = qq_batch.blocked(call)
                 if blocked is not None:
                     messages.append(blocked)
@@ -597,13 +612,16 @@ def react(
                         import json
                         try:reading=json.loads(call.get('function',{}).get('arguments','{}')).get('action')=='observe'
                         except (ValueError,TypeError,AttributeError):reading=False
-                        if reading:computer_tools.retire_game_observations(messages)
+                        if reading:
+                            pages.live_observations.add(call.get('id'))
+                            computer_tools.retire_game_observations(messages)
                     reservation=computer_tools.capture_budget(call,capture_edge)
                     if reservation:
                         prepared=False
                         capacity_exhausted=False
                         for capture_edge in (1536,1024,512):
                             reservation=computer_tools.capture_budget(call,capture_edge)
+                            tools = pages.fit(messages, llm_cfg, tools, reservation)
                             vision.fit_history(messages,llm_cfg,tools,extra_messages=reservation)
                             if isinstance(messages,ContextMessages):
                                 messages.fit_images=lambda:vision.fit_history(messages,llm_cfg,tools,extra_messages=reservation)

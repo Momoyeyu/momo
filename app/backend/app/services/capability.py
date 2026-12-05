@@ -198,7 +198,8 @@ def builtin_names() -> set[str]:
     """内置能力名——拓展工具注入时用于避让撞名（不可用即不可见的另一半）。"""
     from .social_tools import NAMES
     from .computer_tools import NAMES as COMPUTER_NAMES
-    return set(_BY_NAME) | NAMES | COMPUTER_NAMES
+    from .result_pages import NAME as RESULT_READ
+    return set(_BY_NAME) | NAMES | COMPUTER_NAMES | {RESULT_READ}
 
 
 def execute_tool(name: str, args: dict[str, Any]) -> str:

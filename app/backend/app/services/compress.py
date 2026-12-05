@@ -43,7 +43,7 @@ def maybe_compress(prompt_tokens=None, request=None, tools=None, *, hard=False) 
     except (ValueError, TypeError):
         tokens = 0
     policy = Policy(cfg, checkpoint.audience(), tools)
-    if not policy.ready() or max(tokens, estimate(rows)) < policy.soft_limit(budget):
+    if not policy.ready(hard=hard) or max(tokens, estimate(rows)) < policy.soft_limit(budget):
         return False
     if not _lock.acquire(blocking=False):
         return False
@@ -103,9 +103,15 @@ def guard_request(cfg, messages, tools, *, cancelled, extra_messages=()):
         maybe_compress(size, request=[*messages,*extra_messages], tools=tools)
         return
     deadline = monotonic() + 65
-    for attempt in range(2):
+    generation = checkpoint.generation()
+    joined_without_progress = False
+    while monotonic() < deadline:
+        if cancelled():
+            raise llm.LlmError('Context preparation cancelled')
         before = checkpoint.summary_state()
-        maybe_compress(size, request=[*messages,*extra_messages], tools=tools, hard=True)
+        if before['generation'] != generation:
+            break
+        started = maybe_compress(size, request=[*messages,*extra_messages], tools=tools, hard=True)
         while not _done.wait(.1):
             if cancelled():
                 raise llm.LlmError('Context preparation cancelled')
@@ -115,13 +121,29 @@ def guard_request(cfg, messages, tools, *, cancelled, extra_messages=()):
             raise llm.LlmError('Context preparation cancelled')
         if not hasattr(messages, 'refresh'):
             break
-        if checkpoint.summary_state() == before:
-            # An in-flight soft worker may have found no soft-sized candidate.
-            continue
+        after = checkpoint.summary_state()
+        if after['generation'] != before['generation']:
+            break
         messages.refresh()
+        previous_size = size
         size = estimate_request(messages, tools, extra_messages=extra_messages)
         if size <= budget.safe:
             return
+        # A bounded maintenance request may cover only one window of a long
+        # archive. Continue as long as it advances the cursor or shrinks the
+        # same summary. Never switch generations or spin on a failed candidate.
+        if after['cursor'] > before['cursor'] or (
+            after['version'] > before['version'] and size < previous_size
+        ):
+            joined_without_progress = False
+            continue
+        if started or joined_without_progress:
+            break
+        # A soft worker (possibly for another audience) held the single flight.
+        # Give this hard request one chance to run with its own inputs.
+        joined_without_progress = True
+    else:
+        raise llm.LlmError('Context maintenance timed out; please retry')
     raise llm.LlmError('Context capacity reached; please retry after maintenance')
 
 
@@ -202,20 +224,35 @@ def compress_once(request=None, tools=None, *, hard=False) -> bool:
         target = min(6000, int(available) - len(turn.SUMMARY_PREFIX.encode()) - 128)
         if target < 256:
             return False
-    def prepare():
+    def prepare(prefix):
         if hard:
-            return _bounded_summary_messages(state, seg, snapshot, target)
-        return [*_summary_messages(state, seg, request, snapshot), {'role':'user', 'content':_PROMPT}]
-    messages = prepare()
+            return _bounded_summary_messages(state, prefix, snapshot, target)
+        return [*_summary_messages(state, prefix, request, snapshot), {'role':'user', 'content':_PROMPT}]
+    messages = prepare(seg)
     if estimate(messages, summary_tools) > budget.safe:
-        # Take a smaller complete prefix, preserving all excluded rows for later.
-        while len(seg) > 2 and estimate(messages, summary_tools) > budget.safe:
-            last = seg[-1]['run_id']
-            seg = [r for r in seg if r['run_id'] != last]
-            messages = prepare()
-        if len(seg) < 2 or estimate(messages, summary_tools) > budget.safe:
+        # The prefix grows monotonically. Probe complete exchanges by binary
+        # search instead of projecting the entire archive once per removed run.
+        last = {row['run_id']: i for i, row in enumerate(history, 1)}
+        cuts = []
+        end = 0
+        for i, row in enumerate(seg[:-1], 1):
+            end = max(end, last[row['run_id']])
+            if i == end and i >= 2:
+                cuts.append(i)
+        lo, hi = 0, len(cuts)
+        fitting = 0
+        while lo < hi:
+            mid = (lo + hi) // 2
+            candidate = prepare(seg[:cuts[mid]])
+            if estimate(candidate, summary_tools) <= budget.safe:
+                fitting, messages = cuts[mid], candidate
+                lo = mid + 1
+            else:
+                hi = mid
+        if not fitting:
             return False
-    policy.start(uuid.uuid4().hex)
+        seg = seg[:fitting]
+    policy.start(uuid.uuid4().hex, hard=hard)
     started = monotonic()
     usage = {}
     published = False
@@ -251,7 +288,7 @@ def _recompress_summary(llm_cfg, request, tools, snapshot, policy):
                 {'role':'user','content':old}]
     if estimate(messages, []) > budget.safe:
         return None
-    policy.start(uuid.uuid4().hex)
+    policy.start(uuid.uuid4().hex, hard=True)
     started, usage, published = monotonic(), {}, False
     try:
         published = _generate_and_publish(llm_cfg, messages, usage, [], snapshot,

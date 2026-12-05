@@ -10,24 +10,44 @@ import hashlib
 import json
 import threading
 import time
-from .context_policy import estimate, estimate_request, fingerprint
+from .context_policy import PrefixUpperBound, estimate, estimate_request, fingerprint
+
+
+def foreground_scope(source, audience, generation, run_id):
+    from ..core import db, state
+
+    scope = [str(state.DATA_DIR), source, audience, generation]
+    if source == "meeting":
+        return fingerprint(scope)
+    if source != "qq" or not run_id or not db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
+        return None
+    rows = db.query(
+        "SELECT account_id, self_id, peer_id, policy_revision FROM inbox "
+        "WHERE source='qq' AND run_id=? AND audience=? ORDER BY seq DESC LIMIT 1",
+        (run_id, audience),
+    )
+    if not rows or not all(tuple(rows[0])):
+        return None
+    return fingerprint([*scope, *tuple(rows[0])])
 
 
 class MeasuredPrefixes:
-    def __init__(self, *, ttl=300, clock=None):
+    def __init__(self, *, ttl=300, clock=None, system_only=False):
+        self.system_only = system_only
         self.ttl = ttl
         self.clock = clock or time.monotonic
         self.lock = threading.Lock()
         self.records = OrderedDict()
 
-    @staticmethod
-    def _prefix(messages):
+    def _prefix(self, messages):
         if not messages or messages[0].get('role') != 'system':
             return ()
         result = []
         for message in messages[:64]:
             # Stop before multimodal content. Pixel reservations and fresh
             # observations must remain fully charged, even for identical URLs.
+            if self.system_only and message.get('role') != 'system':
+                break
             if not isinstance(message.get('content'), str):
                 break
             raw = json.dumps(message, ensure_ascii=False, sort_keys=True).encode()
@@ -79,8 +99,8 @@ class MeasuredPrefixes:
         count, tokens = best
         # Only CURRENT messages enter the request-local anchor. Historical text
         # is not stored, reconstructed, authorized or sent by this cache.
-        messages.usage_anchor = (copy.deepcopy(list(messages[:count])), copy.deepcopy(tools), tokens)
+        messages.usage_anchor = PrefixUpperBound(copy.deepcopy(list(messages[:count])), copy.deepcopy(tools), tokens)
         return True
 
 
-measured_prefixes = MeasuredPrefixes()
+measured_prefixes = MeasuredPrefixes(system_only=True)
