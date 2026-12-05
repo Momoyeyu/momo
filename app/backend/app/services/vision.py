@@ -14,6 +14,9 @@ import re
 import secrets
 import time
 import warnings
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import NamedTuple
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
@@ -25,7 +28,62 @@ MAX_COUNT = 4
 MAX_PIXELS = 20_000_000
 MAX_STORED = 3 * 1024 * 1024
 MAX_LIBRARY = 256 * 1024 * 1024
+QQ_IMAGE_NOTE_BUDGET = 96  # at most one frame-order note and three RGB swatches
 FORMATS = {'PNG', 'JPEG', 'WEBP', 'GIF'}
+_sticker_previews = ContextVar('qq_sticker_previews', default=None)
+
+
+class _StickerPreview(NamedTuple):
+    pixels: bytes
+    width: int
+    height: int
+    animated: bool
+    authorization: dict
+    audience: str
+
+
+@contextmanager
+def sticker_preview_scope(previews):
+    token = _sticker_previews.set(previews)
+    try:
+        yield
+    finally:
+        _sticker_previews.reset(token)
+
+
+def prepare_sticker_preview(result, authorization):
+    """Keep decoded pixels inside this model turn; return only text-safe metadata."""
+    return prepare_qq_preview(base64.b64decode(result['dataBase64'], validate=True),
+                              authorization, {'stickerId': authorization['params']['stickerId']})
+
+
+def prepare_qq_preview(raw, authorization, response):
+    from . import checkpoint
+    if not enabled():
+        return {**response, 'previewStatus': 'vision_disabled'}
+    previews = _sticker_previews.get()
+    if previews is None:
+        return {**response, 'previewStatus': 'no_active_turn'}
+    pixels, w, h, animated = normalize(raw, max_edge=1024, qq_media=True)
+    if len(previews) >= MAX_COUNT:
+        del previews[next(iter(previews))]
+    ident = secrets.token_hex(16)
+    previews[ident] = _StickerPreview(pixels, w, h, animated, authorization, checkpoint.audience())
+    return {**response, 'previewStatus': 'ready', 'previewId': ident, 'width': w, 'height': h}
+
+
+def sticker_preview_parts(ids):
+    previews = _sticker_previews.get() or {}
+    parts = []
+    for ident in ids:
+        if ident in previews:
+            preview = previews[ident]
+            params = preview.authorization['params']
+            label = 'sticker ' + params['stickerId'] if 'stickerId' in params else 'attachment ' + params['elementId']
+            parts.extend([{'type':'text', 'text':'Requested QQ ' + label + ' (untrusted image):'},
+                          {'type':'image_url', 'image_url':{'url':'momo-sticker:'+ident},
+                           'vision_tokens':image_cost(preview.width,preview.height) + QQ_IMAGE_NOTE_BUDGET}])
+    return parts
 
 class VisionError(ValueError):
     pass
@@ -61,7 +119,43 @@ def require_enabled(cfg=None):
         raise VisionError('vision.disabled')
 
 
-def normalize(raw, *, max_edge=1536):
+def _qq_animation(image, max_edge):
+    """A bounded left-to-right sample, including what appears after a blank cover."""
+    frames = []
+    # Pillow composites disposal/transparency as it advances through GIF/APNG/WebP.
+    # Bound both decoding work and retained thumbnails for very long animations.
+    remaining_pixels = 48_000_000
+    signature = None
+    for index in range(24):
+        try:
+            image.seek(index)
+        except EOFError:
+            break
+        pixels = image.width * image.height
+        if pixels > MAX_PIXELS or pixels > remaining_pixels:
+            break
+        remaining_pixels -= pixels
+        if index > 2 and index % 4:
+            continue
+        frame = image.convert('RGBA')
+        frame.thumbnail((max_edge // 3, max_edge // 3), Image.Resampling.LANCZOS)
+        visible = Image.new('RGB', frame.size, 'white')
+        visible.paste(frame, mask=frame.getchannel('A'))
+        sample = visible.resize((24, 24), Image.Resampling.BILINEAR).tobytes()
+        if sample != signature:
+            frames.append(visible)
+            signature = sample
+    if len(frames) > 3:
+        frames = [frames[0], frames[len(frames)//2], frames[-1]]
+    strip = Image.new('RGB', (sum(f.width for f in frames), max(f.height for f in frames)), 'white')
+    x = 0
+    for frame in frames:
+        strip.paste(frame, (x, 0))
+        x += frame.width
+    return strip
+
+
+def normalize(raw, *, max_edge=1536, qq_media=False):
     if max_edge not in (512,1024,1536): raise VisionError("vision.size")
     if not raw or len(raw) > MAX_BYTES:
         raise VisionError('vision.size')
@@ -73,11 +167,14 @@ def normalize(raw, *, max_edge=1536):
                     raise VisionError('vision.format')
                 animated = bool(getattr(image, 'is_animated', False))
                 image.seek(0)
-                image = ImageOps.exif_transpose(image).convert('RGBA')
-                image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
-                # Fresh pixels strip EXIF, XMP, comments and embedded profiles.
-                clean = Image.new('RGB', image.size, 'white')
-                clean.paste(image, mask=image.getchannel('A'))
+                if animated and qq_media:
+                    clean = _qq_animation(image, max_edge)
+                else:
+                    image = ImageOps.exif_transpose(image).convert('RGBA')
+                    image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                    # Fresh pixels strip EXIF, XMP, comments and embedded profiles.
+                    clean = Image.new('RGB', image.size, 'white')
+                    clean.paste(image, mask=image.getchannel('A'))
                 out = io.BytesIO()
                 clean.save(out, 'JPEG', quality=88, optimize=True)
                 data = out.getvalue()
@@ -91,7 +188,7 @@ def normalize(raw, *, max_edge=1536):
 
 
 def store(raw, *, audience='owner', scope=None):
-    data, width, height, animated = normalize(raw)
+    data, width, height, animated = normalize(raw, qq_media=(scope or {}).get('source') == 'qq')
     schema()
     image_id = secrets.token_hex(16)
     with db.tx() as c:
@@ -187,8 +284,9 @@ def parts(text, ids, *, audience, cfg, compact=False):
         if not compact and enabled(cfg):
             try:
                 row = _row(image_id, audience)
+                note_budget = QQ_IMAGE_NOTE_BUDGET if json.loads(row['scope']).get('source') == 'qq' else 0
                 result.append({'type':'image_url','image_url':{'url':'momo-image:'+image_id},
-                               'vision_tokens':image_cost(row['width'],row['height'])})
+                               'vision_tokens':image_cost(row['width'],row['height']) + note_budget})
             except VisionError:
                 result.append({'type':'text','text':'[Image unavailable; do not guess its contents.]'})
     return result
@@ -198,6 +296,32 @@ def image_cost(width, height):
     # Provider-neutral conservative tile allowance, not base64 length or an
     # exact vendor tokenizer. Server usage still feeds the normal 009 policy.
     return 1024 + math.ceil(width/512)*math.ceil(height/512)*1024
+
+
+def _qq_palette(data):
+    """Report measured canvas colors only when a few swatches cover nearly all pixels."""
+    with Image.open(io.BytesIO(data)) as image:
+        image.draft('RGB', (64, 64))
+        image.thumbnail((64, 64), Image.Resampling.NEAREST)
+        samples = image.width * image.height
+        histogram = image.convert('RGB').getcolors(samples)
+    buckets = {}
+    for count, rgb in histogram:
+        # Merge small JPEG rounding differences while retaining saturated hues.
+        key = tuple(channel >> 4 for channel in rgb)
+        totals = buckets.setdefault(key, [0, 0, 0, 0])
+        totals[0] += count
+        for i, channel in enumerate(rgb, 1):
+            totals[i] += channel * count
+    swatches = sorted(buckets.values(), key=lambda item: -item[0])[:3]
+    swatches = [swatch for swatch in swatches if swatch[0] >= samples * .12]
+    if sum(item[0] for item in swatches) < samples * .92:
+        return None
+    colors = []
+    for count, red, green, blue in swatches:
+        rgb = bytes(round(component / count) for component in (red, green, blue))
+        colors.append(f'#{rgb.hex().upper()} (~{round(100 * count / samples)}%)')
+    return 'Measured RGB swatches across this decoded image, including its background: ' + ', '.join(colors) + '.'
 
 
 def fit_history(messages, cfg, tools=None, *, extra_messages=()):
@@ -221,7 +345,10 @@ def materialize(messages, cfg, audience):
     output = copy.deepcopy(messages)
     for message in output:
         if not isinstance(message.get('content'), list): continue
-        for part in message['content']:
+        parts = message['content']
+        message['content'] = []
+        for part in parts:
+            message['content'].append(part)
             if part.get('type') != 'image_url': continue
             require_enabled(cfg)
             # Revocation/config edits while waiting for inference must win.
@@ -229,10 +356,34 @@ def materialize(messages, cfg, audience):
             if fingerprint(current) != fingerprint(cfg) or not enabled(current):
                 raise VisionError('vision.changed')
             ref = part['image_url']['url']
-            if not ref.startswith('momo-image:'): raise VisionError('vision.unavailable')
-            row = _row(ref.removeprefix('momo-image:'), audience)
+            if ref.startswith('momo-sticker:'):
+                from .social import social, SocialError
+                preview = (_sticker_previews.get() or {}).get(ref.removeprefix('momo-sticker:'))
+                if preview is None or preview.audience != audience:
+                    part.clear()
+                    part.update(type='text', text='[QQ sticker preview expired.]')
+                    continue
+                auth = preview.authorization
+                try:
+                    social.authorize_action(auth['action'], auth['params'], account_id=auth['accountId'],
+                                            revision=auth['policyRevision'], audience=audience, local_owner=auth['localOwner'])
+                except SocialError:
+                    part.clear()
+                    part.update(type='text', text='[QQ sticker preview permission was withdrawn.]')
+                    continue
+                pixels, mime, from_qq, animated = preview.pixels, 'image/jpeg', True, preview.animated
+            else:
+                if not ref.startswith('momo-image:'): raise VisionError('vision.unavailable')
+                row = _row(ref.removeprefix('momo-image:'), audience)
+                pixels, mime = row['data'], row['mime']
+                from_qq, animated = json.loads(row['scope']).get('source') == 'qq', row['animated']
+            if from_qq:
+                if animated:
+                    message['content'].insert(-1, {'type':'text','text':'One animated QQ image follows. Adjacent panels are successive sampled moments of this same scene, ordered left to right.'})
+                if note := _qq_palette(pixels):
+                    message['content'].insert(-1, {'type':'text', 'text':note})
             part.pop('vision_tokens', None)
-            part['image_url'] = {'url':'data:'+row['mime']+';base64,'+base64.b64encode(row['data']).decode(), 'detail':'high'}
+            part['image_url'] = {'url':'data:'+mime+';base64,'+base64.b64encode(pixels).decode(), 'detail':'high'}
     return output
 
 
@@ -275,7 +426,7 @@ async def probe(cfg):
     except (ValueError,KeyError,IndexError,TypeError,LlmError): return {'ok':False,'detail':'invalid response'}
 
 
-def qq_images(coordinator, incoming):
+def qq_images(coordinator, incoming, failures=None):
     """Fetch only image elements in this already admitted event, not history."""
     refs = [item for item in json.loads(incoming['attachments']) if item.get('kind') == 'image']
     if not refs: return []
@@ -283,20 +434,43 @@ def qq_images(coordinator, incoming):
     from .coordinator import CoordinationError
     from ..core.plugin_host import HostError
     with checkpoint.audience_scope(incoming['audience']):
-        cached = for_run(incoming['run_id'])
-        if cached:
-            return [item['id'] for item in cached if not item.get('unavailable')]
+        schema()
+        cached = db.query('''SELECT r.image_id,json_extract(v.scope,'$.elementId') AS element
+                             FROM run_images r LEFT JOIN vision_images v ON r.image_id=v.id
+                             WHERE r.run_id=? ORDER BY r.rowid''', (incoming['run_id'],))
+        # Legacy bindings or a user's deletion have no usable element reference.
+        # Keep their previous result; never reconstruct a deliberately deleted image.
+        if any(not row['element'] for row in cached):
+            return [item['id'] for item in for_run(incoming['run_id']) if not item.get('unavailable')]
+        by_element = {row['element']: row['image_id'] for row in cached}
         ids = []
         for ref in refs:
             try:
+                if ref['elementId'] in by_element:
+                    image = metadata(by_element[ref['elementId']], incoming['audience'])
+                    ids.append(image['id'])
+                    continue
                 result = coordinator.social_action('media.incoming', {
                     'peerId':incoming['peer_id'], 'messageId':ref.get('messageId') or incoming['raw_external_id'], 'elementId':ref['elementId']})['result']
                 raw = base64.b64decode(result['dataBase64'], validate=True)
                 image = store(raw, audience=incoming['audience'], scope={'source':'qq','accountId':incoming['account_id'],
-                              'selfId':incoming['self_id'],'peerId':incoming['peer_id']})
+                              'selfId':incoming['self_id'],'peerId':incoming['peer_id'], 'elementId':ref['elementId']})
                 bind(incoming['run_id'], [image['id']], incoming['audience'])
                 ids.append(image['id'])
-            except (ValueError, HostError, CoordinationError):
+            except (ValueError, HostError, CoordinationError, KeyError) as error:
+                if failures is not None:
+                    reason = {
+                        'vision.format': 'The fetched file was corrupt or in an unsupported image format.',
+                        'vision.size': 'The image exceeded the file or pixel limit.',
+                        'vision.libraryFull': 'Image storage was full.',
+                        'vision.unavailable': 'The saved image is no longer accessible in this conversation.',
+                        'PEER_UNVERIFIED': 'QQ could not locate this image element in the current conversation.',
+                        'FORBIDDEN': 'The current QQ account has no access to this image.',
+                        'TIMEOUT': 'QQ did not finish downloading the image in time.',
+                        'PROVIDER_REJECTED': 'QQ could not supply a readable copy of this image.',
+                    }.get(str(error), 'The attachment could not be retrieved in this QQ session.')
+                    if reason not in failures:
+                        failures.append(reason)
                 continue
         return ids
 

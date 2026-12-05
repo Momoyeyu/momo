@@ -232,7 +232,7 @@ export const zh = {
   "unsupportedSummary": "当前未支持的能力",
   "contactErrors": {"invalid": "请输入 5–12 位、不以 0 开头的 QQ 号；整批格式正确后才能添加。", "duplicate": "号码已在列表中，或本次输入有重复，请检查后添加。", "limit": "白名单最多添加 200 个 QQ 号。"},
   "allowlistEmpty": "白名单为空，所有联系人均暂停处理。",
-  "recordActions": {"contactProfile": "读取好友", "friendRemark": "修改好友备注", "messageSend": "发送 QQ 消息", "contacts": "读取联系人", "history": "读取历史", "privateSend": "主动私信", "groupSend": "发送群消息", "mediaSend": "发送附件", "mediaFetch": "接收附件", "friendRequests": "查看好友申请", "friendRespond": "处理好友申请", "groups": "读取群列表", "groupMembers": "读取群成员", "groupManage": "群管理", "reply": "回复消息"},
+  "recordActions": {"stickerPreview": "预览收藏表情", "stickerList": "查看收藏表情", "stickerCollect": "收藏表情包", "contactProfile": "读取好友", "friendRemark": "修改好友备注", "messageSend": "发送 QQ 消息", "contacts": "读取联系人", "history": "读取历史", "privateSend": "主动私信", "groupSend": "发送群消息", "mediaSend": "发送附件", "mediaFetch": "接收附件", "friendRequests": "查看好友申请", "friendRespond": "处理好友申请", "groups": "读取群列表", "groupMembers": "读取群成员", "groupManage": "群管理", "reply": "回复消息"},
   "operationRecords": "操作记录",
   "refresh": "刷新",
   "noRecords": "还没有执行记录。",
@@ -362,6 +362,7 @@ export const zh = {
 
     "local": "本地模组",
     "import": "导入文件",
+    "update": "更新模组",
     "install": "安装模组",
     "remove": "卸载模组",
     "enabled": "已启用",

@@ -14,6 +14,7 @@ import uuid
 from ..core import db, state
 from ..core.instance_lock import InstanceLock
 from ..core.plugin_host import PluginHost, HostError
+from .social_actions import MUTATIONS as QQ_MUTATIONS
 
 LEASE_SECONDS = 15
 STOP_SECONDS = 5
@@ -544,7 +545,7 @@ class Coordinator:
                     # dispatch. Retain a conservative interval across restarts.
                     account["lastProactiveAttemptAt"]=max(float(account.get("lastProactiveAttemptAt",0)),time.time())
                     data["qq"]=account;social._write(data)
-        if (old in {"pending", "executing", "unknown"} and (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in {"private.send","group.send","media.send","message.send","contacts.remark","friends.respond","groups.manage"})
+        if (old in {"pending", "executing", "unknown"} and (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in QQ_MUTATIONS)
             and params.get("pluginId") == "momo-qq" and receipt["status"] == "closed_unknown"
             and receipt.get("automatic") is True and receipt.get("executorQuiescent") is True
             and receipt.get("deliveryStatus") == "unknown"):
@@ -571,7 +572,7 @@ class Coordinator:
         for row in self._unresolved_commands():
             payload = json.loads(row["payload"])
             params = payload.get("params", payload)
-            if (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in {"private.send","group.send","media.send","message.send","contacts.remark","friends.respond","groups.manage"}) and params.get("pluginId") == "momo-qq" and params.get("accountId"):
+            if (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in QQ_MUTATIONS) and params.get("pluginId") == "momo-qq" and params.get("accountId"):
                 rows.append((row, params))
         return rows
 
@@ -646,7 +647,7 @@ class Coordinator:
 
     def _unresolved_commands(self):
         rows = db.query("SELECT * FROM outbox WHERE status='unknown'")
-        return [r for r in rows if json.loads(r["payload"]).get("method") in {"plugins.callTool", "channels.send"} or (json.loads(r["payload"]).get("method") == "channels.action" and json.loads(r["payload"]).get("action") in {"private.send","group.send","media.send","message.send","contacts.remark","friends.respond","groups.manage"}) or json.loads(r["receipt"] or "{}").get("requiresReconciliation")]
+        return [r for r in rows if json.loads(r["payload"]).get("method") in {"plugins.callTool", "channels.send"} or (json.loads(r["payload"]).get("method") == "channels.action" and json.loads(r["payload"]).get("action") in QQ_MUTATIONS) or json.loads(r["receipt"] or "{}").get("requiresReconciliation")]
 
     @staticmethod
     def _retired_channel_command(row):
@@ -1176,6 +1177,9 @@ class Coordinator:
             if not local and not (revision.isascii() and revision.isdigit()):
                 raise SocialError("QQ conversation authorization is unavailable")
             scope = {} if local else {"account_id": incoming["account_id"], "revision": int(revision)}
+            if action in {'stickers.list', 'stickers.preview'} and not local and 'peerId' not in arguments:
+                # Anchor an account-level picker to this admitted QQ turn at every authorization check.
+                arguments = {**arguments, 'peerId': incoming['peer_id']}
             authorization = social.authorize_action(action, arguments, audience=checkpoint.audience(), local_owner=local, **scope)
             if not local and (authorization["peerId"] != incoming["peer_id"]
                               or authorization["expectedSelfId"] != incoming["self_id"]):
@@ -1186,23 +1190,36 @@ class Coordinator:
             native_args.update(social_media.payload(authorization['params']['mediaId'],audience=checkpoint.audience(),expected=authorization))
         if action == "message.send":
             parts = authorization["params"]["parts"]
-            if parts[0]["type"] in {"attachment", "voice"}:
+            if parts[0]["type"] in {"attachment", "voice", "video"}:
                 part = parts[0]
                 media = social_media.payload(part["mediaId"], audience=checkpoint.audience(), expected=authorization)
-                native_args["parts"] = [{"type": "voice", "dataBase64": media["dataBase64"]}] if part["type"] == "voice" else [{"type": "attachment", **media}]
+                if part["type"] == "video":
+                    from .qq_video import pack_video
+                    native_args["parts"] = [pack_video(media)]
+                elif part["type"] == "voice":
+                    native_args["parts"] = [{"type": "voice", "dataBase64": media["dataBase64"]}]
+                else:
+                    native_args["parts"] = [{"type": "attachment", **media}]
         result = self.command('channels.action',{
             'pluginId':authorization['pluginId'],'accountId':authorization['accountId'],
             'policyRevision':authorization['policyRevision'],'peerId':authorization.get('peerId'),'selfId':authorization['expectedSelfId'],
             'action':action,'arguments':native_args,'authorizationArguments':authorization['params'],
             'audience':checkpoint.audience(),'localOwner':local,'replyMode':not local,
         },run_id)
-        from .social_actions import MUTATIONS
         with self.condition:
-            if action not in MUTATIONS and (not self.valid_run(run_id) or self.focus or self.phone_paused or self.interrupt_hold and not local or self.epoch != run_epoch or checkpoint.generation() != run_generation):
+            if action not in QQ_MUTATIONS and (not self.valid_run(run_id) or self.focus or self.phone_paused or self.interrupt_hold and not local or self.epoch != run_epoch or checkpoint.generation() != run_generation):
                 raise CoordinationError('QQ query result belongs to withdrawn attention')
             filtered = social.filter_action_result(authorization,result.get('result',{}))
-            if action == 'media.fetch':
-                filtered = social_media.store_result(filtered,audience=checkpoint.audience(),expected=authorization)
+        if action == 'media.fetch':
+            filtered = social_media.store_result(filtered,audience=checkpoint.audience(),expected=authorization)
+            with self.condition:
+                if not self.valid_run(run_id) or self.epoch != run_epoch or checkpoint.generation() != run_generation:
+                    raise CoordinationError('QQ attachment read belongs to withdrawn attention')
+                social.authorize_action(action, authorization['params'], audience=checkpoint.audience(),
+                                        account_id=authorization['accountId'], revision=authorization['policyRevision'], local_owner=local)
+        if action == 'stickers.preview':
+            from . import vision
+            filtered = vision.prepare_sticker_preview(filtered, authorization)
         receipt = result.get('receipt',{})
         # Receipts describe the original operation, not a fabricated read/sent
         # claim. Query bytes/contact data are never copied into event receipts.
@@ -1248,7 +1265,7 @@ class Coordinator:
                 payload["displayText"] = params.get("arguments", {}).get("text", "")
             if method == "channels.action" and params.get("action") == "message.send":
                 parts = params["authorizationArguments"]["parts"]
-                fallback = {"attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]", "quote":"[QQ引用]"}
+                fallback = {"sticker":"[QQ表情包]", "attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]", "quote":"[QQ引用]", "forward":"[QQ聊天记录]", "video":"[QQ视频]"}
                 payload["displayText"] = "".join(
                     part["text"] if part["type"] == "text" else f"[QQ表情 #{part['faceId']}]"
                     if part["type"] == "face" else fallback[part["type"]] for part in parts
@@ -1284,7 +1301,7 @@ class Coordinator:
             safe = {"PAUSED", "STALE_PERMIT", "INVALID_PERMIT", "DUPLICATE_COMMAND", "CAPACITY", "TOOL_UNAVAILABLE", "STALE_CONFIG", "Plugin host is unavailable", "PERMISSION_DENIED", "CHANNEL_UNAVAILABLE", "IDENTITY_MISMATCH"}
             if method in {"channels.send", "channels.action"}:
                 safe |= {"PLUGIN_UNAVAILABLE", "CAPABILITY_UNAVAILABLE", "FORBIDDEN", "INPUT"}
-            read_only_action = method == "channels.action" and params["action"] in {"contacts.list","contacts.get","history.list","media.fetch","media.incoming","friends.listRequests","groups.list","groups.members"}
+            read_only_action = method == "channels.action" and params["action"] in {"stickers.preview","stickers.list","contacts.list","contacts.get","history.list","media.fetch","media.incoming","friends.listRequests","groups.list","groups.members"}
             status = "failed" if read_only_action or str(error) in safe else "unknown"
             with db.tx() as c:
                 c.execute("UPDATE outbox SET status=? WHERE command_id=? AND status IN ('pending','executing')", (status, permit["commandId"]))

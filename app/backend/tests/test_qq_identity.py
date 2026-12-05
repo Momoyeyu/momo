@@ -126,3 +126,14 @@ def test_group_review_stays_silent_until_approved_and_current(monkeypatch, relat
     row = db.query("SELECT * FROM inbox WHERE raw_external_id='event-1'")[0]
     assert row["status"] == expected
     assert calls == ["event-1"]
+
+
+def test_sequence_only_quote_keeps_author_and_new_sender_separate():
+    from app.services.qq_context import envelope
+    configure()
+    core = Coordinator()
+    core.event("inbox", group_event(quotedSenderId="33333", quotedSequence="211", text="是这句吗？"))
+    message = envelope(social._account('qq'), dict(db.query("SELECT * FROM inbox")[0]))
+    assert message['sender']['qqId'] == '22222'
+    assert message['quote'] == {'messageSequence': '211', 'senderQqId': '33333'}
+    assert 'configured_owner' not in message['handlingNotice']

@@ -232,7 +232,7 @@ export const en: Dict = {
   "unsupportedSummary": "Currently unavailable capabilities",
   "contactErrors": {"invalid": "Use 5–12 digits with no leading zero. All numbers must be valid before adding.", "duplicate": "A number is already listed or repeated in this input.", "limit": "You can allow up to 200 QQ numbers."},
   "allowlistEmpty": "The list is empty. All contacts are paused.",
-  "recordActions": {"contactProfile": "Read friend", "friendRemark": "Update friend remark", "messageSend": "Send QQ message", "contacts": "Read contacts", "history": "Read history", "privateSend": "Initiate private message", "groupSend": "Send group message", "mediaSend": "Send attachment", "mediaFetch": "Receive attachment", "friendRequests": "Read friend requests", "friendRespond": "Handle friend request", "groups": "Read groups", "groupMembers": "Read group members", "groupManage": "Manage group", "reply": "Reply"},
+  "recordActions": {"stickerPreview": "Preview favorite sticker", "stickerList": "View favorite stickers", "stickerCollect": "Save sticker to QQ favorites", "contactProfile": "Read friend", "friendRemark": "Update friend remark", "messageSend": "Send QQ message", "contacts": "Read contacts", "history": "Read history", "privateSend": "Initiate private message", "groupSend": "Send group message", "mediaSend": "Send attachment", "mediaFetch": "Receive attachment", "friendRequests": "Read friend requests", "friendRespond": "Handle friend request", "groups": "Read groups", "groupMembers": "Read group members", "groupManage": "Manage group", "reply": "Reply"},
   "operationRecords": "Operation records",
   "refresh": "Refresh",
   "noRecords": "No operations yet.",
@@ -360,6 +360,7 @@ export const en: Dict = {
 
     "local": "Local mods",
     "import": "Import file",
+    "update": "Update mod",
     "install": "Install mod",
     "remove": "Uninstall",
     "enabled": "Enabled",

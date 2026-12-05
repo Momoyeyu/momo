@@ -14,10 +14,12 @@ def test_only_granted_qq_tools_are_projected_and_remote_cannot_get_admin(monkeyp
     def tools(source):
         return {row['function']['name']: row['function'] for row in social_tools.declarations(source=source)}
     assert set(tools('meeting')) == {'qq_read', 'qq_send', 'qq_manage'}
-    assert set(tools('qq')) == {'qq_read', 'qq_send'}
+    remote = tools('qq')
+    assert set(remote) == {'qq_read', 'qq_send', 'qq_manage'}
+    assert [op['properties']['operation']['const'] for op in remote['qq_manage']['parameters']['oneOf']] == ['collect_sticker']
     operations = lambda source: {schema['properties']['operation']['const']
                                  for schema in tools(source)['qq_read']['parameters']['oneOf']}
-    assert {'friends', 'friend', 'history', 'group_members'} <= operations('meeting')
+    assert {'friends', 'friend', 'history', 'group_members', 'favorite_stickers'} <= operations('meeting')
     assert 'friend' not in operations('qq')
     social.put('qq', {'permissions': {'groups': False}})
     assert 'group_members' not in operations('meeting')

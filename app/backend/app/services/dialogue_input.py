@@ -115,15 +115,20 @@ def from_inbox(coordinator, row):
     with checkpoint.audience_scope(row['audience']):
         if any(ref['kind'] == 'image' for ref in refs):
             try:
-                ids = vision.qq_images(coordinator, row)
+                failures = []
+                ids = vision.qq_images(coordinator, row, failures)
                 if vision.enabled():
                     content.images = ids[:vision.MAX_COUNT]
+                    if content.images:
+                        content.notes.append(f'{len(content.images)} decoded QQ image(s) accompany the current message. '
+                                             'Use those pixels to interpret the image or sticker; QQ labels are only metadata.')
                     if len(ids) > vision.MAX_COUNT:
                         content.notes.append('Additional images were received beyond the current request limit.')
-                elif ids:
+                else:
                     content.notes.append('Images were received but vision is disabled. Do not claim to see them.')
                 if len(ids) < sum(ref['kind'] == 'image' for ref in refs):
                     content.notes.append('Some image content was unavailable. Do not invent its contents.')
+                    content.notes.extend(failures)
             except errors:
                 content.notes.append('Image content was unavailable. Do not guess the cause or its contents.')
         for ref in refs:

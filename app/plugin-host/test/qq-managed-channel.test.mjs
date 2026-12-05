@@ -216,3 +216,29 @@ test('media permission gates byte access, never receipt of image or unsupported 
  assert.equal(inbox.length,2);assert.equal(inbox[0].attachments.length,1);assert.match(inbox[0].text,/图片|image/);assert.equal(inbox[0].displayText,'');
  assert.match(inbox[1].text,/14/);assert.match(inbox[1].text,/new_kind/);assert.ok(!inbox[1].text.includes('/not-forwarded'));
 });
+
+test('favorite sticker adapter uses the live group scope and only the host can select allowed senders', async t => {
+  const {adapter, native} = await channel(t, {settings:{
+    permissions:{receive:true,reply:true,media:true,history:true,groups:true,proactive:false},
+    groupAllowlist:['777777'], allowlistEnabled:true, allowlist:['456789'],
+  }});
+  const source = {peerId:'group:777777', messageId:'90011', elementId:'71001'};
+  await adapter.action('stickers.collect', source, {commandId:'save-sticker',replyMode:true});
+  assert.deepEqual(native.calls.find(call=>call.action === 'stickers.collect').params, {
+    ...source, scopePeerIds:['456789'],
+  });
+  await assert.rejects(adapter.action('stickers.collect', {...source, scopePeerIds:['123456']}, {}), {code:'INPUT'});
+  await assert.rejects(adapter.action('stickers.list', {peerId:'group:888888',limit:2}, {}), {code:'FORBIDDEN'});
+
+  for (const action of ['media.fetch', 'media.incoming']) {
+    await adapter.action(action, source, {replyMode:true});
+    assert.deepEqual(native.calls.find(call=>call.action === action).params, {...source, scopePeerIds:['456789']});
+  }
+  const message = {peerId:source.peerId, parts:[{type:'sticker',stickerId:'a'.repeat(64)}]};
+  await assert.rejects(adapter.action('message.send', message, {replyMode:false}), {code:'FORBIDDEN'});
+  await adapter.action('message.send', message, {commandId:'reply-sticker',replyMode:true});
+  assert.deepEqual(native.calls.find(call=>call.action === 'message.send').params, message);
+  for (const stickerId of [null, 'local:/secret', 'a'.repeat(65)]) {
+    await assert.rejects(adapter.action('message.send', {...message,parts:[{type:'sticker',stickerId}]}, {replyMode:true}), {code:'INPUT'});
+  }
+});

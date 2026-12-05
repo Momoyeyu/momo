@@ -366,6 +366,132 @@ def test_proactive_turn_reduces_large_snapshot_without_waiting_or_resetting_ttl(
     finally:current_run.reset(token)
 
 
+@pytest.mark.parametrize("fmt", ["GIF", "WEBP", "PNG"])
+def test_qq_animation_includes_later_visible_frames(fmt):
+    frames = [Image.new("RGB", (60, 40), color) for color in ("white", "red", "blue")]
+    out = io.BytesIO()
+    frames[0].save(out, fmt, save_all=True, append_images=frames[1:], duration=150, loop=0, lossless=True)
+    data, width, height, animated = vision.normalize(out.getvalue(), qq_media=True)
+    assert animated and (width, height) == (180, 40)
+    sampled = Image.open(io.BytesIO(data))
+    assert min(sampled.getpixel((30, 20))) > 230
+    assert sampled.getpixel((90, 20))[0] > 230
+    assert sampled.getpixel((150, 20))[2] > 230
+
+
+def test_qq_image_retry_refetches_only_missing_elements(monkeypatch, enabled_qq_mod):
+    from app.services.social import social
+    from app.services.coordinator import Coordinator
+    from conftest import configured_native_social
+    configured()
+    account = configured_native_social(social)
+    peer = "20002"
+    audience = social._audience(social._account("qq"), peer)
+    core = Coordinator()
+    refs = [{"kind": "image", "elementId": element, "messageId": "received"} for element in ["bad", "good"]]
+    row = core.enqueue("qq", account["accountId"], "received", "[images]", self_id="10001",
+                       peer_id=peer, sender_id=peer, audience=audience,
+                       policy_revision=str(account["policyRevision"]), attachments=refs)
+    calls = []
+    def fetch(_, params):
+        calls.append(params["elementId"])
+        if calls == ["bad"]:
+            raise ValueError("temporary fetch failure")
+        return {"result": {"dataBase64": base64.b64encode(png()).decode()}}
+    monkeypatch.setattr(core, "social_action", fetch)
+    first = vision.qq_images(core, row)
+    second = vision.qq_images(core, row)
+    assert len(first) == 1 and len(second) == 2 and second[1] == first[0]
+    assert calls == ["bad", "good", "bad"]
+    vision.remove_image(first[0])
+    assert vision.qq_images(core, row) == [second[0]]
+    assert calls == ["bad", "good", "bad"]
+
+
+def test_qq_shelf_preview_reaches_next_model_round_and_never_persists(monkeypatch, enabled_qq_mod):
+    from app.services.social import social
+    from conftest import configured_native_social
+    configured()
+    configured_native_social(social)
+    key = 'a'*64
+    auth = social.authorize_action('stickers.preview', {'stickerId':key}, local_owner=True)
+    requests = []
+    def tool_result(call, *args, **kwargs):
+        preview = vision.prepare_sticker_preview({'dataBase64':base64.b64encode(png()).decode()}, auth)
+        assert preview['previewStatus'] == 'ready'
+        return {'role':'tool','tool_call_id':call['id'],'content':json.dumps({'result':preview})}
+    def stream(cfg, messages, **kwargs):
+        requests.append(messages)
+        if len(requests) == 1:
+            yield {'type':'tool_calls','calls':[{'id':'preview-1','type':'function','function':{
+                'name':'qq_read','arguments':json.dumps({'operation':'sticker_preview','stickerId':key})}}]}
+        else:
+            yield {'type':'text','delta':'It is red.'}
+    monkeypatch.setattr(turn, 'run_call', tool_result)
+    monkeypatch.setattr(turn.llm, 'chat_stream', stream)
+    events = list(turn.run_turn('Pick a sticker.'))
+    assert any(e.get('text') == 'It is red.' for e in events)
+    assert len(requests) == 2
+    result = next(m for m in requests[-1] if m['role'] == 'tool')
+    assert 'base64' not in result['content']
+    assert requests[-1][-1]['content'][-1]['image_url']['url'].startswith('data:image/jpeg;base64,')
+    assert not db.query('SELECT 1 FROM vision_images')
+    assert not db.query('SELECT 1 FROM run_images')
+
+
+def test_qq_shelf_preview_rechecks_scope_and_expiry(enabled_qq_mod):
+    from app.services.social import social
+    from conftest import configured_native_social
+    cfg=configured()
+    configured_native_social(social)
+    auth=social.authorize_action('stickers.preview', {'stickerId':'a'*64}, local_owner=True)
+    with vision.sticker_preview_scope({}):
+        preview = vision.prepare_sticker_preview({'dataBase64':base64.b64encode(png()).decode()}, auth)
+        messages = [{'role':'user', 'content':vision.sticker_preview_parts([preview['previewId']])}]
+        assert 'base64' not in json.dumps(vision.materialize(messages,cfg,'different'))
+        social.put('qq',{'allowlistEnabled':True,'allowlist':[]})
+        assert 'base64' not in json.dumps(vision.materialize(messages,cfg,'owner'))
+    assert 'base64' not in json.dumps(vision.materialize(messages,cfg,'owner'))
+
+
+def test_mixed_sticker_failure_reports_cause_and_still_supplies_the_other_image(monkeypatch, enabled_qq_mod):
+    from app.services import dialogue_input
+    from app.services.social import social
+    from app.services.coordinator import Coordinator
+    from conftest import configured_native_social
+    cfg=configured()
+    account=configured_native_social(social)
+    core=Coordinator()
+    peer='20002'
+    audience=social._audience(social._account('qq'),peer)
+    refs=[{'kind':'image','elementId':element,'messageId':'mixed'} for element in ('corrupt','good')]
+    row=core.enqueue('qq',account['accountId'],'mixed','[stickers]',self_id='10001',peer_id=peer,
+                     sender_id=peer,audience=audience,policy_revision=str(account['policyRevision']),attachments=refs)
+    def fetch(_,args):
+        raw=png() if args['elementId']=='good' else b'GIF89a'
+        return {'result':{'dataBase64':base64.b64encode(raw).decode()}}
+    monkeypatch.setattr(core,'social_action',fetch)
+    content=dialogue_input.from_inbox(core,row)
+    assert len(content.images)==1
+    assert any('1 decoded QQ image' in note for note in content.notes)
+    assert any('corrupt or in an unsupported' in note for note in content.notes)
+    parts=vision.parts(content.text,content.images,audience=audience,cfg=cfg)
+    assert vision.materialize([{'role':'user','content':parts}],cfg,audience)[0]['content'][-1]['type']=='image_url'
+
+
+def test_qq_swatches_measure_actual_image_without_inventing_semantic_labels():
+    image = Image.new('RGB',(144,64),(0,32,220))
+    image.paste((190,21,120), (48,0,144,64))
+    flat = io.BytesIO()
+    image.save(flat,'PNG')
+    assert vision._qq_palette(flat.getvalue()).endswith('#BE1578 (~67%), #0020DC (~33%).')
+    gradient = Image.new('RGB',(64,64))
+    gradient.putdata([(x*4,y*4,(x+y)*2) for y in range(64) for x in range(64)])
+    complex_image = io.BytesIO()
+    gradient.save(complex_image,'PNG')
+    assert vision._qq_palette(complex_image.getvalue()) is None
+
+
 def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
     from app.core import llm
     from app.services.context_policy import Budget

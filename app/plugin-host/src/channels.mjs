@@ -195,6 +195,8 @@ export class QQChannel extends PersonalChannel {
       mentionedSelf: event.mentioned_self === true,
       replyMessageId: event.reply_message_id,
       replySequence: event.reply_sequence,
+      quotedSequence: event.quoted_sequence,
+      quotedSenderId: event.quoted_sender_id,
     };
     this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000),...(attachments.length?{attachments}:{} )});
   }
@@ -248,6 +250,12 @@ export class QQChannel extends PersonalChannel {
     if(input&&Object.hasOwn(input,'scopePeerIds'))throw error('INPUT','QQ query scopes are owned by account policy');
     const params=qqOperationParams(operation,input);
     if(['contacts.list','friends.listRequests'].includes(operation)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
+    if (qqGroup(params.peerId) && this.config.allowlistEnabled && (
+      ['stickers.collect','media.incoming','media.fetch','groups.members'].includes(operation) ||
+      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward'].includes(part.type))) ||
+      (operation === 'history.list' && params.forwardElementId))) {
+      params.scopePeerIds = [...this.config.allowlist];
+    }
     if(operation==='groups.list')params.scopePeerIds=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId).map(value=>qqGroup(value)?value:`group:${value}`);
     this.checkAction(operation,params,{replyMode});const mutating=QQ_MUTATIONS.has(operation);
     if(mutating)this.activeSends++;
@@ -267,7 +275,7 @@ export class QQChannel extends PersonalChannel {
       if(operation==='contacts.list'&&Array.isArray(data.contacts)&&this.config.allowlistEnabled)data.contacts=data.contacts.filter(row=>this.config.allowlist.includes(row.peerId));
       if(operation==='friends.listRequests'&&Array.isArray(data.requests)&&this.config.allowlistEnabled)data.requests=data.requests.filter(row=>this.config.allowlist.includes(row.peerId));
       if(operation==='groups.list'&&Array.isArray(data.groups)){const ids=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId);data.groups=data.groups.filter(row=>ids.includes(row.peerId)||ids.includes(qqGroup(row.peerId)));}
-      if(operation==='media.incoming'&&data.mime==='audio/silk')return decodeIncomingVoice(data);
+      if(['media.incoming','media.fetch'].includes(operation)&&data.mime==='audio/silk')return decodeIncomingVoice(data);
       return mutating?{...data,deliveryStatus:'provider_accepted',...(data.message_id?{externalMessageId:String(data.message_id),...(data.message_seq?{externalMessageSequence:data.message_seq}:{})}:{})}:data;
     }finally{if(mutating)this.activeSends--;}
   }

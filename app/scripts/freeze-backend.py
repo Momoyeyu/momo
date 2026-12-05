@@ -11,14 +11,14 @@ import sys
 app = Path(__file__).resolve().parents[1]
 backend = app / 'backend'
 python = backend / '.venv' / ('Scripts/python.exe' if __import__('os').name == 'nt' else 'bin/python')
-subprocess.run([str(python), '-c', 'import sherpa_onnx, onnxruntime, sqlite_vec, tokenizers'], check=True)
+subprocess.run([str(python), '-c', 'import av, sherpa_onnx, onnxruntime, sqlite_vec, tokenizers'], check=True)
 subprocess.run([str(python), '-m', 'PyInstaller', '--noconfirm', '--clean',
     '--distpath', str(app / 'resources'), '--workpath', str(app / 'target/freeze'),
     '--specpath', str(app / 'target'), '--name', 'momo-backend', '--onedir',
     '--add-data', str(backend / 'resources/soul.md') + __import__('os').pathsep + 'resources',
     '--runtime-hook', str(app / 'scripts/hooks/windows-onnxruntime.py'),
     '--collect-all', 'sherpa_onnx', '--collect-all', 'onnxruntime',
-    '--collect-all', 'sqlite_vec', '--collect-all', 'tokenizers',
+    '--collect-all', 'sqlite_vec', '--collect-all', 'tokenizers', '--collect-all', 'av', '--hidden-import', 'PIL.Image',
     '--collect-submodules', 'uvicorn', '--collect-submodules', 'app',
     str(backend / 'desktop.py')], cwd=backend, check=True)
 dest = app / 'resources/backend'

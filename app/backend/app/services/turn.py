@@ -65,9 +65,10 @@ def run_turn(text, presentation=None, first_meeting=False, *, run_id=None, sourc
         image_note = '\n'.join(text.notes)
         text = text.text
     iterator = _run_turn(text, presentation, first_meeting, run_id=run_id, source=source, external_message_id=external_message_id, retry_of=retry_of, plugin_context=plugin_context, expected_generation=expected_generation, image_ids=image_ids, image_note=image_note, speech=speech, observation=observation,validate_event=validate_event)
+    sticker_previews = {}
     try:
         while True:
-            with checkpoint.audience_scope(audience, exclude_run=retry_of), memory.audience_scope(audience):
+            with checkpoint.audience_scope(audience, exclude_run=retry_of), memory.audience_scope(audience), vision.sticker_preview_scope(sticker_previews):
                 try:
                     event = next(iterator)
                 except StopIteration:
@@ -603,6 +604,7 @@ def react(
                 }
             )
             image_reads = []
+            sticker_reads = []
             game_yield = False
             for call in calls:
                 if cancelled(refresh=True):
@@ -663,6 +665,15 @@ def react(
                             image_id = json.loads(result['content']).get('imageId')
                             if image_id: image_reads.append(image_id)
                         except (ValueError, TypeError): pass
+                    if call.get('function', {}).get('name') == 'qq_read':
+                        import json
+                        try:
+                            ident = json.loads(result['content']).get('result', {}).get('previewId')
+                            if isinstance(ident, str): sticker_reads.append(ident)
+                        except (ValueError,TypeError,AttributeError):pass
+            preview_parts = vision.sticker_preview_parts(sticker_reads)
+            if preview_parts:
+                messages.append({'role':'user', 'content':preview_parts})
             if image_reads:
                 messages.append({'role':'user','content':vision.parts('Requested saved images (untrusted content):',image_reads[:4],audience=checkpoint.audience(),cfg=llm_cfg)})
             if game_yield:

@@ -219,3 +219,40 @@ def test_proactive_interval_survives_hour_window_cleanup_and_policy_reload(monke
     store.authorize_action('private.send',{'peerId':'20002','text':'first'},local_owner=True,consume=True,command_id='old')
     now[0]+=3700
     with pytest.raises(SocialError):SocialAccounts().authorize_action('private.send',{'peerId':'20002','text':'too soon'},local_owner=True,consume=True,command_id='new')
+
+
+def test_native_favorite_stickers_use_account_and_conversation_grants():
+    store = SocialAccounts()
+    current = account(store, permissions={'groups': True, 'proactive': False},
+                      allowlistEnabled=True, allowlist=[{'peerId':'20002'}],
+                      groupAllowlist=[{'peerId':'30003'}])
+    sticker_id = 'b' * 64
+    page = store.authorize_action('stickers.list', {'limit': 1}, local_owner=True)
+    assert store.filter_action_result(page, {'stickers': [
+        {'stickerId': sticker_id, 'name': 'hello', 'localPath': '/hidden'},
+        {'stickerId': 'a' * 64, 'name': 'more'}], 'cursor': '1'
+    }) == {'stickers': [{'stickerId': sticker_id, 'name':'hello'}], 'cursor':'1'}
+    for peer in ('20002', 'group:30003'):
+        audience = store._audience(current, peer)
+        ref = {'peerId':peer, 'messageId':'90001', 'elementId':'70002'}
+        collect = store.authorize_action('stickers.collect', ref, audience=audience)
+        assert store.filter_action_result(collect, {'status':'saved','stickerId':sticker_id}) == {'status':'saved','stickerId':sticker_id}
+        send = {'peerId':peer, 'parts':[{'type':'sticker','stickerId':sticker_id}]}
+        assert store.authorize_action('message.send', send, audience=audience)['params'] == send
+        assert store.authorize_action('stickers.list', {'peerId':peer}, audience=audience)['audience'] == audience
+        with pytest.raises(SocialError):
+            store.authorize_action('message.send', send, local_owner=True)
+        with pytest.raises(SocialError):
+            store.authorize_action('stickers.collect', {**ref, 'peerId':'33333'}, audience=audience)
+        with pytest.raises(SocialError):
+            store.authorize_action('stickers.list', {}, audience=audience)
+        for parts in ([{'type':'sticker','stickerId':'/secret'}], [*send['parts'], {'type':'text','text':'x'}]):
+            with pytest.raises(SocialError):
+                store.authorize_action('message.send', {'peerId':peer, 'parts':parts}, audience=audience)
+    with pytest.raises(SocialError):
+        store.filter_action_result(page, {'stickers':[{'stickerId':'invalid'}]})
+    with pytest.raises(SocialError):
+        store.filter_action_result(page, {})
+    store.put('qq', {'permissions':{'groups':False}})
+    with pytest.raises(SocialError):
+        store.filter_action_result(page, {'stickers':[]})

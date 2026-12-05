@@ -19,6 +19,10 @@ def metadata(event):
         value = event.get(key)
         if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
             result[key] = value
+    for key, limit in (("quotedSequence", 25), ("quotedSenderId", 20)):
+        value = event.get(key)
+        if isinstance(value, str) and 0 < len(value) <= limit and re.fullmatch(r"[1-9][0-9]*", value):
+            result[key] = value
     if event.get("mentionedSelf") is True:
         result["mentionedSelf"] = True
     segments = event.get("parts")
@@ -31,13 +35,17 @@ def metadata(event):
             if not isinstance(kind, str) or not re.fullmatch(r"[a-z_]{1,32}", kind):
                 continue
             clean = {"type": kind}
-            for key in ("name", "text", "url", "elementId", "messageId", "qqId"):
+            for key in ("elementId", "messageId", "qqId"):
+                value = part.get(key)
+                if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
+                    clean[key] = value
+            for key in ("name", "text", "url"):
                 value = part.get(key)
                 if (isinstance(value, str) and value and remaining > 0
                     and (key != "url" or value.lower().startswith(("http://", "https://")))):
                     clean[key] = value[:min(remaining, 3000 if key == "text" else 2048 if key == "url" else 160)]
                     remaining -= len(clean[key])
-            for key in ("nativeType", "faceId", "size"):
+            for key in ("nativeType", "partIndex", "faceId", "size"):
                 value = part.get(key)
                 if type(value) is int and 0 <= value <= 9007199254740991:
                     clean[key] = value
@@ -91,8 +99,10 @@ def project(account, peer, sender, message_id, text, display, attachments=()):
             source["groupName"] = display["groupName"]
     sender_data = person(account, peer, sender, display)
     result = {"source": source, "sender": sender_data, "messageId": message_id, "body": text}
-    if display.get("replyMessageId"):
-        result["quote"] = {"messageId": display["replyMessageId"]}
+    quote = {key: display[field] for key, field in (("messageId", "replyMessageId"), ("messageSequence", "quotedSequence"),
+                                                    ("senderQqId", "quotedSenderId")) if display.get(field)}
+    if quote:
+        result["quote"] = quote
     if display.get("parts"):
         result["parts"] = display["parts"]
     if attachments:

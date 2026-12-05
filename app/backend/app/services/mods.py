@@ -201,20 +201,19 @@ def restore(host):
 
 
 # Published assets from the independent momo-plugin repository.
-_OFFICIAL_RELEASE = "1.0.0"
 _OFFICIAL_CATALOG = (
-    {"id": "momo.qq", "name": "QQ", "platforms": ("darwin-arm64",)},
-    {"id": "momo.minecraft", "name": "Minecraft", "platforms": ("darwin-arm64",)},
+    {"id": "momo.qq", "name": "QQ", "version": "1.0.0", "platforms": ("darwin-arm64",)},
+    {"id": "momo.minecraft", "name": "Minecraft", "version": "1.0.0", "platforms": ("darwin-arm64",)},
 )
 
 
 def official_catalog():
     platform = mod_bundle.current_platform()
-    return [{**row, "version": _OFFICIAL_RELEASE, "compatible": platform in row["platforms"]}
+    return [{**row, "compatible": platform in row["platforms"]}
             for row in _OFFICIAL_CATALOG]
 
 
-def install(bundle, *, expected_id=None):
+def install(bundle, *, expected_release=None):
     packages = _root() / "packages"
     packages.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=packages, prefix=".stage-") as stage:
@@ -222,10 +221,15 @@ def install(bundle, *, expected_id=None):
         root.mkdir()
         manifest = mod_bundle.stage(bundle, root)
         ident = manifest["id"]
-        if expected_id is not None and (ident != expected_id or manifest["kind"] != "integration" or manifest["version"] != _OFFICIAL_RELEASE):
+        if expected_release and (manifest["kind"] != "integration" or (ident, manifest["version"]) != expected_release):
             raise ValueError("Official release identity mismatch")
         with _lock:
             old = _read(ident)
+            if expected_release and old:
+                current = tuple(map(int, old["manifest"]["version"].split(".")))
+                offered = tuple(map(int, manifest["version"].split(".")))
+                if current >= offered:
+                    return _public(old)
             record = {"manifest": manifest, "package": uuid.uuid4().hex, "enabled": False}
             directory = _directory(record)
             root.rename(directory)
@@ -315,7 +319,8 @@ def install_official(ident):
         raise KeyError(ident)
     if not listing["compatible"]:
         raise ValueError("Incompatible platform")
-    url = f"https://github.com/Momoyeyu/momo-plugin/releases/download/v{_OFFICIAL_RELEASE}/{ident}-{_OFFICIAL_RELEASE}.momomod"
+    version = listing["version"]
+    url = f"https://github.com/Momoyeyu/momo-plugin/releases/download/v{version}/{ident}-{version}.momomod"
     with tempfile.TemporaryFile() as bundle:
         try:
             with httpx.stream("GET", url, follow_redirects=True, timeout=60) as response:
@@ -326,4 +331,4 @@ def install_official(ident):
                     bundle.write(chunk)
         except httpx.HTTPError as error:
             raise ModRuntimeError("Official release download failed. Retry or import the signed package locally.") from error
-        return install(bundle, expected_id=ident)
+        return install(bundle, expected_release=(ident, version))

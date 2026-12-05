@@ -17,6 +17,7 @@ const TABS=['account','permissions','records'] as const;
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 const RECORD_ACTIONS=new Map([
   ['contacts.list','contacts'],['contacts.get','contactProfile'],['contacts.remark','friendRemark'],['message.send','messageSend'],['history.list','history'],['private.send','privateSend'],
+  ['stickers.preview','stickerPreview'],['stickers.list','stickerList'],['stickers.collect','stickerCollect'],
   ['group.send','groupSend'],['media.send','mediaSend'],['media.fetch','mediaFetch'],
   ['friends.listRequests','friendRequests'],['friends.respond','friendRespond'],
   ['groups.list','groups'],['groups.members','groupMembers'],['groups.manage','groupManage'],

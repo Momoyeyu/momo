@@ -232,7 +232,7 @@ export const ja: Dict = {
   "unsupportedSummary": "現在未対応の機能",
   "contactErrors": {"invalid": "先頭が 0 でない 5～12 桁の QQ 番号を入力してください。すべて正しい場合のみ追加します。", "duplicate": "登録済み、または入力内で重複する番号があります。", "limit": "登録できる QQ 番号は最大 200 件です。"},
   "allowlistEmpty": "リストが空のため、すべての相手を停止します。",
-  "recordActions": {"contactProfile": "連絡先を確認", "friendRemark": "QQの表示名を変更", "messageSend": "QQメッセージ送信", "contacts": "連絡先を確認", "history": "履歴を確認", "privateSend": "個人メッセージを開始", "groupSend": "グループへ送信", "mediaSend": "添付を送信", "mediaFetch": "添付を受信", "friendRequests": "友だち申請を確認", "friendRespond": "友だち申請を処理", "groups": "グループを確認", "groupMembers": "メンバーを確認", "groupManage": "グループ管理", "reply": "返信"},
+  "recordActions": {"stickerPreview": "スタンプをプレビュー", "stickerList": "お気に入りのスタンプを確認", "stickerCollect": "スタンプをお気に入りに追加", "contactProfile": "連絡先を確認", "friendRemark": "QQの表示名を変更", "messageSend": "QQメッセージ送信", "contacts": "連絡先を確認", "history": "履歴を確認", "privateSend": "個人メッセージを開始", "groupSend": "グループへ送信", "mediaSend": "添付を送信", "mediaFetch": "添付を受信", "friendRequests": "友だち申請を確認", "friendRespond": "友だち申請を処理", "groups": "グループを確認", "groupMembers": "メンバーを確認", "groupManage": "グループ管理", "reply": "返信"},
   "operationRecords": "操作記録",
   "refresh": "更新",
   "noRecords": "操作記録はまだありません。",
@@ -360,6 +360,7 @@ export const ja: Dict = {
 
     "local": "ローカル Mod",
     "import": "ファイル読込",
+    "update": "Mod を更新",
     "install": "導入する",
     "remove": "削除する",
     "enabled": "有効",

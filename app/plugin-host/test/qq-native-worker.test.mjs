@@ -656,7 +656,7 @@ test('faces, stickers, unknown elements and mixed media are delivered as visible
  assert.equal(events[3].data.message[0].data.text,'before');
  assert.equal(events[3].data.message.at(-1).data.text,'after');
  assert.ok(events[3].data.message.some(part=>part.type==='image'));
- assert.deepEqual(events[2].data.message_parts,[{type:'unknown',nativeType:99,contentStatus:'unavailable'}]);
+ assert.deepEqual(events[2].data.message_parts,[{type:'unknown',nativeType:99,contentStatus:'unavailable',elementId:'unknown',partIndex:0}]);
  assert.deepEqual(events[3].data.message_parts.map(part=>part.type),['text','face','image','text']);
 });
 
@@ -679,7 +679,7 @@ test('native image download accepts the verified message cache path returned by 
 
 test('market and system faces resolve authenticated element artwork, ignoring arbitrary URLs', async t=>{
   const f=fixture();await f.auth();
-  const pixels=Buffer.from('GIF89a');
+  const pixels=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64');
   const urls=[];
   t.mock.method(globalThis,'fetch',async url=>{urls.push(url);return new Response(pixels);});
   const hash='a'.repeat(32);
@@ -694,9 +694,10 @@ test('market and system faces resolve authenticated element artwork, ignoring ar
     await f.worker.request('onebot',{action:'media.incoming',params:{peerId:'654321',messageId:'received',elementId},echo:elementId});
     const result=f.frames.find(frame=>frame.event==='onebot'&&frame.data.echo===elementId);
     assert.equal(result?.data.data.dataBase64,pixels.toString('base64'));
+    assert.equal(result?.data.data.mime,'image/gif');
   }
   assert.deepEqual(urls,[`https://gxh.vip.qq.com/club/item/parcel/item/aa/${hash}/raw300.gif`,
-    'https://qzonestyle.gtimg.cn/qzone/em/e100.gif','https://qzonestyle.gtimg.cn/qzone/em/e100.gif',
+    'https://qzonestyle.gtimg.cn/qzone/em/e100.gif',
     'https://media.giphy.com/media/synthetic123/giphy.gif']);
 });
 
@@ -728,6 +729,8 @@ test('QQ group triggers use typed native elements and retain the actual sender',
   assert.equal(actual.sender.remark, undefined, 'a nonfriend’s group record must not claim a friend remark');
   assert.equal(actual.reply_message_id, '210');
   assert.equal(actual.reply_sequence, '44');
+  assert.equal(actual.quoted_sender_id, '123456');
+  assert.equal(actual.quoted_sequence, '44');
 });
 
 
@@ -751,6 +754,7 @@ test('QQ friend remark lookup uses the authenticated friend list while contact i
   await f.worker.request('onebot',{action:'contacts.get',echo:'exact-friend',params:{peerId:'654321'}});
   const reply=f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='exact-friend').data;
   assert.deepEqual(reply.data,{peerId:'654321',nickname:'',remark:'已存在的备注'});
+  f.buddy.getBuddyListV2 = async () => ({result:0,data:[{buddyUids:[]}]});
   await expectNativeRejected(f,{action:'contacts.remark',echo:'stranger-write',params:{peerId:'654321',remark:'试写'}},'PEER_UNVERIFIED');
 });
 
@@ -772,4 +776,327 @@ test('conversation names batch verifiable friends and joined groups with the aut
     {peerId:'group:77777',groupName:'Joined group'},
   ]});
   assert.equal(friendReads,1);
+});
+
+test('QQ favorite shelf references are account native, scoped, confirmed and preserve GIF sends', async t=>{
+  const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path'), crypto=await import('node:crypto');
+  const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-qq-favorites-')));
+  t.after(()=>fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f=fixture({dataRoot});await f.auth();
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
+  const md5=crypto.createHash('md5').update(bytes).digest('hex');
+  const shelf=[];
+  f.msg.fetchFavEmojiList=async(start,count,backward,refresh)=>{
+    assert.equal(start,'');assert.ok(count>0);assert.equal(backward,true);assert.equal(refresh,true);
+    return {result:0,emojiInfoList:shelf.slice(0,count)};
+  };
+  const dir=path.join(dataRoot,'nt_data','Pic');
+  fs.mkdirSync(dir,{recursive:true});
+  const source=path.join(dir,'from-peer.gif');fs.writeFileSync(source,bytes);
+  f.msg.getMsgsByMsgId=async()=>({result:0,msgList:[{
+    chatType:1,peerUid:'u_peer',senderUid:'u_peer',senderUin:'654321',msgId:'120',
+    elements:[{elementId:'130',elementType:2,picElement:{sourcePath:source,fileSize:String(bytes.length),md5HexStr:md5}}]
+  }]});
+  let adds=0;
+  f.msg.addFavEmoji=async opts=>{
+    adds++;assert.equal(opts.md5,md5);assert.deepEqual(fs.readFileSync(opts.emojiPath),bytes);
+    shelf.push({md5,desc:'测试动图',resId:'opaque-res',emoOriginalPath:source});
+    return null; // Native acceptance must be established by reading the shelf.
+  };
+  async function action(name,params,echo){
+    await f.worker.request('onebot',{action:name,params,echo});
+    return f.frames.find(x=>x.event==='onebot'&&x.data?.echo===echo)?.data;
+  }
+  const input={peerId:'654321',messageId:'120',elementId:'130'};
+  const first=await action('stickers.collect',input,'collect');
+  const id=first.data.stickerId;assert.match(id,/^[a-f0-9]{64}$/);
+  assert.deepEqual((await action('stickers.collect',input,'again')).data,first.data);assert.equal(adds,1);
+  assert.deepEqual((await action('stickers.list',{limit:10},'list')).data,{stickers:[{stickerId:id,name:'测试动图'}]});
+  const preview=await action('stickers.preview',{stickerId:id},'preview');
+  assert.equal(preview.data.mime,'image/gif');assert.deepEqual(Buffer.from(preview.data.dataBase64,'base64'),bytes);
+  await expectNativeRejected(f,{action:'stickers.preview',params:{stickerId:'a'.repeat(64)},echo:'missing-preview'},'PEER_UNVERIFIED');
+  await expectNativeRejected(f,{action:'stickers.collect',params:{...input,elementId:'404'},echo:'foreign'},'PEER_UNVERIFIED');
+  const msg={peerId:'654321',parts:[{type:'sticker',stickerId:id}]};
+  await action('message.send',msg,'send-favorite');
+  const sent=f.calls.find(x=>x[0]==='send');assert.ok(sent);
+  const pic=sent[3][0];assert.equal(pic.elementType,2);
+  assert.equal(pic.picElement.picType,2000);assert.equal(pic.picElement.picSubType,1);
+  assert.deepEqual(fs.readFileSync(pic.picElement.sourcePath),bytes);
+  f.messages().onMsgInfoListUpdate([{chatType:1,peerUid:'u_peer',senderUid:'u_self',guildId:sent[2].guildId,sendStatus:2,msgId:'1234'}]);
+  assert.equal(f.frames.find(x=>x.event==='onebot'&&x.data?.echo==='send-favorite').data.data.message_id,'1234');
+  shelf.length=0;
+  await expectNativeRejected(f,{action:'message.send',params:msg,echo:'deleted-favorite'},'PEER_UNVERIFIED');
+  assert.equal(f.calls.filter(x=>x[0]==='send').length,1);
+});
+
+test('a content-verified QQ custom sticker uses its local original when the SDK emits no download callback',async t=>{
+  const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');
+  const {createHash}=await import('node:crypto');
+  const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-sticker-cache-')));
+  t.after(()=>fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f=fixture({dataRoot});await f.auth();
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64');
+  const md5=createHash('md5').update(bytes).digest('hex');
+  const dir=path.join(dataRoot,'nt_data','Emoji','emoji-recv','Ori');
+  fs.mkdirSync(dir,{recursive:true});
+  const sourcePath=path.join(dir,md5+'.gif');fs.writeFileSync(sourcePath,bytes);
+  fs.linkSync(sourcePath,path.join(dir,'original.gif'));
+  const element={elementType:2,elementId:'sticker-pic',picElement:{picSubType:1,summary:'custom face',
+    fileName:md5+'.gif',fileSize:String(bytes.length),md5HexStr:md5,sourcePath}};
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:[{chatType:1,peerUid:'u_peer',msgId:'received',elements:[element]}]});
+  let downloads=0;
+  f.msg.downloadRichMedia=opts=>{
+    downloads++;fs.writeFileSync(opts.filePath,bytes);
+    queueMicrotask(()=>f.messages().onRichMediaDownloadComplete({msgId:opts.msgId,msgElementId:opts.elementId,fileErrCode:0,filePath:opts.filePath}));
+  };
+  const read=async echo=>{
+    await f.worker.request('onebot',{action:'media.incoming',params:{peerId:'654321',messageId:'received',elementId:element.elementId},echo});
+    const answer=f.frames.find(frame=>frame.data?.echo===echo);
+    assert.equal(answer.data.data.dataBase64,bytes.toString('base64'));
+    assert.equal(answer.data.data.mime,'image/gif');
+  };
+  await read('cached');assert.equal(downloads,0);
+  fs.writeFileSync(sourcePath,'partially downloaded');
+  await read('corrupt');assert.equal(downloads,1);
+  f.messages().onRecvMsg([inboundRecord({msgId:'incoming-pic',elements:[element]})]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(inboundEvents(f).at(-1).data.message_parts[0].type,'sticker');
+});
+
+test('vision can use the official market preview if the original is unavailable; collection still requires the original',async t=>{
+  const f=fixture();await f.auth();
+  const emojiId='a'.repeat(32), elementId='market';
+  const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhb8AAAAASUVORK5CYII=','base64');
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    requests.push(url);
+    return url.endsWith('/raw300.gif')?new Response('GIF89a'):new Response(pixels);
+  });
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:[{chatType:1,peerUid:'u_peer',msgId:'received',
+    elements:[{elementType:11,elementId,marketFaceElement:{emojiId:emojiId.toUpperCase(),faceName:'heart'}}]}]});
+  const params={peerId:'654321',messageId:'received',elementId};
+  await f.worker.request('onebot',{action:'media.incoming',params,echo:'vision'});
+  const result=f.frames.find(frame=>frame.data?.echo==='vision').data;
+  assert.equal(result.data.mime,'image/png');
+  assert.equal(result.data.dataBase64,pixels.toString('base64'));
+  await expectNativeRejected(f,{action:'media.fetch',params,echo:'original'},'PROVIDER_REJECTED');
+  assert.ok(requests.every(url=>url.startsWith('https://gxh.vip.qq.com/club/item/parcel/item/aa/'+emojiId+'/')));
+});
+
+test('a market favorite sends its authenticated pack element; missing or mismatched key never sends an image', async()=>{
+  const f=fixture();await f.auth();
+  const row={eId:'a'.repeat(32),epId:'23001',isMarkFace:true,desc:'商城测试'};
+  f.msg.fetchFavEmojiList=()=>({result:0,emojiInfoList:[row]});
+  await f.worker.request('onebot',{action:'stickers.list',params:{limit:2},echo:'shelf'});
+  const [{stickerId}]=f.frames.find(x=>x.data?.echo==='shelf').data.data.stickers;
+  const params={peerId:'654321',parts:[{type:'sticker',stickerId}]};
+  f.msg.getFavMarketEmoticonInfo=async()=>({emojiId:'b'.repeat(32),emojiPackageId:23001,key:'wrong'});
+  await expectNativeRejected(f,{action:'message.send',params,echo:'wrong-market-key'},'PROVIDER_REJECTED');
+  assert.equal(f.calls.filter(x=>x[0]==='send').length,0);
+  f.msg.getFavMarketEmoticonInfo=async(pack,id)=>({emojiId:id,emojiPackageId:pack,key:'provider-key'});
+  await f.worker.request('onebot',{action:'message.send',params,echo:'market'});
+  const sent=f.calls.find(x=>x[0]==='send');
+  assert.deepEqual(sent[3],[{elementType:11,elementId:'',marketFaceElement:{
+    emojiId:row.eId,emojiPackageId:23001,key:'provider-key',faceName:'商城测试'}}]);
+  f.messages().onMsgInfoListUpdate([{chatType:1,peerUid:'u_peer',senderUid:'u_self',guildId:sent[2].guildId,sendStatus:2,msgId:'8881'}]);
+  assert.equal(f.frames.find(x=>x.event==='onebot'&&x.data?.echo==='market').data.data.message_id,'8881');
+});
+
+test('native collection requires shelf confirmation, distinguishes refusal from lost acknowledgement and cleans staging',async t=>{
+  const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path'), crypto=await import('node:crypto');
+  const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-qq-favorite-confirm-')));
+  t.after(()=>fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f=fixture({dataRoot});await f.auth();
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
+  const source=path.join(dataRoot,'nt_data','Pic','source.gif');
+  fs.mkdirSync(path.dirname(source),{recursive:true});fs.writeFileSync(source,bytes);
+  f.msg.fetchFavEmojiList=()=>({result:0,emojiInfoList:[]});
+  f.msg.getMsgsByMsgId=()=>({result:0,msgList:[{chatType:1,peerUid:'u_peer',msgId:'12',elements:[
+    {elementType:2,elementId:'13',picElement:{sourcePath:source,fileSize:String(bytes.length),md5HexStr:crypto.createHash('md5').update(bytes).digest('hex')}}
+  ]}]});
+  let adds=0;
+  const params={peerId:'654321',messageId:'12',elementId:'13'};
+  f.msg.addFavEmoji=()=>{adds++;return{result:1};};
+  await expectNativeRejected(f,{action:'stickers.collect',params,echo:'denied'},'PROVIDER_REJECTED');
+  f.msg.addFavEmoji=()=>{adds++;return{result:0};};
+  await assert.rejects(f.worker.request('onebot',{action:'stickers.collect',params,echo:'unconfirmed'}),{code:'OUTCOME_UNKNOWN'});
+  assert.equal(adds,2);assert.deepEqual(fs.readdirSync(path.join(dataRoot,'outbox')),[]);
+  assert.ok(!f.frames.some(x=>x.data?.echo==='unconfirmed'&&x.data?.status==='ok'));
+});
+
+test('cloud favorite preview enforces provider origin, digest and real image data',async t=>{
+  const f=fixture();await f.auth();
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64');
+  const crypto=await import('node:crypto');
+  const row={md5:crypto.createHash('md5').update(bytes).digest('hex'),url:'https://p.qpic.cn/test/sticker'};
+  let actual=bytes,requests=0;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    assert.equal(String(url),'https://p.qpic.cn/test/sticker');
+    assert.equal(options.redirect,'error');
+    requests++;
+    return new Response(actual);
+  });
+  f.msg.fetchFavEmojiList=()=>({result:0,emojiInfoList:[row]});
+  await f.worker.request('onebot',{action:'stickers.list',params:{limit:1},echo:'remote-shelf'});
+  const [{stickerId}]=f.frames.find(x=>x.data?.echo==='remote-shelf').data.data.stickers;
+  const preview={action:'stickers.preview',params:{stickerId}};
+  actual=Buffer.from('not an image');
+  await expectNativeRejected(f,{...preview,echo:'invalid-cloud-file'},'PROVIDER_REJECTED');
+  actual=Buffer.from(bytes);actual.writeUInt16LE(2,6);
+  await expectNativeRejected(f,{...preview,echo:'other-cloud-file'},'PROVIDER_REJECTED');
+  row.url='https://example.org/test/sticker';const before=requests;
+  await expectNativeRejected(f,{...preview,echo:'foreign-provider'},'PROVIDER_REJECTED');
+  assert.equal(requests,before);
+  row.url='http://p.qpic.cn/test/sticker';actual=bytes;
+  await f.worker.request('onebot',{...preview,echo:'cloud-original'});
+  const cloud=f.frames.find(x=>x.data?.echo==='cloud-original').data.data;
+  assert.equal(cloud.mime,'image/gif');assert.deepEqual(Buffer.from(cloud.dataBase64,'base64'),bytes);
+});
+
+test('merged forwarding reads only the selected native envelope and merges actual conversation records', async () => {
+  const f = fixture();
+  await f.auth();
+  const envelope = inboundRecord({msgId:'201', senderUin:'654321', elements:[
+    {elementType:16,elementId:'401',multiForwardMsgElement:{resId:'local-reference'}}]});
+  const second = inboundRecord({msgId:'202', senderUin:'654321'});
+  f.msg.getMsgsByMsgId = (_peer, ids) => ({result:0,msgList:[envelope,second].filter(row=>ids.includes(row.msgId))});
+  const reads = [];
+  f.msg.getMultiMsg = (peer,root,parent) => {
+    reads.push([peer.peerUid,root,parent]);
+    return {result:0,msgList:[inboundRecord({msgId:'560',sendNickName:'Quoted sender'})]};
+  };
+  const action = async (action,params,echo) => {
+    await f.worker.request('onebot',{action,params,echo});
+    return f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo===echo)?.data;
+  };
+  const peek = await action('history.list',{peerId:'654321',messageId:'201',forwardElementId:'401'},'peek');
+  assert.deepEqual(reads,[['u_peer','201','201']]);
+  assert.equal(peek.data.messages[0].forwarded.items[0].text,'private-text');
+  assert.equal(peek.data.messages[0].forwarded.items[0].name,'Quoted sender');
+  await expectNativeRejected(f,{action:'history.list',echo:'bad-ref',params:{peerId:'654321',messageId:'202',forwardElementId:'401'}},'PEER_UNVERIFIED');
+  let submitted;
+  f.msg.multiForwardMsgWithComment = (rows,src,dst,comments,attrs) => {
+    submitted={rows,src,dst,comments,attrs}; return {result:0};
+  };
+  await action('message.send',{peerId:'654321',parts:[{type:'forward',messageIds:['202','201']}]},'forward');
+  assert.deepEqual(submitted.rows.map(row=>row.msgId),['202','201']);
+  assert.equal(submitted.src.peerUid,'u_peer'); assert.equal(submitted.dst.peerUid,'u_peer');
+  assert.equal(f.frames.some(frame=>frame.data?.echo==='forward'&&frame.event==='onebot'),false);
+  f.messages().onMsgInfoListUpdate([{guildId:submitted.dst.guildId,senderUid:'u_self',peerUid:'u_peer',chatType:1,sendStatus:2,msgId:'970'}]);
+  assert.equal(f.frames.find(frame=>frame.event==='onebot'&&frame.data?.echo==='forward')?.data.data.message_id,'970');
+  await expectNativeRejected(f,{action:'message.send',echo:'bad-forward',params:{peerId:'654321',parts:[{type:'forward',messageIds:['999']}]}},'PEER_UNVERIFIED');
+});
+
+test('native QQ video uses a video element with its scoped file and actual cover, both released on receipt', async t=>{
+  const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path');
+  const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-video-test-')));
+  t.after(()=>fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f=fixture({dataRoot});await f.auth();
+  const mp4=Buffer.from('000000186674797069736f6d0000020069736f6d6d703431','hex');
+  const part={type:'video',name:'clip.mp4',mime:'video/mp4',duration:1,width:32,height:32,
+    dataBase64:mp4.toString('base64'),thumbBase64:'/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAgDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCLAGVxf//Z'};
+  await f.worker.request('onebot',{echo:'movie',action:'message.send',params:{peerId:'654321',parts:[part]}});
+  const call=f.calls.find(row=>row[0]==='send');
+  assert.ok(call);
+  const {elementType,videoElement}=call[3][0];
+  assert.equal(elementType,5);
+  assert.equal(videoElement.fileFormat,2);assert.equal(videoElement.fileTime,1);
+  assert.equal(videoElement.thumbWidth,8);
+  assert.deepEqual(fs.readFileSync(videoElement.thumbPath.get(0)),Buffer.from(part.thumbBase64,'base64'));
+  assert.deepEqual(fs.readFileSync(videoElement.filePath),mp4);
+  f.messages().onMsgInfoListUpdate([{guildId:call[2].guildId,senderUid:'u_self',peerUid:'u_peer',chatType:1,sendStatus:2,msgId:'890'}]);
+  assert.equal(fs.existsSync(videoElement.filePath),false);assert.equal(fs.existsSync(videoElement.thumbPath.get(0)),false);
+});
+
+test('history exposes native send status only for records authored by the authenticated QQ', async () => {
+  const f=fixture(); await f.auth();
+  f.msg.getMsgsIncludeSelf=peer=>({result:0,msgList:[
+    ...[0,1,2,3,77].map((sendStatus,i)=>({...peer,msgId:String(700+i),senderUid:'u_self',senderUin:'123456',sendStatus,elements:[]})),
+    {...peer,msgId:'710',senderUid:'u_peer',senderUin:'654321',sendStatus:2,elements:[]},
+    {...peer,msgId:'711',senderUid:'u_peer',senderUin:'123456',sendStatus:2,elements:[]},
+  ]});
+  await f.worker.request('onebot',{action:'history.list',echo:'own-status',params:{peerId:'654321',limit:10}});
+  const rows=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='own-status').data.data.messages;
+  assert.deepEqual(rows.map(row=>row.nativeSendStatus),[0,1,2,3,undefined,undefined,undefined]);
+});
+
+test('native private operations confirm an exact friend from the current roster when indexes are cold', async () => {
+  for (const action of ['send_private_msg', 'message.send']) {
+    const f = fixture();
+    await f.auth();
+    f.profile.getUidByUin = () => new Map();
+    f.buddy.isBuddy = () => false;
+    f.buddy.getBuddyListV2 = () => ({result:0, data:[{buddyUids:['u_peer']}]});
+    const params = action === 'message.send'
+      ? {peerId:'654321',parts:[{type:'face',faceId:14}]} : {user_id:'654321',message:'hello'};
+    await f.worker.request('onebot', {action,params,echo:action});
+    const send = f.calls.find(call=>call[0]==='send');
+    assert.equal(send?.[2].peerUid, 'u_peer');
+    f.messages().onMsgInfoListUpdate([{peerUid:'u_peer',senderUid:'u_self',guildId:send[2].guildId,sendStatus:2,msgId:'901'}]);
+    assert.equal(f.frames.find(frame=>frame.event==='onebot' && frame.data?.echo===action).data.data.message_id, '901');
+  }
+});
+
+test('cold roster membership is checked again before the native send', async () => {
+  const f = fixture();
+  await f.auth();
+  let member = true;
+  f.buddy.isBuddy = () => false;
+  f.buddy.getBuddyListV2 = () => ({result:0,data:[{buddyUids:member?['u_peer']:[]}]});
+  f.msg.generateMsgUniqueId = () => {member=false; return '901';};
+  await expectNativeRejected(f, {action:'message.send',echo:'removed-before-send',params:{
+    peerId:'654321',parts:[{type:'face',faceId:14}],
+  }}, 'PEER_UNVERIFIED');
+  assert.equal(member, false);
+  assert.equal(f.calls.some(call=>call[0]==='send'), false);
+});
+
+test('private inbound accepts a cold friend from the current native roster and then honors removal', async () => {
+  const f = fixture();
+  await f.auth();
+  f.buddy.isBuddy = () => false;
+  let member = true;
+  f.buddy.getBuddyListV2 = () => ({result:0,data:[{buddyUids:member?['u_peer']:[]}]});
+  f.messages().onRecvMsg([inboundRecord({senderUin:'654321',peerUin:'654321',msgId:'55'})]);
+  await new Promise(resolve=>setImmediate(resolve));
+  member = false;
+  f.messages().onRecvMsg([inboundRecord({senderUin:'654321',peerUin:'654321',msgId:'56'})]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(inboundEvents(f).map(event=>event.data.message_id), ['55']);
+});
+
+test('scoped contact list uses the live buddy roster and exact numbers when profile indexes are cold', async () => {
+  const f=fixture(); await f.auth();
+  f.buddy.isBuddy=()=>false;
+  f.buddy.getBuddyListV2=()=>({result:0,data:[{buddyUids:['u_peer','u_other']}]});
+  f.profile.getUidByUin=()=>new Map();
+  f.profile.getCoreAndBaseInfo=()=>new Map();
+  f.uix.getUin=uids=>({uinInfo:new Map(uids.map(uid=>[uid,uid==='u_peer'?'654321':'555555']))});
+  f.buddy.getBuddyRemark=uids=>new Map(uids.map(uid=>[uid,uid==='u_peer'?'Known':'Other']));
+  await f.worker.request('onebot',{action:'contacts.list',echo:'scoped-cold-list',params:{scopePeerIds:['654321']}});
+  const result=f.frames.find(frame=>frame.event==='onebot' && frame.data?.echo==='scoped-cold-list');
+  assert.deepEqual(result.data.data.contacts,[{peerId:'654321',name:'',remark:'Known'}]);
+});
+
+
+test('QQ uploads use the image path allocated by the native media service', async t => {
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dataRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'momo-qq-upload-')));
+  t.after(() => fs.rmSync(dataRoot, {recursive:true, force:true}));
+  const f = fixture({dataRoot}); await f.auth();
+  let allocated;
+  f.msg.getRichMediaFilePathForGuild = request => {
+    assert.equal(request.elementType, 2);
+    assert.equal(request.elementSubType, 0);
+    const parent = path.join(dataRoot, 'account', 'nt_data', 'Pic', 'Ori');
+    fs.mkdirSync(parent, {recursive:true});
+    allocated = path.join(parent, request.md5HexStr + '.gif');
+    return allocated;
+  };
+  const dataBase64 = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  await f.worker.request('onebot', {action:'media.send', echo:'native-cache', params:{peerId:'654321',name:'test.gif',mime:'image/gif',dataBase64}});
+  const picture = f.calls.find(row => row[0] === 'send')[3][0].picElement;
+  assert.equal(picture.sourcePath, allocated);
+  assert.equal(fs.readFileSync(allocated).toString('base64'), dataBase64);
+  assert.equal(picture.picType, 2000);
 });

@@ -217,6 +217,33 @@ def test_fixed_official_catalog_checks_download_identity(integration, monkeypatc
     assert host.calls[-1]["id"] == "momo.minecraft" and host.calls[-1]["binding"]
 
 
+
+def test_official_refresh_upgrades_only_its_pinned_mod_and_preserves_newer_local_version(integration, monkeypatch):
+    host, build = integration
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    monkeypatch.setattr(mods, "_OFFICIAL_CATALOG", tuple(
+        {**row, "version": "1.10.0"} if row["id"] == "momo.qq" else row for row in mods._OFFICIAL_CATALOG))
+    catalog = {row["id"]:row["version"] for row in mods.official_catalog()}
+    assert catalog == {"momo.qq":"1.10.0", "momo.minecraft":"1.0.0"}
+    offered = build("momo.qq", version="1.10.0").getvalue()
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        assert url.endswith("/v1.10.0/momo.qq-1.10.0.momomod")
+        class Response:
+            def raise_for_status(self): pass
+            def iter_bytes(self, chunk): yield offered
+        yield Response()
+
+    monkeypatch.setattr(mods.httpx, "stream", download)
+    mods.install(build("momo.qq", version="1.9.0"))
+    assert mods.install_official("momo.qq")["version"] == "1.10.0"
+    mods.install(build("momo.qq", version="1.11.0"))
+    mods.set_enabled("momo.qq", True)
+    before = mods.integration_root("momo.qq")
+    assert mods.install_official("momo.qq")["version"] == "1.11.0"
+    assert mods.integration_root("momo.qq") == before
+
 def test_clean_profile_hides_phone_and_game(monkeypatch):
     monkeypatch.setattr(phone.social, "get", lambda p: {"enabled": True})
     assert phone.snapshot()["apps"] == []

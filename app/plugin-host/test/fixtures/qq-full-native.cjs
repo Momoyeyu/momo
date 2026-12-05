@@ -15,7 +15,107 @@ const profile={getUidByUin:(_source,uins)=>new Map([...ids].filter(([,uin])=>uin
 const remarks=new Map();
 const buddy={getBuddyRemark:uids=>new Map(uids.filter(uid=>remarks.has(uid)).map(uid=>[uid,remarks.get(uid)])),setBuddyRemark:({uid,remark})=>{trace('setBuddyRemark');remarks.set(uid,remark);return {result:0};},isBuddy:uid=>friends.has(uid),addKernelBuddyListener:listener=>{buddyListener=listener;},getBuddyListV2:()=>{trace('getBuddyListV2');return {result:0,data:[{buddyUids:[...friends]}]};},getBuddyReq:()=>{trace('getBuddyReq');queueMicrotask(()=>buddyListener.onBuddyReqChange({buddyReqs:structuredClone(requests)}));},approvalFriendRequest:args=>{trace('approvalFriendRequest',{approve:args.accept});requests=requests.map(row=>({...row,isDecide:true,isAgreed:args.accept,reqType:args.accept?6:7}));if(args.accept)friends.add(args.friendUid);return Promise.resolve();}};
 const group={addKernelGroupListener:listener=>{groupListener=listener;},getGroupList:()=>{trace('getGroupList');queueMicrotask(()=>groupListener.onGroupListUpdate(0,structuredClone(groups)));},getAllMemberList:()=>{trace('getAllMemberList');return{errCode:0,result:{infos:new Map(members)}};},modifyGroupName:(groupId,name)=>{trace('modifyGroupName',{groupId,name});groups[0].groupName=name;return{errCode:0};},setGroupShutUp:(groupId,enabled)=>{trace('setGroupShutUp',{groupId,enabled});return{errCode:0};},setMemberShutUp:(groupId,list)=>{trace('setMemberShutUp',{groupId,list});return{errCode:0};},kickMember:(groupId,uids)=>{trace('kickMember',{groupId,uids});for(const uid of uids)members.delete(uid);return Promise.resolve();}};
-const msg={addKernelMsgListener:listener=>{msgListener=listener;},generateMsgUniqueId:()=>String(++unique),sendMsg:(_unused,peer,elements)=>{trace('sendMsg',{chatType:peer.chatType,peerUid:peer.peerUid,elementTypes:elements.map(item=>item.elementType)});queueMicrotask(()=>msgListener.onMsgInfoListUpdate([{...peer,senderUid:'u_self',sendStatus:2,msgId:'message-'+peer.guildId}]));return Promise.resolve({result:0});},getMsgsIncludeSelf:peer=>{trace('getMsgsIncludeSelf',{peerUid:peer.peerUid});return{result:0,msgList:history(peer)};},getMsgsByMsgId:peer=>{trace('getMsgsByMsgId',{peerUid:peer.peerUid});return{result:0,msgList:history(peer)};},downloadRichMedia:args=>{trace('downloadRichMedia',{elementId:args.elementId});fs.writeFileSync(args.filePath,args.elementId==='70002'?Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAE0lEQVR4nGP8z0AYMBGhZpgrAgAwUAEPZ+AT8AAAAABJRU5ErkJggg==','base64'):'fixture bytes',{mode:0o600});queueMicrotask(()=>msgListener.onRichMediaDownloadComplete({msgId:args.msgId,msgElementId:args.elementId,fileErrCode:0,filePath:args.filePath}));return Promise.resolve();}};
+const animatedSticker = Buffer.from('R0lGODlhAgACAIEAAJlVAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQADAAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQBDAABACwAAAAAAgACAIEiAIgAAAAAAAAAAAAIBgABCAQQEAA7', 'base64');
+const stickerRecord = peer => ({...peer, msgId:'90011', senderUid:'u_peer', senderUin:'20002', elements:[
+  {elementType:2, elementId:'71001', picElement:{fileName:'fixture-sticker.gif',fileSize:String(animatedSticker.length),picSubType:1}}
+]});
+const {createHash} = require('node:crypto');
+const loopback = new Map();
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAE0lEQVR4nGP8z0AYMBGhZpgrAgAwUAEPZ+AT8AAAAABJRU5ErkJggg==','base64');
+const msg = {
+  addKernelMsgListener(listener) {msgListener=listener;},
+  generateMsgUniqueId() {return String(++unique);},
+  sendMsg(_unused, peer, elements) {
+    const payloadHashes=[], stickerHashes=[];
+    for (const element of elements) {
+      const file=element.picElement?.sourcePath ?? element.fileElement?.filePath ?? element.pttElement?.filePath ?? element.videoElement?.filePath;
+      if (!file) continue;
+      const bytes=fs.readFileSync(file);
+      payloadHashes.push(createHash('sha256').update(bytes).digest('hex'));
+      if (element.picElement?.picSubType === 1) stickerHashes.push(createHash('md5').update(bytes).digest('hex'));
+      if (process.env.QQ_FIXTURE_MEDIA_LOOPBACK === '1') {
+        // Re-inject only bytes actually submitted by the signed worker. Source files
+        // may disappear after send confirmation; QQ normally owns its own copy.
+        const inbound=structuredClone(element); inbound.elementId='72001';
+        if (inbound.picElement) delete inbound.picElement.sourcePath;
+        if (inbound.fileElement) delete inbound.fileElement.filePath;
+        if (inbound.videoElement) { delete inbound.videoElement.filePath; delete inbound.videoElement.thumbPath; }
+        if (inbound.pttElement) delete inbound.pttElement.filePath;
+        loopback.set(peer.peerUid, {bytes,element:inbound});
+      }
+    }
+    trace('sendMsg',{chatType:peer.chatType,peerUid:peer.peerUid,elementTypes:elements.map(item=>item.elementType),stickerHashes,payloadHashes});
+    queueMicrotask(()=>msgListener.onMsgInfoListUpdate([{...peer,senderUid:'u_self',sendStatus:2,msgId:'message-'+peer.guildId}]));
+    return Promise.resolve({result:0});
+  },
+  getMsgsBySeqList(peer, seqs) {
+    trace('getMsgsBySeqList',{peerUid:peer.peerUid});
+    const original={...peer,msgId:'90042',msgSeq:'42',senderUid:'u_peer',senderUin:'20002',
+      elements:[{elementType:1,textElement:{content:'Original by the quoted contact'}}]};
+    return {result:0,msgList:seqs.includes('42')?[{...original,msgSeq:'40'},original]:[]};
+  },
+  getMsgsIncludeSelf(peer) {trace('getMsgsIncludeSelf',{peerUid:peer.peerUid});return {result:0,msgList:history(peer)};},
+  multiForwardMsgWithComment(rows,src,dst) {
+    trace('multiForwardMsgWithComment',{ids:rows.map(row=>row.msgId),samePeer:src.peerUid===dst.peerUid});
+    queueMicrotask(()=>msgListener.onMsgInfoListUpdate([{...dst,senderUid:'u_self',sendStatus:2,msgId:'90199'}]));
+    return {result:0};
+  },
+  getMultiMsg(peer,root,parent) {
+    trace('getMultiMsg',{same:root===parent});
+    if(root!=='90097'||parent!==root)return {result:1};
+    return {result:0,msgList:[{sendMemberName:'Excerpt',elements:[{elementType:1,textElement:{content:'Quoted fixture'}}]}]};
+  },
+  getMsgsByMsgId(peer, ids) {
+    trace('getMsgsByMsgId',{peerUid:peer.peerUid});
+    let records=history(peer);
+    if (ids.includes('90097')) records=[...records,{...peer,msgId:'90097',senderUid:'u_peer',senderUin:'20002',
+      elements:[{elementType:16,elementId:'72097',multiForwardMsgElement:{resId:'fixture-forward'}}]}].filter(row=>ids.includes(row.msgId));
+    if (ids.includes('90011')) records=[stickerRecord(peer)];
+    if (ids.includes('90031')) records=[{...peer, msgId:'90031', senderUid:'u_peer', senderUin:'20002',
+      elements:Array.from({length:260}, (_, i)=>({elementType:777,elementId:String(81000+i)}))}];
+    if (ids.includes('90021')) {
+      const echo=loopback.get(peer.peerUid);
+      records=echo ? [{...peer,msgId:'90021',senderUid:'u_peer',senderUin:'20002',elements:[echo.element]}] : [];
+    }
+    if (ids.includes('90022')) {
+      // Model the native download of an MP4 encoded as a video element.
+      const media=loopback.get(peer.peerUid);
+      if (media?.bytes.toString('ascii',4,8) !== 'ftyp') throw Error('Missing fixture video bytes');
+      const videoElement={fileName:'clip.mp4',fileSize:String(media.bytes.length)};
+      records=[{...peer,msgId:'90022',senderUid:'u_peer',senderUin:'20002',elements:[{elementType:5,elementId:'72001',videoElement}]}];
+    }
+    return {result:0,msgList:records};
+  },
+  downloadRichMedia(args) {
+    trace('downloadRichMedia',{elementId:args.elementId});
+    let data=Buffer.from('fixture bytes');
+    if (args.elementId==='70002') data=png;
+    if (args.elementId==='71001') data=animatedSticker;
+    if (args.elementId==='72001') data=loopback.get(args.peerUid).bytes;
+    fs.writeFileSync(args.filePath,data,{mode:0o600});
+    queueMicrotask(()=>msgListener.onRichMediaDownloadComplete({msgId:args.msgId,msgElementId:args.elementId,fileErrCode:0,filePath:args.filePath}));
+    return Promise.resolve();
+  },
+};
+// Deterministic stand-in for QQ's favorite index. Its files live only in this
+// isolated SDK profile; the production worker still performs all lookups and sends.
+const favorites = new Map();
+msg.fetchFavEmojiList = (_start, count) => {
+  trace('fetchFavEmojiList');
+  return {result:0, emojiInfoList:[...favorites.values()].slice(0, count)};
+};
+msg.addFavEmoji = params => {
+  const bytes = fs.readFileSync(params.emojiPath);
+  const md5 = require('node:crypto').createHash('md5').update(bytes).digest('hex');
+  if (params.md5.toLowerCase() !== md5 || Number(params.fileSize) !== bytes.length) return {result:1};
+  const directory = path.join(dataRoot, 'fixture-favorites');
+  fs.mkdirSync(directory, {recursive:true, mode:0o700});
+  const emoOriginalPath = path.join(directory, md5+path.extname(params.fileName));
+  fs.writeFileSync(emoOriginalPath, bytes, {mode:0o600});
+  favorites.set(md5, {md5, emoOriginalPath, desc:'Synthetic sticker', resId:md5});
+  trace('addFavEmoji', {md5});
+  return {result:0};
+};
 const session={init:(_config,depends,_dispatcher,listener)=>{queueMicrotask(()=>{listener.onOpentelemetryInit({is_init:true});depends.onMSFStatusChange(2,1);});},getUixConvertService:()=>({getUin:uids=>({uinInfo:new Map([...ids].filter(([uid])=>uids.includes(uid)))})}),getProfileService:()=>profile,getBuddyService:()=>buddy,getGroupService:()=>group,getMsgService:()=>msg,getMSFService:()=>({getServerTime:()=>String(Date.now())})};
 const loginMode = process.env.QQ_FIXTURE_LOGIN || 'interactive';
 const authenticate = () => loginListener.onQRCodeLoginSucceed({uin:'10001', uid:'u_self'});

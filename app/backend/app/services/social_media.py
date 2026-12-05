@@ -2,6 +2,9 @@
 from __future__ import annotations
 import base64
 import hashlib
+import io
+import codecs
+import wave
 import json
 import os
 from pathlib import Path
@@ -14,7 +17,7 @@ from .social import social, SocialError
 
 MAX_BYTES=8*1024*1024
 MAX_TOTAL=64*1024*1024
-MIMES={'image/png','image/jpeg','image/webp','audio/wav','audio/x-wav','audio/mpeg','audio/ogg','video/mp4','application/pdf','text/plain','application/octet-stream'}
+MIMES={'image/png','image/jpeg','image/webp','image/gif','audio/wav','audio/x-wav','audio/mpeg','audio/ogg','video/mp4','application/pdf','text/plain','application/octet-stream'}
 lock=threading.RLock()
 
 def binding():
@@ -68,7 +71,7 @@ def listing(audience='owner'):
             except (OSError,ValueError,SocialError):continue
         return items[:200]
 
-def store(name,mime,data,*,audience='owner',expected=None):
+def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
     name=str(name or '')
     if (not name or len(name)>160 or name in {'.','..'} or any(ord(c)<32 or c in '/\\' for c in name)
         or Path(name).suffix.lower() in {'.exe','.dll','.app','.sh','.bat','.cmd','.ps1','.js','.html','.svg'}):
@@ -77,11 +80,25 @@ def store(name,mime,data,*,audience='owner',expected=None):
         raise SocialError('Unsupported attachment or size exceeds 8 MiB')
     with social.lock, lock:
         root=_root(expected)
+        if source_ref:
+            digest = hashlib.sha256(data).hexdigest()
+            for entry in root.glob('*.json'):
+                if not re.fullmatch('[a-f0-9]{32}', entry.stem):
+                    continue
+                try:
+                    old = _metadata(root, entry.stem)
+                    if (old.get('sourceRef') == source_ref and old.get('sha256') == digest
+                            and old.get('audience') == audience and (root / (entry.stem + '.bin')).is_file()):
+                        return {key: old[key] for key in ('mediaId', 'name', 'mime', 'size')}
+                except (OSError, ValueError, SocialError):
+                    continue
         sizes=[f.lstat().st_size for f in root.glob('*.bin')]
         if len(sizes)>=200 or sum(sizes)+len(data)>MAX_TOTAL:
             raise SocialError('Attachment library is full; remove files first')
         media_id=uuid.uuid4().hex
         item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience}
+        if source_ref:
+            item.update(sourceRef=source_ref, sha256=digest)
         paths=[]
         try:
             for suffix,content in [('bin',data),('json',json.dumps(item,ensure_ascii=False).encode())]:
@@ -116,4 +133,46 @@ def store_result(result,*,audience,expected=None):
     if not isinstance(result.get('dataBase64'),str) or len(result['dataBase64'])>4*((MAX_BYTES+2)//3):raise SocialError('Invalid attachment result')
     try:data=base64.b64decode(result['dataBase64'],validate=True)
     except (KeyError,ValueError,TypeError):raise SocialError('Invalid attachment result') from None
-    return store(result.get('name'),result.get('mime'),data,audience=audience,expected=expected)
+    name, mime = result['name'], result['mime']
+    metadata = {}
+    if mime == 'audio/x-momo-pcm16':
+        from . import asr, dialogue_input
+        from .prompt import conversation_lang
+        pcm = dialogue_input.pcm_bytes(data, mime)
+        buffer = io.BytesIO()
+        with wave.open(buffer, 'wb') as output:
+            output.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            output.writeframes(pcm)
+        data, mime = buffer.getvalue(), 'audio/wav'
+        name = Path(name).stem + '.wav'
+        try:
+            metadata['transcript'] = dialogue_input.transcribe(pcm, conversation_lang(state.load()))
+        except (ValueError, asr.AsrError):
+            metadata['transcriptionStatus'] = 'unavailable'
+    elif mime.startswith('image/'):
+        from . import vision
+        try:
+            metadata = vision.prepare_qq_preview(data, expected, {})
+        except (ValueError, OSError):
+            metadata['previewStatus'] = 'unavailable'
+    elif name.lower().endswith(('.txt', '.md', '.csv', '.json', '.log', '.yaml', '.yml')) or mime == 'text/plain':
+        try:
+            limit = 8192
+            text = codecs.getincrementaldecoder('utf-8-sig')().decode(data[:limit], final=len(data) <= limit)
+            if not any(ord(char) < 32 and char not in '\r\n\t' for char in text):
+                metadata.update(text=text[:3000], textTruncated=len(data)>limit or len(text)>3000)
+        except UnicodeDecodeError:
+            pass
+    elif result.get('kind') == 'video':
+        from . import qq_video, vision
+        try:
+            info = qq_video.inspect_mp4(data)
+            metadata.update(duration=info['duration'], frame='first',
+                            **vision.prepare_qq_preview(info['thumbnail'], expected, {}))
+            mime = 'video/mp4'
+        except (ValueError, OSError):
+            metadata['previewStatus'] = 'unavailable'
+    params = expected['params']
+    source = [expected['peerId'], params['messageId'], params['elementId']]
+    saved = store(name, mime, data, audience=audience, expected=expected, source_ref=source)
+    return {**saved, **metadata}

@@ -103,7 +103,10 @@ export default function ModsPanel(){
     void run('/api/mods/'+mod.id, jsonInit('PATCH', {enabled}));
   }
   const name=item?.name??'';
-  const entries=view==='installed' ? mods : catalog?.filter(mod=>!mods.some(owned=>owned.id===mod.id))??[];
+  const entries=view==='installed' ? mods : catalog?.filter(mod=>{
+    const owned=mods.find(item=>item.id===mod.id);
+    return !owned || mod.version.localeCompare(owned.version,'en',{numeric:true})>0;
+  })??[];
   const filterable=entries.length>5;
   const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
   const paging=clampPage(page,matches.length,5);
@@ -158,7 +161,7 @@ export default function ModsPanel(){
               tip={code('removeIcon')} danger disabled={busy} onClick={()=>open({id:mod.id,mode:'remove'})}/>
           </Cluster> : <>
             {!mod.compatible&&<span className="config-value">{code('platformUnavailable')}</span>}
-            {button('install',()=>void run('/api/mods/official/'+mod.id,{method:'POST'}),!mod.compatible,pending==='/api/mods/official/'+mod.id)}
+            {button(mods.some(owned=>owned.id===mod.id)?'update':'install',()=>void run('/api/mods/official/'+mod.id,{method:'POST'}),!mod.compatible,pending==='/api/mods/official/'+mod.id)}
           </>}
         </FieldRow>)}
       </div>

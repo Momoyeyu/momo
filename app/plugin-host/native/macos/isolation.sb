@@ -22,3 +22,5 @@
 (deny network*)
 ; QQ platform client only; the control transport uses inherited stdio, no listener.
 (allow network-outbound (remote tcp) (remote udp))
+; macOS resolves CDN hostnames through this system Unix socket.
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
