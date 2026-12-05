@@ -22,7 +22,8 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   for(const label of policyLabels)await expect(dialog.getByRole('switch',{name:label,exact:true})).toBeEnabled();
   const permissions=dialog.locator('#social-panel-permissions');
-  await expect(permissions.getByRole('switch')).toHaveCount(policyLabels.length+1); // Includes the contact allowlist.
+  await expect(permissions.getByRole('switch')).toHaveCount(policyLabels.length+2);
+  await expect(permissions.getByRole('switch',{name:'群聊主动回复',exact:true})).toBeDisabled();
   await page.mouse.move(15,15);
   await expect.poll(()=>permissions.evaluate(el=>Math.abs(el.getBoundingClientRect().left-el.closest('.social-viewport')!.getBoundingClientRect().left))).toBeLessThan(1);
   await page.screenshot({path:info.outputPath('qq-basic-permissions.png')});
@@ -30,7 +31,7 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await dialog.getByRole('switch',{name:'仅与白名单聊天',exact:true}).click();
   await expect(dialog.getByText('输入后按回车或点添加；粘贴多个号码可用空格、逗号或换行分隔。',{exact:true})).toHaveCount(0);
   await expect(dialog.getByText('白名单为空，所有联系人均暂停处理。',{exact:true})).toHaveCount(0);
-  await expect(dialog.locator('.social-scope-heading .hint')).toHaveAttribute('data-tip',/白名单为空/);
+  await expect(dialog.locator('.social-allowlist .social-scope-heading .hint')).toHaveAttribute('data-tip',/白名单为空/);
   await page.mouse.move(15,15);await page.waitForTimeout(450);
   await expect(dialog.getByRole('switch',{name:'仅与白名单聊天',exact:true})).toHaveAttribute('aria-checked','true');
   await page.screenshot({path:info.outputPath('qq-clean-permissions.png')});
@@ -68,6 +69,74 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
     expect(write).not.toHaveProperty('expectedSelfId');
     for(const key of basicKeys) expect(write.permissions??{}).not.toHaveProperty(key);
   }
+});
+
+for (const width of [960,1280]) test(`QQ permission switches preserve geometry and scroll at ${width}`, async ({page,request}, info) => {
+  await page.setViewportSize({width,height:width*9/16});
+  const original=(await (await request.get('/api/social/accounts')).json()).accounts[0];
+  const groups=[{peerId:'34567'}], contacts=[{peerId:'45678'}], recipients=['56789'];
+  let account={...original,permissions:{...original.permissions,groups:false,groupManagement:false,groupProactiveReply:true,proactive:false},
+    allowlistEnabled:false,allowlist:contacts,groupAllowlist:groups,proactivePolicy:{...original.proactivePolicy,recipientIds:recipients}};
+  const writes:Record<string,any>[]=[];
+  await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
+  await page.route(/\/api\/social\/accounts\/qq$/,async route=>{
+    const body=route.request().postDataJSON();
+    writes.push(body);
+    account={...account,...body,permissions:{...account.permissions,...body.permissions},policyRevision:account.policyRevision+1};
+    await route.fulfill({json:account});
+  });
+  await openModSettings(page,'QQ');
+  const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});
+  await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  const pane=dialog.getByRole('tabpanel',{name:'权限',exact:true});
+  await expect.poll(()=>pane.evaluate(el=>Math.abs(el.getBoundingClientRect().left-el.parentElement!.parentElement!.getBoundingClientRect().left))).toBeLessThan(1);
+
+  const layout=()=>pane.evaluate(el=>{
+    const rect=(item:Element)=>{
+      const {x,y,width,height}=item.getBoundingClientRect();
+      return [x,y,width,height];
+    };
+    return {
+      scroll:[el.scrollTop,el.scrollHeight,el.clientHeight,el.scrollWidth],
+      dialog:rect(el.closest('[role=dialog]')!),
+      controls:Array.from(el.querySelectorAll('.opt-row, input, button, .social-contact-list')).map(rect),
+    };
+  });
+  const groupReply=pane.getByRole('switch',{name:'群聊主动回复',exact:true});
+  const editGroup=pane.getByRole('textbox',{name:'添加群号',exact:true});
+  const editContact=pane.getByRole('textbox',{name:'添加 QQ 号',exact:true});
+  const editRecipient=pane.getByRole('textbox',{name:'允许主动联系',exact:true});
+  await expect(groupReply).toBeChecked();
+  for(const el of [groupReply,editGroup,editContact,editRecipient])await expect(el).toBeDisabled();
+  let count=0;
+  for(const [label,key,editor] of [
+    ['群聊','groups',editGroup], ['仅与白名单聊天','allowlistEnabled',editContact],
+    ['主动私信','proactive',editRecipient],
+  ] as const){
+    const control=pane.getByRole('switch',{name:label,exact:true});
+    for(const on of [true,false]){
+      await control.scrollIntoViewIfNeeded();
+      const before=await layout();
+      if(label==='群聊' && !on)await page.screenshot({path:info.outputPath(`group-on-${width}.png`)});
+      await control.click();
+      await expect.poll(()=>writes.length).toBe(++count);
+      await expect(dialog.locator('.social-save-state')).toHaveText('已保存');
+      expect(writes.at(-1)).toEqual(key==='allowlistEnabled'?{allowlistEnabled:on}:{permissions:{[key]:on}});
+      if(on)await expect(editor).toBeEnabled();else await expect(editor).toBeDisabled();
+      if(label==='群聊'){
+        if(on)await expect(groupReply).toBeEnabled();else await expect(groupReply).toBeDisabled();
+        await expect(groupReply).toBeChecked();
+        if(!on)await page.screenshot({path:info.outputPath(`group-off-${width}.png`)});
+      }
+      expect(await layout()).toEqual(before);
+    }
+  }
+  expect(account.groupAllowlist).toEqual(groups);
+  expect(account.allowlist).toEqual(contacts);
+  expect(account.proactivePolicy.recipientIds).toEqual(recipients);
+  await expect(pane.getByRole('button',{name:'移除群号 34567'})).toBeDisabled();
+  for(const trigger of await pane.locator('.social-policy-grid button[aria-haspopup=listbox]').all())
+    await expect(trigger).toBeDisabled();
 });
 
 test('legacy basic capability flags cannot disable built-in QQ support',async({request})=>{
@@ -114,7 +183,7 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
       await page.mouse.wheel(0,10000);
       return panel.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop));
     }).toBeLessThan(2);
-    const bottom=tab==='权限'?panel.locator('.social-group-policy'):panel.getByText('scroll-record-34',{exact:true});
+    const bottom=tab==='权限'?panel.locator('.social-proactive-policy .opt-row').last():panel.getByText('scroll-record-34',{exact:true});
     const target=await bottom.boundingBox();const clip=await dialog.locator('.social-viewport').boundingBox();
     expect(target!.y+target!.height).toBeLessThanOrEqual(clip!.y+clip!.height+1);
     await expect(dialog.getByRole('button',{name:'返回',exact:true})).toBeInViewport();
@@ -169,7 +238,8 @@ test('QQ settings show native account, contact and group names while policy uses
     await expect(number).toHaveCount(0);
   }
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
-  const labels=dialog.locator('.social-contact-list li > span');
-  await expect(labels).toHaveText(['小岚','阿木','周末联机']);
-  await expect(labels.first()).toHaveAttribute('title','20002');
+  const contacts=dialog.getByRole('list',{name:'已允许的 QQ 号'}).locator('li > span');
+  await expect(contacts).toHaveText(['小岚','阿木']);
+  await expect(contacts.first()).toHaveAttribute('title','20002');
+  await expect(dialog.locator('.social-group-policy li > span')).toHaveText('周末联机');
 });

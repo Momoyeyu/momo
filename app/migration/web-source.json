@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "6bba724bc509e4b92e416967ae00ca0870a1e61e",
+  "revision": "45dfaec3f8c403259071d6fd6c6809994a9f2bbd",
   "checks": [
-    "https://github.com/Momoyeyu/momo-web/actions/runs/47439934673"
+    "https://github.com/Momoyeyu/momo-web/actions/runs/47474761471"
   ],
   "files": {
     "app/.env.example": {
@@ -1128,17 +1128,17 @@
     },
     "app/frontend/e2e/22-social-ui.spec.ts": {
       "source": "frontend/e2e/22-social-ui.spec.ts",
-      "sha256": "baeac71ad8e0a3702db2189421c6bd956db253e09a6c8955028dfa8ae1a55ad7",
+      "sha256": "aa2c9e6348442d2e11a7473ed282a98173c50c8d03fe51c7c132fbb0130612c5",
       "mode": 33188
     },
     "app/frontend/e2e/25-qq-managed-login.spec.ts": {
       "source": "frontend/e2e/25-qq-managed-login.spec.ts",
-      "sha256": "790cc3317f78ca420f1afc398efde673fd040124585a69cb7535a2884d5a9c59",
+      "sha256": "178ead6f04de86826e1db62b6552f69926d86752aaf0b2b7089a544b1583a675",
       "mode": 33188
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "e57fc62cf8a838c4acda9dea96b4778b4fef0fa6ee4e8179fcb0524f3ee7d8fd",
+      "sha256": "4e2cc7d0fb0f82248dd3c59fce6f4a45dc5cddabad5e85809b25a261c840dd35",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
@@ -3543,17 +3543,17 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "21196694bb5374422c93a729f299c3e030863b88b083ecbb17db57409456dbaa",
+      "sha256": "94fb9cd6d18d7b0746c16e1f30cfa78cf09da76116607e08e5e97d94447b0b05",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.test.tsx",
-      "sha256": "99d154ef40e0e141bffea2f90d7f03426bada636b6e9778ce9593085a38335fb",
+      "sha256": "f21f4f4e75eb696a43639348d6b36fb74771b049e680d5aa8b7b713c701e4e18",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.tsx": {
       "source": "frontend/src/pages/settings/QQLoginPanel.tsx",
-      "sha256": "959c1d6b480e6b6d3c789c001b79936fc2a1f919f925e5b3731f560a74d9d20e",
+      "sha256": "2887492687d52487059dbb8ad4cf60d8308fab28ce92c0996469b6fe04dfa4f8",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQMediaLibrary.tsx": {
@@ -3568,12 +3568,12 @@
     },
     "app/frontend/src/pages/settings/QQScopeEditor.tsx": {
       "source": "frontend/src/pages/settings/QQScopeEditor.tsx",
-      "sha256": "582a3bb1d1e9c65ecc4fc2529810ac7b3f5693f6edb4292af1934543b5ee4005",
+      "sha256": "e6c0cde80636556667734efe59d8de5c4281f8aba1e3a5de1f60c242fb0ee3d9",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQSettings.tsx": {
       "source": "frontend/src/pages/settings/QQSettings.tsx",
-      "sha256": "5ccdac4b332deaa6a4427e6e01d71add18f006c24360f7ba033f4829654af75a",
+      "sha256": "bb81c03e585f82ed237920695cbe87a03d72b024f41b0240060e8fc2e89c9465",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/RetiredSocialRecords.tsx": {
@@ -3983,7 +3983,7 @@
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "deba663b70f489d28012f04e676ea8fc3a321f02304dd30f40a193180adcd5dc",
+      "sha256": "9731381b3d13f7487593d0125e190481d517a34dd972d1192974f7b483c597bb",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {

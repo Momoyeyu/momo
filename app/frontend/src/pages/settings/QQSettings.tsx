@@ -73,8 +73,8 @@ export default function QQSettings({onClose}:{onClose:()=>void}){
       <DialogBackButton onClick={onClose}/>
       <h2>{provider}</h2>
       <span className="muted">{t('social.accountSettings')}</span>
+      {error&&<p role="alert" className="social-error qq-load-error">{t('social.loadError')}</p>}
     </header>
-    {error&&<p role="alert" className="social-error">{t('social.loadError')}</p>}
     {account?<Suspense fallback={loading}>
       <QQAccountSettings account={account} runtime={runtime} runtimeError={runtimeError}
         busy={busy} pendingAction={pendingAction} onLogin={()=>void run('begin')}

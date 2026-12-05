@@ -8,8 +8,8 @@ import QQLoginPanel from './QQLoginPanel';
 const idle:QQRuntimeState={provider:'qq',status:'idle',running:false,connected:false,actualSelfId:null,attemptId:null,error:null,executorQuiescent:true,qr:null};
 const render=(runtime:QQRuntimeState|null,busy=false,messagingPaused=false,selfNickname?:string)=>renderToStaticMarkup(createElement(QQLoginPanel,{runtime,error:null,busy,pendingAction:null,messagingPaused,selfNickname,onLogin:()=>{},onLogout:()=>{}}));
 describe('QQ login exposes only the current lifecycle operation',()=>{
-  it('offers neither login nor logout before a reliable status arrives',()=>{
-    const html=render(null);expect(html).not.toMatch(/<button[^>]*>登录 QQ<\/button>/);expect(html).not.toContain('>退出登录</button>');
+  it('keeps the login action in place and disabled until a reliable status arrives',()=>{
+    const html=render(null);expect(html).toMatch(/<button[^>]*disabled=""[^>]*>登录 QQ<\/button>/);expect(html).not.toContain('>退出登录</button>');
   });
   it('offers generic Login for cached idle, without Logout or QR maintenance controls',()=>{
     const html=render(idle);expect(html).toContain('>登录 QQ</button>');

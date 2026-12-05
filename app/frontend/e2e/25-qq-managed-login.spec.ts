@@ -59,14 +59,14 @@ test('a failed initial account read recovers automatically without a Retry actio
   await expect(messagingSwitch(page)).toHaveCount(0);
 });
 
-test('unknown native status offers no lifecycle action and cannot enable QQ',async({page})=>{
+test('unknown native status keeps the login action disabled and cannot enable QQ',async({page})=>{
   let release:(()=>void)|undefined;
   await page.route(/\/api\/social\/accounts\/qq\/runtime$/,async route=>{
     await new Promise<void>(resolve=>{release=resolve;});await route.fulfill({json:state()});
   });
   const dialog=await openQQ(page);
   await expect(dialog.getByText('正在读取登录状态…',{exact:true})).toBeVisible();
-  await expect(dialog.getByRole('button',{name:/^(登录 QQ|退出登录)$/})).toHaveCount(0);
+  await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeDisabled();
   await expect(messagingSwitch(page)).toHaveCount(0);
   await expect.poll(()=>typeof release).toBe('function');release!();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled();
@@ -118,6 +118,59 @@ test('QR automatically updates through one shared observer; tabs and Close never
   dialog=await openQQ(page);await expect(dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true})).toBeVisible();
   expect(maxInFlight).toBe(1);expect(actions).toEqual(['begin']);
   expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
+});
+
+for(const width of [1280,960]) test(`login changes in place through the entire QR lifecycle at ${width}px`,async({page},info)=>{
+  await page.setViewportSize({width,height:width*9/16});
+  let runtime=state();
+  const actions:string[]=[];
+  await page.route(/\/api\/social\/accounts\/qq\/runtime(?:\/[^/?]+)?$/,async route=>{
+    if(route.request().method()==='POST'){
+      actions.push(route.request().url().split('/').at(-1)!);
+      runtime={...state('preparing'),running:true,executorQuiescent:false,attemptId:'test-login'};
+    }
+    await route.fulfill({json:runtime});
+  });
+  const dialog=await openQQ(page);
+  const submit=dialog.getByRole('button',{name:'登录 QQ',exact:true});
+  const scan=dialog.getByRole('img',{name:'用手机 QQ 扫描此二维码登录 momo 的账号',exact:true});
+  const frame=['.qq-settings','.social-modal-heading','.social-tabs'];
+  const account=[...frame,'.qq-login-visual','.qq-login-content .config-action','.qq-owner'];
+  const boxes=async(selectors:string[])=>Promise.all(selectors.map(selector=>page.locator(selector).boundingBox()));
+  await expect(submit).toBeEnabled();
+  const initial=await boxes(account);
+  expect(initial.every(Boolean)).toBe(true);
+  await expect(dialog.locator('.qq-owner')).toBeInViewport({ratio:1});
+  await page.screenshot({path:info.outputPath('idle.png')});
+
+  await submit.click();
+  await expect(dialog.getByText('正在准备 QQ 登录…',{exact:true})).toBeVisible();
+  expect(await boxes(account)).toEqual(initial);
+  runtime=pending();
+  await expect(scan).toBeVisible();
+  expect(await boxes(account)).toEqual(initial);
+  await page.screenshot({path:info.outputPath('scan.png')});
+
+  runtime={...pending(),status:'awaiting_confirmation'};
+  await expect(dialog.getByText('已扫码，请在手机上确认登录。',{exact:true})).toBeVisible();
+  expect(await boxes(account)).toEqual(initial);
+  runtime=pending('test-expired',Date.now()-100);
+  await expect(dialog.getByText('二维码已过期。',{exact:true})).toBeVisible();
+  await expect(scan).toHaveCount(0);
+  expect(await boxes(account)).toEqual(initial);
+  runtime={...state('error'),error:'RUNTIME_FAILED'};
+  await expect(dialog.getByRole('alert').filter({hasText:'QQ 暂时无法连接'})).toBeVisible();
+  expect(await boxes(account)).toEqual(initial);
+  runtime=connected();
+  await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toBeEnabled();
+  expect(await boxes(account)).toEqual(initial);
+  await page.screenshot({path:info.outputPath('signed-in.png')});
+
+  for(const tab of ['权限','记录','账号']){
+    await dialog.getByRole('tab',{name:tab,exact:true}).click();
+    expect(await boxes(frame)).toEqual(initial.slice(0,frame.length));
+  }
+  expect(actions).toEqual(['begin']);
 });
 
 test('resource and identity errors remain safe and never offer Logout or enable QQ',async({page},info)=>{
