@@ -1,5 +1,6 @@
 name: Application checks
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths: ['app/**', '.github/workflows/ci-app.yml']

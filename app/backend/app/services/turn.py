@@ -509,6 +509,7 @@ def react(
                     if len(sealed) > 1:
                         frozen = using_model
 
+    admitted_session_reads = set()
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, measured, live_tools, ack_only, round_text
         if prepared_count >= round_limit:
@@ -537,8 +538,15 @@ def react(
         round_text = ""
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
-        native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] == "harness_result_read"]
-        live_tools = [] if ack_only else domain_tools + (native_reads if not observation_only and not intro.restricted() else [])
+        # The packaged sidecar offers only native read-only factories for this scope.
+        # The host decides anew at every request and again immediately before reading.
+        native_names = set(params.get("nativeReads", ()))
+        domain_names = {d["function"]["name"] for d in domain_tools}
+        native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] in native_names - domain_names]
+        admitted_session_reads.clear()
+        if not ack_only and not observation_only and not intro.restricted():
+            admitted_session_reads.update(d["function"]["name"] for d in native_reads)
+        live_tools = [] if ack_only else domain_tools + [d for d in native_reads if d["function"]["name"] in admitted_session_reads]
         if prefix_scope:
             measured_prefixes.restore(messages, cfg, live_tools, prefix_scope)
         while not runtime.reasoning_lock.acquire(timeout=.1):
@@ -565,7 +573,7 @@ def react(
         return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
                 "callbackModel":callback, "config":model_config}
 
-    def dispatch(call):
+    def dispatch(call, projection=None):
         nonlocal released, game_yielded
         name = call["function"]["name"]
         if (ack_only or observation_only or released or cancelled(refresh=True)
@@ -596,7 +604,10 @@ def react(
                 return {"role":"tool", "tool_call_id":call["id"],"content":json.dumps({"ok":False,"code":"COMPUTER_CONTEXT_CAPACITY","error":"Observation was not captured. Do not claim pixels or retry mutations."})}
         if cancelled(refresh=True):
             raise llm.LlmError("cancelled")
-        with memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen), computer_tools.capture_scope(capture_edge):
+        bindings = capability.extension_bindings(live_tools, ext_tools)
+        if projection is not None and bindings.get(name) != projection:
+            raise llm.LlmError("Mismatched Pi extension binding")
+        with memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen), computer_tools.capture_scope(capture_edge), capability.projection_owner(projection):
             result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
         try:
             content = json.loads(result["content"])
@@ -634,8 +645,13 @@ def react(
                     method, params, request_id = frame["method"], frame["params"], frame["id"]
                     if method == "prepare":
                         run.send("result", id=request_id, result=prepare(params))
+                    elif method == "authorize_session_read":
+                        allowed = (params.get("name") in admitted_session_reads and not ack_only and
+                                   not observation_only and not intro.restricted() and
+                                   not released and not cancelled(refresh=True))
+                        run.send("result", id=request_id, result={"allowed":allowed})
                     elif method == "tool":
-                        run.send("result", id=request_id, result=dispatch(params["call"]))
+                        run.send("result", id=request_id, result=dispatch(params["call"],params.get("projection")))
                     elif method == "model" and callback:
                         usage, reasoning = {}, {}
                         for chunk in llm.chat_stream(cfg, params["messages"], tools=live_tools,

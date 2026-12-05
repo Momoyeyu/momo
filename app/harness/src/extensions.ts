@@ -115,44 +115,28 @@ export class ExtensionRunner extends ExtensionHooks {
   }
 }
 
-export function businessTools(pi, schemas, rpc, check) {
-  const owned = new Set(schemas.map((t) => t.function.name));
-  pi.on("tool_call", (event) => {
-    if (owned.has(event.toolName)) check(event.toolName);
-  });
-  pi.on("tool_result", (event) => {
-    if (!owned.has(event.toolName) || event.isError) return;
-    const first = event.content?.[0];
-    if (first?.type !== "text") return;
-    try {
-      const domainResult = JSON.parse(first.text);
-      if (domainResult?.ok === false) return { isError: true };
-    } catch {
-      /* Many domain tools intentionally return plain text. */
-    }
-  });
-  for (const { function: definition } of schemas) {
-    pi.registerTool({
-      name: definition.name,
-      label: definition.name,
-      description: definition.description ?? "",
-      parameters: definition.parameters ?? { type: "object", properties: {} },
-      async execute(id, args) {
-        check(definition.name);
-        const message = await rpc("tool", {
-          call: {
-            id,
-            type: "function",
-            function: {
-              name: definition.name,
-              arguments: JSON.stringify(args),
-            },
-          },
-        });
-        if (message?.role !== "tool" || message.tool_call_id !== id || typeof message.content !== "string")
-          throw new Error("Invalid domain tool response");
-        return { content: [{ type: "text", text: message.content }], details: {} };
-      },
+export function createDomainExtension(host) {
+  return function domainTools(pi) {
+    const owned = new Set(host.schemas.map((t) => t.function.name));
+    pi.on("tool_call", (event) => {
+      if (owned.has(event.toolName)) host.check(event.toolName);
     });
-  }
+    pi.on("tool_result", (event) => {
+      if (!owned.has(event.toolName) || event.isError) return;
+      try {
+        if (JSON.parse(event.content?.[0]?.text)?.ok === false) return { isError: true };
+      } catch {
+        /* Domains can return plain text. */
+      }
+    });
+    for (const { function: definition } of host.schemas) {
+      pi.registerTool({
+        name: definition.name,
+        label: definition.name,
+        description: definition.description ?? "",
+        parameters: definition.parameters ?? { type: "object", properties: {} },
+        execute: (id, args, signal) => host.invoke(id, definition.name, args, signal),
+      });
+    }
+  };
 }

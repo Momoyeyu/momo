@@ -1,10 +1,10 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "dc22e0b05f4d6260db68cb6a3eaa7c08afacba4f",
+  "revision": "cee157093a1dae393534e0df84015523a420ae23",
   "checks": [
-    "1260 backend regressions, 3 environment-dependent skips",
-    "Pi parity and isolated signed QQ integration"
+    "Pi runtime and provider verification; signed QQ protocol and SQLite migration",
+    "217 browser cases passed across full sweep and targeted reruns; 11 environmental opt-ins"
   ],
   "files": {
     "app/.env.example": {
@@ -289,7 +289,7 @@
     },
     "app/backend/app/services/capability.py": {
       "source": "backend/app/services/capability.py",
-      "sha256": "5eae2e539c272408379b6777d2e6fa2f16afce3feadc71d8f70e5605a28f8765",
+      "sha256": "793116f6d5f27aac2c1794d8e7c28e10054b34442bf03bfcac5364d8a686ea5b",
       "mode": 33188
     },
     "app/backend/app/services/checkpoint.py": {
@@ -479,7 +479,7 @@
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "a3e147ae711aa091b6308b4815ae42c9ffee1acb5cc8db190806bf90ce84f941",
+      "sha256": "9925a01d35fa3cb92422dbe88fb463f34f0ad9731a65e01fe1a613c1982a3b09",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
@@ -919,7 +919,7 @@
     },
     "app/backend/tests/test_qq_actions_integration.py": {
       "source": "backend/tests/test_qq_actions_integration.py",
-      "sha256": "0f0d675fc6e4ce9e7e6a09178c9fa43cc291e4d52d23139c8e884340d6e9a05e",
+      "sha256": "b8fcfd4a9c40f22460fe0fc9fde5f027344b381a2ab198f6ed401f16817942c9",
       "mode": 33188
     },
     "app/backend/tests/test_qq_boot_restore.py": {
@@ -1224,7 +1224,7 @@
     },
     "app/frontend/e2e/33-phone-blur.spec.ts": {
       "source": "frontend/e2e/33-phone-blur.spec.ts",
-      "sha256": "0d3c1793c2499a5b863d968baed3c012ff4922857fd869e707cdb1818f86cd68",
+      "sha256": "2f5c3f9c73ca5fa74e7d4c0163cfc678d696687f91a75c4cd4f78eb1a1b44fe2",
       "mode": 33188
     },
     "app/frontend/e2e/34-glass-return.spec.ts": {
@@ -1239,12 +1239,12 @@
     },
     "app/frontend/e2e/36-terminal-dialog.spec.ts": {
       "source": "frontend/e2e/36-terminal-dialog.spec.ts",
-      "sha256": "f9427ae52be1169efac682284113e77d0b61e7bfa46f2df510b6cc9076429a18",
+      "sha256": "9ae09261a81c67297621f9b424928b23d5234ecc544d8ce894bbb6934a2d53e9",
       "mode": 33188
     },
     "app/frontend/e2e/37-image-understanding.spec.ts": {
       "source": "frontend/e2e/37-image-understanding.spec.ts",
-      "sha256": "133ef780e819688a38dd90b83d53e4e447e011c6ff9b4e8c7584bad9dc5c61b8",
+      "sha256": "3db57684b362033f1e2c984d71cc2048bcd66431772974329a6df9abc1112cec",
       "mode": 33188
     },
     "app/frontend/e2e/37-mcp-pagination.spec.ts": {
@@ -1284,7 +1284,7 @@
     },
     "app/frontend/e2e/44-room-time.spec.ts": {
       "source": "frontend/e2e/44-room-time.spec.ts",
-      "sha256": "2a5600f28df2fffbf854ddde4bce1194bece0f5aaba373a41272c07e63c1478d",
+      "sha256": "a1fd52956fbb314884a3bc70ce55988ffb3dd6b486ee3ba73c483d2dfc10a28e",
       "mode": 33188
     },
     "app/frontend/e2e/46-desktop-pet.spec.ts": {
@@ -1329,7 +1329,7 @@
     },
     "app/frontend/e2e/53-settings-inline.spec.ts": {
       "source": "frontend/e2e/53-settings-inline.spec.ts",
-      "sha256": "2baac6b712f3682d8d152e3067974f587e33d79e34bd10b8d8a04affbdbf6060",
+      "sha256": "a7f6e0c641af7f25d5cd9e7e9741c0bf596218f8b1a5a7a93923a5bfa039fb03",
       "mode": 33188
     },
     "app/frontend/e2e/54-desktop-permissions.spec.ts": {
@@ -4189,7 +4189,7 @@
     },
     "app/harness/README.md": {
       "source": "harness/README.md",
-      "sha256": "e8018c59bb878a48e26cf9e9a3d939da48c9fb75c5ccc66af2c881a0aba04edf",
+      "sha256": "564b5065e8efb7cf6338d6ed77b39b860da704116a73dfa564728fdf625cda76",
       "mode": 33188
     },
     "app/harness/package-lock.json": {
@@ -4229,12 +4229,27 @@
     },
     "app/harness/src/completions-fetch.ts": {
       "source": "harness/src/completions-fetch.ts",
-      "sha256": "d44ae3720282826794c7aa07ccf9c24b2a76ad003ed5b43cc8927dd2e6675510",
+      "sha256": "7c8c63a5c84b6d1ad7fc75de38f21b5750fe0828678ff45869f4f7af25346d22",
       "mode": 33188
     },
     "app/harness/src/extensions.ts": {
       "source": "harness/src/extensions.ts",
-      "sha256": "8e811a177eedef36b12c8aa45f082765ea92b8b088c6987092e0f8109b5ee0fa",
+      "sha256": "38bcf8ca05af35e9e66c05e5f16307a5be5273b9145da26aa81d2921eb6e9ff1",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/qq.ts": {
+      "source": "harness/src/extensions/qq.ts",
+      "sha256": "5a267794aa4d5659df3e3bde75198db92fa90170cc57aa0f05ecfd621ffa7f07",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/registry.ts": {
+      "source": "harness/src/extensions/registry.ts",
+      "sha256": "71cb9a8aeb6c43580095fc261fa8c705441224c4e0595fc194d52fab13356e67",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/session-results.ts": {
+      "source": "harness/src/extensions/session-results.ts",
+      "sha256": "e6fd0404c6e3db1ff7e8d9f256c7259c3a50b4b3e3fe4f3ca98e054f8da68fd2",
       "mode": 33188
     },
     "app/harness/src/pi-ai.ts": {
@@ -4259,7 +4274,7 @@
     },
     "app/harness/src/session.ts": {
       "source": "harness/src/session.ts",
-      "sha256": "417e9f8e7b459317492462988196b331e2b0cf30bb2fc2ee35290d8dafa9e015",
+      "sha256": "f86e94351f756300be6c4678b186a2834ab88540f5da3b274c99e4216913744e",
       "mode": 33188
     },
     "app/harness/src/storage.ts": {
@@ -4279,12 +4294,17 @@
     },
     "app/harness/test/protocol.test.mjs": {
       "source": "harness/test/protocol.test.mjs",
-      "sha256": "8f80462b192e160d28f8aae285a05649d753b379f68903dc0bde84b5363d52c7",
+      "sha256": "171f8c2b813d27242b05d9d9947fb8005f8aa0350e1efd106bca222a624b2ce5",
       "mode": 33188
     },
     "app/harness/test/storage.test.mjs": {
       "source": "harness/test/storage.test.mjs",
       "sha256": "e4796b63bd0f67c9acb7d31cb1e196d5199a6c8c86421697ac7a3fbf457db949",
+      "mode": 33188
+    },
+    "app/harness/test/stream-timeout.test.mjs": {
+      "source": "harness/test/stream-timeout.test.mjs",
+      "sha256": "ec8eef9d16666eba5a285585b12b74c325e181718c22a506e7420131b7101776",
       "mode": 33188
     },
     "app/harness/vendor/pi/LICENSE": {

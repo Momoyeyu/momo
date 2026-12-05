@@ -112,19 +112,46 @@ async function asPiStream(response, receiveJson) {
   });
 }
 
-export function completionsFetch(keyProvided, signal, completion = undefined) {
+export function completionsFetch(keyProvided, signal, completion = undefined, idleMs = 60000) {
   return async (url, init) => {
     const headers = new Headers(init?.headers);
     if (!keyProvided) headers.delete("authorization");
-    const signals = [signal, init?.signal, AbortSignal.timeout(60000)].filter(Boolean);
+    const idle = new AbortController();
+    // Apply the transport timeout while waiting for headers or a chunk. A
+    // healthy reasoning stream may run for several minutes. Non-stream calls
+    // additionally receive their caller's absolute deadline in signal.
+    const read = async operation => {
+      const timer = setTimeout(() => idle.abort(new DOMException("Model read timed out", "TimeoutError")), idleMs);
+      try {
+        return await operation();
+      } catch (error) {
+        if (idle.signal.aborted) throw idle.signal.reason;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const signals = [signal, init?.signal, idle.signal].filter(Boolean);
     const request = completion ? { ...init, body: JSON.stringify(completion.completePayload) } : init;
-    const response = await fetch(url, { ...request, headers, signal: AbortSignal.any(signals), redirect: "error" });
+    let response = await read(() => fetch(url, { ...request, headers, signal: AbortSignal.any(signals), redirect: "error" }));
     if (!response.ok) {
       await response.body?.cancel();
       return new Response(JSON.stringify({ error: { message: "Model HTTP " + response.status } }), {
         status: response.status,
         headers: { "content-type": "application/json" },
       });
+    }
+    if (response.body) {
+      const reader = response.body.getReader();
+      const body = new ReadableStream({
+        async pull(controller) {
+          const { done, value } = await read(() => reader.read());
+          if (done) controller.close();
+          else controller.enqueue(value);
+        },
+        cancel(reason) { return reader.cancel(reason); },
+      });
+      response = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
     }
     if (completion) {
       try {

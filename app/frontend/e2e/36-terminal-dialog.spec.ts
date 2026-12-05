@@ -2,7 +2,7 @@ import {test,expect} from './fixtures';
 import {bootChat} from './helpers';
 
 for(const lang of ['zh','en','ja'])test(`terminal dialog aligns its prompts and preserves drawer/preview (${lang})`,async({page,request},info)=>{
- const state=await (await request.get('/api/state')).json();state.settings.general={...state.settings.general,lang,voiceInput:false};
+ const state=await (await request.get('/api/state')).json();state.settings.general={...state.settings.general,lang,voiceInput:false,phonePresentation:'closed'};
  await page.route('**/api/state',r=>r.fulfill({json:state}));
  await page.route('**/api/intro',r=>r.fulfill({json:{phase:'completed',languageConfirmed:true,configurationValid:true}}));
  await page.route('**/api/meeting**',r=>r.fulfill({json:{leaseId:'terminal-fixture',epoch:1,expiresIn:3600,activation:'active',focus:false,phonePaused:false,busy:false,activity:null,presentation:null}}));

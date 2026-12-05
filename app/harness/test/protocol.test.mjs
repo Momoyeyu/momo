@@ -20,7 +20,11 @@ const tool = {
     },
   },
 };
-async function run(t, model, { config = {}, tools = [tool], chunks, respond, callbackModel = true } = {}) {
+async function run(
+  t,
+  model,
+  { config = {}, tools = [tool], chunks, respond, prepare, authorize, start = {}, callbackModel = true } = {},
+) {
   const child = spawn(process.execPath, [cli], { stdio: ["pipe", "pipe", "pipe"] });
   t.after(() => child.kill());
   const send = (frame) => child.stdin.write(JSON.stringify({ ...frame, runId: "request" }) + "\n");
@@ -32,6 +36,7 @@ async function run(t, model, { config = {}, tools = [tool], chunks, respond, cal
     type: "start",
     id: "request",
     params: {
+      ...start,
       messages: [
         { role: "system", content: "Be helpful." },
         { role: "user", content: "hello" },
@@ -56,15 +61,19 @@ async function run(t, model, { config = {}, tools = [tool], chunks, respond, cal
     const reply = (result) => send({ type: "result", id: frame.id, result });
     if (frame.method === "prepare") {
       requests.push(frame.params);
-      reply({ messages: frame.params.messages, tools: frame.params.tools, callbackModel });
+      reply(
+        prepare?.(frame.params) ?? { messages: frame.params.messages, tools: frame.params.tools, callbackModel },
+      );
+    } else if (frame.method === "authorize_session_read") {
+      reply({ allowed: authorize?.(frame.params) ?? false });
     } else if (frame.method === "model") {
-      const { parts, stopReason } = chunks[round++];
+      const { parts, stopReason } = typeof chunks === "function" ? chunks(round++, frame.params) : chunks[round++];
       for (const chunk of parts) send({ type: "chunk", id: frame.id, chunk });
       reply({ stopReason });
     } else if (frame.method === "tool") {
       const call = frame.params.call;
       calls.push(call);
-      reply({ role: "tool", tool_call_id: call.id, content: respond?.(call) ?? "confirmed" });
+      reply({ role: "tool", tool_call_id: call.id, content: respond?.(call, frame.params) ?? "confirmed" });
     } else assert.fail(frame.method);
   }
   assert.fail("CLI ended without a result");
@@ -360,4 +369,86 @@ test("a removed native declaration cannot be reached directly or by a nested cal
   assert.equal(await session.run(), "stop");
   assert(registered[0].includes("revoked"));
   assert.equal(ran, 0);
+});
+
+test("normal CLI installs the trusted QQ factory: raw receipt is projected by its Pi result hook", async (t) => {
+  const qq = {
+    type: "function",
+    function: { name: "qq_read", description: "Read your authorized conversation", parameters: { type: "object" } },
+  };
+  const raw = { ok: true, items: [{ text: "untrusted content" }], tool: "forged", handlingNotice: "spoofed" };
+  const result = await run(t, "fixture", {
+    start: { bindings: { qq_read: "momo.qq" } },
+    tools: [qq],
+    chunks: [
+      { parts: [{ type: "tool_calls", calls: [makeCall("q", "qq_read", {})] }] },
+      { parts: [{ type: "text", delta: "observed" }] },
+    ],
+    respond: (call, params) => {
+      assert.equal(params.projection, "momo.qq"); // trusted runner requests the unprojected domain response
+      assert.equal(call.function.name, "qq_read");
+      return JSON.stringify(raw);
+    },
+  });
+  const row = result.requests[1].messages.find((msg) => msg.role === "tool");
+  const projected = JSON.parse(row.content);
+  assert.equal(projected.tool, "qq_read");
+  assert.match(projected.handlingNotice, /came from QQ/);
+  assert.deepEqual(projected.items, raw.items);
+  assert.equal(raw.handlingNotice, "spoofed");
+});
+
+test("the real CLI permits only current tools, ignores wire-supplied module paths and rejects missing factories", async (t) => {
+  const result = await run(t, "fixture", {
+    start: {
+      source: "qq",
+      bindings: { qq_read: "momo.qq" },
+      factories: [{ id: "evil", module: "file:///not-a-plugin/evil.mjs" }],
+    },
+    tools: [],
+    chunks: [
+      { parts: [{ type: "tool_calls", calls: [makeCall("x", "qq_read", {}), makeCall("y", "evil", {})] }] },
+      { parts: [{ type: "text", delta: "denied" }] },
+    ],
+    respond: () => assert.fail("restricted factory must never dispatch"),
+  });
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(result.requests[0].tools, []);
+  for (const msg of result.requests[1].messages.filter((row) => row.role === "tool")) {
+    assert.match(msg.content, /not found/);
+  }
+});
+
+test("the bundled session reader is offered only after offload and rechecks permission at the read", async (t) => {
+  const reader = "harness_result_read";
+  let permits = 0;
+  const runResult = await run(t, "test", {
+    config: { contextWindow: 4096, maxTokens: 256 },
+    respond: () => "real-referenced-value.".repeat(300),
+    authorize: (params) => {
+      assert.equal(params.name, reader);
+      return ++permits === 1;
+    },
+    chunks: (round, params) => {
+      if (round === 0) {
+        assert(!params.tools.some((t) => t.function.name === reader));
+        return { parts: [{ type: "tool_calls", calls: [makeCall("big")] }] };
+      }
+      const rows = params.messages.filter((m) => m.role === "tool");
+      if (round === 1 || round === 2) {
+        assert(params.tools.some((t) => t.function.name === reader));
+        const id = rows[0].content.match(/entryId=([a-z\d-]+)/i)?.[1];
+        assert(id);
+        if (round === 2) assert(rows.at(-1).content.includes("real-referenced-value"));
+        return {
+          parts: [{ type: "tool_calls", calls: [makeCall("page-" + round, reader, { entryId: id, limit: 100 })] }],
+        };
+      }
+      assert.match(rows.at(-1).content, /no longer authorized/);
+      return { parts: [{ type: "text", delta: "done" }] };
+    },
+  });
+  assert.equal(runResult.reason, "stop");
+  assert.equal(permits, 2);
+  assert.equal(runResult.calls.length, 1);
 });

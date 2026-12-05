@@ -1049,3 +1049,45 @@ def test_single_forward_checks_both_conversations_and_preserves_source_type(full
     denied=invoke(core,'qq_send',{'peerId':peer,'parts':[{**part,'messageId':'90098'}]})
     assert denied['ok'] is False
     assert len(writes())==2
+
+def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection(full_chain, monkeypatch):
+    import threading
+    from app.core import llm
+    from app.services import qq_context
+
+    core, _ = full_chain
+    views = []
+    def model(cfg, messages, tools, **kwargs):
+        if not views:
+            views.append(None)
+            assert any(tool['function']['name'] == 'qq_read' for tool in tools)
+            yield {'type':'tool_calls','calls':[{'type':'function','id':'probe-friend','function':{
+                'name':'qq_read','arguments':'{"operation":"friend","peerId":"20002"}'}}]}
+            return
+        row, = [message for message in messages if message.get('tool_call_id') == 'probe-friend']
+        views.append(json.loads(row['content']))
+        yield {'type':'text','delta':'Confirmed.'}
+
+    def legacy_projection(*args):
+        raise AssertionError('Pi tool calls must be projected by the registered QQ extension')
+    monkeypatch.setattr(llm,'chat_stream',model)
+    monkeypatch.setattr(social_tools,'posthook',legacy_projection)
+    worker=threading.Thread(target=core._worker,daemon=True)
+    worker.start()
+    try:
+        account=social._account('qq')
+        core.event('inbox',{'source':'qq','pluginId':'momo-qq','accountId':account['accountId'],'selfId':'10001',
+            'peerId':'20002','senderId':'20002','conversationKind':'private','externalMessageId':'factory-positive-023',
+            'text':'How do you know my QQ name?', 'policyRevision':account['policyRevision']})
+        deadline=time.monotonic()+5
+        while time.monotonic()<deadline:
+            rows=db.query("SELECT status FROM inbox WHERE raw_external_id='factory-positive-023'")
+            if rows and rows[0]['status']=='completed':
+                break
+            time.sleep(.02)
+        assert len(views)==2 and views[1]['ok'] is True
+        assert views[1]['tool']=='qq_read' and views[1]['handlingNotice']==qq_context.EXTERNAL
+        assert views[1]['result']['peerId']=='20002'
+    finally:
+        core.closed.set()
+        worker.join(2)

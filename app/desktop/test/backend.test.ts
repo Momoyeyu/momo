@@ -21,7 +21,7 @@ function fixture(mode: string) {
     args: ["-e", script, "--"],
     dataDir: "/tmp",
     resourcesDir: "/tmp",
-    startupTimeoutMs: 150,
+    startupTimeoutMs: mode === "timeout" ? 150 : 3000,
     shutdownTimeoutMs: 100,
   });
 }

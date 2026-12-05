@@ -4,24 +4,10 @@ import { SessionHooks } from "../vendor/pi/session-hooks.ts";
 import { SqliteSessionStore } from "./storage.ts";
 import { SqliteSessionManager } from "./session-manager.ts";
 import { ActiveCompaction } from "./compaction.ts";
-import { ExtensionRunner, businessTools } from "./extensions.ts";
+import { ExtensionRunner } from "./extensions.ts";
+import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
-
-const readerSchema = {
-  name: "harness_result_read",
-  description: "Read a page of a compacted tool result using the entryId supplied by this run.",
-  parameters: {
-    type: "object",
-    properties: {
-      entryId: { type: "string" },
-      offset: { type: "integer", minimum: 0 },
-      limit: { type: "integer", minimum: 1, maximum: 4000 },
-    },
-    required: ["entryId"],
-    additionalProperties: false,
-  },
-};
 
 function durable(message) {
   if (message.role !== "assistant") return message;
@@ -42,6 +28,8 @@ export class AgentSession extends SessionHooks {
   private round = 0;
   private stopped = false;
   private reader = false;
+  private readOffers = new Map();
+  private admittedReads = new Set<string>();
   private compactPolicy;
   private last;
   private loadedDomains = [];
@@ -80,7 +68,7 @@ export class AgentSession extends SessionHooks {
         for (const ext of this._extensionRunner.extensions) {
           if (this.loadedDomains.includes(ext)) continue;
           for (const { definition: t } of ext.tools.values()) {
-            if (t.name === readerSchema.name) throw new Error("Reserved session tool name");
+            if (this.readOffers.has(t.name)) throw new Error("Reserved session tool name");
             this.nativeDefinitions.set(t.name, {
               type: "function",
               function: { name: t.name, description: t.description, parameters: t.parameters },
@@ -88,15 +76,24 @@ export class AgentSession extends SessionHooks {
           }
         }
         const requested = [...this.schemas, ...this.nativeDefinitions.values()];
-        if (this.reader) requested.push({ type: "function", function: readerSchema });
-        const p = await rpc("prepare", { messages: rows, tools: requested, round: this.round++ });
+        this.readOffers = offerSessionReads({ hasOffloadedResult: this.reader });
+        if (this.schemas.some((item) => this.readOffers.has(item.function.name))) {
+          throw new Error("Bundled session tool collides with a domain declaration");
+        }
+        for (const offer of this.readOffers.values()) requested.push(offer.schema);
+        const p = await rpc("prepare", {
+          messages: rows,
+          tools: requested,
+          nativeReads: [...this.readOffers.keys()],
+          round: this.round++,
+        });
         if (p?.stop) {
           this.stopped = true;
           throw new Error("Run settled");
         }
         if (!Array.isArray(p?.messages) || !Array.isArray(p.tools)) throw new Error("Invalid model preparation");
         const nextSchemas = p.tools.filter(
-          (t) => t.function.name !== readerSchema.name && !this.nativeDefinitions.has(t.function.name),
+          (t) => !this.readOffers.has(t.function.name) && !this.nativeDefinitions.has(t.function.name),
         );
         if (
           this.compactPolicy &&
@@ -105,7 +102,9 @@ export class AgentSession extends SessionHooks {
           throw new Error("Compacted projection belongs to a changed tool or model configuration");
         }
         this.compactPolicy = undefined;
-        this.reader = this.reader && p.tools.some((t) => t.function.name === readerSchema.name);
+        this.admittedReads = new Set(
+          p.tools.filter((t) => this.readOffers.has(t.function.name)).map((t) => t.function.name),
+        );
         this.refreshTools(nextSchemas, p.bindings ?? params.bindings);
         const activeNames = new Set(p.tools.map((t) => t.function.name));
         this.agent.state.tools = this._extensionRunner.getTools().filter((t) => activeNames.has(t.name));
@@ -203,7 +202,7 @@ export class AgentSession extends SessionHooks {
     return this._extensionRunner.emit({ type: "turn_end", turnIndex: this._turnIndex, message, toolResults });
   }
   refreshTools(schemas, bindings = {}) {
-    const key = JSON.stringify([schemas, bindings, this.reader]);
+    const key = JSON.stringify([schemas, bindings, [...this.admittedReads]]);
     if (this._extensionRunner.loadoutKey === key) return;
     this.schemas = schemas;
     this.allowed = new Set(schemas.map((item) => item.function.name));
@@ -218,32 +217,45 @@ export class AgentSession extends SessionHooks {
       if (!groups.has(id)) groups.set(id, []);
       groups.get(id).push(schema);
     }
+    for (const name of this.admittedReads) {
+      const offer = this.readOffers.get(name);
+      if (!groups.has(offer.id)) groups.set(offer.id, []);
+      groups.get(offer.id).push(offer.schema);
+      this.allowed.add(name);
+    }
     for (const [id, items] of groups) {
-      this._extensionRunner.attach(id, (pi) =>
-        businessTools(pi, items, this.rpc, (name) => {
-          this.store.assertCurrent();
-          if (this.signal.aborted || !this.allowed.has(name)) throw new Error("Tool no longer authorized");
-        }),
-      );
+      const names = new Set(items.map((item) => item.function.name));
+      const check = (name) => {
+        this.store.assertCurrent();
+        if (this.signal.aborted || !names.has(name) || !this.allowed.has(name))
+          throw new Error("Tool no longer authorized");
+      };
+      const host = {
+        schemas: items,
+        check,
+        invoke: async (callId, name, args, signal) => {
+          check(name);
+          if (signal?.aborted) throw new Error("Tool cancelled");
+          const message = await this.rpc("tool", {
+            call: { id: callId, type: "function", function: { name, arguments: JSON.stringify(args) } },
+            ...(modelProjection(id) && { projection: id }),
+          });
+          if (message?.role !== "tool" || message.tool_call_id !== callId || typeof message.content !== "string")
+            throw new Error("Invalid domain tool response");
+          return { content: [{ type: "text", text: message.content }], details: {} };
+        },
+        readResult: async (name, entryId, offset, limit, signal) => {
+          check(name);
+          if (!this.admittedReads.has(name) || signal?.aborted) throw new Error("Result read not admitted");
+          const permit = await this.rpc("authorize_session_read", { name });
+          if (permit?.allowed !== true) throw new Error("Result read no longer authorized");
+          check(name);
+          return this.manager.readResult(entryId, offset, limit);
+        },
+      };
+      this._extensionRunner.attach(id, factoryFor(id, this.readOffers)(host));
       this.loadedDomains.push(this._extensionRunner.extensions.at(-1));
     }
-    if (this.reader)
-      this._extensionRunner.attach("momo-session", (pi) =>
-        pi.registerTool({
-          ...readerSchema,
-          label: "Read tool result",
-          execute: async (_id, args) => ({
-            content: [
-              {
-                type: "text",
-                text: JSON.stringify(this.manager.readResult(args.entryId, args.offset, args.limit)),
-              },
-            ],
-            details: {},
-          }),
-        }),
-      );
-    if (this.reader) this.loadedDomains.push(this._extensionRunner.extensions.at(-1));
     this._extensionRunner.loadoutKey = key;
     this.agent.state.tools = this._extensionRunner.getTools();
   }

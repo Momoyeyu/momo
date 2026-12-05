@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -268,6 +270,19 @@ def execute_tool(name: str, args: dict[str, Any]) -> str:
     return provider.execute(name, args)
 
 
+_model_projection = ContextVar("pi_tool_projection", default=None)
+
+
+@contextmanager
+def projection_owner(source):
+    """The trusted Pi factory will project the executor's receipt for this call."""
+    token = _model_projection.set(source)
+    try:
+        yield
+    finally:
+        _model_projection.reset(token)
+
+
 def run_call(call: dict[str, Any], ext: ExtTools | None = None, *, origin='direct') -> ToolResultMessage:
     """Resolve a previously declared Pi tool to its executor; authority is checked again at commit."""
     function = call.get('function') or {}
@@ -296,6 +311,6 @@ def run_call(call: dict[str, Any], ext: ExtTools | None = None, *, origin='direc
                 content = ext.call(name, args)
             else:
                 content = f"未知工具：{name}"
-    if provider is not None:
+    if provider is not None and _model_projection.get() != provider.extension:
         content = provider.project(name, content)
     return {"role": "tool", "tool_call_id": call.get("id") or "", "content": content}
