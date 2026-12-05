@@ -1156,3 +1156,83 @@ def test_received_qq_sticker_fits_real_tools_before_provider(full_chain, monkeyp
             assert vision.metadata(stored['id'],audience)['width'] == 1254
     finally:
         coordinator.current_run.reset(token)
+
+
+def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeypatch):
+    """Replay the complete phone conversation with the native SDK and model isolated."""
+    import hashlib
+    import threading
+    from app.core import llm
+    from app.core.reply_boundaries import MARKER
+    from app.services import vision
+
+    core, trace = full_chain
+    monkeypatch.setattr(vision, 'enabled', lambda *args, **kwargs: True)
+    sticker = None
+    phases = []
+    bubbles = ['发给你啦。', '你喜欢这张吗？']
+
+    def provider(_config, messages, **kwargs):
+        def tool_result(call_id):
+            msg, = [m for m in messages if m.get('tool_call_id') == call_id]
+            return json.loads(msg['content'])
+
+        def call(call_id, name, **args):
+            return {'type':'tool_calls','calls':[{'type':'function','id':call_id,
+                    'function':{'name':name,'arguments':json.dumps(args)}}]}
+
+        nonlocal sticker
+        phase = len(phases)
+        phases.append(phase)
+        if phase == 0:
+            yield {'type':'text', 'delta':'我先看看你引用的是哪个表情。'}
+            yield call('collecting', 'qq_manage', operation='collect_sticker', peerId='20002',
+                       messageId='90011', elementId='71001')
+        elif phase == 1:
+            sticker = tool_result('collecting')['result']['stickerId']
+            yield {'type':'text', 'delta':'我先看看收藏里有什么。'}
+            yield call('listing', 'qq_read', operation='favorite_stickers', limit=1)
+        elif phase == 2:
+            assert tool_result('listing')['result']['stickers'][0]['stickerId'] == sticker
+            yield {'type':'text', 'delta':'我先看看它长什么样。'}
+            yield call('previewing', 'qq_read', operation='sticker_preview', stickerId=sticker)
+        elif phase == 3:
+            # Pi may page the preview metadata. The selection depends on the actual pixels.
+            assert any(part.get('type') == 'image_url' for m in messages if isinstance(m.get('content'), list)
+                       for part in m['content'])
+            yield {'type':'text', 'delta':'我打算选这张。'}
+            yield call('sending', 'qq_send', peerId='20002', parts=[{'type':'sticker','stickerId':sticker}])
+        elif phase == 4:
+            assert tool_result('sending')['receipt']['externalMessageId']
+            yield {'type':'text','delta':'<think>内部想法。</think>' + MARKER.join(bubbles)}
+        else:
+            pytest.fail('An acknowledged sticker and final text must not be retried.')
+
+    monkeypatch.setattr(llm, 'chat_stream', provider)
+    account = social._account('qq')
+    core.event('inbox', {'source':'qq', 'pluginId':'momo-qq', 'accountId':account['accountId'],
+        'selfId':'10001', 'peerId':'20002', 'senderId':'20002', 'conversationKind':'private',
+        'externalMessageId':'sticker-sequence', 'text':'收藏这张表情，再从收藏里发给我。', 'policyRevision':account['policyRevision']})
+    worker = threading.Thread(target=core._worker, daemon=True)
+    worker.start()
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            rows = db.query("SELECT status,run_id FROM inbox WHERE raw_external_id='sticker-sequence'")
+            if rows and rows[0]['status'] in {'completed','failed','interrupted','unknown'}:
+                break
+            time.sleep(.02)
+        assert rows and rows[0]['status'] == 'completed', (phases, [dict(row) for row in rows])
+        native_sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+        assert [row['elementTypes'] for row in native_sends] == [[2], [1], [1]]
+        assert len(native_sends[0]['stickerHashes']) == 1
+        payloads = [json.loads(row['payload']) for row in db.query(
+            'SELECT payload FROM outbox WHERE run_id=? ORDER BY rowid', (rows[0]['run_id'],))]
+        assert [p['textHash'] for p in payloads if p.get('method') == 'channels.send'] == [
+            hashlib.sha256(text.encode()).hexdigest() for text in bubbles]
+        assert phases == [0, 1, 2, 3, 4]
+    finally:
+        core.closed.set()
+        with core.condition:
+            core.condition.notify_all()
+        worker.join(3)
