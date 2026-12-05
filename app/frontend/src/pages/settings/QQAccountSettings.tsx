@@ -113,7 +113,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
             {permissionSwitch('groupManagement')}
             {permissionSwitch('groupProactiveReply',!draft.permissions.groups)}
           </div>
-          <QQScopeEditor names={names} kind="group" disabled={!draft.permissions.groups && !draft.permissions.groupManagement} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
+          <QQScopeEditor paged names={names} kind="group" disabled={!draft.permissions.groups && !draft.permissions.groupManagement} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
         </section>
         <section className="social-permission-group" aria-labelledby="qq-account-permissions-label">
           <div className="social-permission-heading">
@@ -125,7 +125,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
               <Switch title={t('social.allowlist')} on={draft.allowlistEnabled} onChange={allowlistEnabled=>patch({allowlistEnabled})}/>
             </FieldRow>
           </div>
-          <div className="social-allowlist"><QQScopeEditor names={names} id="social-peer-input" disabled={!draft.allowlistEnabled} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
+          <div className="social-allowlist"><QQScopeEditor paged names={names} id="social-peer-input" disabled={!draft.allowlistEnabled} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
         </section>
         <section className="social-permission-group social-proactive-policy" aria-label={t('social.proactiveSettings')}>
           <div className="social-permission-heading"><h3>{t('social.proactiveSettings')}</h3><Hint text={t('social.proactiveSettingsHint')} side="down"/></div>

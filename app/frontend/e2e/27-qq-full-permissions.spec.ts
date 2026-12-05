@@ -7,6 +7,118 @@ const basicKeys=['receive','reply','contacts','history','media'] as const;
 
 test.beforeEach(async ({page}) => { await mockEnabledMod(page,'QQ'); });
 
+test('group and contact allowlists keep all 200 entries behind independent compact pagers', async ({page,request}, info)=>{
+  test.setTimeout(120_000);
+  await page.setViewportSize({width:1280,height:720});
+  const endpoint='/api/social/accounts/qq';
+  const savedAccount=async()=>(await (await request.get('/api/social/accounts')).json()).accounts[0];
+  const before=await savedAccount();
+  const peers=Array.from({length:200},(_,i)=>({peerId:String(30000+i)}));
+  const groups=Array.from({length:200},(_,i)=>({peerId:String(50000+i)}));
+  const signedIn=(account:object)=>({...account,enabled:true,expectedSelfId:'10001',actualSelfId:'10001',status:'connected'});
+  const writes:Record<string,unknown>[]=[];
+  const batches:string[][]=[];
+  try{
+    const seed=await request.put(endpoint,{data:{
+      permissions:{groups:true},allowlistEnabled:true,allowlist:peers,groupAllowlist:groups.slice(0,196),
+    }});
+    expect(seed.ok()).toBe(true);
+    await page.route(/\/api\/social\/accounts$/,async route=>{
+      const response=await route.fetch();
+      const body=await response.json();
+      await route.fulfill({json:{...body,accounts:body.accounts.map(signedIn)}});
+    });
+    await page.route(/\/api\/social\/accounts\/qq$/,async route=>{
+      writes.push(route.request().postDataJSON());
+      const response=await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.fulfill({json:signedIn(await response.json())});
+    });
+    await page.route(/\/api\/social\/accounts\/qq\/names$/,route=>{
+      const {peerIds}=route.request().postDataJSON() as {peerIds:string[]};
+      batches.push(peerIds);
+      return route.fulfill({json:{selfId:'10001',conversations:peerIds.map(id=>{
+        if(id.startsWith('group:'))return {peerId:id,groupName:`观星社 · ${Number(id.slice(6))-49999}`};
+        return {peerId:id,nickname:`QQ 好友 ${Number(id)-29999}`,remark:`小岚 · ${Number(id)-29999}`};
+      })}});
+    });
+
+    let dialog=await openModSettings(page,'QQ');
+    let permissions=dialog.getByRole('tab',{name:'权限',exact:true});
+    await permissions.click();
+    const groupList=dialog.getByRole('list',{name:'已允许的群'});
+    const contactsList=dialog.getByRole('list',{name:'已允许的 QQ 号'});
+    const groupNav=dialog.getByRole('navigation',{name:'已允许的群'});
+    const contactNav=dialog.getByRole('navigation',{name:'已允许的 QQ 号'});
+    const groupInput=dialog.getByRole('textbox',{name:'添加群号',exact:true});
+    const contactInput=dialog.getByRole('textbox',{name:'添加 QQ 号',exact:true});
+    await expect(groupList.getByRole('listitem')).toHaveCount(6);
+    await expect(groupList.getByText('观星社 · 1',{exact:true})).toBeVisible();
+    await expect(contactsList.getByRole('listitem')).toHaveCount(6);
+    await expect(contactNav).toContainText('1 / 34');
+    const groupRect=(await groupInput.boundingBox())!, contactRect=(await contactInput.boundingBox())!;
+    expect(groupRect.x).toBe(contactRect.x);
+    expect(groupRect.width).toBe(contactRect.width);
+    expect(groupRect.width).toBeLessThan(160);
+    const firstHeight=(await contactsList.boundingBox())!.height;
+    await expect(dialog.locator('.social-group-policy').getByRole('button',{name:'添加',exact:true})).toBeDisabled();
+    await groupInput.press('Enter');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    expect(writes).toHaveLength(0);
+    await groupInput.fill(groups.slice(196).map(row=>row.peerId).join('，'));
+    await dialog.locator('.social-group-policy').getByRole('button',{name:'添加',exact:true}).click();
+    await expect.poll(async()=>(await savedAccount()).groupAllowlist.length).toBe(200);
+    await expect(groupNav).toContainText('34 / 34');
+    await expect(groupList.getByText('观星社 · 200',{exact:true})).toBeVisible();
+    expect(writes).toHaveLength(1);
+    await page.mouse.move(5,5);
+    await page.screenshot({path:info.outputPath('group-last-page-200.png')});
+    await groupInput.fill('90000');await groupInput.press('Enter');
+    await expect(dialog.getByRole('alert')).toContainText('200');
+    await groupInput.fill(groups[0]!.peerId);await groupInput.press('Enter');
+    await expect(dialog.getByRole('alert')).toContainText('重复');
+    await groupInput.fill('');
+    expect(writes).toHaveLength(1);
+
+    const next=contactNav.getByRole('button',{name:'›'});
+    for(let pageIndex=1;pageIndex<34;pageIndex++)await next.click();
+    await expect(next).toBeDisabled();
+    await expect(contactNav).toContainText('34 / 34');
+    await expect(contactsList.getByText('小岚 · 200',{exact:true})).toBeVisible();
+    await expect(contactsList.getByRole('listitem')).toHaveCount(2);
+    expect((await contactsList.boundingBox())!.height).toBe(firstHeight);
+    await expect(groupNav).toContainText('34 / 34');
+    expect(batches.some(batch=>batch.includes('30199'))).toBe(true);
+    expect(batches.every(batch=>batch.length<=100)).toBe(true);
+    expect(writes).toHaveLength(1);
+    await page.mouse.move(5,5);
+    await page.screenshot({path:info.outputPath('contacts-last-page-200.png')});
+
+    const allowSwitch=dialog.getByRole('switch',{name:'仅与白名单聊天',exact:true});
+    await allowSwitch.click();
+    await expect(contactInput).toBeDisabled();
+    await expect(contactsList.getByRole('button').last()).toBeDisabled();
+    await contactNav.getByRole('button',{name:'‹'}).click();
+    await expect(contactNav).toContainText('33 / 34');
+    await allowSwitch.click();await next.click();
+    for(const id of ['30199','30198'])await contactsList.getByRole('button',{name:`移除 QQ 号 ${id}`,exact:true}).click();
+    await expect.poll(async()=>(await savedAccount()).allowlist.length).toBe(198);
+    await expect(contactNav).toContainText('33 / 33');
+    await expect(groupNav).toContainText('34 / 34');
+    await contactInput.fill('30198,30199');await contactInput.press('Enter');
+    await expect.poll(async()=>(await savedAccount()).allowlist.length).toBe(200);
+    await dialog.getByRole('button',{name:'返回',exact:true}).click();
+    dialog=await openModSettings(page,'QQ');permissions=dialog.getByRole('tab',{name:'权限',exact:true});await permissions.click();
+    await expect(groupList.getByText('观星社 · 1',{exact:true})).toBeVisible();
+    await expect(contactNav).toContainText('1 / 34');
+    await page.mouse.move(5,5);
+    await page.screenshot({path:info.outputPath('two-paged-lists-overview.png')});
+  }finally{
+    const restored=await request.put(endpoint,{data:{permissions:{groups:before.permissions.groups},allowlistEnabled:before.allowlistEnabled,allowlist:before.allowlist,groupAllowlist:before.groupAllowlist}});
+    expect(restored.ok()).toBe(true);
+  }
+});
+
 test('QQ full permissions autosave explicit scopes and limits; explanations stay in Hint',async({page,request},info)=>{
   await page.setViewportSize({width:1440,height:1000});
   const initial=(await (await request.get('/api/social/accounts')).json()).accounts[0];
@@ -240,6 +352,6 @@ test('QQ settings show native account, contact and group names while policy uses
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
   const contacts=dialog.getByRole('list',{name:'已允许的 QQ 号'}).locator('li > span');
   await expect(contacts).toHaveText(['小岚','阿木']);
-  await expect(contacts.first()).toHaveAttribute('title','20002');
+  await expect(contacts.first()).toHaveAttribute('title','小岚 · 20002');
   await expect(dialog.locator('.social-group-policy li > span')).toHaveText('周末联机');
 });

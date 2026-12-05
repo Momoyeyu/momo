@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "45dfaec3f8c403259071d6fd6c6809994a9f2bbd",
+  "revision": "0534da853f98f9b0272373910b8ce965b0fdb9a6",
   "checks": [
-    "https://github.com/Momoyeyu/momo-web/actions/runs/47474761471"
+    "https://github.com/Momoyeyu/momo-web/actions/runs/47476546334"
   ],
   "files": {
     "app/.env.example": {
@@ -1138,7 +1138,7 @@
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "4e2cc7d0fb0f82248dd3c59fce6f4a45dc5cddabad5e85809b25a261c840dd35",
+      "sha256": "5afde002ec9106cda54ffcdb121cd65021128173028dcc6a1cfed87a4cd6a9e0",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
@@ -1284,6 +1284,11 @@
     "app/frontend/e2e/57-qq-composer.spec.ts": {
       "source": "frontend/e2e/57-qq-composer.spec.ts",
       "sha256": "c68bba3108e527b2a50ea3e0dc61488256e2d7a12ab3eae7eaac9bf3e46fd49e",
+      "mode": 33188
+    },
+    "app/frontend/e2e/58-qq-owner-layout.spec.ts": {
+      "source": "frontend/e2e/58-qq-owner-layout.spec.ts",
+      "sha256": "5405ec727e7da2b2ca4734e34e7bfcf24881b5caaebb138b97967dee4e7a2c64",
       "mode": 33188
     },
     "app/frontend/e2e/README.md": {
@@ -3543,7 +3548,7 @@
     },
     "app/frontend/src/pages/settings/QQAccountSettings.tsx": {
       "source": "frontend/src/pages/settings/QQAccountSettings.tsx",
-      "sha256": "94fb9cd6d18d7b0746c16e1f30cfa78cf09da76116607e08e5e97d94447b0b05",
+      "sha256": "f63570ca345f899861be1019f80db0bc6557266c67afd3648ac46db9de9bc223",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQLoginPanel.test.tsx": {
@@ -3568,7 +3573,7 @@
     },
     "app/frontend/src/pages/settings/QQScopeEditor.tsx": {
       "source": "frontend/src/pages/settings/QQScopeEditor.tsx",
-      "sha256": "e6c0cde80636556667734efe59d8de5c4281f8aba1e3a5de1f60c242fb0ee3d9",
+      "sha256": "8f61ca11006a21701bbcece07efb10a6ecc1d8774ea2582fd66755b1358c62a4",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/QQSettings.tsx": {
@@ -3983,7 +3988,7 @@
     },
     "app/frontend/src/styles/social.css": {
       "source": "frontend/src/styles/social.css",
-      "sha256": "9731381b3d13f7487593d0125e190481d517a34dd972d1192974f7b483c597bb",
+      "sha256": "f5ee33b0d0b8beab8bb990e438050ab134cecad7982acb46286fd79806815671",
       "mode": 33188
     },
     "app/frontend/src/styles/title.css": {
