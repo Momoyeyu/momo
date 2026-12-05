@@ -160,3 +160,27 @@ test('shutdown also safely closes a QQ send that was still in flight when stop b
   assert.equal(closed.runId, p.runId);
   assert.equal(sent.length, 1);
 });
+
+test('a native ok frame with no message ID cannot confirm an automatic QQ reply',async t=>{
+  const {host, request, sent, ipc, permit}=await setup(t,{reply:false});
+  const p=permit();
+  const args={pluginId:'momo-qq',accountId:'native-account',peerId:'456789',text:'Synthetic reply',policyRevision:1,permit:p};
+  const pending=request('channels.send',args);
+  await until(()=>sent.length === 1);
+  ipc({event:'onebot', data:{echo:sent[0].echo,status:'ok',retcode:0,data:{}}});
+  await assert.rejects(pending,{code:'OUTCOME_UNKNOWN'});
+  assert.ok(host.unresolved.has(p.commandId));
+  assert.equal(host.receipts.at(-1).deliveryStatus,'unknown');
+  await assert.rejects(request('channels.send',{...args,permit:permit()}),{code:'PAUSED'});
+  assert.equal(sent.length,1);
+});
+
+test('a late ok frame without its native message ID never clears the unresolved command',async t=>{
+  const {host, request, sent, ipc, permit}=await setup(t,{reply:false});
+  const p=permit();
+  await assert.rejects(request('channels.send',{pluginId:'momo-qq',accountId:'native-account',peerId:'456789',
+      text:'Synthetic reply',policyRevision:1,permit:p}),{code:'OUTCOME_UNKNOWN'});
+  ipc({event:'onebot',data:{echo:sent[0].echo,status:'ok',retcode:0,data:{}}});
+  assert.ok(host.unresolved.has(p.commandId));
+  assert.equal(host.receipts.filter(row=>row.commandId===p.commandId && row.status==='completed').length,0);
+});

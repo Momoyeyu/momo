@@ -1,7 +1,7 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "0d9c17839bdaad2e51f68c571a603c6e8d13bfc2",
+  "revision": "06d29b3e4f2a1adb7f43598a4ed03e2023be5695",
   "checks": [
     "QQ audience projection and ordered tool receipts verified with isolated regression fixtures"
   ],
@@ -928,7 +928,7 @@
     },
     "app/backend/tests/test_qq_actions_integration.py": {
       "source": "backend/tests/test_qq_actions_integration.py",
-      "sha256": "6bf816a93f239f66225a6be06d4658229b0cb4e02a50ff4478bdc24000e1a623",
+      "sha256": "6f88584e4c34412e2458183d40721e01d1f2f4a3d9b8bf405083f9c255a53140",
       "mode": 33188
     },
     "app/backend/tests/test_qq_boot_restore.py": {
@@ -5528,7 +5528,7 @@
     },
     "app/plugin-host/src/host.mjs": {
       "source": "plugin-host/src/host.mjs",
-      "sha256": "1caf5742b447c5aa9d27eb992366fe94463404f72851ddaf8eb06220a171997b",
+      "sha256": "a6f1cadc7d608525860412562a8e82f00d5faf0127b253094da8ff193c351797",
       "mode": 33188
     },
     "app/plugin-host/src/index.mjs": {
@@ -5673,7 +5673,7 @@
     },
     "app/plugin-host/test/qq-actions-host.test.mjs": {
       "source": "plugin-host/test/qq-actions-host.test.mjs",
-      "sha256": "ca88be980d9a4d04285eae3d6126a65c2e79925be5674ec52fd07447db9a02f8",
+      "sha256": "73a3dc8f986b13f42ba6ac6673c3173e755d1abeb6e3967079d5a6d6e910e2d4",
       "mode": 33188
     },
     "app/plugin-host/test/qq-host-runtime.test.mjs": {
@@ -5693,7 +5693,7 @@
     },
     "app/plugin-host/test/qq-managed-host.test.mjs": {
       "source": "plugin-host/test/qq-managed-host.test.mjs",
-      "sha256": "da1f559df0c4aac6eb8300fbbacb51c82ac8ed972fa7ac12861f4f1616b5874d",
+      "sha256": "3cc7f5745356b658d118cb7e7f92ea29a78dbeb3a6d117094c69c4f48c04f1f7",
       "mode": 33188
     },
     "app/plugin-host/test/qq-native-worker.test.mjs": {

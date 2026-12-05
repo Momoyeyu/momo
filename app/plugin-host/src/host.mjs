@@ -14,6 +14,13 @@ export class HostError extends Error {
 const fail = (code, message) => { throw new HostError(code, message); };
 const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 200;
 
+const qqMessageActions = new Set(['message.send', 'media.send', 'private.send', 'group.send']);
+
+function confirmedQQMessage(facts) {
+  return facts?.deliveryStatus === 'provider_accepted'
+    && opaque(facts.externalMessageId) && facts.externalMessageId.trim().length > 0;
+}
+
 /** Owns the reviewed adapters and MCP connections for one Python coordinator. */
 export class PluginHost {
   constructor({ emit = () => {}, now = Date.now, stopTimeoutMs = 5000, qqRuntime, qqModule, minecraftModule } = {}) {
@@ -380,6 +387,8 @@ export class PluginHost {
       onLateReceipt: ({ commandId, status, ...facts }) => {
         const command = this.commands.get(commandId);
         if (!command) return;
+        const isMessage = command.kind === 'channel.send' && (!command.action || qqMessageActions.has(command.action));
+        if (isMessage && (status === 'completed' || status === 'delivered') && !confirmedQQMessage(facts)) return;
         this.unresolved.delete(commandId);
         this.receipt(command, status, { ...facts, late: true });
       },
@@ -437,6 +446,8 @@ export class PluginHost {
           this.checkPermit(permit);
           if (!plugin.enabled || this.plugins.get(pluginId) !== plugin || policyRevision !== plugin.config.policyRevision) throw new ChannelError('STALE_CONFIG', 'Channel permissions changed before dispatch');
         } });
+        if (plugin.config.type === 'qq' && !confirmedQQMessage(facts))
+          throw new ChannelError('OUTCOME_UNKNOWN', 'QQ did not confirm the sent message', true);
         return { receipt: this.receipt(command, 'completed', facts) };
       } catch (error) {
         if (error instanceof ChannelError && error.submitted) {
@@ -551,6 +562,8 @@ export class PluginHost {
       try {
         const result = await plugin.channel.action(action,args,{signal:controller.signal,commandId:command.commandId,beforeDispatch:checkCurrent,replyMode:replyMode===true});
         if (!mutation) checkCurrent();
+        if (qqMessageActions.has(action) && !confirmedQQMessage(result))
+          throw new this.qqModule.ChannelError('OUTCOME_UNKNOWN', 'QQ did not confirm the sent message', true);
         // Native operation results are returned privately; only original
         // command facts are broadcast as receipts (never bytes/contact lists).
         const facts = { deliveryStatus: mutation ? result?.deliveryStatus ?? 'provider_accepted' : 'queried' };

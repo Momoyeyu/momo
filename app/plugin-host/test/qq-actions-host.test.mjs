@@ -27,3 +27,37 @@ test('unknown friend approval preserves unknown operation without blind retry',a
  assert.equal(host.unresolved.size,1);assert.equal(host.commands.get('command').kind,'channel.send');
  assert.equal(host.receipts.at(-1).status,'unknown');assert.equal(host.paused,true);
 });
+
+for (const [action, result] of [
+  ['private.send', {deliveryStatus:'provider_accepted'}],
+  ['group.send', {externalMessageId:'opaque-id'}],
+  ['media.send', {deliveryStatus:'provider_accepted', externalMessageId:'   '}],
+  ['message.send', {deliveryStatus:'unknown', externalMessageId:'opaque-id'}],
+]) {
+  test(`an incomplete native ${action} receipt keeps the host paused across model steps`, async t => {
+    let attempted = 0;
+    const {host,args}=setup(t, async (_op,_params,{beforeDispatch}) => {
+      beforeDispatch();
+      attempted++;
+      return result;
+    });
+    args.action=action;
+    await assert.rejects(host.actionChannel(args), {code:'OUTCOME_UNKNOWN'});
+    assert.equal(host.receipts.at(-1).status,'unknown');
+    assert.equal(host.receipts.at(-1).requiresReconciliation,true);
+    assert.ok(host.unresolved.has(args.permit.commandId));
+    const next={...args,permit:{...args.permit,commandId:'next-model-call'}};
+    await assert.rejects(host.actionChannel(next), {code:'PAUSED'});
+    assert.equal(attempted,1);
+  });
+}
+
+test('collection confirmation does not require a chat message ID', async t => {
+  const {host,args}=setup(t, async (_op,_params,{beforeDispatch}) => {
+    beforeDispatch();
+    return {status:'saved',stickerId:'fixture-sticker'};
+  });
+  args.action='stickers.collect';
+  assert.equal((await host.actionChannel(args)).receipt.status,'completed');
+  assert.equal(host.paused,false);
+});
