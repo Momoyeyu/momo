@@ -364,3 +364,44 @@ def test_proactive_turn_reduces_large_snapshot_without_waiting_or_resetting_ttl(
         assert any(e.get('text')=='The screen changed.' for e in events)
         assert not [e for e in events if e['t']=='error']
     finally:current_run.reset(token)
+
+
+def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
+    from app.core import llm
+    from app.services.context_policy import Budget
+    from conftest import add_turn
+
+    cfg = configured()
+    cfg.update(contextWindow=32768, maxOutputTokens=4096)
+    values = state.load()
+    values['settings']['llm'] = cfg
+    state.write_state(values)
+    item = vision.store(png((1220,1168)))
+    for index in range(20):
+        add_turn(f"History question {index}. " + "过往对话。" * 90,
+                 f"History reply {index}. " + "较早回复。" * 90)
+    history_count = len(checkpoint.context_rows(limit=None))
+    messages = turn.build_messages(values, 'Describe the latest picture.', source='qq', image_ids=[item['id']])
+    assert estimate(messages) > Budget.from_config(cfg).safe
+    calls = []
+
+    def stream(_cfg, request, **kwargs):
+        calls.append(request)
+        yield {'type':'text','delta':'A red picture.'}
+
+    monkeypatch.setattr(llm, 'chat_stream', stream)
+    # Reproduce a first request whose history maintenance has not produced a summary.
+    monkeypatch.setattr(turn.compress, 'maybe_compress', lambda *a, **k: None)
+    from threading import Event
+    complete = Event()
+    complete.set()
+    monkeypatch.setattr(turn.compress, '_done', complete)
+    gen, at = checkpoint.generation(), db.now_iso()
+    checkpoint.begin_turn('Describe the latest picture.', gen, at)
+    events = list(turn.react(messages, turn.mcp.ExtTools(), values, gen, at, source='qq'))
+    assert calls and all(event['t'] != 'error' for event in events)
+    assert any(part.get('type') == 'image_url' and part['image_url']['url'].startswith('data:image/jpeg;')
+               for part in calls[0][-1]['content'])
+    assert 'History question 0.' not in str(calls[0])
+    assert 'History question 19.' in str(calls[0])
+    assert len(checkpoint.context_rows(limit=None)) >= history_count

@@ -1,9 +1,10 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "0534da853f98f9b0272373910b8ce965b0fdb9a6",
+  "revision": "0b3005cb1678c38cd70614ee025e8342911a070f",
   "checks": [
-    "https://github.com/Momoyeyu/momo-web/actions/runs/47476546334"
+    "Web CI 47483151647",
+    "157 focused tests; real configured model and isolated QQ transport"
   ],
   "files": {
     "app/.env.example": {
@@ -463,7 +464,7 @@
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "37d86f730849041b528d8a4fdaba5adb4b2bb3a7b7bcd157de7f02d5ddbbe9da",
+      "sha256": "f4298e7e375353cd5e320bd07abffd7b5658c28b4fc879416635688d30b68be4",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
@@ -993,7 +994,7 @@
     },
     "app/backend/tests/test_vision.py": {
       "source": "backend/tests/test_vision.py",
-      "sha256": "946ebfa08f2d3a12f1d25f235e823b8374c2ad5edd8076e69da87c3fdd419886",
+      "sha256": "7dda3b8514f927435d1e365176c45a7dc9a8b3ff9c546b12d6b616d103b5b642",
       "mode": 33188
     },
     "app/backend/tests/test_web_loopback_origins.py": {

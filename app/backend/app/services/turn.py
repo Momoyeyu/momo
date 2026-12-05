@@ -201,6 +201,33 @@ def _remote_fallback(state, gen, at):
 
 class ContextMessages(list):
     """Request-local projection; refresh only persisted prefix, keep tool rounds."""
+    history_span = (0, 0)
+
+    def fit_qq_history(self, cfg, tools, *, extra_messages=()):
+        """Shorten only the request's historical prefix when QQ reaches capacity."""
+        from bisect import bisect_left
+        from .context_policy import Budget, estimate, estimate_request
+
+        safe = Budget.from_config(cfg).safe
+        start, end = self.history_span
+        if start == end or estimate_request(self, tools, extra_messages=extra_messages) <= safe:
+            return
+        boundaries = [index for index in range(start + 1, end) if self[index]['role'] == 'user']
+        boundaries.append(end)
+
+        def remaining_budget(index):
+            # The raw estimate is monotonic after cutting old complete exchanges.
+            # Even if a measured prefix exists, do not reuse its cost after a cut.
+            return -estimate([*self[:start], *self[index:], *extra_messages], tools)
+
+        offset = bisect_left(boundaries, -safe, key=remaining_budget)
+        stop = boundaries[min(offset, len(boundaries) - 1)]
+        del self[start:stop]
+        if hasattr(self, 'usage_anchor'):
+            del self.usage_anchor
+        self.history_span = (start, end - (stop - start))
+        self.base_count -= stop - start
+
     def refresh(self):
         anchor = getattr(self, "usage_anchor", None)
         measured = bool(anchor and self[:len(anchor[0])] == anchor[0])
@@ -208,6 +235,7 @@ class ContextMessages(list):
         fresh = self.rebuild()
         self[:] = fresh + suffix
         self.base_count = len(fresh)
+        self.history_span = getattr(fresh, "history_span", (0, 0))
         if getattr(self,'game_observation_retired',False):
             from .computer_tools import retire_game_observations
             retire_game_observations(self)
@@ -255,6 +283,7 @@ def build_messages(
         rows = checkpoint.context_rows(limit=None) if history_rows is None else history_rows
     if summary:
         messages.append({"role": "system", "content": SUMMARY_PREFIX + summary})
+    history_start = len(messages)
     history = [checkpoint.context_message(r) for r in rows]
     all_ids = [item['id'] for m in history for item in m.get('images', [])] + (image_ids or [])
     recent = set(all_ids[-vision.MAX_COUNT:])
@@ -277,6 +306,7 @@ def build_messages(
         previous_run = item.get('runId')
     if for_compact:
         return messages
+    history_end = len(messages)
     from ..core.time import time_anchor
     messages.append({"role": "system", "content": time_anchor()})
     if presentation and presentation["expressions"]:
@@ -321,6 +351,7 @@ def build_messages(
         messages.append({"role": "user", "content": vision.parts(text, image_ids or [], audience=checkpoint.audience(), cfg=state["settings"]["llm"])})
     projection = ContextMessages(messages)
     projection.base_count = len(messages)
+    projection.history_span = (history_start, history_end)
     projection.rebuild = lambda: build_messages(state, text, presentation, source=source, plugin_context=plugin_context, image_ids=image_ids, image_note=image_note, observation=observation)
     if observation is not None and observation.get('kind')=='minecraft':
         def refresh_observation():
@@ -488,9 +519,14 @@ def react(
                 if cancelled():
                     return
                 observation_budget = computer_tools.observation_budget()
+                def fit_context():
+                    vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
+                    if source == 'qq' and isinstance(messages, ContextMessages):
+                        messages.fit_qq_history(llm_cfg, tools, extra_messages=observation_budget)
+
                 if isinstance(messages, ContextMessages):
-                    messages.fit_images = lambda: vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
-                vision.fit_history(messages, llm_cfg, tools, extra_messages=observation_budget)
+                    messages.fit_images = fit_context
+                fit_context()
                 # Tool receipts (notably game inventories) can exceed the
                 # pre-capture metadata reservation. Fit the actual frame again
                 # after receiving them, for both reactions and active play.
