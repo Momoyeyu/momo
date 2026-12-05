@@ -215,3 +215,62 @@ test("a hung summary is bounded on emergency path and prompt cancellation stops 
   c.close();
   await assert.rejects(pending,/cancelled/);
 });
+
+test("active compaction keeps the latest user instruction verbatim across publication and SQLite reload", t => {
+  const {open}=setup(t);
+  const manager=open();
+  manager.appendMessage({role:"user",content:"earlier conversation"});
+  manager.appendMessage(call("old"));manager.appendMessage(result("old",100));
+  manager.appendMessage({role:"user",content:"Only use the preview, keep the selected item pending."});
+  for (const id of ["first","second"]) {manager.appendMessage(call(id));manager.appendMessage(result(id,100));}
+  const tail=manager.appendMessage(call("tail"));manager.appendMessage(result("tail",100));
+  manager.appendCompaction("Reviewed the first two results.",tail,700,{},true);
+  const second=manager.appendMessage(call("final-check"));manager.appendMessage(result("final-check",100));
+  manager.appendCompaction("Checks are complete.",second,300,{},true);
+  const restored=open().buildSessionContext().messages;
+  assert.deepEqual(restored.filter(r=>r.role==="user").map(r=>r.content),["Only use the preview, keep the selected item pending."]);
+  assert.deepEqual(restored.filter(r=>r.role==="toolResult").map(r=>r.toolCallId),["final-check"]);
+});
+
+test("shrinking a result page keeps real bytes and a cursor into the original result", t => {
+  const m = setup(t).open();
+  m.appendMessage(call("original"));
+  const raw = "n".repeat(66) + "🎨".repeat(2000);
+  const original = m.appendMessage({...result("original",0),content:[{type:"text",text:raw}]});
+  const args={entryId:original,offset:3,limit:2000};
+  m.appendMessage({role:"assistant",content:[{type:"toolCall",id:"page-call",name:"harness_result_read",arguments:args}]});
+  const page = m.readResult(original,3,2000);
+  const id = m.appendMessage({role:"toolResult",toolCallId:"page-call",toolName:"harness_result_read",
+    content:[{type:"text",text:JSON.stringify(page)}],isError:false});
+  m.offloadResult(id);
+  const visible=JSON.parse(m.buildSessionContext().messages.at(-1).content[0].text);
+  assert.equal(visible.entryId,original);
+  assert.equal(visible.text,raw.slice(3,visible.nextOffset));
+  assert.equal(visible.nextOffset,66);
+  assert.equal(m.readResult(original,visible.nextOffset,1).text,"🎨");
+  assert.throws(()=>m.readResult(id),/Unknown tool result/);
+});
+
+test("maintenance never sends a whole oversized transcript to its own summarizer",async t=>{
+  const m=setup(t).open();
+  m.appendMessage({role:"user",content:"Keep this instruction."});
+  for(let i=0;i<12;i++){
+    m.appendMessage(call(String(i)));
+    m.appendMessage(result(String(i),550));
+  }
+  const batches=[];
+  const c=new ActiveCompaction({manager:m,store:m.store,windowTokens:4096,reserveTokens:512,requestBudgetGuard:true,
+    summarize:async rows=>{
+      const ids=rows.filter(r=>r.role==="toolResult").map(r=>r.toolCallId);
+      batches.push(ids);
+      assert(ids.length>0 && ids.length<11);
+      assert.deepEqual(ids,rows.filter(r=>r.role==="assistant").map(r=>r.content[0].id));
+      return "Summarized confirmed earlier results.";
+    }});
+  t.after(()=>c.close());
+  await c.prepare({hostPreflight:true});
+  await new Promise(r=>setImmediate(r));
+  const {messages}=await c.prepare({hostPreflight:true});
+  assert(batches.length && messages.some(r=>r.role==="compactionSummary"));
+  assert.equal(messages.at(-1).toolCallId,"11");
+});

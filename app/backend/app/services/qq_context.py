@@ -98,6 +98,25 @@ def person(account, peer, sender, display):
     return result
 
 
+def _model_parts(body, parts):
+    # The native transcript retains each original part. In the model envelope,
+    # contiguous text can point to the identical range of the Unicode body.
+    projected = []
+    cursor = 0
+    for part in parts:
+        value = part.get("text") if part.get("type") == "text" else None
+        start = body.find(value, cursor) if value else -1
+        if start >= 0:
+            cursor = start + len(value)
+            if len(parts) == 1 and value == body:
+                part = {key: item for key, item in part.items() if key != "text"}
+            elif len(value.encode("utf-8")) > 32:
+                part = {key: item for key, item in part.items() if key != "text"}
+                part["bodyRange"] = [start, cursor]
+        projected.append(part)
+    return projected
+
+
 def project(account, peer, sender, message_id, text, display, attachments=()):
     group = peer.startswith("group:")
     source = {"channel": "qq", "conversationType": "group" if group else "private", "conversationId": peer}
@@ -112,7 +131,7 @@ def project(account, peer, sender, message_id, text, display, attachments=()):
     if quote:
         result["quote"] = quote
     if display.get("parts"):
-        result["parts"] = display["parts"]
+        result["parts"] = _model_parts(text, display["parts"])
     if attachments:
         result["attachments"] = attachments
     owner = sender_data["identity"] == "configured_owner"

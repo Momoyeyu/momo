@@ -200,11 +200,21 @@ class ContextMessages(list):
     """A request-local prompt that preserves tool exchanges when live state refreshes."""
     current_turn_only = False
 
+    def apply_pi_projection(self, rows, *, folded):
+        self[:] = rows
+        if folded:
+            # Pi owns the retained summary, user input and completed tool pairs.
+            # Only the leading local instructions can be rebuilt on a frame refresh.
+            self.pi_folded = True
+            self.base_count = next((i for i, row in enumerate(rows) if row["role"] != "system"), len(rows))
+
     def refresh(self):
         anchor = getattr(self, "usage_anchor", None)
         measured = bool(anchor and self[:len(anchor[0])] == anchor[0])
         suffix = self[self.base_count:]
         fresh = self.rebuild()
+        if getattr(self, "pi_folded", False):
+            fresh = [row for row in fresh if row["role"] == "system"]
         self[:] = fresh + suffix
         self.base_count = len(fresh)
         if getattr(self,'game_observation_retired',False):
@@ -214,7 +224,7 @@ class ContextMessages(list):
             import copy
             import json
             from difflib import SequenceMatcher
-            from .context_policy import estimate
+            from .context_policy import PrefixUpperBound, estimate
             # Rebuilding is an owned transformation. Keep the WHOLE measured
             # prompt's cost and charge every new/replaced message in full bytes,
             # including previously unmeasured action receipts. No credit for
@@ -223,7 +233,9 @@ class ContextMessages(list):
             matching = SequenceMatcher(None, list(map(key, anchor[0])), list(map(key, self)), autojunk=False)
             retained = {index for block in matching.get_matching_blocks() for index in range(block.b, block.b + block.size)}
             added = [row for index, row in enumerate(self) if index not in retained]
-            self.usage_anchor = (copy.deepcopy(list(self)), anchor[1], anchor[2] + (estimate(added) if added else 0))
+            if added or len(retained) < len(anchor[0]):
+                self.usage_anchor = PrefixUpperBound(copy.deepcopy(list(self)), anchor[1],
+                                                    anchor[2] + (estimate(added) if added else 0))
         if hasattr(self, "fit_images"): self.fit_images()
 
 
@@ -404,7 +416,7 @@ def react(
     from .coordinator import runtime, current_run
     from .minecraft import minecraft
     from .native_control import native_control
-    from .prefix_budget import measured_prefixes
+    from .prefix_budget import foreground_scope, measured_prefixes
 
     cfg = state["settings"]["llm"]
     budget = Budget.from_config(cfg)
@@ -453,11 +465,10 @@ def react(
             yield event
 
     round_limit = MAX_ROUNDS
-    prefix_scope = None
+    prefix_scope = None if observation_only else foreground_scope(source, audience, gen, rid)
     if source == "meeting" and not observation_only:
         if minecraft.binding and "game.modify" in minecraft.permissions:
             round_limit = 12
-            prefix_scope = (str(state_store.DATA_DIR), audience, gen)
         elif native_control.target and native_control.grant and "interact" in native_control.grant.get("capabilities", []):
             round_limit = 24
 
@@ -468,6 +479,7 @@ def react(
     held_lock = False
     first_round = True
     prepared_count = 0
+    page_rounds = 0
     measured = None
     callback = pi_transport.callback_model()
     image_extras = {}
@@ -510,11 +522,11 @@ def react(
                 rows.append(row)
                 if row.get("role") == "tool":
                     rows.extend(image_extras.get(row.get("tool_call_id"), ()))
-            messages[:] = rows
+            if isinstance(messages, ContextMessages):
+                messages.apply_pi_projection(rows, folded=params.get("folded", False))
+            else:
+                messages[:] = rows
         domain_tools = tools if first_round else declarations()
-        first_round = False
-        prepared_count += 1
-        round_text = ""
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
         # The packaged sidecar offers only native read-only factories for this scope.
@@ -538,7 +550,23 @@ def react(
         if isinstance(messages, ContextMessages):
             messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
         vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
-        if reservation:
+        # Fit scoped pixels before asking Pi to shrink the journal. A rejected
+        # prepare consumes neither a model round nor an observation reservation.
+        can_recover = params.get("canRecover") and budget.output < budget.window
+        if can_recover and reservation:
+            try:
+                computer_tools.fit_observation(messages, cfg, live_tools)
+                reservation = computer_tools.observation_budget()
+            except vision.VisionError as error:
+                if str(error) != "computer.budget":
+                    raise
+        if can_recover:
+            excess = estimate_request(messages, live_tools, extra_messages=reservation) - budget.safe
+            if excess > 0:
+                runtime.reasoning_lock.release()
+                held_lock = False
+                return {"compactBy":excess}
+        if reservation and not can_recover:
             reservation = _fit_pending_observation(messages, cfg, live_tools, game_event=game_event, cancelled=cancelled)
             if not reservation:
                 raise vision.VisionError("computer.observationExpired")
@@ -547,6 +575,9 @@ def react(
         compress.guard_request(cfg, messages, live_tools, cancelled=cancelled, extra_messages=reservation)
         if cancelled(refresh=True):
             return {"stop":True}
+        first_round = False
+        prepared_count += 1
+        round_text = ""
         measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=bool(reservation))
         return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
@@ -674,7 +705,13 @@ def react(
                         raise llm.LlmError(msg.get("errorMessage") or "Pi model request failed")
                     if msg.get("stopReason") == "aborted" or cancelled():
                         return
-                    has_calls = any(part.get("type") == "toolCall" for part in msg.get("content", ()))
+                    call_names = [part.get("name") for part in msg.get("content", ()) if part.get("type") == "toolCall"]
+                    has_calls = bool(call_names)
+                    if ("harness_result_read" in admitted_session_reads and page_rounds < MAX_ROUNDS
+                            and has_calls and all(name == "harness_result_read" for name in call_names)):
+                        # Only a page-only continuation earns another opportunity to finish.
+                        prepared_count -= 1
+                        page_rounds += 1
                     if source == "qq":
                         qq_final_text = None
                         if not has_calls and msg.get("stopReason") == "stop":

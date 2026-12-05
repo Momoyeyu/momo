@@ -137,3 +137,27 @@ def test_sequence_only_quote_keeps_author_and_new_sender_separate():
     assert message['sender']['qqId'] == '22222'
     assert message['quote'] == {'messageSequence': '211', 'senderQqId': '33333'}
     assert 'configured_owner' not in message['handlingNotice']
+
+
+
+def test_model_envelope_projects_ordered_text_once_and_retains_native_metadata():
+    from app.services.qq_context import project
+    first = "这里有🍎和一张图片。" * 14
+    last = "这个表情怎么样？" * 14
+    original = [
+        {"type": "text", "text": first, "partIndex": 0, "elementId": "31"},
+        {"type": "sticker", "partIndex": 1, "elementId": "32"},
+        {"type": "text", "text": last, "partIndex": 2, "elementId": "33"},
+        {"type": "text", "text": "这段只在原生分段里", "partIndex": 3, "elementId": "34"},
+    ]
+    body = first + "[QQ sticker]" + last
+    view = project({}, "20002", "20002", "13", body, {"parts": original})
+    assert json.dumps(view, ensure_ascii=False).count(first) == 1
+    assert json.dumps(view, ensure_ascii=False).count(last) == 1
+    for index, part in enumerate(view["parts"]):
+        assert part["partIndex"] == index and part["elementId"] == original[index]["elementId"]
+        if "bodyRange" in part:
+            start, end = part["bodyRange"]
+            assert view["body"][start:end] == original[index]["text"]
+    assert view["parts"][3]["text"] == original[3]["text"]
+    assert original[0]["text"] == first

@@ -128,7 +128,7 @@ def declarations(*, source='meeting'):
                 properties['groupAction'] = properties.pop('operation')
                 required[required.index('operation')] = 'groupAction'
             if peer and 'peerId' in properties:
-                properties['peerId'] = {**PEER, 'enum': [peer]}
+                properties['peerId'] = {'type': 'string', 'enum': [peer]}
             variants.append(schema({'operation': {'const': label}, **properties},
                                    ('operation', *required)))
             descriptions.append(f"{label}. {description}")
@@ -138,7 +138,7 @@ def declarations(*, source='meeting'):
 
     available = [combine('qq_read', READ)]
     if grants['proactive' if local else 'reply']:
-        target = {**PEER, 'enum': [peer]} if peer else PEER
+        target = {'type': 'string', 'enum': [peer]} if peer else PEER
         # Only a local turn may choose a distinct source and destination.
         fields = {'type': {'const':'forward_single'}, 'messageId': {'type':'string','pattern':'^[1-9][0-9]{0,19}$'}}
         if local:

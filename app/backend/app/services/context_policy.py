@@ -5,6 +5,7 @@ UTF-8 bytes conservatively estimate text tokens; usage anchors improve observati
 not the hard request safety check. Policies contain aggregates only, no chat text.
 """
 from dataclasses import dataclass
+from typing import NamedTuple
 import hashlib
 import json
 import math
@@ -30,7 +31,15 @@ def estimate(messages, tools=None):
                 else: parts.append(part)
             item['content'] = parts
         clean.append(item)
-    return len(json.dumps({'messages': clean, 'tools': tools or []}, ensure_ascii=False).encode('utf-8')) + image_tokens + 64
+    wire = json.dumps({'messages': clean, 'tools': tools or []}, ensure_ascii=False, separators=(',', ':'))
+    return len(wire.encode('utf-8')) + image_tokens + 64
+
+
+class PrefixUpperBound(NamedTuple):
+    """A prior measurement also charged for a suffix that may now be absent."""
+    prefix: list
+    tools: list | None
+    tokens: int
 
 
 def estimate_request(messages, tools=None, *, extra_messages=()):
@@ -50,7 +59,13 @@ def estimate_request(messages, tools=None, *, extra_messages=()):
     # The measured prompt included this entire prefix and at least this schema.
     # New text remains byte-bounded, including any fresh observation image.
     growth = estimate([*messages[len(prefix):], *extra_messages])
-    return min(raw, tokens + growth)
+    if isinstance(anchor, PrefixUpperBound) or previous_tools != tools:
+        # Deleting a large suffix or a schema can leave a high water mark that
+        # no longer describes this request. Both bounds are independently valid.
+        return min(raw, tokens + growth)
+    # Keep an actual whole-prefix measurement even if a model charged more
+    # than our unknown-provider fallback for its tools or pixels.
+    return tokens + growth
 
 
 @dataclass(frozen=True)
@@ -135,8 +150,11 @@ class Policy:
             self.data['foreground_' + key] = self.data.get('foreground_' + key, 0) + int(usage.get(key) or 0)
         self.save()
 
-    def ready(self):
-        return time.time() >= self.data.get('retry_after', 0)
+    def ready(self, *, hard=False):
+        # A speculative run can fail with the full tool schema or its larger
+        # headroom. Emergency maintenance has a different, bounded prompt.
+        previous_was_hard = self.data.get('active', {}).get('hard', False)
+        return (hard and not previous_was_hard) or time.time() >= self.data.get('retry_after', 0)
 
     @atomic
     def select(self, rows, budget, overhead=0, *, hard=False, previous_summary_size=0):
@@ -206,8 +224,8 @@ class Policy:
         self.save()
 
     @atomic
-    def start(self, action):
-        self.data['active'] = {'id': action, 'k': self.latest(), 'published': False, 'observations': 0, 'settled': False, 'initial_size': self.data.get('last_size',0)}
+    def start(self, action, *, hard=False):
+        self.data['active'] = {'id': action, 'hard': hard, 'k': self.latest(), 'published': False, 'observations': 0, 'settled': False, 'initial_size': self.data.get('last_size',0)}
         self.data['attempts'] = self.data.get('attempts', 0) + 1
         self.save()
 

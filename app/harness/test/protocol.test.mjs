@@ -23,7 +23,7 @@ const tool = {
 async function run(
   t,
   model,
-  { config = {}, tools = [tool], chunks, respond, prepare, authorize, start = {}, callbackModel = true } = {},
+  { config = {}, tools = [tool], messages, chunks, respond, prepare, authorize, start = {}, callbackModel = true } = {},
 ) {
   const child = spawn(process.execPath, [cli], { stdio: ["pipe", "pipe", "pipe"] });
   t.after(() => child.kill());
@@ -37,7 +37,7 @@ async function run(
     id: "request",
     params: {
       ...start,
-      messages: [
+      messages: messages ?? [
         { role: "system", content: "Be helpful." },
         { role: "user", content: "hello" },
       ],
@@ -619,4 +619,51 @@ test("domain writes and unannotated MCP calls are serial; read-only hints stay o
   assert.deepEqual(sequential.map(e=>[e.toolCallId,e.type]),["c","d","e","f"].flatMap(id=>[
     [id,"tool_execution_start"],[id,"tool_execution_end"]]));
   assert(!JSON.stringify(r.requests[0].tools).includes("readOnly"));
+});
+
+test("an initial attached tool exchange is paged before the first model call", async t => {
+  const result = await run(t, "compact", {
+    config:{contextWindow:4096,maxTokens:256},
+    messages:[{role:"system",content:"instructions"},
+      {role:"user",content:"previous request"},
+      {role:"assistant",content:null,tool_calls:[makeCall("old")]},
+      {role:"tool",tool_call_id:"old",content:"previous result ".repeat(400)},
+      {role:"user",content:"current request"}],
+    chunks:[{parts:[{type:"text",delta:"done"}]}],
+  });
+  assert.match(result.requests[0].messages.find(row=>row.tool_call_id==="old").content,/entryId=/);
+  assert.equal(result.requests[0].messages.at(-1).content,"current request");
+});
+
+test("a guarded run pages only when the actual host projection needs room", async t => {
+  const output="receipt detail ".repeat(170);
+  const result=await run(t,"compact",{
+    start:{requestBudgetGuard:true},config:{contextWindow:16384,maxTokens:512},
+    prepare:p=>{
+      if(p.messages.some(row=>row.content===output)) {
+        assert.ok(p.canRecover);
+        return {compactBy:1400};
+      }
+      return {messages:p.messages,tools:p.tools,callbackModel:true};
+    },
+    respond:()=>output,
+    chunks:(round,p)=>{
+      if(!round)return {parts:[{type:"tool_calls",calls:[makeCall("x")]}]};
+      assert.match(p.messages.find(row=>row.tool_call_id==="x").content,/entryId=/);
+      assert(p.tools.some(t=>t.function.name==="harness_result_read"));
+      return {parts:[{type:"text",delta:"done"}]};
+    },
+  });
+  assert.equal(result.calls.length,1);
+  assert.deepEqual(result.requests.map(p=>p.round),[0,1,1]);
+});
+
+test("a conservative local estimate never pages a result already admitted by the host", async t => {
+  const raw="readable confirmed detail ".repeat(240);
+  const result=await run(t,"compact",{
+    start:{requestBudgetGuard:true},config:{contextWindow:4096,maxTokens:256},
+    respond:()=>raw,
+    chunks:[{parts:[{type:"tool_calls",calls:[makeCall("existing")]}]}, {parts:[{type:"text",delta:"ok"}]}],
+  });
+  assert.equal(result.requests[1].messages.at(-1).content,raw);
 });

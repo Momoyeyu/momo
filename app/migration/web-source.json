@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "06d29b3e4f2a1adb7f43598a4ed03e2023be5695",
+  "revision": "1eff1c9ecd78ec52afd3575895395036d3a43627",
   "checks": [
-    "QQ audience projection and ordered tool receipts verified with isolated regression fixtures"
+    "Active request recovery, compacted history, and paged tool reads verified with isolated Pi and QQ fixtures"
   ],
   "files": {
     "app/.env.example": {
@@ -298,7 +298,7 @@
     },
     "app/backend/app/services/compress.py": {
       "source": "backend/app/services/compress.py",
-      "sha256": "4e9b4bbd6ffe77a91c99a0aa911f248054e06c5f40b018cc41a87741f8ef50f4",
+      "sha256": "1a5da0d4ba9129780930e1ade7aad2b956f513296c8984bb0d98d0133c571a65",
       "mode": 33188
     },
     "app/backend/app/services/computer.py": {
@@ -313,7 +313,7 @@
     },
     "app/backend/app/services/context_policy.py": {
       "source": "backend/app/services/context_policy.py",
-      "sha256": "92414bef4e90741ace6f06adf6a87ae4644d7917c450bd0edc84b5522cf0e41f",
+      "sha256": "dd8acdd3f3102147a3ecdec095896277e2ad598a73ec9cc33fbd49fef32a4a79",
       "mode": 33188
     },
     "app/backend/app/services/coordinator.py": {
@@ -403,7 +403,7 @@
     },
     "app/backend/app/services/prefix_budget.py": {
       "source": "backend/app/services/prefix_budget.py",
-      "sha256": "2e07e119dad7d087104a2273d7df0942418648d004ad3345cd9eb8ec1ad26421",
+      "sha256": "5ff348162dfeaed3745d27e9948eb87ed4e6db4b6bd448d61b711266dcc82bea",
       "mode": 33188
     },
     "app/backend/app/services/prompt.py": {
@@ -413,7 +413,7 @@
     },
     "app/backend/app/services/qq_context.py": {
       "source": "backend/app/services/qq_context.py",
-      "sha256": "55169d4bb3824df0e38775b6f0714f48a4258aebaa6d6c1541c1d5a4cfced671",
+      "sha256": "f35496ef5d9c8710b07c9133e4335ead84236d60853ddec6ec7ea4a4895e2e63",
       "mode": 33188
     },
     "app/backend/app/services/qq_delivery.py": {
@@ -468,7 +468,7 @@
     },
     "app/backend/app/services/social_tools.py": {
       "source": "backend/app/services/social_tools.py",
-      "sha256": "3bcff342b65eeac94f0c68db7575ae912853fc52e0cfa96b0e86662f86bf4d86",
+      "sha256": "89261995f969af3bf83515da378ada271d23435aa9d95880f41f06baf47c017b",
       "mode": 33188
     },
     "app/backend/app/services/state.py": {
@@ -488,12 +488,12 @@
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "f98dcb169c106e27f0c04a30c38a5876cbafb0fd49c37edab68c16b934bf88d2",
+      "sha256": "adbca356d147ecf380a3eb6898a0a2c35c299e072a0110dab1be383a54247136",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
       "source": "backend/app/services/turn_context.py",
-      "sha256": "7e69939cce70850bc583a2285a1580f179ebd7beeee659e1f371d304ffef26e2",
+      "sha256": "d42ce58325a3a1a81365ba26a397ecd33f23c489a6cd506ec49ba0d0cc0dec71",
       "mode": 33188
     },
     "app/backend/app/services/vision.py": {
@@ -678,7 +678,7 @@
     },
     "app/backend/tests/test_context_policy.py": {
       "source": "backend/tests/test_context_policy.py",
-      "sha256": "58292b2421d5031f4a1bedd7f36524791168be2525b5251ca0e902623d1db341",
+      "sha256": "fb196a66c6450da168e5c988e4bbb7e549cb972e37597d4f58c1b6804db4381c",
       "mode": 33188
     },
     "app/backend/tests/test_context_scenarios.py": {
@@ -886,6 +886,11 @@
       "sha256": "f04ae8f68f7055779e1d183cca58b1e9fe1f85f6fc27383e76c57a853f11cf27",
       "mode": 33188
     },
+    "app/backend/tests/test_pi_request_budget.py": {
+      "source": "backend/tests/test_pi_request_budget.py",
+      "sha256": "c46fe9c1fea4e1811cd4490c2054698eaba3cdcd7b331ea020e125dbb7b1bbc3",
+      "mode": 33188
+    },
     "app/backend/tests/test_pi_transport.py": {
       "source": "backend/tests/test_pi_transport.py",
       "sha256": "aa4b1f9ee3b788c01212df216a70a321ff8d05165fdbf8872951813f95c16cf1",
@@ -908,7 +913,7 @@
     },
     "app/backend/tests/test_prefix_budget.py": {
       "source": "backend/tests/test_prefix_budget.py",
-      "sha256": "71b0410633056e8867658ba2cd8f64f5baa798fa7e8ef5e20b24b59b00084052",
+      "sha256": "e06f581d45275928c03c9441451d696cb001530b91b381fee7205e181d766e78",
       "mode": 33188
     },
     "app/backend/tests/test_prepare_core.py": {
@@ -953,7 +958,7 @@
     },
     "app/backend/tests/test_qq_identity.py": {
       "source": "backend/tests/test_qq_identity.py",
-      "sha256": "ec7f5a94d54054592b532ee8003f39f556a8f44352e647947f7d8ba1cbd5561a",
+      "sha256": "a1a03db8acbeb95342066fe97aa5923395e7a0cbcfbeadbf1f9c609e4e4e4009",
       "mode": 33188
     },
     "app/backend/tests/test_qq_install.py": {
@@ -4243,7 +4248,7 @@
     },
     "app/harness/src/compaction.ts": {
       "source": "harness/src/compaction.ts",
-      "sha256": "1f408ae4d047f0d55a05d138b47e258618fe0aa2875a3d60636b03ff97564049",
+      "sha256": "c2127d3f8e06bb7eae2cde80243acd4a54f2850b226cc2960ecf1fe5622cc61c",
       "mode": 33188
     },
     "app/harness/src/completion.ts": {
@@ -4293,12 +4298,12 @@
     },
     "app/harness/src/session-manager.ts": {
       "source": "harness/src/session-manager.ts",
-      "sha256": "dd8c297f4cee8abeedef7f8e07e4a2130c903ffd32a7dfd5f754dc7be2b81482",
+      "sha256": "afca9d7e6f52e7de575b53eb0d69f5ec01b794166564e98eb3299f5dcab48a30",
       "mode": 33188
     },
     "app/harness/src/session.ts": {
       "source": "harness/src/session.ts",
-      "sha256": "c1e3f6bb7d6e3378cc9bbe3b01cb6a64432ee548bc199d06cfd27773e84fd09f",
+      "sha256": "3198c7eee87d81bceeaaa2fb000e2093a62305657826777f34ebb7446df7cbf7",
       "mode": 33188
     },
     "app/harness/src/storage.ts": {
@@ -4318,12 +4323,12 @@
     },
     "app/harness/test/protocol.test.mjs": {
       "source": "harness/test/protocol.test.mjs",
-      "sha256": "5931a16d8c2713b9782616c319fcc8b952232e6ce45bc4d33d7d4e90edca0572",
+      "sha256": "cb7cb3c39930f0d81c437a6946fd730c368db87738ea03f3a11dedd5a527e497",
       "mode": 33188
     },
     "app/harness/test/storage.test.mjs": {
       "source": "harness/test/storage.test.mjs",
-      "sha256": "e4796b63bd0f67c9acb7d31cb1e196d5199a6c8c86421697ac7a3fbf457db949",
+      "sha256": "d84748f5b3713609c48e4751dd31e3f8f85d856c1942e3438457be665fa5e430",
       "mode": 33188
     },
     "app/harness/test/stream-timeout.test.mjs": {

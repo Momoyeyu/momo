@@ -115,3 +115,93 @@ def test_visual_content_is_never_part_of_the_reused_text_prefix():
     assert cache.restore(messages,CFG,TOOLS,SCOPE)
     assert messages.usage_anchor[0]==[header]
     assert estimate_request(messages,TOOLS)>=3000+estimate(messages[1:])
+
+
+
+@pytest.mark.parametrize("source", ["meeting", "qq"])
+def test_foreground_uses_measured_system_tokens_without_caching_dialogue(monkeypatch, source):
+    from app.core import llm
+    from app.services import turn, checkpoint
+    from app.services.coordinator import Coordinator
+    from app.services.prefix_budget import measured_prefixes
+
+    core = Coordinator()
+    core.schema()
+    requests = []
+    estimates = []
+    original_restore = measured_prefixes.restore
+    def observe(messages, cfg, tools, scope):
+        old = estimate_request(messages, tools)
+        restored = original_restore(messages, cfg, tools, scope)
+        estimates.append((restored, old, estimate_request(messages, tools), scope))
+        return restored
+    monkeypatch.setattr(measured_prefixes, "restore", observe)
+    def provider(_cfg, messages, tools=None, usage_out=None, **kwargs):
+        requests.append(messages)
+        usage_out.update(prompt_tokens=2100, completion_tokens=4)
+        yield {"type": "text", "delta": "收到。"}
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    audience = "owner" if source == "meeting" else "social:test:20002"
+    for k, text in enumerate(("previous-unique-text", "现在只发这一句")):
+        row=core.enqueue(source, "fixture", f"message{k}", text, peer_id="20002", self_id="10001",
+                         sender_id="20002", audience=audience, policy_revision="1")
+        with checkpoint.audience_scope(audience):
+            events = list(turn.run_turn(text, source=source, run_id=row["run_id"], audience=audience))
+        assert not [e for e in events if e["t"] == "error"], events
+    assert len(requests) == 2 and "previous-unique-text" not in str(requests[1])
+    assert len(estimates) >= 2 and estimates[0][0] is False and estimates[-1][0]
+    assert estimates[-1][2] < estimates[-1][1]
+    records = [row for key, rows in measured_prefixes.records.items() if key[0] == estimates[-1][3] for row in rows]
+    system_count = sum(m["role"] == "system" for m in requests[-1])
+    assert records and all(len(hashes) == system_count for _, hashes, _ in records)
+
+
+def test_fresh_scope_tracks_verified_qq_identity_revision_and_audience():
+    from app.services.coordinator import Coordinator
+    from app.services.prefix_budget import foreground_scope
+    core = Coordinator()
+    core.schema()
+    audience = "owner"
+    def incoming(account="fixture", peer="20002", own="10001", revision="1"):
+        import uuid
+        row = core.enqueue("qq", account, str(uuid.uuid4()), "hello", peer_id=peer, self_id=own,
+                           sender_id=peer, audience=audience, policy_revision=revision)
+        return foreground_scope("qq", audience, 7, row["run_id"])
+    baseline = incoming()
+    assert baseline and incoming() == baseline and baseline != foreground_scope("meeting", audience, 7, None)
+    for changed in (incoming(account="other"), incoming(peer="group:30003"), incoming(own="10002"), incoming(revision="2")):
+        assert changed and changed != baseline
+    assert foreground_scope("qq", audience, 7, "unverified") is None
+
+
+def test_cold_budget_uses_compact_utf8_wire_format_and_charges_pixels():
+    import httpx
+    from app.services.context_policy import estimate
+    messages = [{"role": "user", "content": [{"type": "text", "text": "Hi，你好。"}]}]
+    wire = httpx.Request("POST", "https://fixture.invalid", json={"messages": messages, "tools": TOOLS}).content
+    assert estimate(messages, TOOLS) == len(wire) + 64
+    pixels = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "base64-data"}, "vision_tokens": 3072}]}]
+    assert estimate(messages + pixels, TOOLS) >= estimate(messages, TOOLS) + 3072
+
+
+def test_valid_provider_measurement_takes_precedence_over_a_lower_cold_estimate():
+    from app.services.context_policy import estimate
+    header = {"role": "system", "content": "hello"}
+    messages = ContextMessages([header])
+    # A model can charge more than the neutral fallback, especially for vision
+    # and tools. Its count includes all of this exact prefix and tool schema.
+    messages.usage_anchor = ([header], TOOLS, 1800)
+    messages.append({"role": "user", "content": "下一步"})
+    assert estimate_request(messages, TOOLS) >= 1800 + estimate(messages[1:])
+
+
+
+def test_removed_suffix_cannot_turn_a_small_rebuilt_request_into_an_overflow():
+    from app.services.context_policy import estimate
+    header = {"role": "system", "content": "hello"}
+    messages = ContextMessages([header, {"role": "user", "content": "stale" * 40000}])
+    messages.base_count = len(messages)
+    messages.rebuild = lambda: [header, {"role": "user", "content": "new"}]
+    messages.usage_anchor = (copy.deepcopy(list(messages)), TOOLS, 18000)
+    messages.refresh()
+    assert estimate_request(messages, TOOLS) == estimate(messages, TOOLS)

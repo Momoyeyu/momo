@@ -473,3 +473,84 @@ def test_cold_long_game_history_compacts_without_the_live_avatar_or_tools(monkey
     assert messages[0]['content'].startswith('AVATAR CATALOG')
     assert messages[-1] == goal
     assert messages[-2]['content'] == 'Continue the existing authorized goal.'
+
+
+@pytest.mark.parametrize('recovery', ['soft_cooldown', 'multiple_prefixes'])
+def test_hard_history_maintenance_continues_while_it_can_free_capacity(monkeypatch, recovery):
+    import json
+    from app.core import state, llm
+    from app.services import compress, checkpoint, turn
+    from app.services.context_policy import Policy
+    from conftest import add_turn
+    from tests.test_checkpoint import _InlineThread
+
+    config = state.load()
+    cfg = config['settings']['llm']
+    cfg.update(contextWindow=16000, maxOutputTokens=2000)
+    budget = Budget.from_config(cfg)
+    monkeypatch.setattr(compress, 'Thread', _InlineThread)
+    monkeypatch.setattr(compress, 'load_state', lambda: config)
+    monkeypatch.setattr(turn, 'build_system_prompt', lambda *a, **k: 'Shared instructions')
+    total = 12 if recovery == 'soft_cooldown' else 64
+    for i in range(total):
+        add_turn(f'Question {i} ' + 'q' * 430, f'Answer {i} ' + 'a' * 570, at=str(i))
+
+    policy = Policy(cfg, checkpoint.audience(), [])
+    if recovery == 'soft_cooldown':
+        policy.start('soft-that-returned-no-summary')
+        policy.finish(published=False, duration=.01, usage={})
+        assert not compress.maybe_compress(budget.window, tools=[])
+
+    originals = checkpoint.live_messages()
+    messages = _maintenance_request(config, 'Current request')
+    public_suffix = [{'role':'assistant', 'tool_calls':[{'id':'current','type':'function','function':{'name':'inspect','arguments':'{}'}}]},
+                     {'role':'tool','tool_call_id':'current','content':'Current result ' + 'r' * 900}]
+    messages.extend(public_suffix)
+    folded = []
+
+    def summarize(_cfg, prompt, **kwargs):
+        assert kwargs['tools'] == [] and kwargs['tool_choice'] == 'none'
+        assert estimate(prompt) <= budget.safe
+        data = json.loads(prompt[1]['content'])
+        pairs = data['conversation']
+        assert pairs and [m['role'] for m in pairs] == ['user','assistant'] * (len(pairs) // 2)
+        folded.extend(int(m['text'].split()[1]) for m in pairs if m['role'] == 'user')
+        assert 'Current result' not in str(data)
+        return {'content': f'Facts retained through exchange {folded[-1]}.'}
+
+    monkeypatch.setattr(llm, 'chat_completion', summarize)
+    assert estimate(messages) > budget.safe
+    compress.guard_request(cfg, messages, [], cancelled=lambda:False)
+    assert estimate(messages) <= budget.safe
+    assert messages[-2:] == public_suffix and messages[-3]['content'] == 'Current request'
+    after = checkpoint.summary_state()
+    assert after['version'] >= (3 if recovery == 'multiple_prefixes' else 1)
+    assert folded == list(range(len(folded)))
+    assert len(folded) <= total - 2 and checkpoint.live_messages() == originals
+
+
+def test_hard_failure_preserves_backoff_instead_of_retrying_each_guard(monkeypatch):
+    from app.core import state, llm
+    from app.services import compress, turn
+    from conftest import add_turn
+    from tests.test_checkpoint import _InlineThread
+
+    config = state.load()
+    cfg = config['settings']['llm']
+    cfg.update(contextWindow=16000, maxOutputTokens=2000)
+    monkeypatch.setattr(compress, 'Thread', _InlineThread)
+    monkeypatch.setattr(compress, 'load_state', lambda: config)
+    monkeypatch.setattr(turn, 'build_system_prompt', lambda *a, **k: 'Shared instructions')
+    for i in range(12):
+        add_turn('q' * 500, 'a' * 500, at=str(i))
+    failures = []
+
+    def unavailable(*args, **kwargs):
+        failures.append(True)
+        raise llm.LlmError('Simulated provider outage')
+
+    monkeypatch.setattr(llm, 'chat_completion', unavailable)
+    for _ in range(2):
+        with pytest.raises(llm.LlmError, match='capacity reached'):
+            compress.guard_request(cfg, _maintenance_request(config, 'Continue'), [], cancelled=lambda:False)
+    assert failures == [True]
