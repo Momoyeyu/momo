@@ -272,3 +272,35 @@ def test_inch_mark_does_not_open_a_quote_and_leak_a_model_boundary(width):
     assert [(part.text, part.starts_segment) for part in sentences] == [
         ('The bracket is 2" wide.', False), ('Pick a longer screw.', True)
     ]
+
+
+@pytest.mark.parametrize("width", [1, 3, 32, 1000])
+def test_quote_state_is_consumed_only_once_per_stream_character(width):
+    prefix = "开头「" + "甲" * 63 + "，不切这里」结束，"
+    assert stream_with(prefix + "下一句。", width) == [prefix, "下一句。"]
+
+
+@pytest.mark.parametrize("width", [1, 3, 32, 1000])
+def test_chunk_with_late_punctuation_obeys_hard_sentence_limit(width):
+    body = "😀" + "字" * 205 + "。"
+    assert stream_with(body + "还有一句。", width) == [body[:200], body[200:], "还有一句。"]
+
+
+@pytest.mark.parametrize("width", [1, 3, 1000])
+def test_standalone_semantic_break_after_url_starts_next_qq_message(width):
+    from app.services.qq_reply import group_reply
+
+    first = "链接在 https://example.org/a?b=c"
+    raw = first + "\n<momo-break/>\n" + "下周见。"
+    stream = SentenceStream(model_boundaries=True)
+    sentences = [s for i in range(0, len(raw), width) for s in stream.push(raw[i:i+width])] + stream.flush()
+    marks = {i for i,s in enumerate(sentences) if s.starts_segment}
+    assert [seg.text for seg in group_reply([s.raw for s in sentences], segment_starts=marks)] == [first, "下周见。"]
+
+
+def test_qq_fallback_checks_next_sentence_before_overfilling_bubble():
+    from app.services.qq_reply import group_reply
+
+    first, second, last = "甲" * 39 + "。", "乙" * 39 + "。", "回头见。"
+    assert [s.text for s in group_reply([first, second, last])] == [first, second + last]
+    assert [s.text for s in group_reply([first, second, last], segment_starts={2})] == [first+second, last]

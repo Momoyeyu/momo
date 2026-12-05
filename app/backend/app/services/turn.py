@@ -139,6 +139,7 @@ def _run_turn(
     ):
         return  # 会话已被读档/重置 → 本回合静默作废
 
+    active_run_id = checkpoint.current_run(gen, at)
     errored = False
     spoken = False
     try:
@@ -153,8 +154,6 @@ def _run_turn(
             state["settings"]["extensions"] if source == "meeting" and checkpoint.audience() == "owner" and not intro.restricted() else [], [] if intro.restricted() else builtin_names())
         with tool_scope as ext_tools:
             for event in react(messages, ext_tools, state, gen, at, presentation, source=source, observation_only=observation is not None and observation.get("kind")!="minecraft",game_event=game_event,validate_event=validate_event):
-                if source == 'qq' and event['t'] == 'error' and not spoken:
-                    break
                 if event['t'] == 'sentence' and event.get('text'):
                     spoken = True
                 if event["t"] == "error":
@@ -163,15 +162,10 @@ def _run_turn(
                     # cannot pick up an unanswered, failed input.
                     checkpoint.discard_unanswered_turn(gen, at)
                 yield event
-            if source == 'qq' and not spoken:
-                yield from _remote_fallback(state, gen, at)
     except (llm.LlmError, vision.VisionError) as e:
-        if source == 'qq' and not spoken:
-            yield from _remote_fallback(state, gen, at)
-        else:
-            errored = True
-            checkpoint.discard_unanswered_turn(gen, at)
-            yield _error(str(e))
+        errored = True
+        checkpoint.discard_unanswered_turn(gen, at)
+        yield _error(str(e))
     finally:
         if source == "meeting":
             onboarding.settle_reply(at)
@@ -184,23 +178,15 @@ def _run_turn(
             if errored
             else "completed"
         )
+        if source == 'qq' and not spoken and status != 'interrupted':
+            from .qq_delivery import delivery_outcome
+            delivered = delivery_outcome(active_run_id)
+            if delivered:
+                status = 'shown' if delivered == 'confirmed' else 'unknown'
         checkpoint.finish_turn(gen, at, status)
 
 
 # ==================== 节点实现 ====================
-
-
-def _remote_fallback(state, gen, at):
-    """Stage a reply exactly like generated speech; delivery still needs a live permit."""
-    from .prompt import conversation_lang
-    text = {
-        'zh': '收到你的消息了。刚才回复时出了点问题，可以再试一次吗？',
-        'en': 'I got your message. Something went wrong with my reply. Could we try again?',
-        'ja': 'メッセージは届いたよ。うまく返せなかったから、もう一度お願いしてもいい？',
-    }[conversation_lang(state)]
-    if checkpoint.append_sentence(text, gen, at):
-        yield {'t':'sentence', 'generation':gen, 'no':0, 'text':text, 'at':at,
-               'cues':[], **checkpoint.event_metadata(gen, at)}
 
 
 class ContextMessages(list):
@@ -294,6 +280,11 @@ def build_messages(
                 ),
             }
         )
+    if source == "qq":
+        current += ("\nQQ tool rounds are private working steps. Write only the message addressed to the recipient in "
+                    "your final answer. Keep plans, tool-selection commentary and self-instructions out of it. "
+                    "Use an explicit QQ send for a separate message or attachment; if it already answers the request, "
+                    "you may finish without additional text.")
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if observation is None and not intro.restricted():
@@ -422,7 +413,6 @@ def react(
     splitter = SentenceStream(model_boundaries=model_boundaries)
     qq_sentences: list[str] = []
     qq_segment_starts: set[int] = set()
-    qq_preview_frozen: bool | None = None
     seq = 0
 
     def cancelled(*,refresh=False):
@@ -512,6 +502,7 @@ def react(
                     usage_out=usage,
                     reasoning_out=reasoning,
                     cancelled=lambda: cancelled(),
+                    **({"require_complete": True} if source == "qq" else {}),
                 ):
                     if cancelled():
                         return
@@ -521,31 +512,12 @@ def react(
                         # A no-tools acknowledgement can still contain raw
                         # provider serialization. Hold this short final reply
                         # until it can be checked across arbitrary SSE chunks.
-                        if game_ack_only:continue
+                        if game_ack_only or source == "qq":continue
                         for sent in splitter.push(delta):
                             out = take(sent)
                             if out is None:
                                 return
                             yield out
-                        if source == "qq":
-                            from .qq_reply import group_reply
-                            starts = None if splitter.invalid_boundaries else qq_segment_starts.copy()
-                            draft = splitter.preview()
-                            if starts is not None and splitter.preview_starts_segment and draft.strip():
-                                starts.add(len(qq_sentences))
-                            using_model = bool(starts)
-                            if qq_preview_frozen is not using_model:
-                                try:
-                                    preview = group_reply([*qq_sentences, draft], segment_starts=starts)
-                                except ValueError:
-                                    # The channel limit is handled before delivery.
-                                    qq_preview_frozen = using_model
-                                else:
-                                    if preview:
-                                        runtime.set_phone_draft(current_run.get(), 0, preview[0].text, "typing")
-                                    sealed = group_reply(qq_sentences, segment_starts=starts)
-                                    if len(sealed) > 1:
-                                        qq_preview_frozen = using_model
                     elif ev["type"] == "tool_calls":
                         calls = ev["calls"]
                 prompt_tokens = usage.get("prompt_tokens")
@@ -582,13 +554,13 @@ def react(
                 if out is None:return
                 yield out
             return
-        if model_boundaries:
+        if calls and model_boundaries:
             round_text = continuation_text(round_text)
         if observation_only and calls:
             yield _error("Observation reactions cannot execute actions")
             return
         if calls:
-            if model_boundaries:
+            if source == "meeting":
                 for sent in splitter.finish_model_output():
                     out = take(sent)
                     if out is None:
@@ -606,9 +578,15 @@ def react(
             image_reads = []
             sticker_reads = []
             game_yield = False
+            from .qq_batch import QQBatch
+            qq_batch = QQBatch(calls)
             for call in calls:
                 if cancelled(refresh=True):
                     return
+                blocked = qq_batch.blocked(call)
+                if blocked is not None:
+                    messages.append(blocked)
+                    continue
                 with memory.source_scope(
                     checkpoint.run_event_ids(gen, at), generation=gen
                 ):
@@ -647,7 +625,7 @@ def react(
                     if cancelled(refresh=True):return
                     with computer_tools.capture_scope(capture_edge):
                         result = run_call(call, ext_tools,origin='minecraft_event') if game_event else run_call(call, ext_tools)
-                    messages.append(result)
+                    messages.append(qq_batch.observe(call, result))
                     if call.get('function',{}).get('name')=='minecraft_action':
                         import json
                         try:
@@ -692,17 +670,35 @@ def react(
             continue
 
         # 本轮没有工具调用 → 收尾：flush 残余句，然后结束回合
+        if source == "qq":
+            from .qq_output import recipient_text
+            round_text = recipient_text(round_text)
+            for sent in splitter.push(round_text):
+                out = take(sent)
+                if out is None:
+                    return
+                yield out
         for sent in splitter.flush():
             out = take(sent)
             if out is None:
                 return
             yield out
-        if source == "qq" and splitter.invalid_boundaries:
-            yield {"t": "reply_boundary_fallback"}
+        if source == "qq":
+            if qq_sentences and not cancelled(refresh=True):
+                from .qq_reply import group_reply
+                preview = group_reply(qq_sentences, segment_starts=None if splitter.invalid_boundaries else qq_segment_starts)
+                if preview:
+                    runtime.set_phone_draft(current_run.get(), 0, preview[0].text, "typing")
+                if splitter.invalid_boundaries:
+                    yield {"t":"reply_boundary_fallback"}
+            if not round_text.strip():
+                from .qq_delivery import delivery_outcome
+                if delivery_outcome(checkpoint.current_run(gen, at)) is not None:
+                    return
         if not round_text.strip():
             if observation_only or game_event:
                 return
-            continue  # 空正文且无工具调用：记一轮，继续重试（与原实现一致）
+            continue
         from .context_policy import Policy, estimate
         policy = Policy(llm_cfg, checkpoint.audience(), tools)
         policy.record_request(estimate(messages, tools))

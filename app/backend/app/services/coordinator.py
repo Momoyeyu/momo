@@ -91,6 +91,7 @@ class Coordinator:
                 at TEXT NOT NULL, UNIQUE(source,account_id,external_id))""")
             additions = {"peer_id": "TEXT NOT NULL DEFAULT ''", "sender_id": "TEXT NOT NULL DEFAULT ''", "self_id": "TEXT NOT NULL DEFAULT ''", "audience": "TEXT NOT NULL DEFAULT 'owner'", "policy_revision": "TEXT NOT NULL DEFAULT ''", "raw_external_id": "TEXT NOT NULL DEFAULT ''", "retry_of": "TEXT NOT NULL DEFAULT ''", "attachments": "TEXT NOT NULL DEFAULT '[]'", "display_text": "TEXT", "qq_metadata": "TEXT NOT NULL DEFAULT '{}'"}
             additions["group_relevant"] = "INTEGER NOT NULL DEFAULT 0"
+            additions["failure_code"] = "TEXT"
             columns = {r["name"] for r in c.execute("PRAGMA table_info(inbox)")}
             for name, declaration in additions.items():
                 if name not in columns:
@@ -98,6 +99,7 @@ class Coordinator:
             c.execute("""CREATE TABLE IF NOT EXISTS outbox (
                 command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, epoch INTEGER NOT NULL,
                 status TEXT NOT NULL, payload TEXT NOT NULL, receipt TEXT, at TEXT NOT NULL)""")
+            c.execute("CREATE INDEX IF NOT EXISTS outbox_run ON outbox(run_id)")
             c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
                 ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
             c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
@@ -498,9 +500,9 @@ class Coordinator:
             self.condition.notify_all()
         return dict(row) | {"acceptedNew": inserted.rowcount == 1}
 
-    def inbox_status(self, inbox_id, status):
+    def inbox_status(self, inbox_id, status, *, failure_code=None):
         with db.tx() as c:
-            c.execute("UPDATE inbox SET status=? WHERE id=?", (status, inbox_id))
+            c.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=?", (status, failure_code, inbox_id))
 
     def _release_held(self):
         self.schema()
@@ -530,6 +532,9 @@ class Coordinator:
             # Late started/unknown receipts never downgrade a terminal fact.
             if old not in {"completed", "delivered", "failed", "closed_unknown"} or receipt["status"] in {"completed", "delivered"}:
                 c.execute("UPDATE outbox SET status=?,receipt=? WHERE command_id=?", (receipt["status"], encoded, receipt["commandId"]))
+            if payload.get("method") == "channels.action" and payload.get("action") in {"message.send","private.send","group.send","media.send"}:
+                from .qq_delivery import reconcile_late
+                reconcile_late(c, row["run_id"])
             if payload.get("method") == "channels.send" and receipt["status"] in {"completed", "delivered"}:
                 from . import checkpoint
                 if checkpoint.record_external_reply(c, row, payload) and payload.get("segment") is not None:
@@ -1423,9 +1428,12 @@ class Coordinator:
                     finally:
                         current_run.reset(token)
                     reply = "".join(e.get("text", "") for e in events if e["t"] == "sentence")
-                    if first["source"] == "qq" and any(e["t"] == "error" for e in events):
-                        self.inbox_status(first["id"], "failed")
-                    elif reply.strip() and self.valid_run(rid):
+                    if first["source"] == "qq":
+                        from .qq_delivery import finish_without_text
+                        failure = next((event for event in events if event["t"] == "error"), None)
+                        if finish_without_text(first["id"], rid, bool(reply.strip()), failure):
+                            continue
+                    if reply.strip() and self.valid_run(rid):
                         if first["source"] == "qq":
                             sentences = [e for e in events if e["t"] == "sentence" and e.get("text")]
                             starts = {index for index, e in enumerate(sentences) if index and e.get("startsSegment")}
@@ -1442,7 +1450,8 @@ class Coordinator:
                             self.inbox_status(first["id"], "completed" if delivered else "unknown" if receipt.get("status") == "unknown" else "failed")
                     else:
                         if not self._hold_unstarted_reply(first):
-                            self.inbox_status(first["id"], "failed" if not reply else "interrupted")
+                            self.inbox_status(first["id"], "failed" if not reply else "interrupted",
+                                              failure_code="empty_response" if not reply and first["source"] == "qq" else None)
             except Exception:
                 if not self._hold_unstarted_reply(first):
                     self.inbox_status(first["id"], "interrupted")

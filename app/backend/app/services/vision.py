@@ -325,12 +325,7 @@ def _qq_palette(data):
 
 
 def fit_history(messages, cfg, tools=None, *, extra_messages=()):
-    """Retain current pixels; shed optional old pixels before hard capacity checks.
-
-    Text observations and image references remain intact. Only the transient
-    request changes, never the gallery or persisted history. Current images
-    alone exceeding capacity still fail through the normal hard guard.
-    """
+    """Fit authorized images to this request, preserving their full stored originals."""
     from .context_policy import Budget, estimate_request
     safe = Budget.from_config(cfg).safe
     latest_user = max((i for i,m in enumerate(messages) if m.get('role')=='user'),default=-1)
@@ -339,6 +334,55 @@ def fit_history(messages, cfg, tools=None, *, extra_messages=()):
         for part in list(message['content']):
             if estimate_request(messages,tools,extra_messages=extra_messages)<=safe: return
             if part.get('type')=='image_url': message['content'].remove(part)
+
+
+    if latest_user < 0 or not isinstance(messages[latest_user].get('content'), list):
+        return
+    if estimate_request(messages, tools, extra_messages=extra_messages) <= safe:
+        return
+    from . import checkpoint
+    audience = checkpoint.audience()
+    parts = messages[latest_user]['content']
+    sizes = []
+    for part in parts:
+        if part.get('type') != 'image_url':
+            continue
+        ref = part['image_url']['url']
+        if ref.startswith('momo-image:'):
+            rows = db.query("SELECT width,height FROM vision_images WHERE id=? AND audience=? AND json_extract(scope,'$.source')='qq'",
+                            (ref.removeprefix('momo-image:'), audience))
+            if rows:
+                sizes.append((part, rows[0]['width'], rows[0]['height']))
+        elif ref.startswith('momo-sticker:'):
+            preview = (_sticker_previews.get() or {}).get(ref.removeprefix('momo-sticker:'))
+            if preview and preview.audience == audience:
+                sizes.append((part, preview.width, preview.height))
+    # First keep every current image. Reduce the most expensive photo one tier
+    # at a time and charge the same aspect ratio we will actually transmit.
+    sizes.sort(key=lambda item: image_cost(item[1], item[2]), reverse=True)
+    for edge in (1024, 512):
+        for part, width, height in sizes:
+            if max(width,height) <= edge or part.get('vision_max_edge', 1536) <= edge:
+                continue
+            scale = edge / max(width,height)
+            tokens = image_cost(math.ceil(width * scale), math.ceil(height * scale)) + QQ_IMAGE_NOTE_BUDGET
+            if tokens >= part['vision_tokens']:
+                continue
+            part.update(vision_max_edge=edge, vision_tokens=tokens)
+            if estimate_request(messages, tools, extra_messages=extra_messages) <= safe:
+                return
+    # Keep the first current image and all original opaque references. Additional
+    # attachments can be opened individually through the existing scoped tools.
+    candidates = {id(part) for part, _, _ in sizes}
+    remaining = len(candidates)
+    for index in range(len(parts)-1, -1, -1):
+        if remaining <= 1:
+            break
+        if id(parts[index]) in candidates:
+            parts[index] = {'type':'text', 'text':'[Additional QQ image received. Read its reference separately before describing it.]'}
+            remaining -= 1
+            if estimate_request(messages, tools, extra_messages=extra_messages) <= safe:
+                return
 
 
 def materialize(messages, cfg, audience):
@@ -377,6 +421,18 @@ def materialize(messages, cfg, audience):
                 row = _row(ref.removeprefix('momo-image:'), audience)
                 pixels, mime = row['data'], row['mime']
                 from_qq, animated = json.loads(row['scope']).get('source') == 'qq', row['animated']
+            edge = part.pop('vision_max_edge', None)
+            if from_qq and edge is not None:
+                if type(edge) is not int or edge not in (512, 1024):
+                    raise VisionError('vision.size')
+                # Decode the already-normalized JPEG, including the sampled strip for
+                # animations. The gallery and any later query retain their originals.
+                with Image.open(io.BytesIO(pixels)) as image:
+                    image.thumbnail((edge,edge), Image.Resampling.LANCZOS)
+                    buffer = io.BytesIO()
+                    image.save(buffer, 'JPEG', quality=88)
+                    pixels = buffer.getvalue()
+                    mime = 'image/jpeg'
             if from_qq:
                 if animated:
                     message['content'].insert(-1, {'type':'text','text':'One animated QQ image follows. Adjacent panels are successive sampled moments of this same scene, ordered left to right.'})

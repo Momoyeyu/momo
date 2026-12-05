@@ -140,6 +140,7 @@ def chat_stream(
     usage_out: dict[str, Any] | None = None,
     reasoning_out: dict[str, Any] | None = None,
     cancelled: Callable[[], bool] | None = None,
+    *, require_complete: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """流式跑一轮，逐条 yield：
 
@@ -179,6 +180,8 @@ def chat_stream(
     if key:
         headers["Authorization"] = f"Bearer {key}"
 
+    saw_done = False
+    finish_reason = None
     slots: dict[int, dict[str, Any]] = {}
     if cancelled and cancelled():
         return
@@ -200,11 +203,14 @@ def chat_stream(
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    saw_done = True
                     break
                 try:
                     chunk = json.loads(data)
-                except Exception:
-                    continue  # 半截/注释行：跳过
+                except ValueError:
+                    if require_complete:
+                        raise LlmError("bad llm stream event") from None
+                    continue
                 if not isinstance(chunk, dict):
                     raise LlmError("bad llm response")
                 if chunk.get("error"):
@@ -217,6 +223,7 @@ def chat_stream(
                 choices = chunk.get("choices") or []
                 if not choices:
                     continue
+                finish_reason = choices[0].get("finish_reason") or finish_reason
                 delta = choices[0].get("delta") or {}
                 reasoning = delta.get("reasoning_content")
                 if reasoning_out is not None and isinstance(reasoning, str):
@@ -251,5 +258,13 @@ def chat_stream(
 
     if cancelled and cancelled():
         return
+    if require_complete:
+        # Some compatible services end a text-only reply with [DONE] alone.
+        # A tool batch requires an explicit tool finish; never execute truncated JSON.
+        if slots:
+            if finish_reason != "tool_calls":
+                raise LlmError("QQ tool response did not finish")
+        elif not (finish_reason == "stop" or (finish_reason is None and saw_done)):
+            raise LlmError("QQ response did not finish")
     if slots:
         yield {"type": "tool_calls", "calls": [slots[i] for i in sorted(slots)]}
