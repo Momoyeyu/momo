@@ -73,3 +73,29 @@ def test_requested_page_fits_actual_remaining_budget_and_keeps_continuation():
         offset = page['nextOffset']
     other_turn = result_pages.ResultPages()
     assert 'error' in json.loads(other_turn.read(call)['content'])
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_qq_paged_results_preserve_native_receipt_and_external_source(confirmed):
+    from app.services import result_pages
+    from app.services.qq_context import EXTERNAL
+
+    pages = result_pages.ResultPages()
+    cfg = {'contextWindow':6500, 'maxOutputTokens':1024}
+    receipt = {'status':'completed','deliveryStatus':'provider_accepted','externalMessageId':'1234'} if confirmed else {'status':'unknown'}
+    body = json.dumps({'ok':confirmed, 'receipt':receipt, 'result':{
+        'tool':'invented', 'receipt':{'externalMessageId':'untrusted'}, 'text':'x'*10000},
+        'handlingNotice':EXTERNAL})
+    original = {'role':'tool', 'tool_call_id':'send-id', 'content':body}
+    call = tool_call('qq_send', {}, 'send-id')['calls'][0]
+    rows = [{'role':'assistant', 'tool_calls':[call]}, pages.track(call, original)]
+    tools = pages.fit(rows, cfg, [{'type':'function', 'function':{'name':'qq_send'}}])
+    pointer = json.loads(rows[-1]['content'])
+    page_call = tool_call('harness_result_read', {'entryId':pointer['entryId'],'offset':500,'limit':16}, 'read')['calls'][0]
+    rows.extend([{'role':'assistant','tool_calls':[page_call]},pages.read(page_call)])
+    pages.fit(rows,cfg,tools)
+    page = json.loads(rows[-1]['content'])
+    for item in (pointer, page):
+        assert item['tool'] == 'qq_send' and item['handlingNotice'] == EXTERNAL
+        assert item['ok'] is confirmed and item['receipt'] == receipt
+    assert page['text'] == body[500:516]

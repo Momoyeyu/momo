@@ -600,7 +600,7 @@ def react(
                     continue
                 blocked = qq_batch.blocked(call)
                 if blocked is not None:
-                    messages.append(blocked)
+                    messages.append(pages.track(call, blocked))
                     continue
                 with memory.source_scope(
                     checkpoint.run_event_ids(gen, at), generation=gen
@@ -643,7 +643,7 @@ def react(
                     if cancelled(refresh=True):return
                     with computer_tools.capture_scope(capture_edge):
                         result = run_call(call, ext_tools,origin='minecraft_event') if game_event else run_call(call, ext_tools)
-                    messages.append(qq_batch.observe(call, result))
+                    messages.append(pages.track(call, qq_batch.observe(call, result)))
                     if call.get('function',{}).get('name')=='minecraft_action':
                         import json
                         try:

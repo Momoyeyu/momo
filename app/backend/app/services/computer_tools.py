@@ -9,7 +9,7 @@ from .coordinator import runtime, current_run
 from . import checkpoint, vision
 from ..core import state
 from ..core.plugin_host import HostError
-from .context_policy import Budget, estimate_request
+from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
 NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED'])
@@ -56,7 +56,8 @@ def retire_game_observations(messages):
         # The old full prompt is already measured. Removing a read cannot add
         # tokens; charge the entire replacement without discounting old content.
         # No other prefix edit is allowed to retain this bound.
-        messages.usage_anchor=(copy.deepcopy(messages[:len(anchor[0])]),anchor[1],anchor[2]+replacement_cost)
+        messages.usage_anchor = PrefixUpperBound(copy.deepcopy(messages[:len(anchor[0])]),
+                                                anchor[1], anchor[2] + replacement_cost)
     if hasattr(messages,'refresh'):messages.game_observation_retired=True
 
 

@@ -1,5 +1,6 @@
 """Keep large tool results readable within the lifetime of one active turn."""
 import json
+import re
 from secrets import token_urlsafe
 
 from .context_policy import Budget, estimate_request
@@ -33,11 +34,47 @@ class ResultPages:
     def __init__(self):
         self.results = {}
         self.pages = {}
+        self.tool_names = {}
+        self.context = {}
+        self.references = set()
         self.live_observations = set()
+
+    def track(self, call, row):
+        self.tool_names[id(row)] = call.get('function', {}).get('name')
+        return row
+
+    def _context(self, row):
+        from .qq_context import EXTERNAL
+        from .social_tools import NAMES
+
+        name = self.tool_names.get(id(row))
+        if name not in NAMES:
+            return {'tool': name} if name else {}
+        # The name comes from dispatch. Only the top-level host envelope supplies
+        # receipt facts. QQ message bodies and nested payloads are untrusted.
+        context = {'tool': name, 'handlingNotice': EXTERNAL}
+        try:
+            envelope = json.loads(row['content'])
+        except ValueError:
+            return context
+        if not isinstance(envelope, dict):
+            return context
+        if type(envelope.get('ok')) is bool:
+            context['ok'] = envelope['ok']
+        code = envelope.get('code')
+        if isinstance(code, str) and re.fullmatch(r'[A-Z][A-Z0-9_]{0,79}', code):
+            context['code'] = code
+        receipt = envelope.get('receipt')
+        if isinstance(receipt, dict):
+            facts = {key: receipt[key] for key in ('status', 'deliveryStatus', 'externalMessageId')
+                     if isinstance(receipt.get(key), str) and 0 < len(receipt[key]) <= 200}
+            if facts:
+                context['receipt'] = facts
+        return context
 
     def _page(self, entry, offset, limit):
         value = self.results[entry]
-        data = {'text': value[offset:offset + limit]}
+        data = {**self.context[entry], 'text': value[offset:offset + limit]}
         if offset + limit < len(value):
             data['nextOffset'] = offset + limit
         return _json(data)
@@ -72,17 +109,27 @@ class ResultPages:
         offered = tools if DECLARATION in tools else [*tools, DECLARATION]
         for row in sorted(replies, key=lambda row: len(row['content'].encode()), reverse=True):
             content = row['content']
-            if row is latest_page or len(content.encode()) <= 256:
+            if row is latest_page or id(row) in self.references or len(content.encode()) <= 256:
                 continue
             if id(row) in self.pages:
                 entry, offset = self.pages[id(row)]
+                context = self.context[entry]
+                length = len(self.results[entry])
             else:
                 entry, offset = token_urlsafe(16), 0
-                self.results[entry] = content
-            pointer = {'entryId': entry, 'length': len(self.results[entry])}
+                context = self._context(row)
+                length = len(content)
+            pointer = {**context, 'entryId': entry, 'length': length}
             if offset:
                 pointer['offset'] = offset
-            row['content'] = _json(pointer)
+            replacement = _json(pointer)
+            if len(replacement.encode()) >= len(content.encode()):
+                continue
+            if entry not in self.results:
+                self.results[entry] = content
+                self.context[entry] = context
+            row['content'] = replacement
+            self.references.add(id(row))
             if estimate_request(messages, offered, extra_messages=reservation) <= safe:
                 return offered
         if latest_page is not None:

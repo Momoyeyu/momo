@@ -461,3 +461,24 @@ def test_plan_coordinate_guidance_only_describes_a_body_with_the_new_fields(rela
   description=tools._minecraft_declaration(['submit','capabilities'])['function']['description']
  assert ('steps=offsets' in description) is relative
  assert ('preview is intent' in description) is relative
+
+
+def test_small_current_game_observation_is_not_charged_for_retired_entities():
+    import copy
+    from app.services.context_policy import Budget, estimate, estimate_request
+    from app.services.turn import ContextMessages
+
+    definitions = [{'type': 'function', 'function': {'name': 'minecraft_action'}}]
+    observe = {'id': 'obs-1', 'function': {'name': 'minecraft_action', 'arguments': '{"action":"observe"}'}}
+    messages = ContextMessages([
+        {'role': 'system', 'content': 'Current world.'},
+        {'role': 'assistant', 'tool_calls': [observe], 'content': None},
+        {'role': 'tool', 'tool_call_id': 'obs-1',
+         'content': json.dumps({'observedAt': 11, 'world': 'fixture', 'entities': ['cow'] * 4500})},
+    ])
+    messages.usage_anchor = (copy.deepcopy(list(messages)), definitions, 12000)
+    safe = Budget.from_config({'contextWindow': 10000, 'maxOutputTokens': 1000}).safe
+    assert estimate_request(messages, definitions) > safe
+    tools.retire_game_observations(messages)
+    assert json.loads(messages[-1]['content'])['superseded']
+    assert estimate_request(messages, definitions) == estimate(messages, definitions) < safe
