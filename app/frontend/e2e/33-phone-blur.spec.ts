@@ -22,7 +22,14 @@ test('blur and avatar share a 350ms clock in both directions',async({page,reques
    const running=(a:Animation)=>a.playState==='running'&&a.startTime!==null;
    const phone=el?.getAnimations().find(running),avatar=home?.getAnimations().find(running);
    if(!el||!phone||!avatar)return null;
-   return {phone:phone.effect!.getTiming(),avatar:avatar.effect!.getTiming(),startDelta:Math.abs(Number(phone.startTime)-Number(avatar.startTime)),opacity:+getComputedStyle(el).opacity,filter:getComputedStyle(el).filter};
+   const style = getComputedStyle(el);
+   const opacity = Number(style.opacity);
+   if (opacity <= 0 || opacity >= 1) return null;
+   const timing = {phone:phone.effect!.getTiming(),avatar:avatar.effect!.getTiming(),startDelta:Math.abs(Number(phone.startTime)-Number(avatar.startTime)),opacity,filter:style.filter};
+   // Hold the sampled frame before returning across CDP. Serializing the trace
+   // and JS handle can take longer than the entire 350 ms transition.
+   for (const a of [...el.getAnimations(), ...home!.getAnimations()]) {a.pause();a.currentTime=50;}
+   return timing;
   },undefined,{polling:'raf'});
   await toggle.click();
   const captured=await sample, timing=await captured.jsonValue();
@@ -30,8 +37,6 @@ test('blur and avatar share a 350ms clock in both directions',async({page,reques
   expect(timing.phone.duration).toBe(350);expect(timing.avatar.duration).toBe(350);
   expect(timing.phone.easing).toBe(timing.avatar.easing);expect(timing.startDelta).toBeLessThan(20);
   expect(timing.opacity).toBeGreaterThan(0);expect(timing.opacity).toBeLessThan(1);expect(timing.filter).toContain('blur(');
-  // Freeze both CSS clocks at the same sampled point; avoid racing a 350ms window.
-  await page.evaluate(()=>{for(const selector of ['.blur-presence-source','.live2d-home'])for(const a of document.querySelector(selector)!.getAnimations()){a.pause();a.currentTime=50;}});
   await page.waitForFunction(()=>{const p=Number(document.querySelector('.blur-presence')?.getAttribute('data-grid-progress'));return p>.3&&p<.6;},{},{polling:'raf'});
   const grid=await page.locator('.phone-grid-defs clipPath').evaluate(el=>({count:el.children.length,top:Number(el.firstElementChild?.getAttribute('width')),bottom:Number(el.lastElementChild?.getAttribute('width'))}));
   expect(grid.count).toBeGreaterThan(100);expect(grid.top).toBe(0);expect(grid.bottom).toBeGreaterThan(0);
