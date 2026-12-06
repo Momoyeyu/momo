@@ -675,7 +675,9 @@ def acknowledge_external(run_id: str, text: str, command_id: str) -> bool:
 
 
 def replay_text(run_id: str, event_id: str) -> str | None:
-    rows = db.query("SELECT * FROM messages WHERE run_id=? AND role='assistant' AND visible=1 ORDER BY seq", (run_id,))
-    if not any(row["event_id"] == event_id for row in rows):
-        return None
-    return "".join(row["display_text"] if row["display_text"] is not None else row["text"] for row in rows)
+    rows = db.query(
+        """SELECT COALESCE(display_text, text) AS spoken FROM messages
+           WHERE event_id=? AND run_id=? AND role='assistant' AND visible=1""",
+        (event_id, run_id),
+    )
+    return rows[0]["spoken"] if rows else None

@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "1eeb8b4c654be584240230e2a1508e3ba8b78ae5",
+  "revision": "665648b16e19f62ca6459edeb179ae7a51bbcf51",
   "checks": [
-    "GitHub Actions 47548151883: application and minecraft passed"
+    "GitHub Actions 47601181220: application and minecraft passed"
   ],
   "files": {
     "app/.env.example": {
@@ -293,7 +293,7 @@
     },
     "app/backend/app/services/checkpoint.py": {
       "source": "backend/app/services/checkpoint.py",
-      "sha256": "b03bc9080bf99ad9cfcecc36c4c161929430a14b07d5f51efe4e3404689643ea",
+      "sha256": "19ddfeef5c4735b056b71db0e2d74ff8b1496b718205fed1c707ab984ff1a8c0",
       "mode": 33188
     },
     "app/backend/app/services/compress.py": {
@@ -693,7 +693,7 @@
     },
     "app/backend/tests/test_continuous_life.py": {
       "source": "backend/tests/test_continuous_life.py",
-      "sha256": "ef297bb64106740e6ea94841abd576be3ac8bead693baf02cc9b3ebb6c430553",
+      "sha256": "7565b003fb073d86b39fa620bfccded028e7a99493686081a28b214ac336800e",
       "mode": 33188
     },
     "app/backend/tests/test_coordinator.py": {
@@ -1354,6 +1354,11 @@
     "app/frontend/e2e/58-qq-owner-layout.spec.ts": {
       "source": "frontend/e2e/58-qq-owner-layout.spec.ts",
       "sha256": "5405ec727e7da2b2ca4734e34e7bfcf24881b5caaebb138b97967dee4e7a2c64",
+      "mode": 33188
+    },
+    "app/frontend/e2e/59-backlog-sentences.spec.ts": {
+      "source": "frontend/e2e/59-backlog-sentences.spec.ts",
+      "sha256": "4ddf8e2f27145f1ec9864b180c24d00c40380413944f1c4d8904c1516f83dc24",
       "mode": 33188
     },
     "app/frontend/e2e/README.md": {
@@ -3103,12 +3108,12 @@
     },
     "app/frontend/src/chat/transcript.test.ts": {
       "source": "frontend/src/chat/transcript.test.ts",
-      "sha256": "16df986ba0ce4a1408ed45e8861107685eee4d6156a853380457861f143b60aa",
+      "sha256": "a19d96e173b59b9f7cf86105be34b0eb74c190030fba74e9767ba2f6abc7d2ee",
       "mode": 33188
     },
     "app/frontend/src/chat/transcript.ts": {
       "source": "frontend/src/chat/transcript.ts",
-      "sha256": "3d7bd1696784dacbe3fe3feaa13ba92c471667dab1c3e3c8321d0638f762f001",
+      "sha256": "0c89b6c73889f56fbe1bbf9c120e149db16967f2a851315de70f06b4a241aafe",
       "mode": 33188
     },
     "app/frontend/src/chat/useImageDraft.ts": {
@@ -3508,7 +3513,7 @@
     },
     "app/frontend/src/pages/Backlog.tsx": {
       "source": "frontend/src/pages/Backlog.tsx",
-      "sha256": "01020607b2956380a79b72e5bfaaa76c56b10f50e993d5dde198417a72161ecd",
+      "sha256": "d424dc5942208a59d22b4fa3fbb031b435ef2dc9e810c0a50eb6509e1631c3b7",
       "mode": 33188
     },
     "app/frontend/src/pages/Chat.tsx": {

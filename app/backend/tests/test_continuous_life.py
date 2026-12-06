@@ -312,3 +312,62 @@ def test_forgetting_one_fact_preserves_other_memories_from_the_same_event(pinned
         pytest.raises(memory.MemoryError, match="forgotten"),
     ):
         memory.add_memory("The player likes strawberries")
+
+
+def test_backlog_replays_each_acknowledged_event_by_id_without_revealing_hidden_text(monkeypatch):
+    from time import monotonic
+    from app.api import meeting
+    from app.services.coordinator import Coordinator
+
+    core = Coordinator()
+    core.started = True
+    core.mode = 'meeting'
+    owner = {'clientId':'backlog-client', 'leaseId':'active-lease'}
+    core.owner = {**owner, 'expiresAt':monotonic() + 120}
+    monkeypatch.setattr(meeting, 'runtime', core)
+    client = TestClient(app)
+
+    gen = checkpoint.generation()
+    run_id = 'backlog-test-run'
+    checkpoint.begin_turn('Question', gen, 'now', run_id=run_id)
+    for text in ('Again.', 'Again.', 'Partially shown.', 'Hidden.'):
+        assert checkpoint.append_sentence(text, gen, 'now', run_id=run_id)
+    assert checkpoint.acknowledge(run_id, 'Again.Again.Part', gen)
+    checkpoint.finish_turn(gen, 'now', run_id=run_id)
+    history = client.get('/api/life/history').json()['messages']
+    assert [m['text'] for m in history] == ['Question', 'Again.', 'Again.', 'Part']
+    assert len({m['eventId'] for m in history}) == 4
+    previous = client.get('/api/life/history', params={'before':history[-1]['seq'], 'limit':1}).json()
+    assert previous['messages'] == [history[-2]]
+    hidden_id = db.query('SELECT event_id FROM messages WHERE run_id=? AND text=?', (run_id, 'Hidden.'))[0][0]
+
+    def replay(event_id, **overrides):
+        return client.post('/api/meeting/replay', json={**owner,'runId':run_id,'eventId':event_id,**overrides})
+
+    assert replay(history[0]['eventId']).status_code == 409
+    assert replay(hidden_id).status_code == 409
+    assert replay(history[-1]['eventId'], runId='unrelated-run').status_code == 409
+    assert replay(history[-1]['eventId'], leaseId='expired-lease').status_code == 409
+    for m in history[1:]:
+        granted = replay(m['eventId'])
+        assert granted.status_code == 200
+        permit = granted.json()['presentation']
+        assert permit['text'] == m['text']
+        assert replay(m['eventId']).status_code == 409
+        ack = {**owner, **permit, 'outcome':'completed'}
+        assert client.post('/api/meeting/presentation', json={**ack,'text':'Again.Again.Part'}).status_code == 409
+        assert client.post('/api/meeting/presentation', json=ack).status_code == 200
+    assert client.get('/api/life/history').json()['messages'] == history
+
+
+def test_migrated_sentence_ids_allow_exact_replay_without_resegmenting_old_text():
+    db.reset()
+    path = state.DATA_DIR / 'momo.db'
+    legacy(path)
+    with sqlite3.connect(path) as archive:
+        archive.execute("INSERT INTO messages VALUES('live',2,'assistant','All one old event. With punctuation.','t')")
+        archive.execute("INSERT INTO messages VALUES('old',1,'assistant','Archived reply.','t')")
+
+    for msg in [*checkpoint.live_messages(), *checkpoint.get_checkpoint('old')['messages']]:
+        if msg['role'] == 'assistant':
+            assert checkpoint.replay_text(msg['runId'], msg['eventId']) == msg['text']
