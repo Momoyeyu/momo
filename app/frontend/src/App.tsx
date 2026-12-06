@@ -7,25 +7,18 @@ import {qqPhoneApp} from './phone/qqApp';
 import {musicDirector} from './audio/director';
 import {useIntro} from './services/introClient';
 import {bindScreenReaction} from './services/computerClient';
-import {useMinecraftDecisions} from './features/minecraft/useMinecraftDecisions';
-import {useMinecraftControlGeneration} from './services/minecraftClient';
-import {useActivities} from './services/extensionActivities';
 import {ambient} from './audio/ambient';
 import DesktopStageMatte from "./components/DesktopStageMatte";
 import AppPermissions from './components/AppPermissions';
-import {enterMeeting,leaveMeeting,meetingSnapshot,subscribeMeeting,storedMeetingIdentity,refreshAttention,type AttentionState} from "./services/meetingClient";
-import {getChatEngine,loadTranscript} from "./chat/engineInstance";
-import {historyPage} from "./services/lifeClient";
+import {useMeetingSession} from './shell/useMeetingSession';
+import {MeetingGate} from './features/meeting/MeetingGate';
+import {getChatEngine} from "./chat/engineInstance";
 import {useT} from "./i18n";
-import Button from "./ui/Button";
 import TooltipLayer from "./ui/TooltipLayer";
 import IntroGuide from "./components/IntroGuide";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import StageCanvas from "./live2d/StageCanvas";
-import Title from "./pages/Title";
-import Chat from "./pages/Chat";
-import Settings from "./pages/Settings";
-import Backlog from "./pages/Backlog";
+import {renderRoute} from './shell/renderRoute';
 import GridBackdrop from "./components/GridBackdrop";
 import ChatEntryTransition from "./components/ChatEntryTransition";
 import GlassReturn from "./effects/GlassReturn";
@@ -57,23 +50,6 @@ interface PageEntry {
   titleEntry?: boolean;
 }
 
-function renderPage(route: Route, active: boolean, attention:AttentionState,onHome:()=>void) {
-  switch (route) {
-    case "title":
-      return <Title active={active} />;
-    case "chat":
-      return <Chat active={active} attention={attention} onHome={onHome} />;
-    case "settings":
-      return <Settings />;
-    case "backlog":
-      return <Backlog />;
-  }
-}
-
-function sendGameDecision(generation: number) {
-  getChatEngine().sendGameDecision(generation);
-}
-
 export default function App({ready, onPrepared}: {ready: boolean; onPrepared: () => void}) {
   const route = useRoute();
   const desktopWindow=useDesktopWindowBridge();
@@ -103,65 +79,8 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   useEffect(()=>{const sync=()=>ambient.configure(getSettings().general);sync();return subscribe(sync);},[]);
   useEffect(()=>{musicDirector.page(route,!!audioIntro&&['naming','memory','return_title','celebration'].includes(audioIntro));},[route,audioIntro]);
   const t = useT();
-  const meeting = useSyncExternalStore(subscribeMeeting,meetingSnapshot);
-  const [syncedLease,setSyncedLease]=useState<string|null>(null);
-  const [historyFailed,setHistoryFailed]=useState(false);
-  const [historyRetry,setHistoryRetry]=useState(0);
-  const activeLease=meeting.state === "active" ? meeting.lease?.leaseId ?? null : null;
-  const historyReady=activeLease!==null && syncedLease===activeLease;
-  const attentionFault=meeting.state==='active' && meeting.attention.activation==='fault';
-  const meetingReady = route !== "chat" || meeting.state === "active" && historyReady && !attentionFault;
-  // Chat owns its animated entry. A settings-only reload has no Chat instance
-  // to suspend presentation, so the meeting owner also closes that view gate.
-  useLayoutEffect(()=>{
-    if(route!=='chat'||!ready||!meetingReady)getChatEngine().setSceneActive(false);
-  },[route,ready,meetingReady]);
-  const activities=useActivities();
-  const gameGeneration=useMinecraftControlGeneration();
-  const followedGame=useRef<number|null>(null);
-  useEffect(()=>{
-    if(route!=='chat'||!meetingReady||!activities.minecraft||!desktopWindowAvailable()||gameGeneration===null)return;
-    if(followedGame.current===gameGeneration)return;
-    followedGame.current=gameGeneration;
-    if(desktopWindow.mode==='chat')void setDesktopMode('pet').catch(()=>{});
-  },[route,meetingReady,activities.minecraft,gameGeneration,desktopWindow.mode]);
-  useMinecraftDecisions(route!=='title'&&historyReady&&!attentionFault&&
-    audioIntro==='completed'&&activities.minecraft, sendGameDecision);
-  useEffect(()=>{
-    if(!activeLease){setSyncedLease(null);setHistoryFailed(false);return;}
-    const request=new AbortController();
-    setHistoryFailed(false);
-    void historyPage(undefined,request.signal).then(page=>{
-      if(request.signal.aborted || meetingSnapshot().lease?.leaseId!==activeLease)return;
-      // Only a fresh meeting synchronizes. Subpage returns keep the same lease
-      // and must preserve a reply buffered while its presentation was paused.
-      if(getChatEngine().status === "idle")loadTranscript(page.messages);
-      setSyncedLease(activeLease);
-    }).catch(()=>{if(!request.signal.aborted)setHistoryFailed(true);});
-    return()=>request.abort();
-  },[activeLease,historyRetry]);
-  useEffect(() => {
-    if (route === "title") {
-      void leaveMeeting(getChatEngine().finishMeeting());
-    } else if (meetingSnapshot().state === "active") {
-      // Settings and history retain an already active brain; they never boot it.
-    } else if (storedMeetingIdentity()) {
-      void enterMeeting(true).then(() => {if (location.hash.replace(/^#\/?/,"") === "title") void leaveMeeting(getChatEngine().finishMeeting());}).catch(() => {});
-    } else if (route === "chat") {
-      location.replace('#/title');
-    }
-  },[route]);
-  useEffect(()=>{
-    if(meeting.state!=='active')return;
-    const request=new AbortController();
-    let timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{try{await refreshAttention(request.signal);}catch{/* Heartbeat is the authoritative ownership gate. */}if(!request.signal.aborted)timer=setTimeout(()=>void poll(),1000);};
-    void poll();
-    return()=>{request.abort();clearTimeout(timer);};
-  },[meeting.state]);
-  useEffect(() => {
-    if (meeting.state === "failed" || attentionFault) {getChatEngine().interrupt();getChatEngine().suspendMic();}
-  },[meeting.state,attentionFault]);
+  const {meeting, activeLease, meetingReady, historyFailed, attentionFault, retry} =
+    useMeetingSession(route, ready, desktopWindow.mode, audioIntro === 'completed');
   const [sceneReady, setSceneReady] = useState(false);
   const scenePrepared = useCallback(() => setSceneReady(true), []);
   useEffect(() => {
@@ -361,7 +280,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
             aria-hidden={top ? undefined : true}
             inert={!top || p.route !== route || front || booting || !ready || !meetingReady}
           >
-            {renderPage(p.route, top && p.route === route && !front && !booting && (!exitFrame||route==='chat') && ready && meetingReady,meeting.attention,()=>void home())}
+            {renderRoute(p.route, top && p.route === route && !front && !booting && (!exitFrame||route==='chat') && ready && meetingReady,meeting,()=>void home())}
           </div>
         );
       })}
@@ -376,12 +295,8 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
         if(capturePending.current){captureToken.current++;capturePending.current=false;setCapturing(false);navigate('title');}
       }}/>}
 
-      {route === "chat" && (meeting.state === "failed" || historyFailed || meeting.state !== "active" || !historyReady || attentionFault) && <div className="meeting-gate" role="status" aria-live="polite">
-        <div className="meeting-gate-panel">
-          <p>{t(attentionFault?'meeting.attentionFault':meeting.state === "failed" || historyFailed ? (meeting.reason === "owned" ? "meeting.ownerUnavailable" : "meeting.unavailable") : "meeting.entering")}</p>
-          {(meeting.state === "failed" || historyFailed || attentionFault) && <div className="meeting-gate-actions">{attentionFault?<Button size="sm" variant="ghost" onClick={()=>{location.hash='#/settings';}}>{t('settings.title')}</Button>:<Button size="sm" variant="ghost" onClick={() => historyFailed ? setHistoryRetry(value=>value+1) : void enterMeeting().catch(() => {})}>{t("meeting.retry")}</Button>}<Button size="sm" variant="ghost" onClick={() => {location.hash="#/title";}}>{t("common.backTitle")}</Button></div>}
-        </div>
-      </div>}
+      {route === 'chat' && (!meetingReady || historyFailed) &&
+        <MeetingGate meeting={meeting} historyFailed={historyFailed} attentionFault={attentionFault} retry={retry} t={t}/>}
       <div id="desktop-controls-host"/>
       <TooltipLayer />
       <IntroGuide ready={ready && !desktopGuideVisible} />

@@ -1,9 +1,10 @@
 import {useEffect, useState} from 'react';
 import {useT} from '../../i18n';
 import {
-  authorizeSystemPermission, DesktopPermissionAction, isSystemPermissionGranted,
+  authorizeSystemPermission, desktopAccessChanged, isSystemPermissionGranted,
   readDesktopAccess, readSystemAccess, setDesktopConsent, type ApplicationScope, type SystemAccess,
-} from '../../components/AppPermissions';
+} from '../../features/desktop/permissions';
+import {DesktopPermissionAction} from '../../features/desktop/DesktopPermissionAction';
 import FieldRow from '../../ui/FieldRow';
 import Switch from '../../ui/Switch';
 
@@ -31,11 +32,11 @@ export default function DesktopSettings() {
     };
     refresh();
     window.addEventListener('focus', refresh);
-    window.addEventListener('momo:desktop-access-changed', refresh);
+    window.addEventListener(desktopAccessChanged, refresh);
     return () => {
       controller.abort();
       window.removeEventListener('focus', refresh);
-      window.removeEventListener('momo:desktop-access-changed', refresh);
+      window.removeEventListener(desktopAccessChanged, refresh);
     };
   }, [native]);
 

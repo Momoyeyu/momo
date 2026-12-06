@@ -1,5 +1,6 @@
 """013 isolation: no player APIs, QQ login or player data."""
 import asyncio,base64,io,json
+from functools import partial
 import pytest,httpx
 from PIL import Image
 from app.core import db,state
@@ -118,7 +119,7 @@ def test_incoming_qq_images_match_the_admitted_event_and_conversation(monkeypatc
             raw={'name':'photo.png','mime':'image/png','dataBase64':base64.b64encode(png()).decode()}
             return {'result':social.filter_action_result(auth,raw)}
         monkeypatch.setattr(coordinator,'social_action',action)
-        ids=vision.qq_images(coordinator,incoming)
+        ids=vision.qq_images(incoming, partial(coordinator.social_action, "media.incoming"))
         assert len(ids)==1 and vision.for_run(incoming['run_id'])[0]['id']==ids[0]
         social.put('qq',{'allowlistEnabled':True, 'allowlist':[]})
         with pytest.raises(vision.VisionError):vision.body(ids[0])
@@ -400,12 +401,12 @@ def test_qq_image_retry_refetches_only_missing_elements(monkeypatch, enabled_qq_
             raise ValueError("temporary fetch failure")
         return {"result": {"dataBase64": base64.b64encode(png()).decode()}}
     monkeypatch.setattr(core, "social_action", fetch)
-    first = vision.qq_images(core, row)
-    second = vision.qq_images(core, row)
+    first = vision.qq_images(row, partial(core.social_action, "media.incoming"))
+    second = vision.qq_images(row, partial(core.social_action, "media.incoming"))
     assert len(first) == 1 and len(second) == 2 and second[1] == first[0]
     assert calls == ["bad", "good", "bad"]
     vision.remove_image(first[0])
-    assert vision.qq_images(core, row) == [second[0]]
+    assert vision.qq_images(row, partial(core.social_action, "media.incoming")) == [second[0]]
     assert calls == ["bad", "good", "bad"]
 
 
@@ -472,7 +473,7 @@ def test_mixed_sticker_failure_reports_cause_and_still_supplies_the_other_image(
         raw=png() if args['elementId']=='good' else b'GIF89a'
         return {'result':{'dataBase64':base64.b64encode(raw).decode()}}
     monkeypatch.setattr(core,'social_action',fetch)
-    content=dialogue_input.from_inbox(core,row)
+    content=dialogue_input.from_inbox(row, partial(core.social_action, "media.incoming"))
     assert len(content.images)==1
     assert any('1 decoded QQ image' in note for note in content.notes)
     assert any('corrupt or in an unsupported' in note for note in content.notes)

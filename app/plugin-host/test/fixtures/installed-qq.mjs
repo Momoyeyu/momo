@@ -1,4 +1,4 @@
-import { PluginHost as CoreHost } from '../../src/host.mjs';
+import { PluginHost as CoreHost } from '../../src/core/host.mjs';
 import * as channel from '../../src/channels.mjs';
 import * as runtime from '../../src/qq-runtime.mjs';
 import { createManagedQQRuntime } from '../../src/qq-invocation.mjs';
@@ -11,7 +11,7 @@ const qqModule = root
   : {...channel, ...runtime, createManagedQQRuntime};
 export const QQRuntimeManager = qqModule.QQRuntimeManager;
 
-export { HostError } from '../../src/host.mjs';
+export { HostError } from '../../src/core/host.mjs';
 export class PluginHost extends CoreHost {
   constructor(options) {
     super({ qqModule, ...options });

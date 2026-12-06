@@ -4,22 +4,21 @@ import {ambient} from '../audio/ambient';
 import {createPortal} from 'react-dom';
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {phoneSnapshot,type PhoneSnapshot,type PhoneMessage} from '../services/phoneClient';
-import {phoneApps,phoneRevision,subscribePhoneApps} from '../phone/registry';
-import PhoneField from '../phone/PhoneField';
+import {phoneApps,phoneRevision,subscribePhoneApps} from './registry';
+import PhoneField from './PhoneField';
 import BlurPresence from '../effects/BlurPresence';
-import {mergePhoneMessages,phoneIdentityChanged} from '../phone/projection';
-import {autoPhone} from '../phone/visibility';
+import {mergePhoneMessages,phoneIdentityChanged} from './projection';
+import {autoPhone} from './visibility';
 import type {AttentionState} from '../services/meetingClient';
-import {meetingSnapshot} from '../services/meetingClient';
 import {currentLang,useT} from '../i18n';
-import {formatPhoneTime,usePhoneNow,usePhoneTimeZone} from '../phone/phoneTime';
+import {formatPhoneTime,usePhoneNow,usePhoneTimeZone} from './phoneTime';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import '../styles/phone.css';
 // Navigation is ephemeral; only explicit visibility choices survive a new Boot.
 const preference=()=>getSettings().general.phonePresentation??'auto';
 let session:{lease:string;open:boolean;suppressed:boolean;app:string|null;peer?:string}={lease:'',open:preference()==='open',suppressed:preference()==='closed',app:null};
-export default function PhoneSurface({active,attention,onVisibilityChange,closeSignal=0}:{active:boolean;attention:AttentionState;onVisibilityChange?:(open:boolean)=>void;closeSignal?:number}){
+export default function PhoneSurface({active,attention,leaseId:lease,onVisibilityChange,closeSignal=0}:{active:boolean;attention:AttentionState;leaseId:string;onVisibilityChange?:(open:boolean)=>void;closeSignal?:number}){
  const t=useT();
 useSyncExternalStore(subscribePhoneApps,phoneRevision);
  const [data,setData]=useState<PhoneSnapshot|null>(null),[failed,setFailed]=useState(false);
@@ -35,7 +34,6 @@ useSyncExternalStore(subscribePhoneApps,phoneRevision);
  const revision=useRef(0),accountRef=useRef('');
  const changePeer=(value:string|undefined)=>{revision.current++;setPeer(value);setOlder([]);setCursor(undefined);setData(old=>old?{...old,conversationName:undefined,messages:[],operations:[],draft:null}:old);};
  const changeApp=(value:string|null)=>{if(value!==app){changePeer(undefined);setData(null);}setApp(value);};
- const lease=meetingSnapshot().lease?.leaseId??'';
  const registered=phoneApps();
  const apps=registered.filter(a=>a.labelKey||channelApps.some(p=>p.id===a.id&&p.enabled));
  const builtin=Boolean(registered.find(a=>a.id===app)?.labelKey);

@@ -101,7 +101,8 @@ def voice_wav(clip_id):
     return out.getvalue()
 
 
-def from_inbox(coordinator, row):
+def from_inbox(row, fetch_media):
+    """Resolve current QQ elements through the caller's run-bound media.incoming operation."""
     from .coordinator import CoordinationError
     from .prompt import conversation_lang
     from ..core.state import load
@@ -116,7 +117,7 @@ def from_inbox(coordinator, row):
         if any(ref['kind'] == 'image' for ref in refs):
             try:
                 failures = []
-                ids = vision.qq_images(coordinator, row, failures)
+                ids = vision.qq_images(row, fetch_media, failures)
                 if vision.enabled():
                     content.images = ids[:vision.MAX_COUNT]
                     if content.images:
@@ -135,7 +136,7 @@ def from_inbox(coordinator, row):
             if ref['kind'] != 'audio':
                 continue
             try:
-                item = coordinator.social_action('media.incoming', {
+                item = fetch_media({
                     'peerId': row['peer_id'], 'elementId': ref['elementId'],
                     'messageId': ref.get('messageId') or row['raw_external_id']})['result']
                 pcm = pcm_bytes(base64.b64decode(item['dataBase64'], validate=True), item.get('mime'))

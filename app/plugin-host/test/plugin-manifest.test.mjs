@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePluginManifest } from '../src/plugin-manifest.mjs';
+import { validatePluginManifest } from '../src/core/plugin-manifest.mjs';
 const base = () => ({ schemaVersion: 1, id: 'my-companion', version: '1.0.0', name: 'Companion', description: 'A companion extension', entry: 'dist/index.mjs', capabilities: ['screen.observe'] });
 test('accepts a data-only manifest and copies capabilities', () => {
   const source = base(), result = validatePluginManifest(source);

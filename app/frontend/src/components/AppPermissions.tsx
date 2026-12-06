@@ -1,74 +1,22 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {useT} from '../i18n';
-import {apiJson, jsonInit} from '../services/http';
-import {allowObservationForCurrentPet, desktopObservationAvailable, syncDesktopPresence} from '../services/desktopPresence';
-import {refreshActivities} from '../services/extensionActivities';
-import {readComputer, recordDesktopConsent} from '../services/computerClient';
+import {DesktopPermissionAction} from '../features/desktop/DesktopPermissionAction';
+import {
+  readDesktopAccess, readSystemAccess, requestSystemAccess, isSystemPermissionGranted, setDesktopConsent,
+  desktopAccessChanged, systemGuideEvent, type DesktopAccessPolicy, type SystemGuideRequest, type SystemAccess,
+} from '../features/desktop/permissions';
 import {
   checkDesktopPermissions, clearPermissionRequest, permissionRequestSnapshot, subscribePermissionRequest,
-  type PermissionKind, type PermissionRequest, type SystemPermission,
+  type PermissionKind, type PermissionRequest,
 } from '../services/desktopPermissionGate';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import '../styles/desktop-permissions.css';
 
-type Policy = {available: boolean; granted: boolean | null; browserGranted?: boolean; stopUnconfirmed?: boolean};
-export type ApplicationScope = 'computer' | 'browser';
-export type SystemAccess = {screenPermission: boolean; inputPermission: boolean};
-type SystemGuideRequest = {kind: SystemPermission; onError?: () => void};
 type PermissionProgress = {request: PermissionRequest; shown: PermissionKind[]; missing: PermissionKind[]};
-const endpoint = '/api/computer/access';
-const systemGuideEvent = 'momo:desktop-system-guide';
-const accessChanged = 'momo:desktop-access-changed';
 const systemPermissions = ['screen', 'input'] as const;
 const kinds = ['access', ...systemPermissions] as const;
-
-export function authorizeSystemPermission(kind: SystemPermission, onError?: () => void) {
-  window.dispatchEvent(new CustomEvent<SystemGuideRequest>(systemGuideEvent, {detail: {kind, onError}}));
-}
-
-export function readSystemAccess(signal?: AbortSignal) {
-  return apiJson<SystemAccess>(endpoint + '/system', {signal});
-}
-
-export function isSystemPermissionGranted(system: SystemAccess | null, kind: SystemPermission) {
-  return !!(kind === 'screen' ? system?.screenPermission : system?.inputPermission);
-}
-
-export function DesktopPermissionAction({kind, granted, disabled, onClick}: {
-  kind: PermissionKind; granted: boolean; disabled?: boolean; onClick: () => void;
-}) {
-  const t = useT();
-  const label = t(granted ? 'desktopAccess.enabled' : 'desktopAccess.configure');
-  return <Button
-    className={granted ? 'desktop-permission-action is-granted' : 'desktop-permission-action'}
-    variant={granted ? 'ghost' : 'solid'}
-    disabled={granted || disabled}
-    aria-label={t('desktopAccess.actionLabel', {permission: t(kind === 'access' ? 'desktopAccess.title' : 'desktopAccess.' + kind), action: label})}
-    onClick={onClick}
-  >{label}</Button>;
-}
-
-export async function readDesktopAccess(signal?: AbortSignal) {
-  const value = await apiJson<Policy>(endpoint, {signal});
-  if (!signal?.aborted) desktopObservationAvailable(value.available);
-  return value;
-}
-
-export async function setDesktopConsent(granted: boolean, plugin: ApplicationScope = 'computer') {
-  const policy = await apiJson<Policy>(endpoint + '/consent', jsonInit('PUT', plugin === 'computer' ? {granted} : {granted, plugin}));
-  if (plugin === 'computer') {
-    recordDesktopConsent(policy.granted);
-    if (!granted) {
-      allowObservationForCurrentPet(false);
-      void syncDesktopPresence().catch(() => {});
-    }
-  }
-  window.dispatchEvent(new Event(accessChanged));
-  await Promise.allSettled([refreshActivities(), readComputer()]);
-  return policy;
-}
 
 export default function AppPermissions({ready, onGuideVisibility}: {
   ready: boolean; onGuideVisibility?: (visible: boolean) => void;
@@ -76,7 +24,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
   const t = useT();
   const request = useSyncExternalStore(subscribePermissionRequest, permissionRequestSnapshot);
   const [progress, setProgress] = useState<PermissionProgress | null>(null);
-  const [policy, setPolicy] = useState<Policy | null>(null);
+  const [policy, setPolicy] = useState<DesktopAccessPolicy | null>(null);
   const [system, setSystem] = useState<SystemAccess | null>(null);
   const [guide, setGuide] = useState(false);
   const [follower, setFollower] = useState<SystemGuideRequest | null>(null);
@@ -135,7 +83,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
       if (!activeFollower.current) return;
       activeFollower.current = null;
       setFollower(null);
-      window.dispatchEvent(new Event(accessChanged));
+      window.dispatchEvent(new Event(desktopAccessChanged));
       refresh();
     };
     const unsubscribe = window.momoDesktop.onPermissionGuideClosed?.(closeFollower);
@@ -178,9 +126,9 @@ export default function AppPermissions({ready, onGuideVisibility}: {
       await bridge.requestSystemPermission(kind);
       await refreshSystem();
     } else {
-      setSystem(await apiJson<SystemAccess>(endpoint + '/system/' + kind, {method: 'POST'}));
+      setSystem(await requestSystemAccess(kind));
     }
-    window.dispatchEvent(new Event(accessChanged));
+    window.dispatchEvent(new Event(desktopAccessChanged));
     const current = permissionRequestSnapshot();
     if (current) await refreshRequest(current);
   }, [refreshRequest, refreshSystem, t]);

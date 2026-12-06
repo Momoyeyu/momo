@@ -20,6 +20,7 @@ import threading
 import time
 import uuid
 
+from ..core.private_profile import store_directory
 from ..core import db, state
 
 
@@ -131,11 +132,7 @@ class SocialAccounts:
         self._qq_login_revision = 0
 
     def _path(self, data_dir=None):
-        # macOS exposes /var through /private/var. Canonicalize the configured
-        # life root before checking our private tree for redirected files.
-        root = (data_dir or state.DATA_DIR).resolve()
-        profile = hashlib.sha256(str(root).encode()).hexdigest()[:20]
-        return root.parent / ".workbuddy" / "social" / profile / "accounts.json"
+        return store_directory(data_dir or state.DATA_DIR, "social") / "accounts.json"
 
     def _read(self):
         path = self._path()

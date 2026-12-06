@@ -138,7 +138,7 @@ sourceSets {
   runtimeClasspath += sourceSets.fixture.output + sourceSets.main.compileClasspath
  }
 }
-def fixtureDestination = layout.projectDirectory.dir('../../.workbuddy/007/fixture-build')
+def fixtureDestination = layout.projectDirectory.dir('../../target/minecraft/fixture-build')
 tasks.register('fixtureJar', Jar) {
  dependsOn fixtureClasses
  from sourceSets.fixture.output

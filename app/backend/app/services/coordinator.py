@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from dataclasses import dataclass
+from functools import partial
 import json
 import os
 import threading
@@ -12,8 +14,9 @@ import uuid
 
 from ..core import db, state
 from ..core.instance_lock import InstanceLock
+from ..core.private_profile import migrate_private_stores
 from ..core.plugin_host import PluginHost, HostError
-from . import delivery_ledger
+from . import channel_ingress, channel_reply, delivery_ledger
 from .social_actions import MUTATIONS as QQ_MUTATIONS
 
 LEASE_SECONDS = 15
@@ -29,15 +32,11 @@ class CoordinationError(RuntimeError):
     pass
 
 
-def _qq_incoming(row):
-    group = row["peer_id"].startswith("group:")
-    return {
-        **json.loads(row["qq_metadata"]), "source": "qq", "accountId": row["account_id"],
-        "peerId": row["peer_id"], "senderId": row["sender_id"], "selfId": row["self_id"],
-        "conversationKind": "group" if group else "private", "groupId": row["peer_id"][6:] if group else None,
-        "externalMessageId": row["raw_external_id"], "text": row["text"], "policyRevision": int(row["policy_revision"] or 0),
-        "attachments": json.loads(row["attachments"]),
-    }
+@dataclass(frozen=True)
+class ChannelAdmission:
+    """The attention epoch and generation granted to one channel run."""
+    epoch: int
+    generation: int
 
 
 class Coordinator:
@@ -95,11 +94,17 @@ class Coordinator:
         self.focus = self.phone_paused = self.interrupt_hold = False
         self.lock = InstanceLock(state.DATA_DIR).acquire()
         try:
+            migrate_private_stores(state.DATA_DIR)
             self.schema()
             self._reload_preferences()
             delivery_ledger.recover_after_restart()
-            self.host = PluginHost(self.core_id, self.event, lambda: self.epoch)
-            self.host.start()
+            # A late ingress ACK belongs to the pipe that emitted the event.
+            def on_host_event(name, data):
+                self.event(name, data, origin_request=host.request)
+
+            host = PluginHost(self.core_id, on_host_event, lambda: self.epoch)
+            self.host = host
+            host.start()
             from . import mods
             mods.restore(self.host)
             if self._unresolved_commands():
@@ -317,35 +322,21 @@ class Coordinator:
         hub.bind(self)
         return hub.configure(extensions)
 
-    def event(self, name, data):
+    def event(self, name, data, *, origin_request=None):
         # Never await the host on its reader thread (it owns RPC replies).
         if name == "receipt":
             self.record_receipt(data)
         elif name == "inbox":
-            if data.get("source") in {"qq"}:
-                from .social import social
+            if data.get("source") == "qq":
+                request = origin_request or getattr(self.host, "request", None)
                 self.schema()
-                normalized = social.authorize_event(data)
-                if normalized:
-                    row = self.enqueue(
-                        normalized["source"], normalized["accountId"], normalized["externalMessageId"], normalized["text"],
-                        peer_id=normalized["peerId"], sender_id=normalized["senderId"], self_id=normalized["selfId"],
-                        audience=normalized["audience"], policy_revision=str(normalized["policyRevision"]),
-                        attachments=normalized.get("attachments", []), display_text=normalized.get("displayText"),
-                        qq_metadata=normalized["qqMetadata"],
-                        observed=normalized["conversationKind"] == "group" and not normalized["allowReply"],
-                    )
-                    if row["acceptedNew"] and normalized["reviewGroupRelevance"]:
-                        self._schedule_group_review(row)
-                if data.get("inboxId") and self.host:
-                    def ack():
-                        try:
-                            self.host.request("channels.ack", {key: data[key] for key in ("pluginId", "accountId", "inboxId")})
-                        except (HostError, KeyError):
-                            pass
-                    threading.Thread(target=ack, name="momo-ingress-ack", daemon=True).start()
+                review = channel_ingress.record_qq(data, self.enqueue)
+                if review is not None:
+                    self._schedule_group_review(review)
+                if data.get("inboxId") and request:
+                    channel_ingress.acknowledge_qq(data, request)
             elif self.virtual_enabled and data.get("source") == "virtual":
-                self.enqueue("virtual", data.get("accountId", "default"), data.get("externalMessageId") or data.get("messageId") or uuid.uuid4().hex, data.get("text", ""))
+                channel_ingress.record_virtual(data, self.enqueue)
         elif name == "host.paused":
             with self.condition:
                 if self.started:
@@ -375,9 +366,6 @@ class Coordinator:
                 self.group_review_thread.start()
 
     def _review_group_messages(self):
-        from . import qq_group_relevance
-        from .social import social
-
         while True:
             with self.condition:
                 if not self.group_reviews or self.closed.is_set():
@@ -388,24 +376,17 @@ class Coordinator:
                 if not self._group_review_current(epoch, expires):
                     continue
             try:
-                incoming = _qq_incoming(row)
-                current = social.authorize_event(incoming)
-                if not current or not current["reviewGroupRelevance"]:
-                    continue
-                def review_allowed():
+                def still_current():
                     with self.condition:
-                        if not self._group_review_current(epoch, expires):
-                            return False
-                    admission = social.authorize_event(incoming)
-                    return bool(admission and admission["reviewGroupRelevance"] and admission["audience"] == row["audience"])
+                        return self._group_review_current(epoch, expires)
 
-                if not qq_group_relevance.relevant(row, self_quote=current["quotesSelf"], still_allowed=review_allowed):
+                event = channel_ingress.review_group(row, still_current=still_current)
+                if event is None:
                     continue
                 with self.condition:
                     if not self._group_review_current(epoch, expires):
                         continue
-                    current = social.authorize_event(incoming, group_relevant=True)
-                    if not current or not current["allowReply"] or current["audience"] != row["audience"]:
+                    if not channel_ingress.allowed_group_reply(event, row["audience"]):
                         continue
                     if not delivery_ledger.queue_observed_if_room(row["id"], row["text"]):
                         continue
@@ -1259,131 +1240,82 @@ class Coordinator:
             if first["source"] != "qq" and not (first["source"] == "virtual" and self.virtual_enabled):
                 self.inbox_status(first["id"], "held_scope")
                 continue
-            rid = first["run_id"]
             try:
-                with self.run(rid, first["source"], account_id=first["account_id"]) as admission:
-                    from . import turn, checkpoint
-                    run_epoch, run_generation = admission
-                    plugin_context = None
-                    if first["source"] in {"qq"}:
-                        from .social import social
-                        from .turn_context import validate_plugin_context
-                        incoming = _qq_incoming(first)
-
-                        def authorized():
-                            result = social.authorize_event(incoming, group_relevant=bool(first["group_relevant"]))
-                            return result if result and result["allowReply"] and result["audience"] == first["audience"] else None
-
-                        normalized = authorized()
-                        if not normalized:
-                            self.inbox_status(first["id"], "held_scope")
-                            continue
-                        try:
-                            plugin_context = self.host.request("plugins.promptContext", {"pluginId": normalized["pluginId"], "source": first["source"], "accountId": first["account_id"], "peerId": first["peer_id"], "policyRevision": int(first["policy_revision"])}, timeout=3)
-                            validate_plugin_context(plugin_context, first["source"])
-                        except (HostError, ValueError, TypeError):
-                            # Preserve the input without guessing another channel
-                            # or inferring under an unavailable plugin's context.
-                            self.inbox_status(first["id"], "held_scope")
-                            continue
-                    with self.condition:
-                        # Identity verification is an asynchronous host RPC. A
-                        # stop/focus/lease transition while it waits must not
-                        # let this old run capture a newly granted generation.
-                        if (not self.valid_run(rid) or self.mode != "meeting"
-                            or self.focus or self.phone_paused or self.interrupt_hold
-                            or self.epoch != run_epoch or checkpoint.generation() != run_generation):
-                            if not self._hold_unstarted_reply(first):
-                                self.inbox_status(first["id"], "interrupted")
-                            continue
-                        if first["source"] == "qq" and not authorized():
-                            self.inbox_status(first["id"], "held_scope")
-                            continue
-                        self.inbox_status(first["id"], "processing")
-                    token = current_run.set(rid)
-                    try:
-                        from .dialogue_input import from_inbox
-                        content = from_inbox(self, first)
-                        # Media IO can outlive focus, account or grant changes.
-                        # Re-admit the original event before any provider call.
-                        with self.condition:
-                            if (not self.valid_run(rid) or self.mode != 'meeting' or self.focus or self.phone_paused
-                                or self.interrupt_hold or self.epoch != run_epoch or checkpoint.generation() != run_generation):
-                                self.inbox_status(first['id'], 'interrupted')
-                                continue
-                            if first["source"] == "qq" and not authorized():
-                                self.inbox_status(first["id"], "held_scope")
-                                continue
-                        def verify_authority(*, refresh=False):
-                            if not self.valid_run(rid) or self.epoch != run_epoch:
-                                raise CoordinationError("QQ conversation was withdrawn")
-                            if refresh and not authorized():
-                                raise CoordinationError("QQ conversation authorization changed")
-
-                        events = list(turn.run_turn(content, run_id=rid, source=first["source"], external_message_id=json.dumps([first["account_id"], first["peer_id"], first["external_id"]]), audience=first["audience"], retry_of=first["retry_of"] or None, plugin_context=plugin_context, expected_generation=run_generation,
-                                                    validate_event=verify_authority if first["source"] == "qq" else None))
-                    finally:
-                        current_run.reset(token)
-                    reply = "".join(e.get("text", "") for e in events if e["t"] == "sentence")
-                    if first["source"] == "qq":
-                        from .qq_delivery import finish_without_text
-                        failure = next((event for event in events if event["t"] == "error"), None)
-                        if finish_without_text(first["id"], rid, bool(reply.strip()), failure):
-                            continue
-                    if reply.strip() and self.valid_run(rid):
-                        if first["source"] == "qq":
-                            sentences = [e for e in events if e["t"] == "sentence" and e.get("text")]
-                            starts = {index for index, e in enumerate(sentences) if index and e.get("startsSegment")}
-                            if any(e["t"] == "reply_boundary_fallback" for e in events):
-                                starts.clear()
-                            self._deliver_qq_reply(first, [e["text"] for e in sentences], run_generation, starts)
-                        else:
-                            result = self.command("virtual.deliver", {"text": reply, "accountId": first["account_id"]}, rid)
-                            receipt = result.get("receipt", result)
-                            delivered = receipt.get("status") in {"completed", "delivered"}
-                            if delivered:
-                                gen = next(e["generation"] for e in events if e["t"] == "sentence")
-                                checkpoint.acknowledge(rid, reply, gen)
-                            self.inbox_status(first["id"], "completed" if delivered else "unknown" if receipt.get("status") == "unknown" else "failed")
-                    else:
-                        if not self._hold_unstarted_reply(first):
-                            self.inbox_status(first["id"], "failed" if not reply else "interrupted",
-                                              failure_code="empty_response" if not reply and first["source"] == "qq" else None)
+                with self.run(first["run_id"], first["source"], account_id=first["account_id"]) as admission:
+                    self._process_channel_message(first, ChannelAdmission(*admission))
             except Exception:
                 if not self._hold_unstarted_reply(first):
                     self.inbox_status(first["id"], "interrupted")
 
-    def _deliver_qq_reply(self, incoming, sentences, generation, segment_starts):
-        from .qq_reply import group_reply
+    def _admit_channel_input(self, row, admission, scope, *, begin_processing):
+        """Recheck the original lease after host/media I/O under the scheduling lock."""
+        from . import checkpoint
+        with self.condition:
+            if (not self.valid_run(row["run_id"]) or self.mode != "meeting" or self.focus
+                    or self.phone_paused or self.interrupt_hold or self.epoch != admission.epoch
+                    or checkpoint.generation() != admission.generation):
+                if not begin_processing or not self._hold_unstarted_reply(row):
+                    self.inbox_status(row["id"], "interrupted")
+                return False
+            if scope and not scope.authorization():
+                self.inbox_status(row["id"], "held_scope")
+                return False
+            if begin_processing:
+                self.inbox_status(row["id"], "processing")
+            return True
 
-        rid = incoming["run_id"]
-        try:
-            segments = group_reply(sentences, segment_starts=segment_starts)
-        except ValueError:
-            self.inbox_status(incoming["id"], "failed")
+    def _process_channel_message(self, row, admission):
+        from . import dialogue_input, turn
+
+        run_id = row["run_id"]
+        scope = channel_ingress.QQReplyScope(row) if row["source"] == "qq" else None
+        context = None
+        if scope:
+            context = scope.prompt_context(
+                lambda params: self.host.request("plugins.promptContext", params, timeout=3)
+            )
+            if context is None:
+                self.inbox_status(row["id"], "held_scope")
+                return
+        if not self._admit_channel_input(row, admission, scope, begin_processing=True):
             return
-        for index, segment in enumerate(segments):
-            self.set_phone_draft(rid, index, segment.text, "sending")
-            segment_id = f"out:{rid}:{index}"
-            params = {
-                "text": segment.text, "accountId": incoming["account_id"], "selfId": incoming["self_id"],
-                "pluginId": "momo-qq", "peerId": incoming["peer_id"],
-                "policyRevision": int(incoming["policy_revision"] or 0), "audience": incoming["audience"],
-                "_segment": {"id": segment_id, "index": index, "start": segment.start,
-                             "end": segment.end, "text": segment.text, "generation": generation},
-            }
-            try:
-                result = self.command("channels.send", params, rid)
-            except HostError:
-                status = delivery_ledger.segment_status(rid, segment_id)
-                self.inbox_status(incoming["id"], status if status in {"failed", "unknown"} else "interrupted")
+
+        def verify_authority(*, refresh=False):
+            if not self.valid_run(run_id) or self.epoch != admission.epoch:
+                raise CoordinationError("QQ conversation was withdrawn")
+            if refresh and not scope.authorization():
+                raise CoordinationError("QQ conversation authorization changed")
+
+        token = current_run.set(run_id)
+        try:
+            content = dialogue_input.from_inbox(row, partial(self.social_action, "media.incoming"))
+            if not self._admit_channel_input(row, admission, scope, begin_processing=False):
                 return
-            receipt = result.get("receipt", result)
-            shown = delivery_ledger.segment_presented(rid, receipt.get("commandId"), segment_id)
-            if receipt.get("status") not in {"completed", "delivered"} or not shown:
-                self.inbox_status(incoming["id"], "unknown" if receipt.get("status") == "unknown" else "failed")
+            events = list(turn.run_turn(
+                content, run_id=run_id, source=row["source"], audience=row["audience"], retry_of=row["retry_of"] or None,
+                external_message_id=json.dumps([row["account_id"], row["peer_id"], row["external_id"]]),
+                plugin_context=context, expected_generation=admission.generation,
+                validate_event=verify_authority if scope else None,
+            ))
+        finally:
+            current_run.reset(token)
+
+        reply = "".join(e.get("text", "") for e in events if e["t"] == "sentence")
+        if scope:
+            from .qq_delivery import finish_without_text
+            failure = next((e for e in events if e["t"] == "error"), None)
+            if finish_without_text(row["id"], run_id, bool(reply.strip()), failure):
                 return
-        self.inbox_status(incoming["id"], "completed" if segments else "failed")
+        if reply.strip() and self.valid_run(run_id):
+            if scope:
+                status = channel_reply.deliver_qq(row, events, admission.generation,
+                                                  command=self.command, show_draft=self.set_phone_draft)
+            else:
+                status = channel_reply.deliver_virtual(row, reply, events, command=self.command)
+            self.inbox_status(row["id"], status)
+        elif not self._hold_unstarted_reply(row):
+            self.inbox_status(row["id"], "failed" if not reply else "interrupted",
+                              failure_code="empty_response" if not reply and scope else None)
 
 
 runtime = Coordinator()

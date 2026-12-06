@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { PluginHost } from '../src/host.mjs';
+import { PluginHost } from '../src/core/host.mjs';
 
 const token = 'test-token-'.repeat(5);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

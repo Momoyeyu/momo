@@ -18,8 +18,10 @@ NODE_SHA256 = '0be2ab2816a4fa02d1acff014a434f29f56d8d956f5af6a98b70ced6c5f4d201'
 def stage_core_host(package, host):
     host.mkdir()
     (host / 'src').mkdir()
-    for name in ('host.mjs', 'index.mjs', 'native-control.mjs', 'plugin-manifest.mjs'):
-        shutil.copy2(package / 'src' / name, host / 'src' / name)
+    shutil.copy2(package / 'src/index.mjs', host / 'src/index.mjs')
+    # The process starts at index.mjs. Its own implementation ships as a unit.
+    # Individual QQ and Minecraft implementations are loaded from verified mods.
+    shutil.copytree(package / 'src/core', host / 'src/core')
     for name in ('package.json', 'package-lock.json'):
         shutil.copy2(package / name, host / name)
     shutil.copytree(package / 'resources/native-control', host / 'resources/native-control')

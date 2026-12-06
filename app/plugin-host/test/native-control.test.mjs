@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {NativeControl} from '../src/native-control.mjs';
+import {NativeControl} from '../src/core/native-control.mjs';
 const target={windowId:1,ownerPid:99,bundleId:'test.app',path:'/Applications/Test.app',bounds:{x:0,y:0,width:100,height:100}};
 test('selected identity and fresh observation gate input; stop revokes',async()=>{
  let current={...target};const actions=[];let allowed=true;
@@ -26,7 +26,7 @@ test('late start after stop cannot restore a binding',async()=>{
  await assert.rejects(start,/REVOKED/);assert.equal(broker.binding,null);
 });
 test('legacy browser execution is retired and cannot start a Docker process',async()=>{
- const {PluginHost}=await import('../src/host.mjs');const host=new PluginHost();const token='native-regression-token'.repeat(3);
+ const {PluginHost}=await import('../src/core/host.mjs');const host=new PluginHost();const token='native-regression-token'.repeat(3);
  await host.request({v:1,id:'hello',token,method:'hello',params:{coreInstance:'native-test',token}});
  await assert.rejects(host.request({v:1,id:'start',token,method:'browser.start',params:{}}),/existing browser/);
  await assert.rejects(host.request({v:1,id:'action',token,method:'browser.action',params:{}}),/existing browser/);
@@ -50,7 +50,7 @@ test('a delayed old-binding action cannot target a replacement grant',async()=>{
 });
 
 test('native diagnostic allowlist never exposes helper text or paths',async()=>{
- const {nativeErrorCode}=await import('../src/native-control.mjs');
+ const {nativeErrorCode}=await import('../src/core/native-control.mjs');
  assert.equal(nativeErrorCode(Error('SCREEN_PERMISSION_REQUIRED')),'SCREEN_PERMISSION_REQUIRED');
  assert.equal(nativeErrorCode(Error('STALE_OBSERVATION')),'STALE_OBSERVATION');
  assert.equal(nativeErrorCode(Error('/private/user token=secret')),'NATIVE_UNAVAILABLE');

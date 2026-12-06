@@ -482,7 +482,7 @@ async def probe(cfg):
     except (ValueError,KeyError,IndexError,TypeError,LlmError): return {'ok':False,'detail':'invalid response'}
 
 
-def qq_images(coordinator, incoming, failures=None):
+def qq_images(incoming, fetch_media, failures=None):
     """Fetch only image elements in this already admitted event, not history."""
     refs = [item for item in json.loads(incoming['attachments']) if item.get('kind') == 'image']
     if not refs: return []
@@ -506,7 +506,7 @@ def qq_images(coordinator, incoming, failures=None):
                     image = metadata(by_element[ref['elementId']], incoming['audience'])
                     ids.append(image['id'])
                     continue
-                result = coordinator.social_action('media.incoming', {
+                result = fetch_media({
                     'peerId':incoming['peer_id'], 'messageId':ref.get('messageId') or incoming['raw_external_id'], 'elementId':ref['elementId']})['result']
                 raw = base64.b64decode(result['dataBase64'], validate=True)
                 image = store(raw, audience=incoming['audience'], scope={'source':'qq','accountId':incoming['account_id'],

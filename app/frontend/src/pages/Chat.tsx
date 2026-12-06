@@ -29,7 +29,7 @@ import { getState, updateGeneral, speakerName, subscribe } from "../lib/store";
 import { ttsConfigured } from "../lib/asr";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
-import PhoneSurface from "../components/PhoneSurface";
+import PhoneSurface from "../phone/PhoneSurface";
 import FirstMeeting from "../components/FirstMeeting";
 import DialogBox from "../components/DialogBox";
 import "../styles/chat.css";
@@ -44,7 +44,7 @@ const STATUS_LABEL_KEYS: Record<ChatStatus, string> = {
   speaking: "chat.speaking",
 };
 
-export default function Chat({active,attention,onHome}: {active: boolean;attention:AttentionState;onHome:()=>void}) {
+export default function Chat({active,attention,leaseId,onHome}: {active: boolean;attention:AttentionState;leaseId:string;onHome:()=>void}) {
   const t = useT();
   const desktopWindow=useDesktopWindow();
   const [phoneOpen,setPhoneOpen]=useState(false),[phoneClose,setPhoneClose]=useState(0);
@@ -292,7 +292,7 @@ export default function Chat({active,attention,onHome}: {active: boolean;attenti
           {attention.phonePaused && !attention.focus && <Button className="tb" disabled={controlling} onClick={()=>void control('resume_phone')} title={t('attention.resumePhone')}><Icon name="play" size={16}/></Button>}
           {active&&!introActive&&desktopWindow.mode!=='pet'&&<ExtensionActivities/>}
           {!introActive&&desktopWindow.mode!=='pet'&&<ProactiveResponseToggle/>}
-          {!introActive&&<PhoneSurface active={interactive&&desktopWindow.mode!=='pet'} attention={attention} onVisibilityChange={setPhoneOpen} closeSignal={phoneClose}/>}
+          {!introActive&&<PhoneSurface active={interactive&&desktopWindow.mode!=='pet'} attention={attention} leaseId={leaseId} onVisibilityChange={setPhoneOpen} closeSignal={phoneClose}/>}
           <Button
             className="tb"
             aria-label={t("chat.backlog")}

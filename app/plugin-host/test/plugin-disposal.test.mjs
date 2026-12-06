@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PluginHost } from '../src/host.mjs';
-import { McpSession } from '../src/mcp/session.mjs';
+import { PluginHost } from '../src/core/host.mjs';
+import { McpSession } from '../src/core/mcp/session.mjs';
 
 function fixture(transport, config = {}) {
   const host = new PluginHost({ stopTimeoutMs: 30 });

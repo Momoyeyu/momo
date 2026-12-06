@@ -23,7 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / 'backend'
-DEFAULT_OUTPUT = ROOT / '.workbuddy/004-008-009/thinking'
+DEFAULT_OUTPUT = ROOT / 'target' / 'benchmarks' / 'thinking'
 
 
 def fixtures():

@@ -66,7 +66,7 @@ Python 的 `core/mcp.py` 只投影目录并通过唯一协调器发出命令。�
 
 已由用户启用的一般 MCP 配置视为可信任的 `mcp.tools` 授权。审核过的渠道 / 游戏 / 电脑适配器须声明 `declaredPermissions`，另由用户明确赋予 `grantedPermissions`；有效权限还要与当前活动相交。面对面模式禁止 `channels.send / activities.game / activities.computer`。这无法识别任意一般 MCP 服务器的隐藏副作用，也不构成权限沙箱；后续平台适配器不能将活动伪装成一般工具绕过此边界。
 
-内核 `core/credentials.py` 提供最小受控存储：随机不透明 ref、插件与已验证账号绑定、声明 / 授予 / 当前活动三重权限检查、过期与撤销。文件位于生活目录外的忽略路径 `.workbuddy/credentials/<profile>/`，目录 0700、文件 0600，默认备份不包含它。首版没有 OAuth / OIDC 交换端点，不能仅凭昵称、邮箱或登录成功推定获得平台聊天权限；具体提供方须在专项计划接入和验证。
+内核 `core/credentials.py` 提供最小受控存储：随机不透明 ref、插件与已验证账号绑定、声明 / 授予 / 当前活动三重权限检查、过期与撤销。凭据存放在资料目录旁的 `.momo-private/<profile>/credentials/` 中，目录权限为 0700，文件权限为 0600。生活数据备份不包含凭据。首版没有 OAuth / OIDC 交换端点，不能仅凭昵称、邮箱或登录成功推定获得平台聊天权限；具体提供方须在专项计划接入和验证。
 
 ## 已验证的上游契约
 

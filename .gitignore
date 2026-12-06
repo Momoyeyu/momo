@@ -12,6 +12,7 @@ __pycache__/
 !.env.*.example
 .idea/
 .DS_Store
+.momo-private/
 .workbuddy/
 .superpowers/
 app/backend/data/

@@ -48,7 +48,7 @@ The native test creates and deletes its own profile. Its model is a local synthe
 
 ## Measurements and limits
 
-Measured on MacBook Air `Mac16,12`, 24 GiB RAM. Startup is process launch → title DOM visible, not a formal interactive-ready benchmark. CPU/RSS samples aggregate the owned process tree using `ps`, three samples per scene one second apart; they include active animation/startup and are not steady-state measurements. The initial raw `.workbuddy/017/evidence/` and installer were removed during user-authorized storage cleanup. Historical results above are summaries, not currently available raw attachments.
+Measured on MacBook Air `Mac16,12`, 24 GiB RAM. Startup is process launch → title DOM visible, not a formal interactive-ready benchmark. CPU/RSS samples aggregate the owned process tree using `ps`, three samples per scene one second apart; they include active animation/startup and are not steady-state measurements. The initial raw evidence and installer were removed during user-authorized storage cleanup. Historical results above are summaries, not currently available raw attachments.
 
 Real microphone/recording/accessibility system prompts and denial recovery, sleep/resume, real QQ messaging, Minecraft/application control, full audio/media/i18n regression and a clean machine without developer tools remain unverified in this migration. Third-party redistribution qualification and Developer ID signing/notarization remain release work. Windows process-tree behavior is not yet implemented/validated as a supported platform.
 

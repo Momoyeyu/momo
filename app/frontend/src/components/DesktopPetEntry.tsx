@@ -4,7 +4,7 @@ import {currentRoute} from '../router';
 import {meetingIdentity} from '../services/meetingClient';
 import {setDesktopMode} from '../services/desktopWindow';
 import {checkDesktopPermissions, openPermissionRequest, clearPermissionRequest, type PermissionRequest} from '../services/desktopPermissionGate';
-import {readDesktopAccess} from './AppPermissions';
+import {readDesktopAccess} from '../features/desktop/permissions';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';

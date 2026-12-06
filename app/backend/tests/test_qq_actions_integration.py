@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 import shutil
 import time
+from functools import partial
 import pytest
 from app.core import db
 from app.core.plugin_host import PluginHost
@@ -237,7 +238,7 @@ def test_current_image_crosses_cordis_and_native_with_optional_grants_off(full_c
                 return original_action(name, args)
             monkeypatch.setattr(core, 'social_action', media_action)
             monkeypatch.setattr(dialogue_input, 'transcribe', lambda raw, lang: 'voice fixture' if raw == pcm else '')
-            content = dialogue_input.from_inbox(core, item)
+            content = dialogue_input.from_inbox(item, partial(core.social_action, "media.incoming"))
             assert content.speech == ['voice fixture']
             ids = [image['id'] for image in vision.for_run(item['run_id'])]
             assert content.images == (ids if vision_on else [])
@@ -840,7 +841,7 @@ def test_qq_send_files_and_voice_roundtrip_through_declared_message_parts(monkey
     from app.services import dialogue_input
     video_message = core.enqueue('qq','qq-main','90022','[QQ视频]',peer_id=peer,self_id='10001',sender_id=peer,
                                  attachments=[{'kind':'video','messageId':'90022','elementId':'72001'}])
-    projected_video = dialogue_input.from_inbox(core, video_message)
+    projected_video = dialogue_input.from_inbox(video_message, partial(core.social_action, "media.incoming"))
     assert not projected_video.images and any('video attachment' in note for note in projected_video.notes)
 
     voice = social_media.store('voice.wav','audio/wav',wav.getvalue())

@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
-import { PluginHost } from './host.mjs';
-import { HostError, parseFrame, reject, reply } from './host-protocol.mjs';
-import { nativeErrorCode } from './native-control.mjs';
+import { PluginHost } from './core/host.mjs';
+import { HostError, parseFrame, reject, reply } from './core/host-protocol.mjs';
+import { nativeErrorCode } from './core/native-control.mjs';
 
 
 const write = message => process.stdout.write(`${JSON.stringify(message)}\n`);

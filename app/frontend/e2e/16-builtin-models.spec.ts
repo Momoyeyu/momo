@@ -59,7 +59,7 @@ async function models(page:Page){
   await page.getByRole('button',{name:'模型',exact:true}).click();
   return page.locator('#config-models');
 }
-test('the two model entries open details, thinking persists, four rows align, and unknown providers disable thinking',async({page})=>{
+test('the two model entries open details, thinking persists, four rows align, and unknown providers disable thinking',async({page}, info)=>{
   const pane=await models(page);
   await expect(pane.locator('.config-model-row .icon-btn')).toHaveCount(2);
   await expect(pane).not.toContainText('Embedding');
@@ -78,7 +78,7 @@ test('the two model entries open details, thinking persists, four rows align, an
   await expect(thinking).toBeDisabled();
   await expect(thinking).toHaveAttribute('aria-checked','false');
   await expect.poll(async()=>JSON.parse((await call('/api/state')).body).settings.llm.thinking).toBe(false);
-  await page.screenshot({path:'../.workbuddy/004-008-009/settings-models.png'});
+  await page.screenshot({path:info.outputPath('settings-models.png')});
 });
 test('model details stay aligned and within a narrow stage in all interface languages',async({page})=>{
   await page.setViewportSize({width:800,height:450});

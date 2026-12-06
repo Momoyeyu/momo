@@ -24,7 +24,7 @@
 
 macOS 生产构建与本地签封检查通过。唯一安装入口为 `/Applications/momo.app`，安装包为 `app/dist/momo-latest-macos-arm64.dmg`；清退旧构建 / E2E 应用和本轮测试配置，玩家配置、记忆、存档保留。此为本地 ad-hoc 候选，不宣称公证发行。
 
-忽略的本地证据：`.workbuddy/010-connect-gate/` 中的 `final-backend.log`、`final-unit-followup.log`、`full-route-layout.log`、`native-route-layout.log`、`final-native-real.log`、`route-red/`、`title-layout-red/`、`route-layout-confirmed/`。截图在 `app/dist/native-e2e/`。测试使用独立数据目录，真实服务凭据仅作本轮私有 fixture，完成后删除；本轮未使用实验室机器。
+当时的本地日志与截图目录包括 `final-backend.log`、`final-unit-followup.log`、`full-route-layout.log`、`native-route-layout.log`、`final-native-real.log`、`route-red/`、`title-layout-red/`、`route-layout-confirmed/`。截图在 `app/dist/native-e2e/`。测试使用独立数据目录，真实服务凭据仅作本轮私有 fixture，完成后删除；本轮未使用实验室机器。
 
 ## 对话框时序的全面修复
 
@@ -36,7 +36,7 @@ macOS 生产构建与本地签封检查通过。唯一安装入口为 `/Applicat
 - 最终浏览器全套 **86 通过、5 个 opt-in 跳过**；单元 **143 通过**、TypeScript / 生产构建通过；原生 **8 通过**（时序 1、资源 / 持久化 3、启动 1、完整玩家流程 3）。完整玩家流程使用隔离的确定性模型服务，实际经过原生 IPC / 后端 / SQLite / stdio MCP；本轮不重复外部真实 LLM / TTS。
 - 旧功能测试发现 mount / displayed 不代表可输入，测试公共等待与直接输入的旧用例改为等待实际 inert 门槛释放；原生测试窗口需可见，不能用后台 WebKit 暂停时的 DOM 代替视觉成功。一次 WebDriver 脚本超时重试后，最终原生玩家流程全部通过。
 
-本轮日志：`.workbuddy/010-connect-gate/dialog-red.log`、`dialog-final-browser.log`、`dialog-unit.log`、`dialog-typecheck.log`、`dialog-native.log`、`dialog-native-game-final.log`、`dialog-release-build.log`、`dialog-package.log`。逐帧证据在浏览器测试目录与 `app/dist/native-e2e/dialog-from-*.json`。最终候选替换 `/Applications/momo.app`；正式玩家配置 / 记忆 / 存档未重置。
+本轮记录的日志包括 `dialog-red.log`、`dialog-final-browser.log`、`dialog-unit.log`、`dialog-typecheck.log`、`dialog-native.log`、`dialog-native-game-final.log`、`dialog-release-build.log`、`dialog-package.log`。逐帧证据在浏览器测试目录与 `app/dist/native-e2e/dialog-from-*.json`。最终候选替换 `/Applications/momo.app`；正式玩家配置 / 记忆 / 存档未重置。
 
 ## 010 / 013 独立代码审查（2026-10-23）
 
