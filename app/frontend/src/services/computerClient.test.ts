@@ -25,3 +25,30 @@ it('waits for an in-flight server start before sending stop',async()=>{
  request.resolve();await Promise.all([started,stopped]);
  expect(vi.mocked(apiJson).mock.calls.at(-1)?.[0]).toBe('/api/computer/stop');
 });
+
+it('delivers a shared-screen reaction to the active game without starting capture on registration', async () => {
+ const {bindScreenReaction,startComputer,stopComputer}=await import('./computerClient');
+ const {apiFetch}=await import('./http');
+ const uploaded=deferred();
+ const startCapture=vi.fn(async()=>({getTracks:()=>[],getVideoTracks:()=>[{label:'test'}]}));
+ const canvas={width:0,height:0,getContext:()=>({drawImage:vi.fn()}),toBlob:(done:(blob:Blob)=>void)=>done(new Blob())};
+ vi.stubGlobal('navigator',{mediaDevices:{getDisplayMedia:startCapture}});
+ vi.stubGlobal('document',{visibilityState:'visible',createElement:(tag:string)=>tag==='canvas'?canvas:{play:async()=>{},videoWidth:200,videoHeight:100}});
+ vi.mocked(apiJson).mockResolvedValue({observing:true,generation:19,proactive:true,reactions:true});
+ vi.mocked(apiFetch).mockImplementation(async()=>{await uploaded.promise;return new Response();});
+ const old=vi.fn(),current=vi.fn();
+ const detachOld=bindScreenReaction(old);
+ const detachCurrent=bindScreenReaction(current);
+ try {
+  detachOld();
+  expect(startCapture).not.toHaveBeenCalled();
+  await startComputer();
+  await vi.waitFor(()=>expect(apiFetch).toHaveBeenCalledWith('/api/computer/frames',expect.anything()));
+  expect(current).not.toHaveBeenCalled();
+  uploaded.resolve();
+  await vi.waitFor(()=>expect(current).toHaveBeenCalledExactlyOnceWith(19));
+  expect(old).not.toHaveBeenCalled();
+ } finally {
+  detachCurrent();uploaded.resolve();await stopComputer();
+ }
+});

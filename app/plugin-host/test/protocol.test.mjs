@@ -124,3 +124,17 @@ test('Minecraft schema detail survives the real pipe before any task dispatch',a
  });
  assert.equal(commands.includes('submit'),false);await req('shutdown');
 });
+
+test('invalid frames receive a protocol rejection without stopping the owned host', async t => {
+  const { processHandle, messages, req, token, stderr } = child(t);
+  await req('hello', { coreInstance: 'invalid-frame-fixture', token });
+  processHandle.stdin.write('[incomplete\nnull\n');
+  const result = await req('status');
+  assert.equal(typeof result.hostInstance, 'string');
+  assert.deepEqual(messages.filter(message => message.id === null), [
+    { v: 1, id: null, ok: false, error: { code: 'PROTOCOL', message: 'Invalid protocol message' } },
+    { v: 1, id: null, ok: false, error: { code: 'PROTOCOL', message: 'Invalid protocol envelope' } },
+  ]);
+  assert.equal(stderr(), '');
+  await req('shutdown');
+});

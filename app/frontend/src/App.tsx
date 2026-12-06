@@ -6,7 +6,8 @@ import {builtinPhoneApps} from './phone/builtinApps';
 import {qqPhoneApp} from './phone/qqApp';
 import {musicDirector} from './audio/director';
 import {useIntro} from './services/introClient';
-import {useMinecraftDecisions} from './services/useMinecraftDecisions';
+import {bindScreenReaction} from './services/computerClient';
+import {useMinecraftDecisions} from './features/minecraft/useMinecraftDecisions';
 import {useMinecraftControlGeneration} from './services/minecraftClient';
 import {useActivities} from './services/extensionActivities';
 import {ambient} from './audio/ambient';
@@ -69,6 +70,10 @@ function renderPage(route: Route, active: boolean, attention:AttentionState,onHo
   }
 }
 
+function sendGameDecision(generation: number) {
+  getChatEngine().sendGameDecision(generation);
+}
+
 export default function App({ready, onPrepared}: {ready: boolean; onPrepared: () => void}) {
   const route = useRoute();
   const desktopWindow=useDesktopWindowBridge();
@@ -89,6 +94,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   useEffect(()=>{if(desktopWindow.mode==='pet'&&route!=='chat')void setDesktopMode('chat').catch(()=>{});},[desktopWindow.mode,route]);
   const audioIntro=useIntro().data?.phase;
   const [desktopGuideVisible,setDesktopGuideVisible]=useState(false);
+  useEffect(() => bindScreenReaction(generation => getChatEngine().sendScreenReaction(generation)), []);
   useEffect(()=>ambient.install(),[]);
   useEffect(()=>{
     const unregister = [...builtinPhoneApps, qqPhoneApp].map(registerPhoneApp);
@@ -120,7 +126,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
     if(desktopWindow.mode==='chat')void setDesktopMode('pet').catch(()=>{});
   },[route,meetingReady,activities.minecraft,gameGeneration,desktopWindow.mode]);
   useMinecraftDecisions(route!=='title'&&historyReady&&!attentionFault&&
-    audioIntro==='completed'&&activities.minecraft);
+    audioIntro==='completed'&&activities.minecraft, sendGameDecision);
   useEffect(()=>{
     if(!activeLease){setSyncedLease(null);setHistoryFailed(false);return;}
     const request=new AbortController();

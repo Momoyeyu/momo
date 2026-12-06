@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline';
-import { PluginHost, HostError } from './host.mjs';
+import { PluginHost } from './host.mjs';
+import { HostError, parseFrame, reject, reply } from './host-protocol.mjs';
 import { nativeErrorCode } from './native-control.mjs';
 
 
@@ -18,19 +19,29 @@ input.on('line', line => {
   if (closing) return;
   let message;
   try {
-    if (Buffer.byteLength(line) > 20 * 1024 * 1024) throw new HostError('PROTOCOL', 'Message exceeds protocol size limit');
-    message = JSON.parse(line);
-  } catch {
-    write({ v: 1, id: null, ok: false, error: { code: 'PROTOCOL', message: 'Invalid protocol message' } });
+    message = parseFrame(line);
+  } catch (error) {
+    write(reject(null, error.code, error.message));
     return;
   }
   void host.request(message).then(result => {
-    write({ v: 1, id: message.id, ok: true, result });
+    write(reply(message.id, result));
     if (message.method === 'shutdown') void shutdown();
   }, error => {
-    const method=typeof message.method==='string'?message.method:'';
-    const code=error instanceof HostError?error.code:method.startsWith('native.')?nativeErrorCode(error):method.startsWith('minecraft.')?(host.minecraftModule?.minecraftErrorCode(error) ?? 'MINECRAFT_UNKNOWN'):'INTERNAL';
-    write({ v: 1, id: message.id, ok: false, error: { code, message: error instanceof HostError ? error.message : 'Host request failed', ...(method.startsWith('minecraft.')&&host.minecraftModule?.minecraftErrorValidation(error)?{validation:host.minecraftModule?.minecraftErrorValidation(error)}:{}) } });
+    const id = message?.id ?? null;
+    const method = typeof message?.method === 'string' ? message.method : '';
+    const minecraft = method.startsWith('minecraft.') ? host.minecraftModule : undefined;
+    const validation = minecraft?.minecraftErrorValidation(error);
+    if (error instanceof HostError) {
+      write(reject(id, error.code, error.message, validation));
+    } else if (method.startsWith('native.')) {
+      write(reject(id, nativeErrorCode(error), 'Host request failed'));
+    } else if (method.startsWith('minecraft.')) {
+      write(reject(id, minecraft?.minecraftErrorCode(error) ?? 'MINECRAFT_UNKNOWN',
+        'Host request failed', validation));
+    } else {
+      write(reject(id, 'INTERNAL', 'Host request failed'));
+    }
   });
 });
 input.on('close', () => { void shutdown(); });

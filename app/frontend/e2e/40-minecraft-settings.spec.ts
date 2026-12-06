@@ -170,3 +170,28 @@ test('settings-owned gameplay requests subsequent decisions and discards unseen 
  await expect.poll(()=>discarded.length,{timeout:12000}).toBeGreaterThan(prior);
  expect(discarded.every(item=>item.text==='')).toBe(true);
 });
+
+test('an active Minecraft decision uses the current meeting once the game resumes', async ({page}) => {
+ let paused = true, needed = true, statusReads = 0;
+ const decisions: {generation:number; leaseId:string}[] = [];
+ await page.route('**/api/extensions/activities', route => route.fulfill({json: {enabled:{minecraft:true,computer:false,browser:false}}}));
+ await page.route('**/api/minecraft/status', route => {
+  statusReads++;
+  return route.fulfill({json:{active:true, generation:37, autonomous:true, decisionNeeded:needed, paused, tasks:[], goal:null}});
+ });
+ await page.route('**/api/chat/minecraft-decision', route => {
+  needed = false;
+  decisions.push(route.request().postDataJSON());
+  return route.fulfill({contentType:'text/event-stream',body:'data: {"t":"done","suppressed":true}\n\n'});
+ });
+ await bootChat(page);
+ await expect.poll(() => statusReads).toBeGreaterThan(0);
+ expect(decisions).toEqual([]);
+ const owner = await page.evaluate(()=>JSON.parse(sessionStorage.getItem('momo.meeting-owner.v1')!));
+ paused = false;
+ await expect.poll(() => decisions).toHaveLength(1);
+ expect(decisions[0]).toMatchObject({generation:37,leaseId:owner.leaseId});
+ const readsAfterDecision = statusReads;
+ await expect.poll(() => statusReads).toBeGreaterThan(readsAfterDecision);
+ expect(decisions).toHaveLength(1);
+});

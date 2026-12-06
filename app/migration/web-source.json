@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "e773ec07f05ba53ac47f6d5a983c7ee587952d55",
+  "revision": "0288af96ff2ed42e68a624889bebe1141f448de8",
   "checks": [
-    "GitHub Actions 47603660087: application and minecraft passed"
+    "Backend receipt/continuity focused suites passed; frontend build, 283 unit tests and 15 browser tests passed; MCP host and protocol suites passed."
   ],
   "files": {
     "app/.env.example": {
@@ -318,7 +318,12 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "20e61b40ea63183b78da8cf0c014676f5ba3db356f16702b36e8c7852165b7ab",
+      "sha256": "cf880bcade65f357d605d819b782c7db8dbb7806a453d446d843f000b59d860c",
+      "mode": 33188
+    },
+    "app/backend/app/services/delivery_ledger.py": {
+      "source": "backend/app/services/delivery_ledger.py",
+      "sha256": "068b95a2478a664d7d93e10d157f43e7423442567181dc2c8160666f4360dad5",
       "mode": 33188
     },
     "app/backend/app/services/dialogue_history.py": {
@@ -983,7 +988,7 @@
     },
     "app/backend/tests/test_receipt_recovery.py": {
       "source": "backend/tests/test_receipt_recovery.py",
-      "sha256": "727514a4621011e2ba55b97860fd8c706a333e4c2ea1cc36ca3ce4d11746a2a1",
+      "sha256": "3ae4195619d0cf3fcdb56c6b5b6e9594219d905eb5ecf6c099fb9b891533ff8b",
       "mode": 33188
     },
     "app/backend/tests/test_resource_pack.py": {
@@ -1273,7 +1278,7 @@
     },
     "app/frontend/e2e/40-minecraft-settings.spec.ts": {
       "source": "frontend/e2e/40-minecraft-settings.spec.ts",
-      "sha256": "91d11f316bc69c3d4bcf8a1a50085c12fcb11f71a826e9d3f801e09f111e0049",
+      "sha256": "5bf1b422291e2c666f0be9e3556a50df8e2cab4608a9e754918d9e94a421891b",
       "mode": 33188
     },
     "app/frontend/e2e/41-extension-entry.spec.ts": {
@@ -3003,7 +3008,7 @@
     },
     "app/frontend/src/App.tsx": {
       "source": "frontend/src/App.tsx",
-      "sha256": "c5bcf5fca8bdfcdd73b340ef64be6b2b899801e1676e7fe13babac3349904af5",
+      "sha256": "91e289b2de304c230a9b542318ecfd7a6f46439061db3490c8e7d5250171bef6",
       "mode": 33188
     },
     "app/frontend/src/api/schema.d.ts": {
@@ -3146,14 +3151,9 @@
       "sha256": "47ebe84ae94c4795a099f317c9313b42ad19630a6bebc8ceab03fdf938dc0a1a",
       "mode": 33188
     },
-    "app/frontend/src/components/DesktopPetActivities.tsx": {
-      "source": "frontend/src/components/DesktopPetActivities.tsx",
-      "sha256": "56a8be76e3b004557a7472aa7386058296c719481d75f9285a9c3a655fc9db63",
-      "mode": 33188
-    },
     "app/frontend/src/components/DesktopPetControls.tsx": {
       "source": "frontend/src/components/DesktopPetControls.tsx",
-      "sha256": "078a55dc4ad951fb373f9f45cf145328d892b8f215922b91a2c14f24aebcf2c0",
+      "sha256": "2d62c6a09b103d390644dacf2c391266390abfb550cb4bf90643655fe93fb674",
       "mode": 33188
     },
     "app/frontend/src/components/DesktopPetEntry.tsx": {
@@ -3259,6 +3259,26 @@
     "app/frontend/src/effects/glassReturn.css": {
       "source": "frontend/src/effects/glassReturn.css",
       "sha256": "93660ffdff10159cbab0f97ec27e1739ffe2f315b16cef2a62ba5f9041834e7b",
+      "mode": 33188
+    },
+    "app/frontend/src/features/minecraft/MinecraftChatActivity.tsx": {
+      "source": "frontend/src/features/minecraft/MinecraftChatActivity.tsx",
+      "sha256": "f856713e163e413d808c3309f1b8db394fe48b51945c34a1ab447644002f9ab2",
+      "mode": 33188
+    },
+    "app/frontend/src/features/minecraft/MinecraftCompanion.tsx": {
+      "source": "frontend/src/features/minecraft/MinecraftCompanion.tsx",
+      "sha256": "8e2d523f49dd2f5451dd6a92084071822506bc011a1c0be270e76c9ca7dd4021",
+      "mode": 33188
+    },
+    "app/frontend/src/features/minecraft/MinecraftPetActivity.tsx": {
+      "source": "frontend/src/features/minecraft/MinecraftPetActivity.tsx",
+      "sha256": "8133535b7b64d159ed2116b10f0fc0ea5da2197e9a7e79821d627969557e6681",
+      "mode": 33188
+    },
+    "app/frontend/src/features/minecraft/useMinecraftDecisions.ts": {
+      "source": "frontend/src/features/minecraft/useMinecraftDecisions.ts",
+      "sha256": "a815283180dba8b68417fa5f6890b34c34af37fb744b07bb19bb2926773236fb",
       "mode": 33188
     },
     "app/frontend/src/i18n/dict.test.ts": {
@@ -3543,7 +3563,7 @@
     },
     "app/frontend/src/pages/ExtensionActivities.tsx": {
       "source": "frontend/src/pages/ExtensionActivities.tsx",
-      "sha256": "2179b7aeba7fb370f578663f569bfb34ee31e21c780f6606e4d108f490712c90",
+      "sha256": "d0bf3338c9a555270b7eb05bec878750bfcf5309363b262e3d0292c10960c7e8",
       "mode": 33188
     },
     "app/frontend/src/pages/Settings.tsx": {
@@ -3611,11 +3631,6 @@
       "sha256": "b0f69af7ebe96cabaf9e65248560a9038b3708dabb7de4b6e7365ba2af43d701",
       "mode": 33188
     },
-    "app/frontend/src/pages/settings/MinecraftCompanion.tsx": {
-      "source": "frontend/src/pages/settings/MinecraftCompanion.tsx",
-      "sha256": "5a5b30e08b1d686db83d14b1ae4db7f4a314e76543269844185115ccbf52be32",
-      "mode": 33188
-    },
     "app/frontend/src/pages/settings/ModelsTab.tsx": {
       "source": "frontend/src/pages/settings/ModelsTab.tsx",
       "sha256": "f7fa11b0ae88676aa2613cbbe8ac60f41390d4bd0a51301337c713bf8e44a76d",
@@ -3623,7 +3638,7 @@
     },
     "app/frontend/src/pages/settings/ModsPanel.tsx": {
       "source": "frontend/src/pages/settings/ModsPanel.tsx",
-      "sha256": "21e5cd2d48774ea4e40f1996d5d31be8962a63a29e46047e1432a922b9fb1c51",
+      "sha256": "3596d48d4fc685c8dfafa3f66d22b6e7da5c03e70d93418ade4f337c0c9ca9f0",
       "mode": 33188
     },
     "app/frontend/src/pages/settings/ProbeButton.tsx": {
@@ -3778,12 +3793,12 @@
     },
     "app/frontend/src/services/computerClient.test.ts": {
       "source": "frontend/src/services/computerClient.test.ts",
-      "sha256": "9a2d5357a460221722efee51c68375648dc2d07dd66ee59d13e746420564b710",
+      "sha256": "6be2f9c0eb838bafe783ef82a08779cff0001f7f9dd87472cdc4662b4e9cbb4e",
       "mode": 33188
     },
     "app/frontend/src/services/computerClient.ts": {
       "source": "frontend/src/services/computerClient.ts",
-      "sha256": "bd2412bab07ee7ad611d92ac0db5f124076d4c58f4c34e3454f1880ee7b4c92f",
+      "sha256": "8bb3210de83c53d9538c7e99ea340c5c73272b916b12db79ce3c45ea1a69c609",
       "mode": 33188
     },
     "app/frontend/src/services/dataTransfer.test.ts": {
@@ -3979,11 +3994,6 @@
     "app/frontend/src/services/ttsWarmup.ts": {
       "source": "frontend/src/services/ttsWarmup.ts",
       "sha256": "8636d7536f95e39c3a14cf978190b36acc8a36ac543302b7bda98986f4e31d42",
-      "mode": 33188
-    },
-    "app/frontend/src/services/useMinecraftDecisions.ts": {
-      "source": "frontend/src/services/useMinecraftDecisions.ts",
-      "sha256": "f579bdb779682b6d9c05b5b6ee1373cfa1961f1c058d3d7255c4f5c8b6899103",
       "mode": 33188
     },
     "app/frontend/src/services/visionClient.ts": {
@@ -4986,14 +4996,24 @@
       "sha256": "0071fd67003c132074ed2866a01938205dd3e1ca4f941c34376037def30ed119",
       "mode": 33188
     },
+    "app/plugin-host/src/host-protocol.mjs": {
+      "source": "plugin-host/src/host-protocol.mjs",
+      "sha256": "9154cc37ece84832d39d8e66bd7adecd13bcccb839563ef162f36a838ec68083",
+      "mode": 33188
+    },
     "app/plugin-host/src/host.mjs": {
       "source": "plugin-host/src/host.mjs",
-      "sha256": "7e79fac5395746a98e55bcb38446b970f7c270d35356da007827899a7a9f3c15",
+      "sha256": "734d53fd0c1b4a7c1e1de68f3be561f22b6c992df20406a297faae2af16f65c5",
       "mode": 33188
     },
     "app/plugin-host/src/index.mjs": {
       "source": "plugin-host/src/index.mjs",
-      "sha256": "b291e1339db1f6e6232d338f8989a62ce3d4c6366bf20a0d8cc43b660ca418de",
+      "sha256": "522f6a13a1d761da3c6a97891e7c4d4c4b8d7f935499b451d4a3254062750d22",
+      "mode": 33188
+    },
+    "app/plugin-host/src/mcp/session.mjs": {
+      "source": "plugin-host/src/mcp/session.mjs",
+      "sha256": "a5b91b98b2ca010fd1447420948658b7af44c1e2762ebc26d8eeb8d9e3c5cb6b",
       "mode": 33188
     },
     "app/plugin-host/src/minecraft-adapter.mjs": {
@@ -5083,12 +5103,12 @@
     },
     "app/plugin-host/test/host-shutdown.test.mjs": {
       "source": "plugin-host/test/host-shutdown.test.mjs",
-      "sha256": "b2fe6961a1d39bc70992a9594d2b2b746d36d6e9bdda43f673cb4865d3fba180",
+      "sha256": "e382a3af717a123fe5c8e06c4657f70b9df390fa844a9feeccb8735dbc0ec4ca",
       "mode": 33188
     },
     "app/plugin-host/test/host.test.mjs": {
       "source": "plugin-host/test/host.test.mjs",
-      "sha256": "06be83637973e4fb7c6c9c7eccc2b07c156a23beeee59adbf3fa10674e491612",
+      "sha256": "5906c201c8fa8a8f92ea0f77c7408f43bb6b44ad817ca13bed73c8efc901098f",
       "mode": 33188
     },
     "app/plugin-host/test/minecraft-adapter.test.mjs": {
@@ -5118,7 +5138,7 @@
     },
     "app/plugin-host/test/plugin-disposal.test.mjs": {
       "source": "plugin-host/test/plugin-disposal.test.mjs",
-      "sha256": "778547afa77329ebd0c4259df3e69a6ea97df1c8aa66a66b920e4209eda142dc",
+      "sha256": "f8842cc3d21862c1f2296f61923b7718068b80c42dcb485c8fd190517956c489",
       "mode": 33188
     },
     "app/plugin-host/test/plugin-manifest.test.mjs": {
@@ -5128,7 +5148,7 @@
     },
     "app/plugin-host/test/protocol.test.mjs": {
       "source": "plugin-host/test/protocol.test.mjs",
-      "sha256": "dcd2dc051b13ab82ed2964deffa4c57fdcaa79155b9a142585680479c8a90272",
+      "sha256": "486d4f61236f395c16fda290f3b9c5c1063b0d9c5384950b2efd98e2c7949bc7",
       "mode": 33188
     },
     "app/plugin-host/test/qq-actions-host.test.mjs": {
@@ -5212,6 +5232,10 @@
       "mode": 33188
     }
   },
-  "deleted": [],
+  "deleted": [
+    "app/frontend/src/components/DesktopPetActivities.tsx",
+    "app/frontend/src/pages/settings/MinecraftCompanion.tsx",
+    "app/frontend/src/services/useMinecraftDecisions.ts"
+  ],
   "bootstrapRevision": "13022fbf859dda454258b299e96b81284b3d3d59"
 }

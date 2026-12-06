@@ -6,6 +6,11 @@ let view:ComputerView={status:null,busy:false,error:false,text:''};
 let stream:MediaStream|null=null,video:HTMLVideoElement|null=null,timer:ReturnType<typeof setTimeout>|undefined,epoch=0;
 let consentRevision=0;
 let pendingStart:Promise<ComputerStatus>|null=null,stopping:Promise<void>|null=null;
+let screenReaction: ((generation: number) => void) | undefined;
+export function bindScreenReaction(handler: (generation: number) => void) {
+ screenReaction = handler;
+ return () => { if (screenReaction === handler) screenReaction = undefined; };
+}
 const listeners=new Set<()=>void>();
 function publish(patch:Partial<ComputerView>){view={...view,...patch};listeners.forEach(fn=>fn());}
 export const computerSnapshot=()=>view;
@@ -58,8 +63,7 @@ export async function startComputer(){
      await apiFetch('/api/computer/frames',{method:'POST',body,signal:AbortSignal.timeout(10000)});
      if(view.status?.proactive&&view.status.reactions&&Date.now()-lastReaction>=30000){
       lastReaction=Date.now();
-      const {getChatEngine}=await import('../chat/engineInstance');
-      if(own===epoch)getChatEngine().sendScreenReaction(status.generation);
+      if(own===epoch)screenReaction?.(status.generation);
      }
     }
    }catch{if(own===epoch){await stopComputer();publish({error:true});}return;}

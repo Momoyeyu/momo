@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-import hashlib
 import json
 import os
 import threading
@@ -14,6 +13,7 @@ import uuid
 from ..core import db, state
 from ..core.instance_lock import InstanceLock
 from ..core.plugin_host import PluginHost, HostError
+from . import delivery_ledger
 from .social_actions import MUTATIONS as QQ_MUTATIONS
 
 LEASE_SECONDS = 15
@@ -83,37 +83,7 @@ class Coordinator:
         self.qq_recovery_owner = None
 
     def schema(self):
-        with db.tx() as c:
-            c.execute("""CREATE TABLE IF NOT EXISTS inbox (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
-                source TEXT NOT NULL, account_id TEXT NOT NULL, external_id TEXT NOT NULL,
-                text TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT NOT NULL,
-                at TEXT NOT NULL, UNIQUE(source,account_id,external_id))""")
-            additions = {"peer_id": "TEXT NOT NULL DEFAULT ''", "sender_id": "TEXT NOT NULL DEFAULT ''", "self_id": "TEXT NOT NULL DEFAULT ''", "audience": "TEXT NOT NULL DEFAULT 'owner'", "policy_revision": "TEXT NOT NULL DEFAULT ''", "raw_external_id": "TEXT NOT NULL DEFAULT ''", "retry_of": "TEXT NOT NULL DEFAULT ''", "attachments": "TEXT NOT NULL DEFAULT '[]'", "display_text": "TEXT", "qq_metadata": "TEXT NOT NULL DEFAULT '{}'"}
-            additions["group_relevant"] = "INTEGER NOT NULL DEFAULT 0"
-            additions["failure_code"] = "TEXT"
-            columns = {r["name"] for r in c.execute("PRAGMA table_info(inbox)")}
-            for name, declaration in additions.items():
-                if name not in columns:
-                    c.execute(f"ALTER TABLE inbox ADD COLUMN {name} {declaration}")
-            c.execute("""CREATE TABLE IF NOT EXISTS outbox (
-                command_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, epoch INTEGER NOT NULL,
-                status TEXT NOT NULL, payload TEXT NOT NULL, receipt TEXT, at TEXT NOT NULL)""")
-            c.execute("CREATE INDEX IF NOT EXISTS outbox_run ON outbox(run_id)")
-            c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
-                ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
-            c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
-            c.execute("""CREATE INDEX IF NOT EXISTS qq_group_sent_scope ON outbox(
-                json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),json_extract(payload,'$.peerId'),at DESC
-            ) WHERE status IN ('completed','delivered')""")
-            c.execute("""CREATE INDEX IF NOT EXISTS qq_observed_scope
-                ON inbox(account_id,self_id,peer_id,seq) WHERE status='observed'""")
-            c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_message
-                ON outbox(json_extract(receipt,'$.externalMessageId')) WHERE status IN ('completed','delivered')""")
-            c.execute("""CREATE INDEX IF NOT EXISTS qq_outgoing_sequence
-                ON outbox(json_extract(receipt,'$.externalMessageSequence')) WHERE status IN ('completed','delivered')""")
-            c.execute("CREATE TABLE IF NOT EXISTS command_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,command_id TEXT NOT NULL,receipt TEXT NOT NULL,at TEXT NOT NULL)")
-            c.execute("CREATE INDEX IF NOT EXISTS qq_receipts_command ON command_receipts(command_id)")
+        delivery_ledger.ensure_schema()
 
     def start(self):
         if self.started:
@@ -127,13 +97,7 @@ class Coordinator:
         try:
             self.schema()
             self._reload_preferences()
-            with db.tx() as c:
-                # Unclaimed accepted work survives a process restart. In-flight
-                # inference does not replay its potentially dispatched side effect.
-                c.execute("UPDATE inbox SET status='interrupted' WHERE status='processing'")
-                c.execute("UPDATE inbox SET status='held_inactive' WHERE status IN ('queued','held_focus','held_interrupt','held_paused') AND source!='meeting'")
-                c.execute("UPDATE inbox SET status='interrupted' WHERE source='meeting' AND status='queued'")
-                c.execute("UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')")
+            delivery_ledger.recover_after_restart()
             self.host = PluginHost(self.core_id, self.event, lambda: self.epoch)
             self.host.start()
             from . import mods
@@ -510,36 +474,10 @@ class Coordinator:
             c.execute("UPDATE inbox SET status=? WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt') AND source IN ('qq','virtual')", (self._pending_status("qq"),))
 
     def record_receipt(self, receipt):
-        if not receipt.get("commandId") or receipt.get("status") not in {"unknown", "started", "stopped", "completed", "delivered", "failed", "closed_unknown"}:
+        applied = delivery_ledger.apply_receipt(receipt)
+        if applied is None:
             return
-        self.schema()
-        with db.tx() as c:
-            row = c.execute("SELECT * FROM outbox WHERE command_id=?", (receipt["commandId"],)).fetchone()
-            if row is None:
-                # A restored backup may predate a real dispatch. The private,
-                # authenticated host pipe may still report its original fact;
-                # recording it never manufactures a new execution permit.
-                c.execute("INSERT INTO outbox VALUES(?,?,?,?,?,?,?)", (receipt["commandId"], str(receipt.get("runId") or "unattributed"), int(receipt.get("activityEpoch") or 0), "unknown", '{"origin":"recovered-receipt"}', None, db.now_iso()))
-                row = c.execute("SELECT * FROM outbox WHERE command_id=?", (receipt["commandId"],)).fetchone()
-            if receipt.get("runId") and receipt["runId"] != row["run_id"]:
-                return
-            payload = json.loads(row["payload"])
-            if any(receipt.get(k) is not None and payload.get(k) is not None and str(receipt[k]) != str(payload[k]) for k in ("accountId", "peerId", "pluginId")):
-                return
-            encoded = json.dumps(receipt, ensure_ascii=False)
-            c.execute("INSERT INTO command_receipts(command_id,receipt,at) VALUES(?,?,?)", (receipt["commandId"], encoded, db.now_iso()))
-            old = row["status"]
-            # Late started/unknown receipts never downgrade a terminal fact.
-            if old not in {"completed", "delivered", "failed", "closed_unknown"} or receipt["status"] in {"completed", "delivered"}:
-                c.execute("UPDATE outbox SET status=?,receipt=? WHERE command_id=?", (receipt["status"], encoded, receipt["commandId"]))
-            if payload.get("method") == "channels.action" and payload.get("action") in {"message.send","private.send","group.send","media.send"}:
-                from .qq_delivery import reconcile_late
-                reconcile_late(c, row["run_id"])
-            if payload.get("method") == "channels.send" and receipt["status"] in {"completed", "delivered"}:
-                from . import checkpoint
-                if checkpoint.record_external_reply(c, row, payload) and payload.get("segment") is not None:
-                    payload["segment"]["presented"] = True
-                    c.execute("UPDATE outbox SET payload=? WHERE command_id=?", (json.dumps(payload), row["command_id"]))
+        payload = applied.payload
         params = payload.get("params", payload)
         if payload.get("method") == "channels.action" and params.get("proactive") is True and receipt["status"] in {"completed","unknown"}:
             from .social import social
@@ -550,7 +488,7 @@ class Coordinator:
                     # dispatch. Retain a conservative interval across restarts.
                     account["lastProactiveAttemptAt"]=max(float(account.get("lastProactiveAttemptAt",0)),time.time())
                     data["qq"]=account;social._write(data)
-        if (old in {"pending", "executing", "unknown"} and (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in QQ_MUTATIONS)
+        if (applied.previous_status in {"pending", "executing", "unknown"} and (payload.get("method") == "channels.send" or payload.get("method") == "channels.action" and params.get("action") in QQ_MUTATIONS)
             and params.get("pluginId") == "momo-qq" and receipt["status"] == "closed_unknown"
             and receipt.get("automatic") is True and receipt.get("executorQuiescent") is True
             and receipt.get("deliveryStatus") == "unknown"):
@@ -651,8 +589,14 @@ class Coordinator:
             pass
 
     def _unresolved_commands(self):
-        rows = db.query("SELECT * FROM outbox WHERE status='unknown'")
-        return [r for r in rows if json.loads(r["payload"]).get("method") in {"plugins.callTool", "channels.send"} or (json.loads(r["payload"]).get("method") == "channels.action" and json.loads(r["payload"]).get("action") in QQ_MUTATIONS) or json.loads(r["receipt"] or "{}").get("requiresReconciliation")]
+        commands = []
+        for row in delivery_ledger.unknown_commands():
+            payload = json.loads(row["payload"])
+            if (payload.get("method") in {"plugins.callTool", "channels.send"}
+                    or payload.get("method") == "channels.action" and payload.get("action") in QQ_MUTATIONS
+                    or json.loads(row["receipt"] or "{}").get("requiresReconciliation")):
+                commands.append(row)
+        return commands
 
     @staticmethod
     def _retired_channel_command(row):
@@ -670,7 +614,7 @@ class Coordinator:
         """Unresolved retired sends only; no account storage or credentials."""
         self.schema()
         records = []
-        for row in db.query("SELECT * FROM outbox WHERE status='unknown' ORDER BY at DESC"):
+        for row in delivery_ledger.unknown_commands(newest_first=True):
             retired = self._retired_channel_command(row)
             if retired:
                 source, params = retired
@@ -687,8 +631,7 @@ class Coordinator:
             raise CoordinationError("Confirm the retired executor was stopped first")
         with self.transition:
             self.schema()
-            rows = db.query("SELECT * FROM outbox WHERE command_id=?", (command_id,))
-            row = rows[0] if rows else None
+            row = delivery_ledger.find_command(command_id)
             if row is None or not self._retired_channel_command(row):
                 raise ValueError("No matching retired unknown operation")
             prior = json.loads(row["receipt"] or "{}")
@@ -952,7 +895,7 @@ class Coordinator:
 
     def _external_running(self):
         self.schema()
-        return bool(db.query("SELECT 1 FROM outbox WHERE status='started' LIMIT 1"))
+        return delivery_ledger.has_started_command()
 
     def prepare_local(self, client, lease):
         """The local player's words interrupt phone work, without another LLM."""
@@ -1141,7 +1084,7 @@ class Coordinator:
             if not held or item["source"] not in {"qq"}:
                 return False
             with db.tx() as c:
-                if c.execute("SELECT 1 FROM outbox WHERE run_id=?", (item["run_id"],)).fetchone():
+                if delivery_ledger.run_has_command(c, item["run_id"]):
                     return False
                 prior = c.execute("SELECT 1 FROM runs WHERE id=?", (item["run_id"],)).fetchone()
                 origin = item["retry_of"] or (item["run_id"] if prior else "")
@@ -1260,32 +1203,10 @@ class Coordinator:
                 social.authorize_action(params['action'],params['authorizationArguments'],
                     account_id=params['accountId'],revision=params['policyRevision'],
                     audience=params['audience'],local_owner=params['localOwner'],consume=True,command_id=permit['commandId'])
-            payload = {"method": method, **{k: params[k] for k in ("pluginId", "accountId", "peerId", "policyRevision", "action", "selfId") if k in params}}
-            if method == "channels.action":
-                payload["proactive"] = params["action"] in {"private.send","group.send"} or params["action"] in {"media.send","message.send"} and params.get("localOwner") is True
-                arguments = params.get("authorizationArguments",{})
-                payload.update({key:arguments[key] for key in ("operation","memberId","approve") if key in arguments})
-            if "text" in params: payload["textHash"] = hashlib.sha256(params["text"].encode()).hexdigest()
-            if method == "channels.action" and params.get("action") in {"private.send", "group.send"}:
-                # Keep submitted text in the private command ledger. Phone views
-                # expose it only after an actual successful provider receipt.
-                payload["displayText"] = params.get("arguments", {}).get("text", "")
-            if method == "channels.action" and params.get("action") == "message.send":
-                parts = params["authorizationArguments"]["parts"]
-                fallback = {"sticker":"[QQ表情包]", "attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]", "quote":"[QQ引用]", "forward":"[QQ聊天记录]", "forward_single":"[QQ转发消息]", "video":"[QQ视频]"}
-                payload["displayText"] = "".join(
-                    part["text"] if part["type"] == "text" else f"[QQ表情 #{part['faceId']}]"
-                    if part["type"] == "face" else fallback[part["type"]] for part in parts
-                )
-            if segment is not None:
-                payload["segment"] = segment
-            with db.tx() as c:
-                if segment is not None and c.execute(
-                    "SELECT 1 FROM outbox WHERE run_id=? AND json_extract(payload,'$.segment.id')=?",
-                    (run_id, segment["id"]),
-                ).fetchone():
-                    raise CoordinationError("This reply segment was already submitted")
-                c.execute("INSERT INTO outbox(command_id,run_id,epoch,status,payload,at) VALUES(?,?,?,?,?,?)", (permit["commandId"], run_id, permit["activityEpoch"], "pending", json.dumps(payload), db.now_iso()))
+            if not delivery_ledger.register_command(
+                run_id, permit["commandId"], permit["activityEpoch"], method, params, segment=segment,
+            ):
+                raise CoordinationError("This reply segment was already submitted")
             if self.activity: self.activity["phase"] = "sending" if method == "channels.send" else "tool"
             if self.activity and method == "channels.action": self.activity["toolSource"] = "qq"
             if self.activity and method in {"channels.send", "channels.action"}:
@@ -1310,8 +1231,7 @@ class Coordinator:
                 safe |= {"PLUGIN_UNAVAILABLE", "CAPABILITY_UNAVAILABLE", "FORBIDDEN", "INPUT"}
             read_only_action = method == "channels.action" and params["action"] in {"stickers.preview","stickers.list","contacts.list","contacts.get","history.list","media.fetch","media.incoming","friends.listRequests","groups.list","groups.members"}
             status = "failed" if read_only_action or str(error) in safe else "unknown"
-            with db.tx() as c:
-                c.execute("UPDATE outbox SET status=? WHERE command_id=? AND status IN ('pending','executing')", (status, permit["commandId"]))
+            delivery_ledger.record_dispatch_error(permit["commandId"], status)
             if self.started and self._unresolved_commands():
                 with self.condition:
                     self.mode = "paused"
@@ -1338,9 +1258,7 @@ class Coordinator:
             finally:
                 self.schema()
                 self._reload_preferences()
-                with db.tx() as c:
-                    c.execute("UPDATE inbox SET status='interrupted' WHERE status IN ('processing','queued','held_inactive','held_focus','held_paused','held_interrupt')")
-                    c.execute("UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')")
+                delivery_ledger.retire_after_restore()
                 with self.condition:
                     self.restoring, self.mode, self.owner = False, "paused", None
                     self.presentation = None
@@ -1478,17 +1396,11 @@ class Coordinator:
             try:
                 result = self.command("channels.send", params, rid)
             except HostError:
-                latest = db.query(
-                    "SELECT status FROM outbox WHERE run_id=? AND json_extract(payload,'$.segment.id')=?",
-                    (rid, segment_id),
-                )
-                self.inbox_status(incoming["id"], latest[0]["status"] if latest and latest[0]["status"] in {"failed", "unknown"} else "interrupted")
+                status = delivery_ledger.segment_status(rid, segment_id)
+                self.inbox_status(incoming["id"], status if status in {"failed", "unknown"} else "interrupted")
                 return
             receipt = result.get("receipt", result)
-            shown = db.query(
-                "SELECT 1 FROM outbox WHERE command_id=? AND run_id=? AND json_extract(payload,'$.segment.id')=? AND json_extract(payload,'$.segment.presented')=1",
-                (receipt.get("commandId"), rid, segment_id),
-            )
+            shown = delivery_ledger.segment_presented(rid, receipt.get("commandId"), segment_id)
             if receipt.get("status") not in {"completed", "delivered"} or not shown:
                 self.inbox_status(incoming["id"], "unknown" if receipt.get("status") == "unknown" else "failed")
                 return

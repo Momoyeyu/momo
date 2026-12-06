@@ -413,24 +413,16 @@ c.commit()`,
   assert.equal(await proactive.locator("svg").innerHTML(), proactiveShape);
   await expect(page.locator(".chat-page")).toHaveClass(/pet-dialog-collapsed/);
   await expect(page.locator(".dialog-drawer")).toBeHidden();
-  await page.getByRole("button", { name: "操作应用", exact: true }).click();
-  const observation = page.getByRole("dialog", {
-    name: "操作应用",
-    exact: true,
-  });
-  await expect(observation).toBeVisible();
-  await expect(
-    observation
-      .locator("footer")
-      .getByRole("button", { name: "操作应用", exact: true }),
-  ).toBeDisabled();
-  await page.screenshot({
-    path: path.join(evidence, "desktop-utility.png"),
-    omitBackground: true,
-  });
-  await observation
-    .getByRole("button", { name: "关闭配置", exact: true })
-    .click();
+  // Pet entry authorizes observation for the visit and does not bind a control target.
+  await expect
+    .poll(() => reportedVisits.at(-1))
+    .toMatchObject({
+      mode: "pet",
+      observation: screenStatus.screenPermission,
+    });
+  const desktopStatus = await (await api("/api/computer/status")).json();
+  assert.equal(desktopStatus.executionAvailable, false);
+  assert.equal(desktopStatus.observationAvailable, false);
   await expect(
     page.getByRole("button", { name: "展开对话框", exact: true }),
   ).toBeVisible();
@@ -604,11 +596,12 @@ c.commit()`,
   });
   await page
     .locator(".config-index")
-    .getByRole("button", { name: "存档", exact: true })
+    .getByRole("button", { name: "数据", exact: true })
     .click();
-  await page.getByRole("button", { name: "导出文件", exact: true }).click();
-  const exportDialog = page.getByRole("dialog", { name: "备份", exact: true });
-  await exportDialog
+  const backupRow = page.locator("#config-data .opt-row").filter({
+    has: page.getByText("备份", { exact: true }),
+  });
+  await backupRow
     .getByRole("button", { name: "导出备份", exact: true })
     .click();
   await expect
@@ -641,24 +634,20 @@ c.commit()`,
         };
       }),
   );
-  await expect(exportDialog.locator("dialog.data-transfer-busy")).toBeHidden();
-  await exportDialog.getByRole("button", { name: "关闭", exact: true }).click();
-  await page.getByRole("button", { name: "选择文件", exact: true }).click();
+  await expect(page.locator("dialog.data-transfer-busy")).toBeHidden();
+  const chooser = page.waitForEvent("filechooser");
+  await backupRow
+    .getByRole("button", { name: "导入备份", exact: true })
+    .click();
+  await (await chooser).setFiles(backup);
   const restoreDialog = page.getByRole("dialog", {
     name: "恢复备份",
     exact: true,
   });
-  await expect(
-    restoreDialog.getByRole("button", { name: "恢复备份", exact: true }),
-  ).toBeEnabled();
-  await expect(page.locator("dialog.data-transfer-busy")).toBeHidden();
-  page.once("dialog", (dialog) => void dialog.accept());
   const reloaded = page.waitForEvent("load", { timeout: 45000 });
-  const chooser = page.waitForEvent("filechooser");
   await restoreDialog
     .getByRole("button", { name: "恢复备份", exact: true })
     .click();
-  await (await chooser).setFiles(backup);
   try {
     await reloaded;
   } catch (error) {
@@ -693,7 +682,9 @@ c.commit()`,
       ),
     )
     .toBe("synthetic-avatar-bytes");
-  const back = page.getByRole("button", { name: /^返回(对话|标题)$/ });
+  const back = page
+    .locator(".settings-page")
+    .getByRole("button", { name: "返回", exact: true });
   await back.click();
   if (await page.locator(".chat-page").isVisible())
     await page.getByRole("button", { name: "返回标题", exact: true }).click();

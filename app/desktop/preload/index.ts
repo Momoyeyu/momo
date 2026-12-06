@@ -1,44 +1,53 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type {
-  DesktopBridge,
-  DesktopPermissionKind,
-  PermissionGuideCopy,
+import {
+  DesktopChannel,
+  type DesktopRequests,
+  type DesktopBridge,
+  type DesktopPermissionKind,
+  type PermissionGuideCopy,
 } from "../contracts.ts";
+const invoke = <K extends keyof DesktopRequests>(
+  channel: K,
+  ...args: Parameters<DesktopRequests[K]>
+): ReturnType<DesktopRequests[K]> =>
+  ipcRenderer.invoke(channel, ...args) as ReturnType<DesktopRequests[K]>;
+
 const bridge: DesktopBridge = Object.freeze({
-  chooseMinecraftInstance: () =>
-    ipcRenderer.invoke("momo:choose-minecraft-instance"),
+  chooseMinecraftInstance: () => invoke(DesktopChannel.ChooseMinecraftInstance),
   requestSystemPermission: (kind: DesktopPermissionKind) =>
-    ipcRenderer.invoke("momo:request-system-permission", kind),
+    invoke(DesktopChannel.RequestSystemPermission, kind),
   openPermissionGuide: (
     kind: DesktopPermissionKind,
     copy: PermissionGuideCopy,
-  ) => ipcRenderer.invoke("momo:open-permission-guide", kind, copy),
-  closePermissionGuide: () => ipcRenderer.invoke("momo:close-permission-guide"),
+  ) => invoke(DesktopChannel.OpenPermissionGuide, kind, copy),
+  closePermissionGuide: () => invoke(DesktopChannel.ClosePermissionGuide),
   setPermissionGuideGranted: (granted: boolean) =>
-    ipcRenderer.invoke("momo:set-permission-guide-granted", granted),
+    invoke(DesktopChannel.SetPermissionGuideGranted, granted),
   onPermissionGuideClosed: (callback: () => void) => {
     const listener = () => callback();
-    ipcRenderer.on("momo:permission-guide-closed", listener);
+    ipcRenderer.on(DesktopChannel.PermissionGuideClosed, listener);
     return () => {
-      ipcRenderer.removeListener("momo:permission-guide-closed", listener);
+      ipcRenderer.removeListener(
+        DesktopChannel.PermissionGuideClosed,
+        listener,
+      );
     };
   },
   setGameOverlay: (enabled: boolean) =>
-    ipcRenderer.invoke("momo:set-game-overlay", enabled),
-  setPetPanel: (open: boolean) =>
-    ipcRenderer.invoke("momo:set-pet-panel", open),
+    invoke(DesktopChannel.SetGameOverlay, enabled),
+  setPetPanel: (open: boolean) => invoke(DesktopChannel.SetPetPanel, open),
   dragPetWindow: (
     phase: "start" | "move" | "end",
     point?: { x: number; y: number },
-  ) => ipcRenderer.invoke("momo:drag-pet-window", { phase, point }),
+  ) => invoke(DesktopChannel.DragPetWindow, { phase, point }),
   setPetHitRegions: (
     regions: { x: number; y: number; width: number; height: number }[],
-  ) => ipcRenderer.invoke("momo:set-pet-hit-regions", regions),
-  getWindowState: () => ipcRenderer.invoke("momo:get-window-state"),
+  ) => invoke(DesktopChannel.SetPetHitRegions, regions),
+  getWindowState: () => invoke(DesktopChannel.GetWindowState),
   setWindowMode: (mode: "chat" | "pet") =>
-    ipcRenderer.invoke("momo:set-window-mode", mode),
+    invoke(DesktopChannel.SetWindowMode, mode),
   setPetClickThrough: (enabled: boolean) =>
-    ipcRenderer.invoke("momo:set-pet-click-through", enabled),
+    invoke(DesktopChannel.SetPetClickThrough, enabled),
   onWindowStateChanged: (
     callback: (state: import("../contracts.ts").WindowState) => void,
   ) => {
@@ -46,11 +55,11 @@ const bridge: DesktopBridge = Object.freeze({
       _event: Electron.IpcRendererEvent,
       state: import("../contracts.ts").WindowState,
     ) => callback(state);
-    ipcRenderer.on("momo:window-state", listener);
+    ipcRenderer.on(DesktopChannel.WindowState, listener);
     return () => {
-      ipcRenderer.removeListener("momo:window-state", listener);
+      ipcRenderer.removeListener(DesktopChannel.WindowState, listener);
     };
   },
-  getRuntime: () => ipcRenderer.invoke("momo:get-runtime"),
+  getRuntime: () => invoke(DesktopChannel.GetRuntime),
 });
 contextBridge.exposeInMainWorld("momoDesktop", bridge);

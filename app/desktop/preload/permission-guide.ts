@@ -1,12 +1,5 @@
 import { ipcRenderer } from "electron";
-import type { PermissionGuideCopy } from "../contracts.ts";
-
-interface GuideView {
-  copy: PermissionGuideCopy;
-  canDrag: boolean;
-  icon?: string;
-  arrow: "up" | "down" | "left" | "right";
-}
+import { DesktopChannel, type PermissionGuideView } from "../contracts.ts";
 
 window.addEventListener("DOMContentLoaded", () => {
   const title = document.querySelector<HTMLHeadingElement>("#title")!;
@@ -18,18 +11,21 @@ window.addEventListener("DOMContentLoaded", () => {
   const close = document.querySelector<HTMLButtonElement>("#close")!;
   let dragged = false;
 
-  ipcRenderer.once("momo:permission-guide:init", (_event, view: GuideView) => {
-    const { copy } = view;
-    title.textContent = copy.title;
-    instructions.textContent = copy.instructions;
-    label.textContent = copy.dragLabel;
-    tile.setAttribute("aria-label", copy.instructions);
-    close.setAttribute("aria-label", copy.closeLabel);
-    if (view.icon) icon.src = view.icon;
-    tile.hidden = !view.canDrag;
-    document.body.dataset.arrow = view.arrow;
-    document.body.hidden = false;
-  });
+  ipcRenderer.once(
+    DesktopChannel.PermissionGuideInit,
+    (_event, view: PermissionGuideView) => {
+      const { copy } = view;
+      title.textContent = copy.title;
+      instructions.textContent = copy.instructions;
+      label.textContent = copy.dragLabel;
+      tile.setAttribute("aria-label", copy.instructions);
+      close.setAttribute("aria-label", copy.closeLabel);
+      if (view.icon) icon.src = view.icon;
+      tile.hidden = !view.canDrag;
+      document.body.dataset.arrow = view.arrow;
+      document.body.hidden = false;
+    },
+  );
   tile.addEventListener("pointerdown", () => {
     dragged = false;
   });
@@ -37,17 +33,18 @@ window.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     if (!event.isTrusted || tile.hidden) return;
     dragged = true;
-    ipcRenderer.send("momo:permission-guide:drag");
+    ipcRenderer.send(DesktopChannel.PermissionGuideDrag);
   });
   tile.addEventListener("click", (event) => {
     if (event.isTrusted && (!dragged || event.detail === 0))
-      ipcRenderer.send("momo:permission-guide:reveal");
+      ipcRenderer.send(DesktopChannel.PermissionGuideReveal);
   });
   close.addEventListener("click", (event) => {
-    if (event.isTrusted) ipcRenderer.send("momo:permission-guide:close");
+    if (event.isTrusted)
+      ipcRenderer.send(DesktopChannel.PermissionGuideDismiss);
   });
   window.addEventListener("keydown", (event) => {
     if (event.isTrusted && event.key === "Escape")
-      ipcRenderer.send("momo:permission-guide:close");
+      ipcRenderer.send(DesktopChannel.PermissionGuideDismiss);
   });
 });

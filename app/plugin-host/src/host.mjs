@@ -2,17 +2,10 @@ import { NativeControl } from './native-control.mjs';
 import { isAbsolute, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { CallToolResultSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { fail, HostError, HOST_PROTOCOL_VERSION, opaque, validateRequest } from './host-protocol.mjs';
+import { McpSession } from './mcp/session.mjs';
 
-export class HostError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
-}
-const fail = (code, message) => { throw new HostError(code, message); };
-const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 200;
+export { HostError } from './host-protocol.mjs';
 
 const qqMessageActions = new Set(['message.send', 'media.send', 'private.send', 'group.send']);
 
@@ -68,7 +61,7 @@ export class PluginHost {
     this.watchdog.unref();
   }
 
-  event(event, data) { this.emit({ v: 1, event, data }); }
+  event(event, data) { this.emit({ v: HOST_PROTOCOL_VERSION, event, data }); }
 
   authenticate(token) {
     if (!this.token || typeof token !== 'string') fail('UNAUTHORIZED', 'Host authentication required');
@@ -78,7 +71,7 @@ export class PluginHost {
 
   async request(message) {
     if (this.closed) fail('CLOSED', 'Host is closed');
-    if (message?.v !== 1 || !opaque(String(message?.id ?? '')) || typeof message?.method !== 'string') fail('PROTOCOL', 'Invalid protocol envelope');
+    validateRequest(message);
     const params = message.params ?? {};
     if (message.method === 'hello') {
       if (this.coreInstance) fail('ALREADY_BOUND', 'Host already belongs to a coordinator');
@@ -91,7 +84,7 @@ export class PluginHost {
       this.token = params.token;
       this.heartbeatMs = Math.max(300, Math.min(Number(params.heartbeatMs) || 5000, 30000));
       this.lastHeartbeat = this.now();
-      return { hostInstance: this.hostInstance, protocolVersion: 1, heartbeatMs: this.heartbeatMs };
+      return { hostInstance: this.hostInstance, protocolVersion: HOST_PROTOCOL_VERSION, heartbeatMs: this.heartbeatMs };
     }
     this.authenticate(message.token);
     this.nativeControl ??= new NativeControl(permit => this.checkPermit(permit));
@@ -354,7 +347,7 @@ export class PluginHost {
       if (revision !== this.configRevision) break;
       if (this.closed) fail('CLOSED', 'Host is closed');
       if (this.plugins.has(id)) continue;
-      const plugin = { id, config, fingerprint: JSON.stringify(config), enabled: true, connected: false, tools: [], client: null, transport: null, controllers: new Set() };
+      const plugin = { id, config, fingerprint: JSON.stringify(config), enabled: true, connected: false, tools: [], mcp: null, controllers: new Set() };
       this.plugins.set(id, plugin);
       try {
         if (config.type === 'mcp') await this.connectMcp(plugin);
@@ -587,59 +580,30 @@ export class PluginHost {
   }
 
   async connectMcp(plugin) {
-    const config = plugin.config;
-    plugin.client = new Client({ name: 'momo-plugin-host', version: '0.1.0' }, { capabilities: {} });
-    const client = plugin.client;
-    client.onclose = () => {
-      // A disposed/replaced connection must never withdraw its successor.
-      if (plugin.client !== client || !plugin.connected) return;
-      plugin.connected = false;
-      plugin.tools = [];
+    const publish = () => {
       this.toolVersion++;
       this.event('tools.changed', { version: this.toolVersion, pluginId: plugin.id });
     };
-    client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
-      if (!plugin.connected || !plugin.enabled || plugin.client !== client) return;
-      try {
-        const tools = await this.fetchTools(client, config);
-        if (!plugin.connected || !plugin.enabled || plugin.client !== client) return;
-        plugin.tools = tools;
-        this.toolVersion++;
-        this.event('tools.changed', { version: this.toolVersion, pluginId: plugin.id });
-      } catch { /* Existing cached catalog remains usable; no provider text reaches logs. */ }
+    const session = new McpSession(plugin.config, {
+      onClose: () => {
+        if (plugin.mcp !== session || !plugin.connected) return;
+        plugin.connected = false;
+        plugin.tools = [];
+        publish();
+      },
+      onCatalogChanged: async () => {
+        const current = () => plugin.connected && plugin.enabled && plugin.mcp === session;
+        if (!current()) return;
+        try {
+          const tools = await session.listTools();
+          if (!current()) return;
+          plugin.tools = tools;
+          publish();
+        } catch { /* Keep the cached catalog usable if the provider rejects a refresh. */ }
+      },
     });
-    if (config.transport === 'stdio') {
-      if (!opaque(config.command) || (config.args && (!Array.isArray(config.args) || config.args.some(value => typeof value !== 'string')))) fail('CONFIG', 'Invalid MCP command');
-      // The SDK inherits a minimal OS environment. Configured credentials remain in this child only.
-      plugin.transport = new StdioClientTransport({ command: config.command, args: config.args ?? [], env: config.env, cwd: config.cwd, stderr: 'pipe' });
-      // Child stderr may contain credentials or user data; do not forward it to the shell log.
-      plugin.transport.stderr?.resume();
-    } else {
-      let url;
-      try { url = new URL(config.url); } catch { fail('CONFIG', 'Invalid MCP service address'); }
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) fail('CONFIG', 'Invalid MCP service address');
-      const options = { requestInit: { headers: config.headers ?? {} } };
-      if (config.transport === 'sse') plugin.transport = new SSEClientTransport(url, options);
-      else if (config.transport === 'streamable-http') plugin.transport = new StreamableHTTPClientTransport(url, options);
-      else fail('CONFIG', 'Unsupported MCP transport');
-    }
-    await client.connect(plugin.transport, { timeout: Math.min(Number(config.connectTimeoutMs ?? config.timeoutMs) || 15000, 60000) });
-    plugin.tools = await this.fetchTools(client, config);
-  }
-
-  async fetchTools(client, config) {
-    const tools = [];
-    const cursors = new Set();
-    let cursor;
-    do {
-      const page = await client.listTools(cursor ? { cursor } : {}, { timeout: Math.min(Number(config.connectTimeoutMs ?? config.timeoutMs) || 15000, 60000) });
-      tools.push(...page.tools);
-      cursor = page.nextCursor;
-      if (tools.length > 512 || (cursor && cursors.has(cursor)) || cursors.size > 50) fail('MCP_CATALOG', 'MCP tool catalog exceeds supported size');
-      if (cursor) cursors.add(cursor);
-    } while (cursor);
-    if (new Set(tools.map(tool => tool.name)).size !== tools.length) fail('MCP_CATALOG', 'MCP tool catalog contains duplicate names');
-    return tools;
+    plugin.mcp = session;
+    plugin.tools = await session.connect();
   }
 
   listTools() {
@@ -669,7 +633,7 @@ export class PluginHost {
         this.checkPermit(permit);
         if (!plugin.enabled || !plugin.connected) fail('TOOL_UNAVAILABLE', 'Tool is disabled or unavailable');
         dispatched = true;
-        const result = await plugin.client.callTool({ name: originalName, arguments: args }, CallToolResultSchema, { signal: controller.signal, timeout: Math.min(Number(plugin.config.timeoutMs) || 15000, 60000) });
+        const result = await plugin.mcp.callTool(originalName, args, controller.signal);
         return { result, receipt: this.receipt(command, result.isError ? 'failed' : 'completed', { result }) };
       } catch (error) {
         const cancelled = controller.signal.aborted;
@@ -817,32 +781,8 @@ export class PluginHost {
     for (const controller of plugin.controllers) controller.abort();
     try { await plugin.channel?.close(); }
     catch { fail('PLUGIN_STOP', 'Plugin channel stop could not be confirmed'); }
-    const client = plugin.client;
-    const transport = plugin.transport;
-    // Keep ownership and the original pid until exit is confirmed. A retry must
-    // not forget a process just because SDK close cleared its child reference.
-    if (plugin.config.transport === 'stdio' && plugin.closingPid === undefined) {
-      plugin.closingPid = transport?.pid ?? null;
-    }
-    let failed = false;
-    try { await client?.close(); } catch { failed = true; }
-    try { await transport?.close(); } catch { failed = true; }
-    if (plugin.closingPid) {
-      const deadline = Date.now() + this.stopTimeoutMs;
-      let exited = false;
-      do {
-        // Signal zero only observes. Never kill by a remembered/reused pid.
-        try { process.kill(plugin.closingPid, 0); }
-        catch (error) { if (error.code === 'ESRCH') exited = true; }
-        if (exited) break;
-        await new Promise(resolve => setTimeout(resolve, 25));
-      } while (Date.now() < deadline);
-      if (!exited) failed = true;
-    }
-    if (failed) fail('PLUGIN_STOP', 'Plugin transport stop could not be confirmed');
-    plugin.client = null;
-    plugin.transport = null;
-    plugin.closingPid = undefined;
+    await plugin.mcp?.close(this.stopTimeoutMs);
+    plugin.mcp = null;
   }
 
   async disposePlugin(plugin) {

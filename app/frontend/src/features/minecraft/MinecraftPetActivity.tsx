@@ -1,13 +1,12 @@
 import {createPortal} from 'react-dom';
 import {useEffect,useRef,useState} from 'react';
-import {useT} from '../i18n';
-import {setDesktopPanel,useDesktopWindow} from '../services/desktopWindow';
-import ProactiveResponseToggle from './ProactiveResponseToggle';
-import MinecraftCompanion from '../pages/settings/MinecraftCompanion';
-import Icon from '../ui/Icon';
-import '../styles/plugin-library.css';
+import {useT} from '../../i18n';
+import {setDesktopPanel,useDesktopWindow} from '../../services/desktopWindow';
+import MinecraftCompanion from './MinecraftCompanion';
+import Icon from '../../ui/Icon';
+import '../../styles/plugin-library.css';
 
-export default function DesktopPetActivities({playing}: {playing: boolean}) {
+export default function MinecraftPetActivity({playing}: {playing: boolean}) {
  const t=useT(), {panel: layout}=useDesktopWindow();
  const [open,setOpen]=useState(false);
  const panel=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
@@ -25,7 +24,6 @@ export default function DesktopPetActivities({playing}: {playing: boolean}) {
  };
  const title=t('minecraft.title');
  return <>
-  <ProactiveResponseToggle/>
   {playing&&<button ref={trigger} type="button" className="tb tip is-active" aria-label={title} aria-expanded={open} data-tip={title}
     onClick={()=>{if(open)close();else void setDesktopPanel(true).then(()=>setOpen(true)).catch(()=>{});}}><Icon name="gamepad"/></button>}
   {playing&&open&&createPortal(

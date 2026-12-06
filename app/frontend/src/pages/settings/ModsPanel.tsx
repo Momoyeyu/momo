@@ -1,3 +1,4 @@
+import {navigate} from '../../router';
 import {Cluster} from '@momoyeyu/momo-ui';
 import {useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
@@ -16,7 +17,7 @@ import DialogBackButton from '../../ui/DialogBackButton';
 import Modal from '../../ui/Modal';
 import Switch from '../../ui/Switch';
 import QQSettings from './QQSettings';
-import MinecraftCompanion from './MinecraftCompanion';
+import MinecraftCompanion from '../../features/minecraft/MinecraftCompanion';
 import RetiredSocialRecords from './RetiredSocialRecords';
 
 type OfficialMod = {id:string; name:string; version:string; compatible:boolean};
@@ -175,7 +176,7 @@ export default function ModsPanel(){
       onConfirm={() => void run('/api/mods/' + selection.id, {method:'DELETE'})}/>}
     {selection?.mode==='configure'&&item?.enabled&&(item.id==='momo.qq'
       ? <QQSettings onClose={closeSelection}/>
-      : item.id==='momo.minecraft'&&<MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection}/>)}
+      : item.id==='momo.minecraft'&&<MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection} onGameplayStarted={()=>navigate('chat')}/>)}
     {selection?.mode==='details'&&item&&<Modal label={name} onClose={closeSelection} className="extension-modal">
       <div className="extension-detail">
         <header className="settings-dialog-heading mod-dialog-heading">

@@ -1,3 +1,4 @@
+import { DesktopChannel, type PermissionGuideView } from "../contracts.ts";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -52,7 +53,7 @@ export function createPermissionGuide(owner: BrowserWindow) {
   function restore(session: NonNullable<typeof active>, notify: boolean) {
     if (owner.isDestroyed() || owner.webContents.isDestroyed()) return;
     owner.webContents.setBackgroundThrottling(session.throttled);
-    if (notify) owner.webContents.send("momo:permission-guide-closed");
+    if (notify) owner.webContents.send(DesktopChannel.PermissionGuideClosed);
     if (session.wasVisible) {
       owner.show();
       owner.focus();
@@ -176,15 +177,15 @@ export function createPermissionGuide(owner: BrowserWindow) {
         ]);
         if (active !== session) return;
         const canDrag = Boolean(bundle && icon && !icon.isEmpty());
-        listen("momo:permission-guide:drag", () => {
+        listen(DesktopChannel.PermissionGuideDrag, () => {
           if (bundle && icon && canDrag) {
             contents.startDrag({ file: bundle, icon });
           }
         });
-        listen("momo:permission-guide:reveal", () => {
+        listen(DesktopChannel.PermissionGuideReveal, () => {
           if (bundle) shell.showItemInFolder(bundle);
         });
-        listen("momo:permission-guide:close", () => guide.destroy());
+        listen(DesktopChannel.PermissionGuideDismiss, () => guide.destroy());
         owner.webContents.setBackgroundThrottling(false);
         if (session.wasVisible) owner.hide();
         await shell.openExternal(settingsUrl);
@@ -211,7 +212,7 @@ export function createPermissionGuide(owner: BrowserWindow) {
               x: guide.getBounds().x,
               y: guide.getBounds().y,
               width,
-              arrow: "up",
+              arrow: "up" as const,
             };
         guide.setBounds({
           x: position.x,
@@ -219,12 +220,13 @@ export function createPermissionGuide(owner: BrowserWindow) {
           width: position.width,
           height,
         });
-        contents.send("momo:permission-guide:init", {
+        const view: PermissionGuideView = {
           copy,
           canDrag,
           icon: canDrag ? icon?.toDataURL() : undefined,
           arrow: position.arrow,
-        });
+        };
+        contents.send(DesktopChannel.PermissionGuideInit, view);
         guide.showInactive();
       } catch (error) {
         if (active !== session) return;

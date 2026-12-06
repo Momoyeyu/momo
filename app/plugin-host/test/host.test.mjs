@@ -114,7 +114,7 @@ test('MCP connections persist across turns and config reconciliation never close
 test('revoke closes an active MCP child but keeps its unknown outcome blocked', async t => {
   const { req, permit, host } = await setup(t);
   await req('plugins.configure', { plugins: [{ id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] }] });
-  const childPid = host.plugins.get('echo').transport.pid;
+  const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
   const pending = req('plugins.callTool', { name: 'echo__slow', permit: original });
   const rejected = assert.rejects(pending, { code: 'CANCELLED' });
@@ -146,7 +146,7 @@ test('known execution completion crossing revoke is recorded against the origina
   const { req, permit, host } = await setup(t);
   let complete;
   const resultPromise = new Promise(resolve => { complete = resolve; });
-  host.plugins.set('late', { id: 'late', enabled: true, connected: true, config: { type: 'mcp', transport: 'stdio' }, tools: [{ name: 'run' }], controllers: new Set(), client: { callTool: () => resultPromise, close: async () => { complete({ content: [{ type: 'text', text: 'effect already happened' }] }); } } });
+  host.plugins.set('late', { id: 'late', enabled: true, connected: true, config: { type: 'mcp', transport: 'stdio' }, tools: [{ name: 'run' }], controllers: new Set(), mcp: { callTool: () => resultPromise, close: async () => { complete({ content: [{ type: 'text', text: 'effect already happened' }] }); } } });
   const original = permit();
   const pending = req('plugins.callTool', { name: 'late__run', permit: original });
   const ack = await req('revoke', { activityEpoch: 2 });
@@ -162,7 +162,7 @@ test('in-flight HTTP effect does not produce a false stop ACK or permit automati
   const { req, permit, host } = await setup(t);
   let complete;
   const pendingResult = new Promise(resolve => { complete = resolve; });
-  host.plugins.set('remote', { id: 'remote', enabled: true, connected: true, config: { type: 'mcp', transport: 'streamable-http' }, tools: [{ name: 'run' }], controllers: new Set(), client: { callTool: () => pendingResult, close: async () => { complete({ content: [] }); } } });
+  host.plugins.set('remote', { id: 'remote', enabled: true, connected: true, config: { type: 'mcp', transport: 'streamable-http' }, tools: [{ name: 'run' }], controllers: new Set(), mcp: { callTool: () => pendingResult, close: async () => { complete({ content: [] }); } } });
   const pending = req('plugins.callTool', { name: 'remote__run', permit: permit() });
   const result = await req('revoke', { activityEpoch: 2 });
   await pending;
@@ -203,7 +203,7 @@ test('repeated MCP enable/disable leaves no owned child or active connection', a
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   for (let cycle = 0; cycle < 5; cycle++) {
     await req('plugins.configure', { plugins: [config] });
-    const pid = host.plugins.get('echo').transport.pid;
+    const pid = host.plugins.get('echo').mcp.transport.pid;
     await req('plugins.configure', { plugins: [] });
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     assert.equal(host.plugins.size, 0);
@@ -248,7 +248,7 @@ test('a dispatched MCP timeout blocks new execution until its outcome is reconci
   const { req, permit, host } = await setup(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 1000 };
   await req('plugins.configure', { plugins: [config] });
-  const childPid = host.plugins.get('echo').transport.pid;
+  const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
   await assert.rejects(req('plugins.callTool', { name: 'echo__slow', permit: original }), { code: 'MCP_CALL' });
   const receipt = host.receipts.find(item => item.commandId === original.commandId);
@@ -274,9 +274,9 @@ test('an exited MCP child withdraws its catalog and can reconnect without toggli
   const { req, host, permit } = await setup(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   await req('plugins.configure', { plugins: [config] });
-  const plugin = host.plugins.get('echo'), oldClient = plugin.client;
+  const plugin = host.plugins.get('echo'), oldClient = plugin.mcp.client;
   const before = await req('plugins.listTools');
-  process.kill(plugin.transport.pid, 'SIGKILL');
+  process.kill(plugin.mcp.transport.pid, 'SIGKILL');
   for (let i = 0; i < 100 && plugin.connected; i++) await wait(10);
   assert.equal(plugin.connected, false);
   const after = await req('plugins.listTools');

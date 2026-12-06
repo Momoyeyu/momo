@@ -203,3 +203,119 @@ def test_real_mcp_timeout_requires_observed_outcome_before_a_new_meeting():
         assert core.enter("client-one")["mode"] == "meeting"
     finally:
         core.close()
+
+
+def test_delivery_visibility_and_receipt_history_commit_together(monkeypatch):
+    import hashlib
+    from app.services import checkpoint
+
+    core = Coordinator()
+    core.schema()
+    generation = checkpoint.generation()
+    run = 'original-qq-turn'
+    checkpoint.begin_turn('Hello', generation, 'first', run_id=run, source='qq')
+    checkpoint.append_sentence('Reply.', generation, 'first', run_id=run)
+    payload = {'method':'channels.send', 'textHash':hashlib.sha256(b'Reply.').hexdigest()}
+    with db.tx() as conn:
+        conn.execute("INSERT INTO outbox VALUES('command',?,0,'pending',?,NULL,?)",
+                     (run, json.dumps(payload), db.now_iso()))
+    receipt = {'commandId':'command', 'runId':run, 'status':'delivered'}
+    project = checkpoint.record_external_reply
+
+    def interrupt_projection(conn, command, saved_payload):
+        assert project(conn, command, saved_payload)
+        assert conn.execute("SELECT visible FROM messages WHERE role='assistant'").fetchone()[0]
+        assert conn.execute("SELECT status FROM outbox").fetchone()[0] == 'delivered'
+        assert conn.execute("SELECT COUNT(*) FROM command_receipts").fetchone()[0] == 1
+        raise RuntimeError('interrupted during delivery projection')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoint, 'record_external_reply', interrupt_projection)
+        with pytest.raises(RuntimeError, match='interrupted during delivery projection'):
+            core.record_receipt(receipt)
+    assert tuple(db.query('SELECT status,receipt FROM outbox')[0]) == ('pending', None)
+    assert not db.query('SELECT 1 FROM command_receipts')
+    assert not db.query("SELECT 1 FROM messages WHERE role='assistant' AND visible=1")
+
+    core.record_receipt(receipt)
+    assert [row['text'] for row in checkpoint.live_messages() if row['role'] == 'assistant'] == ['Reply.']
+    assert db.query('SELECT COUNT(*) FROM command_receipts')[0][0] == 1
+
+
+@pytest.mark.parametrize('field', ['runId', 'accountId', 'peerId', 'pluginId'])
+def test_receipt_for_another_command_scope_cannot_schedule_recovery(monkeypatch, field):
+    core = Coordinator()
+    core.schema()
+    payload = {'method':'channels.send', 'accountId':'account', 'peerId':'peer', 'pluginId':'momo-qq'}
+    with db.tx() as conn:
+        conn.execute("INSERT INTO outbox VALUES('command','run',0,'pending',?,NULL,?)",
+                     (json.dumps(payload), db.now_iso()))
+    monkeypatch.setattr(core, '_schedule_qq_recovery', lambda:pytest.fail('foreign receipt was accepted'))
+    receipt = {**payload, 'commandId':'command', 'runId':'run', 'status':'unknown', field:'another'}
+    core.record_receipt(receipt)
+    assert tuple(db.query('SELECT status,receipt FROM outbox')[0]) == ('pending', None)
+    assert not db.query('SELECT 1 FROM command_receipts')
+
+
+def test_same_qq_reply_segment_has_only_one_durable_submission(monkeypatch):
+    from app.services import checkpoint
+    from app.services.social import social
+
+    core = Coordinator()
+    core.schema()
+    monkeypatch.setattr(social, 'authorize_send', lambda *a, **k:{'expectedSelfId':'self'})
+    sent = []
+    permits = iter(('first-command', 'duplicate-command', 'other-command'))
+
+    class Host:
+        def permit(self, run):
+            return {'commandId':next(permits), 'activityEpoch':7}
+
+        def request(self, method, params, **_kwargs):
+            command = params['permit']['commandId']
+            row = db.query('SELECT * FROM outbox WHERE command_id=?', (command,))[0]
+            assert row['status'] == 'pending' and row['epoch'] == 7
+            assert '_segment' not in params
+            assert json.loads(row['payload'])['segment']['id'] == 'out:0'
+            sent.append(command)
+            return {'receipt':{'commandId':command, 'status':'failed'}}
+
+    core.host = Host()
+    params = {'pluginId':'momo-qq','accountId':'account','selfId':'self','peerId':'peer',
+              'policyRevision':4,'text':'One.','_segment':{'id':'out:0','generation':checkpoint.generation()}}
+    core.command('channels.send', params, 'first-run')
+    with pytest.raises(CoordinationError, match='already submitted'):
+        core.command('channels.send', params, 'first-run')
+    core.command('channels.send', params, 'other-run')
+    assert sent == ['first-command','other-command']
+    assert [r['command_id'] for r in db.query('SELECT * FROM outbox ORDER BY rowid')] == sent
+
+
+def test_native_message_payload_is_projected_before_dispatch(monkeypatch):
+    from app.services.social import social
+
+    core = Coordinator()
+    core.schema()
+    monkeypatch.setattr(social, 'authorize_action', lambda *a, **k:None)
+    method = 'channels.action'
+    private_data = 'synthetic-attachment-bytes'
+    parts = [{'type':'text','text':'Hello '},{'type':'face','faceId':14},{'type':'attachment','mediaId':'native-file'}]
+    authorization = {'parts':parts}
+
+    class Host:
+        def permit(self, run):
+            return {'commandId':'media-command', 'activityEpoch':9}
+
+        def request(self, _method, command, **_kwargs):
+            assert command['arguments']['dataBase64'] == private_data
+            row = db.query("SELECT payload FROM outbox WHERE command_id='media-command'")[0]
+            assert json.loads(row['payload']) == {
+                'method':method,'accountId':'account','pluginId':'momo-qq','selfId':'self','peerId':'peer',
+                'policyRevision':2,'action':'message.send','proactive':True,'displayText':'Hello [QQ表情 #14][QQ附件]',
+            }
+            return {'receipt':{'commandId':'media-command','status':'failed'}}
+
+    core.host = Host()
+    core.command(method, {'action':'message.send','accountId':'account','pluginId':'momo-qq','selfId':'self',
+                          'peerId':'peer','policyRevision':2,'arguments':{'dataBase64':private_data},
+                          'audience':'owner','localOwner':True,'authorizationArguments':authorization}, 'run')

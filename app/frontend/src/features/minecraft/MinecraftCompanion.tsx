@@ -7,7 +7,6 @@ import {apiJson,jsonInit} from '../../services/http';
 import {useActivities} from '../../services/extensionActivities';
 import {meetingIdentity,meetingSnapshot,subscribeMeeting} from '../../services/meetingClient';
 import {desktopWindowAvailable} from '../../services/desktopWindow';
-import {navigate} from '../../router';
 import Button from '../../ui/Button';
 import DialogBackButton from '../../ui/DialogBackButton';
 import FieldRow from '../../ui/FieldRow';
@@ -18,9 +17,9 @@ import Switch from '../../ui/Switch';
 
 type Session={id:string;pid:number;world:string;account:string;playerName:string;worldName?:string;ready:boolean};
 type CompanionProps =
- | {mode:'settings';onDismiss:()=>void;packageVersion:string}
- | {mode:'activity';onDismiss?:()=>void;packageVersion?:never};
-export default function MinecraftCompanion({mode,onDismiss,packageVersion}:CompanionProps){
+ | {mode:'settings';onDismiss:()=>void;onGameplayStarted:()=>void;packageVersion:string}
+ | {mode:'activity';onDismiss?:()=>void;onGameplayStarted?:never;packageVersion?:never};
+export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,packageVersion}:CompanionProps){
  const t=useT(),enabled=useActivities().minecraft,meeting=useSyncExternalStore(subscribeMeeting,meetingSnapshot);
  const [busy,setBusy]=useState(false),[error,setError]=useState(false),[active,setActive]=useState(false);
  const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[path,setPath]=useState('');
@@ -69,7 +68,7 @@ export default function MinecraftCompanion({mode,onDismiss,packageVersion}:Compa
   if(!gameplay||!desktopWindowAvailable()||!mounted.current)return;
   await readMinecraftStatus(true);
   onDismiss?.();
-  if(mode==='settings')navigate('chat');
+  if(mode==='settings')onGameplayStarted();
  };
  async function openInstaller() {
   if(installLock.current)return;

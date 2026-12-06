@@ -4,7 +4,7 @@
 
 ## 边界
 
-Electron main 只拥有窗口、单实例、资源协议和 Python 子进程；preload 只暴露 `momoDesktop.getRuntime()`。业务沿用 REST / SSE / WS，没有另造 IPC 业务 API。contextIsolation、sandbox 和 webSecurity 开启，Node 不进入 renderer。只有本窗口主 frame 的 `momo://app` 来源能取令牌；子 frame、外链和非法参数拒绝。令牌不写入文件或 URL。
+Electron main 管理窗口、单实例、资源入口和 Python 子进程。沙箱 preload 通过 `momoDesktop` 暴露有明确用途的桌面操作和运行时连接。窗口操作由 `window-session.ts` 注册，通过 `ipc.ts` 核对发送窗口、主框架、来源和参数个数后交给窗口与权限模块。main 和 preload 共用 `desktop/contracts.ts` 的异步接口及通道名。业务沿用 REST、SSE 和 WS。contextIsolation、sandbox 和 webSecurity 均开启，令牌只在受信主框架的内存中使用。
 
 后端绑定随机 loopback 端口，以 nonce、PID、端口握手。55 秒未就绪即失败；退出先关闭 stdin，让 Python 收束活动，6.5 秒后仅回收拥有的 Unix 进程组。父进程意外死亡由 stdin EOF watchdog 收束。重复启动只聚焦现有窗口；Python 还持有数据目录排他锁，阻止 Web / 桌面双写。关闭主窗口退出应用。
 
