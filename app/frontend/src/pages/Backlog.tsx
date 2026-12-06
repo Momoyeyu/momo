@@ -102,12 +102,11 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
     finally {if (!request.signal.aborted) setLoading(false);}
   };
 
-  const replay = (ids: string[]): void => {
-    const entries = messages.filter(message => ids.includes(message.id));
-    if (!entries.length || !idle) return;
+  const replay = (message: ChatMessage): void => {
+    if (!idle) return;
     setReplayError(false);
-    setReplaying(entries[0]!.id);
-    void engine.replayMessage({...entries[0]!,text:entries.map(message => message.text).join("")}).catch(()=>setReplayError(true)).finally(() => setReplaying(null));
+    setReplaying(message.id);
+    void engine.replayMessage(message).catch(()=>setReplayError(true)).finally(() => setReplaying(null));
   };
 
   return (
@@ -150,7 +149,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
                         : !meetingIdentity() ? t('backlog.replayNeedBoot')
                         : !m.runId || !m.eventId ? t('backlog.replayNeedRecord') : undefined
                     }
-                    onClick={() => replay(group.messages.map(message => message.id))}
+                    onClick={() => replay(m)}
                   >
                     {replaying === m.id ? "…" : `♪ ${t("backlog.replay")}`}
                   </Button>

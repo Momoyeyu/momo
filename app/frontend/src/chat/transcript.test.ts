@@ -17,8 +17,16 @@ describe('continuous transcript identity', () => {
     expect(mergeHistory([named],[{...row,accountId:'other'}])[0]?.speakerName).toBeUndefined();
     expect(groupTranscript([named,{...named,id:'another',senderId:'30003'}])).toHaveLength(2);
   });
-  it('groups only the same run/role/source without assuming adjacent assistant means same turn', () => {
-    const rows = [message('a','assistant','run-1',1),message('b','assistant','run-1',2),message('c','assistant','run-2',3),message('d','assistant',undefined,4),message('e','assistant',undefined,5)];
-    expect(groupTranscript(rows).map(item => item.messages.map(m=>m.id))).toEqual([['a','b'],['c'],['d'],['e']]);
+  it.each(['meeting', undefined])('keeps each displayed subtitle as a log entry, including older records (%s)', source => {
+    const first = {...message('first','assistant','run-1',2), source, eventId:'first', text:'第一句有问号？'};
+    const second = {...message('second','assistant','run-1',3), source, eventId:'second', text:'第二句是回答。'};
+    // The boundary is already in the two events, including when they arrive from separate pages.
+    const merged = mergeHistory([second], [first, second]);
+    expect(groupTranscript(merged).map(group => group.messages)).toEqual([[first], [second]]);
+  });
+  it('keeps QQ records grouped by run and conversation', () => {
+    const rows = [message('a','assistant','run-1',1),message('b','assistant','run-1',2),message('c','assistant','run-2',3),message('d','assistant',undefined,4),message('e','assistant',undefined,5)]
+      .map(row => ({...row, source:'qq', accountId:'account', peerId:'peer'}));
+    expect(groupTranscript(rows).map(group => group.messages.map(m=>m.id))).toEqual([['a','b'],['c'],['d'],['e']]);
   });
 });
