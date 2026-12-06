@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "665648b16e19f62ca6459edeb179ae7a51bbcf51",
+  "revision": "e773ec07f05ba53ac47f6d5a983c7ee587952d55",
   "checks": [
-    "GitHub Actions 47601181220: application and minecraft passed"
+    "GitHub Actions 47603660087: application and minecraft passed"
   ],
   "files": {
     "app/.env.example": {
@@ -38,7 +38,7 @@
     },
     "app/backend/app/api/app_permissions.py": {
       "source": "backend/app/api/app_permissions.py",
-      "sha256": "17e53ad32f0582b550c79619750b706ec1c846308f8e91c6a459b9fd8c2bd160",
+      "sha256": "8c891328594e833cb053663b23f78d34ece5849c1f56ef80e50f9338294990e4",
       "mode": 33188
     },
     "app/backend/app/api/archive.py": {
@@ -68,7 +68,7 @@
     },
     "app/backend/app/api/computer.py": {
       "source": "backend/app/api/computer.py",
-      "sha256": "0e1643979b17f9c9a5c2bb43273e6876d63400d758d2da183d7ac80bee0662ff",
+      "sha256": "2dc0f37e728f062c1d3d6e14b0f460720389c25107f4516d4492e5703e5b2909",
       "mode": 33188
     },
     "app/backend/app/api/extensions.py": {
@@ -263,7 +263,7 @@
     },
     "app/backend/app/services/app_permissions.py": {
       "source": "backend/app/services/app_permissions.py",
-      "sha256": "84f69f3e5a3aeea53a0857ca2d9124010e1ab43c1ad0ca1343e7b72825d0d1ad",
+      "sha256": "860145925e2134b93dc5898ca6516964ba7e5597ebeffe00e78c228e2c93987f",
       "mode": 33188
     },
     "app/backend/app/services/archive.py": {
@@ -303,12 +303,12 @@
     },
     "app/backend/app/services/computer.py": {
       "source": "backend/app/services/computer.py",
-      "sha256": "563696b88370462643d7981c5ab0e130008a81451828c9d8f745c59626716618",
+      "sha256": "46f5d1015a0152dfe7e2311249f7d6be918e3118202627a1c953a8b2bfaf8d73",
       "mode": 33188
     },
     "app/backend/app/services/computer_tools.py": {
       "source": "backend/app/services/computer_tools.py",
-      "sha256": "3967892c14b5bf369bc4ec2a870c2984e05e438d9ae70f41f5149efb9ce61669",
+      "sha256": "87ddfe02db8b157d236fdeb4775a33241e9c6638a5529895d78613fe5349799f",
       "mode": 33188
     },
     "app/backend/app/services/context_policy.py": {
@@ -498,7 +498,7 @@
     },
     "app/backend/app/services/turn_context.py": {
       "source": "backend/app/services/turn_context.py",
-      "sha256": "d42ce58325a3a1a81365ba26a397ecd33f23c489a6cd506ec49ba0d0cc0dec71",
+      "sha256": "276dd15b8aa2d5f5c7ad679829c249bbd2d90cd24c7f374f00514e3e7e2c4d22",
       "mode": 33188
     },
     "app/backend/app/services/vision.py": {
@@ -513,7 +513,7 @@
     },
     "app/backend/openapi.json": {
       "source": "backend/openapi.json",
-      "sha256": "5cf371427c38b4bba7c74a1a5f1a7f2ef73dddcb720642f99af6cdcdddc8a446",
+      "sha256": "cc0500a10903cdca3165704a4fc719ff7929a0537c3d97559266339c1d6f2c76",
       "mode": 33188
     },
     "app/backend/pyproject.toml": {
@@ -869,6 +869,16 @@
     "app/backend/tests/test_performance.py": {
       "source": "backend/tests/test_performance.py",
       "sha256": "78c107f765ea2a5843ee0a8d52ceac1370019cb15e7e3c5bd97e2388a4deac11",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pet_model_flow.py": {
+      "source": "backend/tests/test_pet_model_flow.py",
+      "sha256": "860b60aec401d35a846bc37599eed5e4528f79d7c4391eea0c6b9cc657a9d38f",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pet_observation.py": {
+      "source": "backend/tests/test_pet_observation.py",
+      "sha256": "6242e65c108c9bf920958cc48f3389319146e5bc15f389d6d4d967a4721a3590",
       "mode": 33188
     },
     "app/backend/tests/test_phone.py": {
@@ -1288,7 +1298,7 @@
     },
     "app/frontend/e2e/46-desktop-pet.spec.ts": {
       "source": "frontend/e2e/46-desktop-pet.spec.ts",
-      "sha256": "d7fb0e950e38816f104d2db87bb2a1483513f24114d99edf45df1fcb8a7c3aaa",
+      "sha256": "9afac5de7235fee0a48e88771d5e3525814eeab85926a2ce8e75450432415d7a",
       "mode": 33188
     },
     "app/frontend/e2e/47-sound-inline.spec.ts": {
@@ -2998,12 +3008,12 @@
     },
     "app/frontend/src/api/schema.d.ts": {
       "source": "frontend/src/api/schema.d.ts",
-      "sha256": "8ac83aeef5a3288efa084986584e0bb1f3c27ad6ab5868b5aeb3d91761ef1dc2",
+      "sha256": "0561e6c342e57e9fa3d84ee91c0396747e432bf20f75f8f1eb0435c475b24c0e",
       "mode": 33188
     },
     "app/frontend/src/api/schema.sha256": {
       "source": "frontend/src/api/schema.sha256",
-      "sha256": "f58093dedf7a97d13bd96d0ff8bf89fcb24b5fa9ce0644efbbde0d3fe8fa9047",
+      "sha256": "eb4b956a2b302164a0fc858cb0a52239212de6c3653e1324f8a1e22e204e06bd",
       "mode": 33188
     },
     "app/frontend/src/api/schema.test.ts": {
@@ -3123,7 +3133,7 @@
     },
     "app/frontend/src/components/AppPermissions.tsx": {
       "source": "frontend/src/components/AppPermissions.tsx",
-      "sha256": "119ceeb280e41623a4650bbd7184795296c25dd424486fa403654aa4b8fe26db",
+      "sha256": "c5b72fed53438e310b7498ddc73288567eab3bef02ff3e835569cbb74f0f8799",
       "mode": 33188
     },
     "app/frontend/src/components/BuiltinResourcesNotice.tsx": {
@@ -3144,6 +3154,11 @@
     "app/frontend/src/components/DesktopPetControls.tsx": {
       "source": "frontend/src/components/DesktopPetControls.tsx",
       "sha256": "078a55dc4ad951fb373f9f45cf145328d892b8f215922b91a2c14f24aebcf2c0",
+      "mode": 33188
+    },
+    "app/frontend/src/components/DesktopPetEntry.tsx": {
+      "source": "frontend/src/components/DesktopPetEntry.tsx",
+      "sha256": "7a815720e8f15c6ae60fb72b08848a383425192abbfe4524f5056355b0ddf422",
       "mode": 33188
     },
     "app/frontend/src/components/DesktopStageMatte.tsx": {
@@ -3253,7 +3268,7 @@
     },
     "app/frontend/src/i18n/en.ts": {
       "source": "frontend/src/i18n/en.ts",
-      "sha256": "fa9d2bef6ddfd587e33c6613412eea878d1213036ac3665fcc4f4806c8889f01",
+      "sha256": "aadfb9c22e6a94fca1ea5643d66b9922cb5b3204b4bfcb9016cd99f462cdb22a",
       "mode": 33188
     },
     "app/frontend/src/i18n/index.ts": {
@@ -3263,7 +3278,7 @@
     },
     "app/frontend/src/i18n/ja.ts": {
       "source": "frontend/src/i18n/ja.ts",
-      "sha256": "5a54f38fcbad8cee39b18cc41acc6542cbbbb271cc0c7604fc309ea529539d37",
+      "sha256": "04860624aeac8c9d194ee2597fc818444640904e107137265e61e85758231434",
       "mode": 33188
     },
     "app/frontend/src/i18n/lang.test.ts": {
@@ -3273,7 +3288,7 @@
     },
     "app/frontend/src/i18n/zh.ts": {
       "source": "frontend/src/i18n/zh.ts",
-      "sha256": "7a1960cfb5a10965fe5c65c5e161671238e9e64d73f37639a7c6a9125f99188b",
+      "sha256": "2ff5a0b6e70c95d68810bd9b0e7b4ee3d363182182e01ed849606a2a18d50140",
       "mode": 33188
     },
     "app/frontend/src/lib/asr.ts": {
@@ -3528,7 +3543,7 @@
     },
     "app/frontend/src/pages/ExtensionActivities.tsx": {
       "source": "frontend/src/pages/ExtensionActivities.tsx",
-      "sha256": "d0f53be30f1d77d383dd1e303b8870c88025c37fb91757713b4251a12254ca67",
+      "sha256": "2179b7aeba7fb370f578663f569bfb34ee31e21c780f6606e4d108f490712c90",
       "mode": 33188
     },
     "app/frontend/src/pages/Settings.tsx": {
@@ -3783,12 +3798,22 @@
     },
     "app/frontend/src/services/desktopPermissionGate.ts": {
       "source": "frontend/src/services/desktopPermissionGate.ts",
-      "sha256": "4bb4685c9dd947e5cd028daac541b2ce1e6b19e0d71f1f5615bcfebd7bb589c1",
+      "sha256": "b1186ffbcef4fc7a76baa98ce93d492792e9d68def37238def009d44a8621d91",
+      "mode": 33188
+    },
+    "app/frontend/src/services/desktopPresence.test.ts": {
+      "source": "frontend/src/services/desktopPresence.test.ts",
+      "sha256": "344e5dd73fb651f0780212f30a235b8430911e50a8344c86e7e8ad11f09f8532",
+      "mode": 33188
+    },
+    "app/frontend/src/services/desktopPresence.ts": {
+      "source": "frontend/src/services/desktopPresence.ts",
+      "sha256": "cd62c455ebfc684760e084e20fb01eb4f98e1b1802e0d13e025e69bf2e06b211",
       "mode": 33188
     },
     "app/frontend/src/services/desktopWindow.ts": {
       "source": "frontend/src/services/desktopWindow.ts",
-      "sha256": "2f21c6815085ed8649453a64bbe75952fd0115dd338d7bda30d837682d886334",
+      "sha256": "0a87bda71199421a5378ef220529f7e6ca26253c075d717dff31f87c2611d347",
       "mode": 33188
     },
     "app/frontend/src/services/extClient.ts": {

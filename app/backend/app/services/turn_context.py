@@ -42,6 +42,17 @@ def build_turn_context(source, *, owner, plugin_context=None):
     label = {"meeting": "chat", "qq": "QQ", "virtual": "virtual test channel"}[source]
     lines = ["# Current interaction (this turn only)", "Current reply channel: " + label + "."]
     if local:
+        from .computer import computer
+        from .app_permissions import native_desktop
+        visit = computer.pet_visit() if owner and native_desktop() else None
+        if visit:
+            if visit.observation:
+                lines.append("You are accompanying the player on their desktop. You receive no continuous video. "
+                             "For questions about the visible desktop, call screen_observe and use the returned image. "
+                             "A later look needs a fresh call. Screen access alone does not permit clicks or typing.")
+            else:
+                lines.append("You are on the player's desktop in companion mode. Screen observation has not been "
+                             "enabled for this visit. The player can allow observation when entering desktop mode.")
         lines.append("The player is talking to you in the local chat interface. This current channel fact supersedes references to other channels in past dialogue.")
     else:
         if source == "qq":

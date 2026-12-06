@@ -847,6 +847,45 @@
         "title": "DesktopObservation",
         "type": "object"
       },
+      "DesktopPresence": {
+        "properties": {
+          "clientId": {
+            "title": "Clientid",
+            "type": "string"
+          },
+          "leaseId": {
+            "title": "Leaseid",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "pet",
+              "chat"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "observation": {
+            "title": "Observation",
+            "type": "boolean"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9007199254740991.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "leaseId",
+          "mode",
+          "revision",
+          "observation"
+        ],
+        "title": "DesktopPresence",
+        "type": "object"
+      },
       "FaceIn": {
         "properties": {
           "intensity": {
@@ -3612,6 +3651,42 @@
           }
         },
         "summary": "Desktop Observation"
+      }
+    },
+    "/api/computer/desktop/presence": {
+      "post": {
+        "operationId": "desktop_presence_api_computer_desktop_presence_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesktopPresence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Desktop Presence"
       }
     },
     "/api/computer/frames": {

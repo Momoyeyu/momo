@@ -1,5 +1,7 @@
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from ..services.computer import computer, ComputerError
 from ..services.app_permissions import DesktopPermissionError
 from ..services.vision import VisionError, MAX_BYTES
@@ -32,6 +34,7 @@ def status(): return computer.snapshot()
 def start(body: Start): return invoke(computer.start,body.source,body.proactive,body.reactions)
 @router.post('/stop')
 def stop():
+    computer.revoke_pet_observation()
     result = computer.stop()
     if runtime.host: invoke(runtime.host.request,'computer.stop')
     return result
@@ -59,6 +62,18 @@ def react(body: React): raise HTTPException(410, "Use /api/chat/screen-reaction 
 class DesktopFrame(BaseModel):
     clientId: str
     leaseId: str
+
+class DesktopPresence(DesktopFrame):
+    mode: Literal['pet', 'chat']
+    revision: int = Field(gt=0, le=2**53-1)
+    observation: StrictBool
+
+
+@router.post('/desktop/presence')
+def desktop_presence(body: DesktopPresence, request: Request):
+    require_desktop(request)
+    return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation)
+
 
 class DesktopObservation(DesktopFrame):
     enabled: bool

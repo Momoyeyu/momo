@@ -31,7 +31,9 @@ Inspected AIRI's website and local desktop source: `apps/stage-tamagotchi/src/ma
 
 ## Desktop scene actions (2026-11-07, revised)
 
-Looking is a sense, not application control. With the desktop plugin and vision enabled, `screen_observe` captures the composited display containing the pointer on demand. No momo authorization dialog, window selection, or manual Start is required. The rail's screen icon pauses/resumes looking; a separate icon enables optional reactions. Missing macOS recording permission opens the system permission flow once, with explicit retry available; it never grants permission itself.
+On macOS, entering the pet from chat uses the player's existing desktop grant or offers **Allow for this session** and **Companion only**. Screen observation requires macOS screen recording permission and a vision-capable model. A local conversation can use `screen_observe` to capture one fresh frame when needed. The temporary read-only grant belongs to this visit and expires when the player returns to chat or loses the meeting lease. The application blocklist and browser exclusions apply to each capture.
+
+**Companion only** keeps chat available and pauses screen observation and application interaction for this visit. Mouse and keyboard input require a separate application grant and an approved window binding. The system permission guide allows the player to return to companion mode without enabling screen recording.
 
 Clicking/typing remains a window-bound, separately approved activity. The application icon opens a compact scrollable utility panel beside the avatar. The transparent host widens on the left while keeping the avatar anchored. Browser/game are icon tabs, not more nested settings. QQ stays in the phone; plugin installation and persistent input grants remain in Settings.
 
@@ -43,7 +45,7 @@ Validation: three-locale browser smoke at 360×520 and 320×440 plus the expande
 
 - General settings now retain chat/pet framing separately, pet dialog folding, TTS mute, microphone intent, mouse pass-through, and explicit phone visibility. Automatic phone reveal or temporary hiding does not replace the user's choice. Live2D settings preview framing remains temporary.
 - Native/browser interaction and Minecraft chat/move choices are saved as the next request's defaults; they do not grant access, attach a target, or resume an operation.
-- Proactive reactions, screen-observation preference and focus persist in database metadata, including backup/restore. Returning to title, lease expiry or process restart still stops activity and discards captured pixels; it does not reset the user's switches.
+- The existing proactive-reaction, desktop-observation preference and focus switches persist in database metadata across backup and restore. The separate per-visit screen grant stays in memory. Returning to title, lease expiry or process restart still stops activity and discards captured pixels; it does not reset the user's switches.
 - General preferences use a synchronous local pending-field journal before the debounced API save. Only unacknowledged fields replay on restart; acknowledged fields cannot override a later restore. Failed saves retain the pending choices. API credentials are not journaled.
 - Window movement, open utility dialogs, selected application targets and pending approvals remain session state. Microphone capture only resumes in active chat after Boot; mouse pass-through only resumes in pet mode with toolbar hit-region support.
 

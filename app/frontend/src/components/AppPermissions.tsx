@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {useT} from '../i18n';
 import {apiJson, jsonInit} from '../services/http';
+import {allowObservationForCurrentPet, desktopObservationAvailable, syncDesktopPresence} from '../services/desktopPresence';
 import {refreshActivities} from '../services/extensionActivities';
 import {readComputer, recordDesktopConsent} from '../services/computerClient';
 import {
@@ -49,13 +50,21 @@ export function DesktopPermissionAction({kind, granted, disabled, onClick}: {
   >{label}</Button>;
 }
 
-export function readDesktopAccess(signal?: AbortSignal) {
-  return apiJson<Policy>(endpoint, {signal});
+export async function readDesktopAccess(signal?: AbortSignal) {
+  const value = await apiJson<Policy>(endpoint, {signal});
+  if (!signal?.aborted) desktopObservationAvailable(value.available);
+  return value;
 }
 
 export async function setDesktopConsent(granted: boolean, plugin: ApplicationScope = 'computer') {
   const policy = await apiJson<Policy>(endpoint + '/consent', jsonInit('PUT', plugin === 'computer' ? {granted} : {granted, plugin}));
-  if (plugin === 'computer') recordDesktopConsent(policy.granted);
+  if (plugin === 'computer') {
+    recordDesktopConsent(policy.granted);
+    if (!granted) {
+      allowObservationForCurrentPet(false);
+      void syncDesktopPresence().catch(() => {});
+    }
+  }
   window.dispatchEvent(new Event(accessChanged));
   await Promise.allSettled([refreshActivities(), readComputer()]);
   return policy;
@@ -86,7 +95,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
   }, []);
 
   const refreshRequest = useCallback(async (current: PermissionRequest, signal?: AbortSignal) => {
-    const missing = await checkDesktopPermissions(current.operation, signal);
+    const missing = await checkDesktopPermissions(current.operation, signal, current.screenOnly);
     if (signal?.aborted || permissionRequestSnapshot() !== current) return false;
     setProgress(previous => {
       const shown = new Set(previous?.request === current ? previous.shown : current.missing);
@@ -101,7 +110,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
     const controller = new AbortController();
     const {signal} = controller;
     const showError = () => { if (!signal.aborted) setError(true); };
-    void apiJson<Policy>(endpoint, {signal}).then(async value => {
+    void readDesktopAccess(signal).then(async value => {
       if (signal.aborted) return;
       setPolicy(value);
       if (!value.available || value.granted === false) return;
@@ -245,7 +254,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
     if (request) {
       setProgress(null);
       setError(false);
-      clearPermissionRequest(request);
+      if (clearPermissionRequest(request) && request.cancelAction) void run(request.cancelAction);
     } else if (policy?.granted === null) void run(() => decide(false));
     else setGuide(false);
   };
@@ -276,7 +285,7 @@ export default function AppPermissions({ready, onGuideVisibility}: {
     <footer className="desktop-permission-footer">
       {request ? <>
         <div className="desktop-permission-buttons">
-          <Button variant="ghost" disabled={busy} onClick={dismiss}>{t('desktopAccess.cancelOperation')}</Button>
+          <Button variant="ghost" disabled={busy} onClick={dismiss}>{t(request.screenOnly ? 'petObservation.companion' : 'desktopAccess.cancelOperation')}</Button>
           <Button disabled={busy || missing.length > 0} onClick={() => void run(async () => {
             if (!await refreshRequest(request) || !clearPermissionRequest(request)) return;
             setProgress(null);

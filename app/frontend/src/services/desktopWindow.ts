@@ -1,5 +1,7 @@
 import {useEffect,useSyncExternalStore} from 'react';
 import './runtime';
+import {meetingIdentity, subscribeMeeting} from './meetingClient';
+import {allowObservationForCurrentPet, nativeWindowModeChanged, preparePetTransition, releaseDesktopPresence, syncDesktopPresence} from './desktopPresence';
 import {getSettings,updateGeneral} from '../lib/store';
 export type DesktopWindowState={mode:'chat'|'pet';clickThrough:boolean;fullscreen?:boolean;panel?:{width:number;petWidth:number}};
 export interface PermissionGuideCopy {
@@ -33,7 +35,12 @@ let state=normal;
 let revision=0;
 let modeRequest=0;
 const listeners=new Set<()=>void>();
-const publish=(value:DesktopWindowState)=>{revision++;state=value;listeners.forEach(fn=>fn());};
+let switching = 0;
+const publish=(value:DesktopWindowState)=>{
+ revision++;state=value;
+ if(!switching)void nativeWindowModeChanged(value.mode).catch(()=>{});
+ listeners.forEach(fn=>fn());
+};
 const subscribe=(fn:()=>void)=>{listeners.add(fn);return()=>{listeners.delete(fn);};};
 export const desktopWindowAvailable=()=>!!window.momoDesktop?.setWindowMode;
 export function useDesktopWindow(){return useSyncExternalStore(subscribe,()=>state);}
@@ -42,9 +49,12 @@ export function useDesktopWindowBridge(){
  useEffect(()=>{
   const bridge=window.momoDesktop;if(!bridge?.getWindowState||!bridge.onWindowStateChanged)return;
   let live=true;
+  const unwatchMeeting = subscribeMeeting(() => { void syncDesktopPresence().catch(() => {}); });
+  const release = () => { void releaseDesktopPresence().catch(() => {}); };
+  window.addEventListener('pagehide', release);
   const unsubscribe=bridge.onWindowStateChanged(value=>{if(live)publish(value);});
   const own=revision;void bridge.getWindowState().then(value=>{if(live&&own===revision)publish(value);}).catch(()=>{});
-  return()=>{live=false;unsubscribe();};
+  return()=>{live=false;unsubscribe();unwatchMeeting();window.removeEventListener('pagehide',release);release();};
  },[]);
  const current=useDesktopWindow();
  useEffect(()=>{
@@ -68,10 +78,35 @@ export function useDesktopWindowBridge(){
  },[current.mode,current.clickThrough]);
  return current;
 }
-export async function setDesktopMode(mode:'chat'|'pet'){
+export async function setDesktopMode(mode:'chat'|'pet', allowObservation=false){
  const bridge=window.momoDesktop;if(!bridge?.setWindowMode)throw new Error('Desktop window unavailable');
  const request=++modeRequest;
- const own=revision;const result=await bridge.setWindowMode(mode);if(request!==modeRequest)return;if(own===revision)publish(result);
+ const requestedLease = allowObservation ? meetingIdentity()?.leaseId : undefined;
+ switching=request;
+ try {
+  // Deny pet camera and app control before the native window can change.
+  // Only a confirmed return can restore the normal chat's broader permissions.
+  await preparePetTransition();
+  if(request!==modeRequest)return;
+  const own=revision;
+  const result=await bridge.setWindowMode(mode);
+  if(request!==modeRequest)return;
+  if(own===revision)publish(result);
+  switching=0;
+  allowObservationForCurrentPet(state.mode==='pet' && mode==='pet' && !!requestedLease && requestedLease===meetingIdentity()?.leaseId);
+  await nativeWindowModeChanged(state.mode);
+ } catch(error) {
+  if(request!==modeRequest)return;
+  allowObservationForCurrentPet(false);
+  // An IPC error does not establish which window the player is now seeing.
+  // Keep the backend restricted unless the live shell confirms its actual mode.
+  try {
+   const actual=await bridge.getWindowState?.();
+   if(request===modeRequest){switching=0;if(actual)publish(actual);}
+  } catch { if(request===modeRequest)switching=0; }
+  throw error;
+ }
+ if(request!==modeRequest)return;
  if(mode==='pet'&&getSettings().general.petClickThrough===true&&bridge.setPetHitRegions&&bridge.setPetClickThrough){
   const own=revision;const restored=await bridge.setPetClickThrough(true);if(request===modeRequest&&own===revision)publish(restored);
  }

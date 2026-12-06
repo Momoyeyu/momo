@@ -67,6 +67,8 @@ def status(request: Request):
 @router.put('/consent')
 def consent(body: Consent, request: Request):
     require_desktop(request)
+    if body.plugin == 'computer' and not body.granted:
+        computer.revoke_pet_observation()
     changed = permissions.consent(body.granted, body.plugin)
     return invalidate_activity(changed or (not body.granted and native_control.stop_unconfirmed))
 
