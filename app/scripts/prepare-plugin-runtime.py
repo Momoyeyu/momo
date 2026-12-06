@@ -25,6 +25,14 @@ def stage_core_host(package, host):
     shutil.copytree(package / 'resources/native-control', host / 'resources/native-control')
 
 
+def stage_harness(dist, target):
+    if not (dist / 'cli.mjs').is_file():
+        raise ValueError('Conversation runtime build is missing cli.mjs')
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(dist, target)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--node-archive", type=Path)
@@ -56,10 +64,15 @@ def main():
         (dest / 'bin').mkdir(parents=True)
         shutil.copy2(source / ('node.exe' if sys.platform == 'win32' else 'bin/node'), dest / ('node.exe' if sys.platform == 'win32' else 'bin/node'))
         shutil.copy2(source / 'LICENSE', dest / 'LICENSE')
+    npm = shutil.which('npm.cmd' if sys.platform == 'win32' else 'npm') or 'npm'
+    harness = ROOT / 'harness'
+    subprocess.run([npm, 'ci', '--ignore-scripts'], cwd=harness, check=True)
+    subprocess.run([npm, 'run', 'build'], cwd=harness, check=True)
+    stage_harness(harness / 'dist', resources / 'harness')
     host = resources / 'plugin-host'
     if host.exists(): shutil.rmtree(host)
     stage_core_host(ROOT / 'plugin-host', host)
-    subprocess.run([shutil.which('npm.cmd' if sys.platform == 'win32' else 'npm') or 'npm','ci','--omit=dev','--ignore-scripts'],cwd=host,check=True)
+    subprocess.run([npm,'ci','--omit=dev','--ignore-scripts'],cwd=host,check=True)
     helpers=resources / 'helpers'
     helpers.mkdir(exist_ok=True)
     if sys.platform != 'darwin':

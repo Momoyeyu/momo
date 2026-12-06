@@ -1,5 +1,6 @@
 name: Application checks
 on:
+  workflow_dispatch:
   push:
     branches: [master]
     paths: ['app/**', '.github/workflows/ci-app.yml']
@@ -20,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm ci --ignore-scripts && npm run build && npm test
+        working-directory: app/harness
       - run: npm ci --ignore-scripts && npm test
         working-directory: app/plugin-host
       - run: uv sync --frozen

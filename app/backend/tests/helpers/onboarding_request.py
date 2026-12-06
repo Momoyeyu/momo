@@ -43,6 +43,8 @@ if not state.STATE_PATH.exists():
         checkpoint.append_sentence('欢迎回来。',gen,at)
         checkpoint.acknowledge(checkpoint.current_run(gen,at),'欢迎回来。',gen)
 if not request.get('real'):
+    from app.services import pi_transport
+    pi_transport.callback_model = lambda: True
     def classify(*a, **k):
         if request.get('intro') and k.get('tools',[{}])[0].get('function',{}).get('name')=='intro_connection_check':
             return {'tool_calls':[{'function':{'name':'intro_connection_check','arguments':'{"ok":true}'}}]}

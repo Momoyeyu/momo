@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 from urllib.parse import urlsplit
@@ -53,13 +52,6 @@ def _thinking_payload(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_
         ]
 
 
-async def _deadline_post(url, payload, headers, seconds):
-    # An HTTP read timeout alone restarts every time the provider trickles bytes.
-    async with asyncio.timeout(seconds):
-        async with httpx.AsyncClient(trust_env=False, timeout=seconds) as client:
-            return await client.post(url, json=payload, headers=headers)
-
-
 def chat_completion(
     llm_cfg: dict[str, Any],
     messages: list[ChatMessage],
@@ -98,39 +90,18 @@ def chat_completion(
     if reasoning_out is not None:
         reasoning_out.clear()
 
-    headers: dict[str, str] = {}
-    key = llm_cfg.get("key") or ""
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-
-    try:
-        endpoint = f"{url}/v1/chat/completions"
-        if timeout is None:
-            resp = httpx.post(endpoint, trust_env=False, json=payload, headers=headers, timeout=TIMEOUT)
-        else:
-            resp = asyncio.run(_deadline_post(endpoint, payload, headers, timeout))
-    except (httpx.TimeoutException, TimeoutError) as e:
-        raise LlmError("llm timeout") from e
-    except httpx.HTTPError as e:
-        raise LlmError("llm unreachable") from e
-
-    if resp.status_code != 200:
-        raise LlmError(f"http {resp.status_code}")
-
-    try:
-        data = resp.json()
-        message = dict(data["choices"][0]["message"])
-        reasoning = message.pop("reasoning_content", None)
-        if reasoning_out is not None and isinstance(reasoning, str):
-            reasoning_out["reasoning_content"] = reasoning
-    except Exception as e:
-        raise LlmError("bad llm response") from e
+    from ..services.pi_transport import complete
+    reply = complete(
+        {"url": url, "key": llm_cfg.get("key") or "", "model": payload["model"],
+         "maxTokens": payload["max_tokens"]},
+        payload, timeout if timeout is not None else TIMEOUT,
+        return_reasoning=reasoning_out is not None,
+    )
+    if reasoning_out is not None:
+        reasoning_out.update(reply.get("reasoning", {}))
     if usage_out is not None:
-        usage_out.clear()
-        usage = data.get("usage")
-        if isinstance(usage, dict):
-            usage_out.update(usage)
-    return message
+        usage_out.update(reply.get("usage", {}))
+    return reply["message"]
 
 
 def chat_stream(
@@ -140,7 +111,6 @@ def chat_stream(
     usage_out: dict[str, Any] | None = None,
     reasoning_out: dict[str, Any] | None = None,
     cancelled: Callable[[], bool] | None = None,
-    *, require_complete: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """流式跑一轮，逐条 yield：
 
@@ -180,8 +150,6 @@ def chat_stream(
     if key:
         headers["Authorization"] = f"Bearer {key}"
 
-    saw_done = False
-    finish_reason = None
     slots: dict[int, dict[str, Any]] = {}
     if cancelled and cancelled():
         return
@@ -203,14 +171,11 @@ def chat_stream(
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
-                    saw_done = True
                     break
                 try:
                     chunk = json.loads(data)
-                except ValueError:
-                    if require_complete:
-                        raise LlmError("bad llm stream event") from None
-                    continue
+                except Exception:
+                    continue  # 半截/注释行：跳过
                 if not isinstance(chunk, dict):
                     raise LlmError("bad llm response")
                 if chunk.get("error"):
@@ -223,7 +188,6 @@ def chat_stream(
                 choices = chunk.get("choices") or []
                 if not choices:
                     continue
-                finish_reason = choices[0].get("finish_reason") or finish_reason
                 delta = choices[0].get("delta") or {}
                 reasoning = delta.get("reasoning_content")
                 if reasoning_out is not None and isinstance(reasoning, str):
@@ -258,13 +222,5 @@ def chat_stream(
 
     if cancelled and cancelled():
         return
-    if require_complete:
-        # Some compatible services end a text-only reply with [DONE] alone.
-        # A tool batch requires an explicit tool finish; never execute truncated JSON.
-        if slots:
-            if finish_reason != "tool_calls":
-                raise LlmError("QQ tool response did not finish")
-        elif not (finish_reason == "stop" or (finish_reason is None and saw_done)):
-            raise LlmError("QQ response did not finish")
     if slots:
         yield {"type": "tool_calls", "calls": [slots[i] for i in sorted(slots)]}

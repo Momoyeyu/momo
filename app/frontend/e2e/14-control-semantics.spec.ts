@@ -29,7 +29,7 @@ test.beforeEach(async ({page,request}) => {
   const builtin = state.avatars.find((a: {builtin?:boolean})=>a.builtin);
   builtin.resources = {expressions:[],motions:[{name:'Idle/4',desc:'我保留的动作说明',label:'自定义合掌',context:'我的使用语境',enabled:false}]};
   await page.route('**/api/state',r=>r.fulfill({json:state}));
-  await page.goto('/#/settings'); await page.getByRole('button',{name:'显示',exact:true}).click();
+  await page.goto('/#/settings'); await page.locator('.config-index').getByRole('button',{name:'定制',exact:true}).click();
   await page.getByRole('button',{name:'管理形象'}).click();
   await page.locator('.avatar-row').first().click();
   await expect(page.locator('[data-resource-id="happy"] .resource-play')).toBeEnabled();
@@ -64,7 +64,7 @@ test('real parameters follow face previews, combined gestures, reset and speech 
   await dialog.getByRole('button',{name:'恢复自然',exact:true}).click();
   await expect.poll(()=>runtime(page,'read').then(v=>v.cheek)).toBeLessThanOrEqual(baseline.cheek+0.05);
   // Use the chat compositor on the same real model, not the raw preview bypass.
-  await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+  await dialog.getByRole('button',{name:'返回',exact:true}).click();
   await page.evaluate(async()=>{
     const entry=performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname==='/src/live2d/stage.ts')!;
     const stage=(await import(entry.name)).getStage();stage.setChatVisible(true);

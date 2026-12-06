@@ -1,6 +1,6 @@
 # Electron 桌面迁移（017）
 
-共享业务唯一源为 momo-web-v3 的 frontend、backend、plugin-host。`app/migration/web-source.json` 记录晋级 revision 与逐文件 SHA-256；业务修复回源，再运行 `scripts/promote.py`。用户保全的旧检出不修改。
+游戏界面、领域服务、Pi 内核和插件宿主的源代码分别位于本仓库的 `app/frontend`、`app/backend`、`app/harness` 和 `app/plugin-host`。`app/migration/web-source.json` 保留最终导入的共享提交与文件哈希，用于追溯。开发、应用 CI 和发布直接从本仓库的源码构建。
 
 ## 边界
 

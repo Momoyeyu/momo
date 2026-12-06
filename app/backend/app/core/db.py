@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from typing import Iterator
 
@@ -233,6 +233,29 @@ def _migrate_continuous(c: sqlite3.Connection) -> None:
         raise
 
 
+def _prepare_pi_cutover(original: sqlite3.Connection, path: Path, existed: bool) -> None:
+    """Keep an old-reader rollback image before the first Pi-backed turn of an existing profile."""
+    marker = original.execute("SELECT value FROM meta WHERE key='pi_harness_cutover'").fetchone()
+    if marker:
+        if marker[0] != '1':
+            raise RuntimeError("Unsupported Pi profile version")
+        return
+    if existed:
+        directory = path.parent / 'migrations'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        # A failed backup must not publish a partial rollback file or mark this profile upgraded.
+        with tempfile.TemporaryDirectory(prefix='.pi-backup-', dir=directory) as tmp:
+            staged = Path(tmp) / 'backup.sqlite3'
+            with closing(sqlite3.connect(staged)) as backup:
+                original.backup(backup)
+                if backup.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                    raise RuntimeError("Pi cutover backup failed integrity check")
+            staged.chmod(0o600)
+            staged.replace(directory / f"pre-pi-{uuid.uuid4().hex}.sqlite3")
+    original.execute("INSERT INTO meta(key,value) VALUES('pi_harness_cutover','1')")
+    original.commit()
+
+
 def _prepare_database() -> None:
     path = _db_path()
     existed = path.exists() and path.stat().st_size > 0
@@ -245,6 +268,7 @@ def _prepare_database() -> None:
             "SELECT value FROM meta WHERE key='continuous_schema'"
         ).fetchone()
         if version and version["value"] == CONTINUOUS_SCHEMA_VERSION:
+            _prepare_pi_cutover(original, path, existed)
             return
         # SQLite online backup captures WAL state consistently. Migrate the copy,
         # validate, then install atomically; an exception leaves the source intact.
@@ -262,6 +286,8 @@ def _prepare_database() -> None:
                 staged.execute("PRAGMA journal_mode=DELETE")
                 staged.execute("PRAGMA foreign_keys=ON")
                 _migrate_continuous(staged)
+                # Existing pre-v3 saves already have their original online backup above.
+                _prepare_pi_cutover(staged, path, False)
                 if staged.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise RuntimeError("Continuous-life migration integrity failure")
             staged.close()

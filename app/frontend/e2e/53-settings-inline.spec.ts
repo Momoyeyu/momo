@@ -37,7 +37,13 @@ test('all three previews play through the inline controls', async ({page,request
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('vision verification gates the LLM switch and built-in ASR has no settings entry', async ({page}) => {
+test('vision verification gates the LLM switch and built-in ASR has no settings entry', async ({page,request}) => {
+  let state=await (await request.get('/api/state')).json();
+  state.settings.llm.vision=false;
+  await page.route('**/api/state',route=>{
+    if(route.request().method()==='PUT')state=route.request().postDataJSON();
+    return route.fulfill({json:state});
+  });
   await page.route('**/api/vision/capability', route => route.fulfill({json:{verified:false}}));
   await page.route('**/api/vision/probe', route => route.fulfill({json:{ok:true,detail:'verified'}}));
   await page.route('**/api/resources/status', route => route.fulfill({json:{

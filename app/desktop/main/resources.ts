@@ -17,6 +17,7 @@ export function resourcePaths(root: string) {
     backend,
     node,
     path.join(root, "plugin-host/src/index.mjs"),
+    path.join(root, "harness/cli.mjs"),
     ...(process.platform === "darwin"
       ? [path.join(root, "helpers/momo-native-control")]
       : []),

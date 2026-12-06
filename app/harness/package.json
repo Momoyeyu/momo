@@ -1,0 +1,10 @@
+{
+  "name": "@momo/harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.19.0"},
+  "scripts": {"build": "node scripts/build.mjs", "test": "npm run build && node --test test/*.test.mjs"},
+  "dependencies": {"openai": "7.19.0", "partial-json": "0.1.7"},
+  "devDependencies": {"esbuild": "0.28.2"}
+}

@@ -61,8 +61,9 @@ def main():
     cwd = ROOT/'plugin-host/minecraft-fabric'
     subprocess.run([gradle,'--no-daemon','--gradle-user-home',str(args.cache.resolve()),'build'],cwd=cwd,check=True)
     artifact = cwd/'build/libs/momo-fabric-companion-0.1.0.jar'
-    source=ROOT/'migration/web-source.json'
-    revision=json.loads(source.read_text())['revision'] if source.is_file() else subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
+    revision = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
+    ).strip()
     record=provenance(artifact,revision)
     artifact.with_suffix('.provenance.json').write_text(json.dumps(record,indent=2)+'\n')
     print(json.dumps({**record,'artifact':str(artifact)}))

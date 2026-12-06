@@ -382,3 +382,17 @@ def test_probe_http_api_keeps_public_shape(monkeypatch):
     monkeypatch.setattr(mcp.hub, "probe", lambda ext: {"ok": True, "tools": 2})
     response = TestClient(app).post("/api/extensions/probe", json=extension())
     assert response.status_code == 200 and response.json() == {"ok": True, "tools": 2}
+
+
+def test_only_explicit_read_tools_are_marked_parallel_in_pi_broker():
+    from app.services import capability
+    ext = ExtTools()
+    ext.add_source(mcp._Source("sample", "configured", [
+        {"name":"read", "annotations":{"readOnlyHint":True}},
+        {"name":"write", "annotations":{"readOnlyHint":False}},
+        {"name":"unknown"}, {"name":"incorrect", "annotations":{"readOnlyHint":"true"}},
+    ]), set())
+    schema = [{"function":{"name":name}} for name in ("common_time","memory_search","memory_add","computer_action",
+              "minecraft_action","sample_read","sample_write","sample_unknown","sample_incorrect")]
+    assert set(capability.parallel_reads(schema, ext)) == {"common_time","memory_search","sample_read"}
+    assert 'readOnlyHint' not in str(ext.decls)

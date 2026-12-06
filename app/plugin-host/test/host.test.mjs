@@ -297,3 +297,18 @@ test('computer observation scope stops on revoke without gaining execution', asy
   assert.equal((await req('computer.status')).observing, false);
   await assert.rejects(req('computer.start', { source: 'synthetic-window' }), { code: 'PAUSED' });
 });
+
+test('tool catalog surfaces only an explicit true MCP read-only scheduling annotation', async t => {
+  const {host, req} = await setup(t);
+  host.plugins.set('test_mcp', {
+    id: 'test_mcp', enabled: true, connected: true, config: {},
+    tools: [
+      {name:'query',annotations:{readOnlyHint:true,title:'ignored'}},
+      {name:'mutate',annotations:{readOnlyHint:false}},
+      {name:'unknown'},
+    ],
+    controllers: new Set(), client: {close:async()=>{}},
+  });
+  const page = await req('plugins.listTools');
+  assert.deepEqual(page.tools.map(tool => tool.annotations), [{readOnlyHint:true}, undefined, undefined]);
+});

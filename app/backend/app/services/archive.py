@@ -184,6 +184,10 @@ def import_data(raw):
                 encoding="utf-8",
             )
         memory.shutdown_index()
+        # The worker owns SQLite handles too. Close it outside the Python DB lock
+        # while the maintenance barrier still excludes new model turns.
+        from . import pi_transport
+        pi_transport.shutdown()
         with db._lock:
             db.reset()
             # Keep rollback outside TemporaryDirectory so even a failed restore or

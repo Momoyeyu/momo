@@ -51,7 +51,7 @@ test('unsupported model stays disabled and failed send preserves draft',async({p
   expect((await(await request.post('/api/vision/probe',{data:cfg})).json()).ok).toBe(false);
   expect((await request.put('/api/state',{data:{...original,settings:{...original.settings,llm:{...cfg,vision:true}}}})).status()).toBe(400);
   const cfg2={...original.settings.llm,vision:false};expect((await(await request.post('/api/vision/probe',{data:cfg2})).json()).ok).toBe(true);
-  await request.put('/api/state',{data:{...original,settings:{...original.settings,llm:{...cfg2,vision:true}}}});
+  await request.put('/api/state',{data:{...original,settings:{...original.settings,general:{...original.settings.general,phonePresentation:'closed'},llm:{...cfg2,vision:true}}}});
   await bootChat(page);await paste(page);await expect(page.locator('.image-draft>small')).toHaveCount(0);
   await page.route('**/api/chat',route=>route.fulfill({status:503,json:{detail:'unavailable'}}));
   await page.locator('.input-row input').fill('Keep this draft');await page.locator('.send-btn').click();
@@ -63,7 +63,7 @@ test('unsupported model stays disabled and failed send preserves draft',async({p
 test('settings gates vision verification, resets on model edit, and stale upload cannot restore a removed draft',async({page,request},info)=>{
  const original=await(await request.get('/api/state')).json();
  try{
-  const config=structuredClone(original);config.settings.llm={...config.settings.llm,model:'no-vision',vision:false};config.settings.general.lang='zh';
+  const config=structuredClone(original);config.settings.llm={...config.settings.llm,model:'no-vision',vision:false};config.settings.general.lang='zh';config.settings.general.phonePresentation='closed';
   await request.put('/api/state',{data:config});await page.goto('/#/settings');
   await page.locator('[data-intro=tab-models]').click();
   await page.getByRole('button',{name:'配置模型'}).click();
@@ -106,7 +106,7 @@ test('settings gates vision verification, resets on model edit, and stale upload
 test('GIF drafts show the normalized first frame and mixed text sends intact',async({page,request})=>{
  const original=await(await request.get('/api/state')).json();
  try{
-  const config=structuredClone(original);config.settings.llm.vision=false;config.settings.general.lang='zh';
+  const config=structuredClone(original);config.settings.llm.vision=false;config.settings.general.lang='zh';config.settings.general.phonePresentation='closed';
   await request.put('/api/state',{data:config});expect((await(await request.post('/api/vision/probe',{data:config.settings.llm})).json()).ok).toBe(true);
   config.settings.llm.vision=true;await request.put('/api/state',{data:config});await bootChat(page);
   await page.locator('.input-row input').evaluate((el,encoded)=>{

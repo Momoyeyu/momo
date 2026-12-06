@@ -199,7 +199,7 @@ def test_active_tool_frame_refits_after_large_inventory_receipt(monkeypatch):
     from app.services.context_policy import Budget
     cfg=state.load(); cfg['settings']['llm'].update(contextWindow=32768,maxOutputTokens=4096)
     monkeypatch.setattr(turn,'TOOLS',[])
-    monkeypatch.setattr(tools,'declarations',lambda *_:[])
+    monkeypatch.setattr(tools,'declarations',lambda *_:[tools._minecraft_declaration(['observe'])])
     monkeypatch.setattr(tools,'require_local',lambda **_: 'active-inventory')
     monkeypatch.setattr(tools.state,'load',lambda:cfg)
     monkeypatch.setattr(vision,'require_enabled',lambda *_:None)

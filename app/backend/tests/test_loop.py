@@ -319,7 +319,7 @@ def test_failed_request_backlog_stays_clean_when_reloaded(monkeypatch):
     assert '"t": "error"' in response.text
     assert client.get("/api/checkpoints/live").json()["messages"] == []
 
-def test_game_submission_yields_to_body_then_only_acknowledges(monkeypatch):
+def test_game_submission_yields_to_body_then_only_acknowledges(monkeypatch, advertised_game_tools):
     seen=[]
     def fake_chat(cfg,messages,tools=None,**kwargs):
         seen.append(tools)
@@ -337,7 +337,7 @@ def test_game_submission_yields_to_body_then_only_acknowledges(monkeypatch):
 
 
 @pytest.mark.parametrize('ack',['poll','stop','silent'])
-def test_accepted_game_task_acknowledgement_cannot_dispatch_or_retry(monkeypatch,ack):
+def test_accepted_game_task_acknowledgement_cannot_dispatch_or_retry(monkeypatch, advertised_game_tools,ack):
     seen=[];dispatched=[]
     def provider(cfg,messages,tools=None,**kwargs):
         seen.append(tools)
@@ -367,7 +367,7 @@ def test_accepted_game_task_acknowledgement_cannot_dispatch_or_retry(monkeypatch
     (['<｜DS'],[]),
     (['我不把 DSML 当作对话。'],['我不把 DSML 当作对话。']),
 ])
-def test_game_acknowledgement_quarantines_internal_tool_markup_before_speech_and_history(monkeypatch,chunks,expected):
+def test_game_acknowledgement_quarantines_internal_tool_markup_before_speech_and_history(monkeypatch, advertised_game_tools,chunks,expected):
     rounds=[];dispatched=[]
     def provider(cfg,messages,tools=None,**kwargs):
         rounds.append(tools)
@@ -412,3 +412,17 @@ def test_meeting_uses_model_boundaries_without_leaking_into_tool_history(monkeyp
     suffix = next(message["content"] for message in requests[1] if message.get("tool_calls"))
     assert suffix == "先查一下\n\n马上回来。"
     assert not any(MARKER in entry["text"] for entry in checkpoint.live_messages())
+
+
+
+def test_empty_provider_round_can_recover_without_duplicate_input(monkeypatch):
+    requests = []
+    def provider(_cfg, messages, **kwargs):
+        requests.append(messages)
+        if len(requests) == 2:
+            yield {"type":"text", "delta":"Here I am."}
+    monkeypatch.setattr(llm,"chat_stream",provider)
+    events = list(turn.run_turn("Are you there?"))
+    assert [e["text"] for e in events if e["t"]=="sentence"] == ["Here I am."]
+    assert len(requests)==2
+    assert [r["content"] for r in requests[1] if r["role"]=="user"] == ["Are you there?"]

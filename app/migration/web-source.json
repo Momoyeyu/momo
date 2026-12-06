@@ -1,14 +1,14 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "7ace9172ae6ad7c6ed19a75136d60c00e57149e3",
+  "revision": "26153f597c0bbebc05ca536b38d8f1ca923b4415",
   "checks": [
-    "173 inbox, receipt, QQ and restore checks; 286 frontend checks; 234-event SQLite parity replay."
+    "29 inbox/group/Pi cancellation checks and 286 frontend checks"
   ],
   "files": {
     "app/.env.example": {
       "source": ".env.example",
-      "sha256": "043928b4e7236ae3cd6b4449f91a304afb4831c99c1889a81502b745074e4e8f",
+      "sha256": "58b6fdcedf14bcb955a3a2ee7e7e12ccc064b7c3789b30ece6318dafcbd698d9",
       "mode": 33188
     },
     "app/backend/.python-version": {
@@ -163,7 +163,7 @@
     },
     "app/backend/app/core/db.py": {
       "source": "backend/app/core/db.py",
-      "sha256": "3634402439d5529a8ea2f27b27516b55eeaa5768785d408e4c785900e915fbcc",
+      "sha256": "1daa3747fccb94ae67e56a5f0c888d9916b44279670916d215b07887ceb2f769",
       "mode": 33188
     },
     "app/backend/app/core/desktop_auth.py": {
@@ -183,7 +183,7 @@
     },
     "app/backend/app/core/llm.py": {
       "source": "backend/app/core/llm.py",
-      "sha256": "3e00c02eb6222c103f8e31a358d2c301afd4b495f83e533cc7de1f7141030cf9",
+      "sha256": "e850a4acd57bd117f5cfc45de63cd269b2a45f6996396043eb60b43b48c2187a",
       "mode": 33188
     },
     "app/backend/app/core/maintenance.py": {
@@ -193,7 +193,7 @@
     },
     "app/backend/app/core/mcp.py": {
       "source": "backend/app/core/mcp.py",
-      "sha256": "577b3b439fd9867801591f55fe8caf36163076064358907b028b6594b6c22e2e",
+      "sha256": "9f542556dab51b1bd4c0e541c03f0610bf074fa27a1cd77fd5aa426adc50b065",
       "mode": 33188
     },
     "app/backend/app/core/performance.py": {
@@ -238,7 +238,7 @@
     },
     "app/backend/app/main.py": {
       "source": "backend/app/main.py",
-      "sha256": "a9c395728fd7918ffc05f2efa2b3d569c07f3eee32109b4dc6af110eb0fa4cd3",
+      "sha256": "b44a5b88799e384a3fa8b8ff4c875dbe328078047e7a316473761023c27a91e8",
       "mode": 33188
     },
     "app/backend/app/models/__init__.py": {
@@ -268,7 +268,7 @@
     },
     "app/backend/app/services/archive.py": {
       "source": "backend/app/services/archive.py",
-      "sha256": "68087f82d46214d088353f3c9d107b327031116b611857407582af1c7a5377c8",
+      "sha256": "b74518d64a8667b648cd63bc4e6db4ca29b49a13ce7819c0c91c1d87fbb0d8b6",
       "mode": 33188
     },
     "app/backend/app/services/asr.py": {
@@ -288,12 +288,12 @@
     },
     "app/backend/app/services/capability.py": {
       "source": "backend/app/services/capability.py",
-      "sha256": "ab5b9cc94d68a986465d7350a782e375b6666d4077a34c44acfc317fb58df576",
+      "sha256": "621e47de190c1bb2b85b709142a1b464c36e852c2185d329de701f6bdf474634",
       "mode": 33188
     },
     "app/backend/app/services/checkpoint.py": {
       "source": "backend/app/services/checkpoint.py",
-      "sha256": "19ddfeef5c4735b056b71db0e2d74ff8b1496b718205fed1c707ab984ff1a8c0",
+      "sha256": "6c7998f5bc1360a5c8fbd57acbf8d6e88d5d24fe45b139db131b0bf669783609",
       "mode": 33188
     },
     "app/backend/app/services/compress.py": {
@@ -318,7 +318,7 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "f4aea10ac782003876b99b107608598d66530ade7d2b6f2857ef4464baf81462",
+      "sha256": "2388afaf84da878ec2251fee9f345e2ef30d0b21fe1c74d7dc9e6b96902fe06c",
       "mode": 33188
     },
     "app/backend/app/services/delivery_ledger.py": {
@@ -353,7 +353,7 @@
     },
     "app/backend/app/services/memory.py": {
       "source": "backend/app/services/memory.py",
-      "sha256": "33c93720cdce77a8afb44c632cba9ad76d2c3ef02c26c6eafae0900abbad3415",
+      "sha256": "71bd5a7f814fb55e092df341cf86957724563b60782c2e797bba1ad0fb4007cd",
       "mode": 33188
     },
     "app/backend/app/services/message_display.py": {
@@ -401,6 +401,11 @@
       "sha256": "3bd7549a6e36d8e3318aa7eb70837a98ecd7ff31954558fd07fe3f8905bd695b",
       "mode": 33188
     },
+    "app/backend/app/services/pi_transport.py": {
+      "source": "backend/app/services/pi_transport.py",
+      "sha256": "c1d7dc9d9b11bde9bcbdcf0c68736f4d0637893d77afe1bfbcbf2e8ab4cddc28",
+      "mode": 33188
+    },
     "app/backend/app/services/prefix_budget.py": {
       "source": "backend/app/services/prefix_budget.py",
       "sha256": "5ff348162dfeaed3745d27e9948eb87ed4e6db4b6bd448d61b711266dcc82bea",
@@ -409,11 +414,6 @@
     "app/backend/app/services/prompt.py": {
       "source": "backend/app/services/prompt.py",
       "sha256": "59467110709577716b3b203ed9ca8505a4aed61e599005352bbae413541ae0ba",
-      "mode": 33188
-    },
-    "app/backend/app/services/qq_batch.py": {
-      "source": "backend/app/services/qq_batch.py",
-      "sha256": "7a4605991af4fa368e838461ccf651d4ad651d58a03fdb3ba1665dc2c35670b4",
       "mode": 33188
     },
     "app/backend/app/services/qq_context.py": {
@@ -456,11 +456,6 @@
       "sha256": "ba499878469d029060a7215db296c63734d57c609ac148cd1df254271cd6f96b",
       "mode": 33188
     },
-    "app/backend/app/services/result_pages.py": {
-      "source": "backend/app/services/result_pages.py",
-      "sha256": "d724884fb2c9c258e1d5d022d092a7ef189ba44841c943d73a0ec20a2891d8a1",
-      "mode": 33188
-    },
     "app/backend/app/services/social.py": {
       "source": "backend/app/services/social.py",
       "sha256": "d3794ebe2f1ae8784894b2be932f3b27dfd9bc3a72310884966368db05aaf529",
@@ -498,7 +493,7 @@
     },
     "app/backend/app/services/turn.py": {
       "source": "backend/app/services/turn.py",
-      "sha256": "591da6ab547a27713de827285b9a6a899c08c8a620e30368823c30d42e044d0b",
+      "sha256": "adbca356d147ecf380a3eb6898a0a2c35c299e072a0110dab1be383a54247136",
       "mode": 33188
     },
     "app/backend/app/services/turn_context.py": {
@@ -513,7 +508,7 @@
     },
     "app/backend/desktop.py": {
       "source": "backend/desktop.py",
-      "sha256": "97598d336a9d25bc26addc049e71f0815e850b98e1b6366358d6d85ee7d4dfc3",
+      "sha256": "46cbe369e819fc86450fd06a30693a3bdca585e860ddd8d5a040b478f9001bcf",
       "mode": 33188
     },
     "app/backend/openapi.json": {
@@ -591,6 +586,11 @@
       "sha256": "27020108bdc42e4690426c281c214269d6ea8bc7cb3d94e1807aaf8bf3519909",
       "mode": 33188
     },
+    "app/backend/scripts/benchmark_pi_harness.py": {
+      "source": "backend/scripts/benchmark_pi_harness.py",
+      "sha256": "9e65a696c48aab1c5a1386beb9a6a35f3a639f99cc2836d1620edb81ee2604b8",
+      "mode": 33188
+    },
     "app/backend/scripts/benchmark_thinking.py": {
       "source": "backend/scripts/benchmark_thinking.py",
       "sha256": "b75cbabcfb153ea9f13c33d51052d6e5c78486ac4b1acc4ba365f1ebf67cd60d",
@@ -618,7 +618,7 @@
     },
     "app/backend/tests/conftest.py": {
       "source": "backend/tests/conftest.py",
-      "sha256": "575fcf4e27601708d8b8df2959dbb1f5c63573d74fac5d0da24aec57d0d8b56c",
+      "sha256": "e5d1f53733a70569a02dc2bff7708796f30259991694e37d2b0a255c74d1945e",
       "mode": 33188
     },
     "app/backend/tests/fixtures/embedding_recall.json": {
@@ -633,7 +633,7 @@
     },
     "app/backend/tests/helpers/onboarding_request.py": {
       "source": "backend/tests/helpers/onboarding_request.py",
-      "sha256": "94aafa98eac2d9b23bd316c7251664c3e3b2382294ad41d5ca4b4648ffa5bc1d",
+      "sha256": "71a3b4977f05ec29fa1e2686fe23c902a3547e7f7cff4d3b8dfada3e494cab05",
       "mode": 33188
     },
     "app/backend/tests/helpers/real_performance_turn.py": {
@@ -678,7 +678,7 @@
     },
     "app/backend/tests/test_computer_tools.py": {
       "source": "backend/tests/test_computer_tools.py",
-      "sha256": "ce5906bfa1978d7b6fa1d605d63933a329e9f874d02466483458b252684f747a",
+      "sha256": "932562299223a07f1f486bc5d90874422edd517a3596707f79eed98742445ffb",
       "mode": 33188
     },
     "app/backend/tests/test_context_policy.py": {
@@ -716,11 +716,6 @@
       "sha256": "4b1cbe139458b7aab443fcb9b205968ac415d8f28c2209d05f266fa6693d9642",
       "mode": 33188
     },
-    "app/backend/tests/test_current_tool_budget.py": {
-      "source": "backend/tests/test_current_tool_budget.py",
-      "sha256": "12fe57d0c2610384ee2716848b37897e429823111e143b1b6895055112afa6c7",
-      "mode": 33188
-    },
     "app/backend/tests/test_data_lock.py": {
       "source": "backend/tests/test_data_lock.py",
       "sha256": "fecd68eea8ceb6af580bf80e28fe5a146d51bf792055bf5b759e4a130c229d52",
@@ -743,12 +738,12 @@
     },
     "app/backend/tests/test_extend.py": {
       "source": "backend/tests/test_extend.py",
-      "sha256": "e2b98538ec4d487a5d8efe6ac7f715392c59f0080f238cfe64a3612306095f20",
+      "sha256": "fdca65a75ee19bdf4ba9aa15ad5e92f1be27c366ab54b8a2084f81c8a0e0f81d",
       "mode": 33188
     },
     "app/backend/tests/test_game_origin.py": {
       "source": "backend/tests/test_game_origin.py",
-      "sha256": "56fa4dfd088e0f9c3900723efa8e8ec0dcbd16249900f0c6fcc29e67e0c5a902",
+      "sha256": "5ea36f10f67eceea3a4feea61326e60173fa7f7e9162641b59bb42bd205f1982",
       "mode": 33188
     },
     "app/backend/tests/test_intro.py": {
@@ -788,7 +783,7 @@
     },
     "app/backend/tests/test_loop.py": {
       "source": "backend/tests/test_loop.py",
-      "sha256": "d4e728c90a498213f19040f2b27fbe624a9461b702852680bab1c62c4a0fd172",
+      "sha256": "8c03cd869cacdb7652540351bde2a1e71fe9275291a2ca399829bef4e2c79d93",
       "mode": 33188
     },
     "app/backend/tests/test_memory.py": {
@@ -853,7 +848,7 @@
     },
     "app/backend/tests/test_native_thinking.py": {
       "source": "backend/tests/test_native_thinking.py",
-      "sha256": "ea73855f3e9a1f4cee06aadb2bc4cf7861bb1d3d1e3705306d249e7bb7187a5f",
+      "sha256": "73d4e460ecd84e595e1eeca9a85883c361839193f219f5a9a120dbf57848d791",
       "mode": 33188
     },
     "app/backend/tests/test_onboarding.py": {
@@ -891,6 +886,41 @@
       "sha256": "fcb33176db79e00f7a85d5e40b3ca2c7c39e7afc38c798d35308b43766fcde9c",
       "mode": 33188
     },
+    "app/backend/tests/test_pi_background_provider.py": {
+      "source": "backend/tests/test_pi_background_provider.py",
+      "sha256": "59c91ea625a9d43892d59fc288de827c71804d9da56109128a0234692b050d72",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_memory.py": {
+      "source": "backend/tests/test_pi_memory.py",
+      "sha256": "0d0007278f7409d5612a9b91cff46d89f457498d20f726b5141fc606a7ffad91",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_provider_contract.py": {
+      "source": "backend/tests/test_pi_provider_contract.py",
+      "sha256": "f04ae8f68f7055779e1d183cca58b1e9fe1f85f6fc27383e76c57a853f11cf27",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_request_budget.py": {
+      "source": "backend/tests/test_pi_request_budget.py",
+      "sha256": "91e8e1360125a1be624258b5bc477b09f2e09885180851530fe75e586877814a",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_transport.py": {
+      "source": "backend/tests/test_pi_transport.py",
+      "sha256": "aa4b1f9ee3b788c01212df216a70a321ff8d05165fdbf8872951813f95c16cf1",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_turn_cancellation.py": {
+      "source": "backend/tests/test_pi_turn_cancellation.py",
+      "sha256": "ed44e4a472e872111109c1980374b810f086847eaf4b905824731b79eaa523ac",
+      "mode": 33188
+    },
+    "app/backend/tests/test_pi_upgrade.py": {
+      "source": "backend/tests/test_pi_upgrade.py",
+      "sha256": "0815b0d9992cbed0cedadc058f19304aa19a821e739063ba4b6072d700ab523d",
+      "mode": 33188
+    },
     "app/backend/tests/test_platform_capabilities.py": {
       "source": "backend/tests/test_platform_capabilities.py",
       "sha256": "7f019422a1e0341c1cd511ea53e85087a55891ea44d2c52e9d22d366100c49d9",
@@ -918,12 +948,7 @@
     },
     "app/backend/tests/test_qq_actions_integration.py": {
       "source": "backend/tests/test_qq_actions_integration.py",
-      "sha256": "0811d3da3197cbf7aafe6248e0bfa97a22be45e882023cb371305fde04f8e3e7",
-      "mode": 33188
-    },
-    "app/backend/tests/test_qq_batch.py": {
-      "source": "backend/tests/test_qq_batch.py",
-      "sha256": "d266a23ecffd9a097f3df3f0b82a3b2c3d16b535bfe0833e490ea93b692ffba8",
+      "sha256": "6f88584e4c34412e2458183d40721e01d1f2f4a3d9b8bf405083f9c255a53140",
       "mode": 33188
     },
     "app/backend/tests/test_qq_boot_restore.py": {
@@ -943,7 +968,7 @@
     },
     "app/backend/tests/test_qq_group_relevance.py": {
       "source": "backend/tests/test_qq_group_relevance.py",
-      "sha256": "2e5db3310e6fc5279d93ace5a1512434ee58832298a3236d328f84a5b46d7cd3",
+      "sha256": "b1f208eaa9399197ac787b28db676265bf9fc22ac27be354b8b7eab8969896f4",
       "mode": 33188
     },
     "app/backend/tests/test_qq_identity.py": {
@@ -954,6 +979,11 @@
     "app/backend/tests/test_qq_install.py": {
       "source": "backend/tests/test_qq_install.py",
       "sha256": "51908be6991f96c9c1a514f4216938f8cdcaa1272f69483b0bc13f4f7d82c046",
+      "mode": 33188
+    },
+    "app/backend/tests/test_qq_journal.py": {
+      "source": "backend/tests/test_qq_journal.py",
+      "sha256": "cba6de6d0e7ac8be0aca65e651c84695d3edbac4cbe843e5590d35645b30818a",
       "mode": 33188
     },
     "app/backend/tests/test_qq_managed_connection.py": {
@@ -1033,7 +1063,7 @@
     },
     "app/backend/tests/test_social_attention.py": {
       "source": "backend/tests/test_social_attention.py",
-      "sha256": "46e4c3f3ffbf36485e77b9832a8a9945e4071d20a4cc69340f9bfc6a741545c4",
+      "sha256": "9f9061227d52fe8832f26c86efeb703d61e3503b8df6c5b91406a25ef4ef9d67",
       "mode": 33188
     },
     "app/backend/tests/test_social_media.py": {
@@ -1073,7 +1103,7 @@
     },
     "app/backend/tests/test_vision.py": {
       "source": "backend/tests/test_vision.py",
-      "sha256": "2795c4a1112bb15c5e11ad9ec39cc4b7bd4455deb28cea18b4fda0d7c0c576d1",
+      "sha256": "8f269df4ce03d0fd86e3e302d1f65bd313c2188df38ebc29b20aa5be0f62ac6f",
       "mode": 33188
     },
     "app/backend/tests/test_web_loopback_origins.py": {
@@ -1118,7 +1148,7 @@
     },
     "app/frontend/e2e/03-memory.spec.ts": {
       "source": "frontend/e2e/03-memory.spec.ts",
-      "sha256": "b9f35eda2df229bb74b2da203e020012cd030a661d567c1df2f427eb41aa4b3a",
+      "sha256": "b8e201fe432aa5aa7269139cbc19525ffacf043f3f4807c1cb249b026598bc4b",
       "mode": 33188
     },
     "app/frontend/e2e/05-continuous-life.spec.ts": {
@@ -1138,7 +1168,7 @@
     },
     "app/frontend/e2e/08-performance.spec.ts": {
       "source": "frontend/e2e/08-performance.spec.ts",
-      "sha256": "ef8c3d61a095bdc53d3894009647ce1fee609b522c5fb42461ca23157da8732d",
+      "sha256": "c5dfdcccdfd31c28344e0a123787844c419cf29f66dbb478bb239a1a2a69ecf7",
       "mode": 33188
     },
     "app/frontend/e2e/09-failed-chat.spec.ts": {
@@ -1148,12 +1178,12 @@
     },
     "app/frontend/e2e/10-visual-preview.spec.ts": {
       "source": "frontend/e2e/10-visual-preview.spec.ts",
-      "sha256": "8426dd3a3c30ac348ca3a72e8072550a65fc80aab212828f1a4285b6a7f42ff0",
+      "sha256": "35eca8d432cf96fcf58b1c25905b7c79f34a3e3b7bac3f2af0483536cea97c8a",
       "mode": 33188
     },
     "app/frontend/e2e/11-resource-preview.spec.ts": {
       "source": "frontend/e2e/11-resource-preview.spec.ts",
-      "sha256": "7cc256d98f5ebc39fb3f239a9959c3ba14a9d929ff706d9201218eb5bbf8458e",
+      "sha256": "ed1faee0db23f64970492eb9dfd0a0cbdc5e0d2525d44ab3166318829f7a0bf7",
       "mode": 33188
     },
     "app/frontend/e2e/12-overlay-layout.spec.ts": {
@@ -1168,12 +1198,12 @@
     },
     "app/frontend/e2e/14-control-semantics.spec.ts": {
       "source": "frontend/e2e/14-control-semantics.spec.ts",
-      "sha256": "b0d12c31337ca0584c81037b0551031e16260084babc7f895fc9c4288ca0ea92",
+      "sha256": "7869ef25d4e0f39e07b236c0e23461a24a4316f1fa6d0e2c55862a44079ca69f",
       "mode": 33188
     },
     "app/frontend/e2e/15-onboarding.spec.ts": {
       "source": "frontend/e2e/15-onboarding.spec.ts",
-      "sha256": "7fc19529d6da102c3005e7e9334808e1cbb1b9a37e079901e5d67b173cf2f065",
+      "sha256": "b92879bd7bf1414c58a9ea1540931f94f85505aea51a18fc8d47e9c91e8730e6",
       "mode": 33188
     },
     "app/frontend/e2e/16-builtin-models.spec.ts": {
@@ -1193,7 +1223,7 @@
     },
     "app/frontend/e2e/19-presence-entry.spec.ts": {
       "source": "frontend/e2e/19-presence-entry.spec.ts",
-      "sha256": "eea94c5a1ac4154af9081481d6679fe7a6b8cb93426091d99e4c7e4856b03b78",
+      "sha256": "bf8dcffecc53b8e23da7ab3c28bb05eb2b6bbafa290d6a22e1835e422a12782a",
       "mode": 33188
     },
     "app/frontend/e2e/20-dialog-entry.spec.ts": {
@@ -1218,7 +1248,7 @@
     },
     "app/frontend/e2e/27-qq-full-permissions.spec.ts": {
       "source": "frontend/e2e/27-qq-full-permissions.spec.ts",
-      "sha256": "5afde002ec9106cda54ffcdb121cd65021128173028dcc6a1cfed87a4cd6a9e0",
+      "sha256": "3b536ab8746868183a279bc14b402538a797563513a331945cf45cf552e67f1d",
       "mode": 33188
     },
     "app/frontend/e2e/28-intro-guide.spec.ts": {
@@ -1238,7 +1268,7 @@
     },
     "app/frontend/e2e/33-phone-blur.spec.ts": {
       "source": "frontend/e2e/33-phone-blur.spec.ts",
-      "sha256": "0d3c1793c2499a5b863d968baed3c012ff4922857fd869e707cdb1818f86cd68",
+      "sha256": "2f5c3f9c73ca5fa74e7d4c0163cfc678d696687f91a75c4cd4f78eb1a1b44fe2",
       "mode": 33188
     },
     "app/frontend/e2e/34-glass-return.spec.ts": {
@@ -1253,12 +1283,12 @@
     },
     "app/frontend/e2e/36-terminal-dialog.spec.ts": {
       "source": "frontend/e2e/36-terminal-dialog.spec.ts",
-      "sha256": "f9427ae52be1169efac682284113e77d0b61e7bfa46f2df510b6cc9076429a18",
+      "sha256": "9ae09261a81c67297621f9b424928b23d5234ecc544d8ce894bbb6934a2d53e9",
       "mode": 33188
     },
     "app/frontend/e2e/37-image-understanding.spec.ts": {
       "source": "frontend/e2e/37-image-understanding.spec.ts",
-      "sha256": "133ef780e819688a38dd90b83d53e4e447e011c6ff9b4e8c7584bad9dc5c61b8",
+      "sha256": "3db57684b362033f1e2c984d71cc2048bcd66431772974329a6df9abc1112cec",
       "mode": 33188
     },
     "app/frontend/e2e/37-mcp-pagination.spec.ts": {
@@ -1298,7 +1328,7 @@
     },
     "app/frontend/e2e/44-room-time.spec.ts": {
       "source": "frontend/e2e/44-room-time.spec.ts",
-      "sha256": "2a5600f28df2fffbf854ddde4bce1194bece0f5aaba373a41272c07e63c1478d",
+      "sha256": "a1fd52956fbb314884a3bc70ce55988ffb3dd6b486ee3ba73c483d2dfc10a28e",
       "mode": 33188
     },
     "app/frontend/e2e/46-desktop-pet.spec.ts": {
@@ -1343,7 +1373,7 @@
     },
     "app/frontend/e2e/53-settings-inline.spec.ts": {
       "source": "frontend/e2e/53-settings-inline.spec.ts",
-      "sha256": "2baac6b712f3682d8d152e3067974f587e33d79e34bd10b8d8a04affbdbf6060",
+      "sha256": "a7f6e0c641af7f25d5cd9e7e9741c0bf596218f8b1a5a7a93923a5bfa039fb03",
       "mode": 33188
     },
     "app/frontend/e2e/54-desktop-permissions.spec.ts": {
@@ -4226,6 +4256,551 @@
       "sha256": "c2d24ffc38c9cf5719abc8994f3d89aee58ed47e18b8cb79e51ebb2271fe92e9",
       "mode": 33188
     },
+    "app/harness/.gitignore": {
+      "source": "harness/.gitignore",
+      "sha256": "790e3169bc19b046fe55ba1da6d13b976c28363c8c00462a2195fe5faf260910",
+      "mode": 33188
+    },
+    "app/harness/README.md": {
+      "source": "harness/README.md",
+      "sha256": "564b5065e8efb7cf6338d6ed77b39b860da704116a73dfa564728fdf625cda76",
+      "mode": 33188
+    },
+    "app/harness/package-lock.json": {
+      "source": "harness/package-lock.json",
+      "sha256": "29f357ee85be2571507b9927574eec5787298472022f21efc12a0b18291f84b9",
+      "mode": 33188
+    },
+    "app/harness/package.json": {
+      "source": "harness/package.json",
+      "sha256": "692b2bd60a6dd2d65d63bf5a40810ef2258e7df023a09b6323a6e0f33a7c5b0e",
+      "mode": 33188
+    },
+    "app/harness/scripts/build.mjs": {
+      "source": "harness/scripts/build.mjs",
+      "sha256": "f923919dc955513e50a68e505b4cc986b1da3682a5788c8662cc92a10915201a",
+      "mode": 33188
+    },
+    "app/harness/scripts/vendor.py": {
+      "source": "harness/scripts/vendor.py",
+      "sha256": "01dbc65eaa0ae95251abd24ab16167b9704ecb4fde6f87092b74a2ef84a466a1",
+      "mode": 33188
+    },
+    "app/harness/src/cli.ts": {
+      "source": "harness/src/cli.ts",
+      "sha256": "568180ebeb43c877afa44412293a87991f9e63bb58e9e68626c51ce3ad41275d",
+      "mode": 33188
+    },
+    "app/harness/src/compaction.ts": {
+      "source": "harness/src/compaction.ts",
+      "sha256": "fa3c89648f902b7f8c7a32281e569003d1a82e74cf36ab7b4c10d266d4933bc7",
+      "mode": 33188
+    },
+    "app/harness/src/completion.ts": {
+      "source": "harness/src/completion.ts",
+      "sha256": "4778ce19e70b2693def4bd38112502f07a2643b1293387fffc4258644c57d0d1",
+      "mode": 33188
+    },
+    "app/harness/src/completions-fetch.ts": {
+      "source": "harness/src/completions-fetch.ts",
+      "sha256": "7c8c63a5c84b6d1ad7fc75de38f21b5750fe0828678ff45869f4f7af25346d22",
+      "mode": 33188
+    },
+    "app/harness/src/extensions.ts": {
+      "source": "harness/src/extensions.ts",
+      "sha256": "f9fa150c7bf71e8d68a368463ddcb34e4ce805c8e4098d66c6f46d383b8841ee",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/qq.ts": {
+      "source": "harness/src/extensions/qq.ts",
+      "sha256": "2c033efa443483ad6fd9866c37e95183e999a1b4c2d2370863df0e0eebfc6930",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/registry.ts": {
+      "source": "harness/src/extensions/registry.ts",
+      "sha256": "71cb9a8aeb6c43580095fc261fa8c705441224c4e0595fc194d52fab13356e67",
+      "mode": 33188
+    },
+    "app/harness/src/extensions/session-results.ts": {
+      "source": "harness/src/extensions/session-results.ts",
+      "sha256": "e6fd0404c6e3db1ff7e8d9f256c7259c3a50b4b3e3fe4f3ca98e054f8da68fd2",
+      "mode": 33188
+    },
+    "app/harness/src/pi-ai.ts": {
+      "source": "harness/src/pi-ai.ts",
+      "sha256": "fb4fabb921769a71bc05d9cdade87e14d509f948fb1c899a23a2dc2b329d4fcd",
+      "mode": 33188
+    },
+    "app/harness/src/pi-session.ts": {
+      "source": "harness/src/pi-session.ts",
+      "sha256": "edd472b016de70238a095a1b67b0cf0106ea3341b881f8a57fd7a9cef0255ea3",
+      "mode": 33188
+    },
+    "app/harness/src/provider.ts": {
+      "source": "harness/src/provider.ts",
+      "sha256": "be600d368266ffa1367470a0d28e32cf15243671bbf1c0db181a42233ff1050c",
+      "mode": 33188
+    },
+    "app/harness/src/session-manager.ts": {
+      "source": "harness/src/session-manager.ts",
+      "sha256": "46f21cce88e281d281f9f661a742e6f3fba5321327e638bf985ca460dfe89d6f",
+      "mode": 33188
+    },
+    "app/harness/src/session.ts": {
+      "source": "harness/src/session.ts",
+      "sha256": "02ef97ac9cbd9a8840b910c4ba40d8e81aacc916b0bf67ec61ba009e7711a50c",
+      "mode": 33188
+    },
+    "app/harness/src/storage.ts": {
+      "source": "harness/src/storage.ts",
+      "sha256": "7097da684c9b4f0117f2e09c86eadb6e228fb3a185b4d1806fcd8cb441706d97",
+      "mode": 33188
+    },
+    "app/harness/src/wire.ts": {
+      "source": "harness/src/wire.ts",
+      "sha256": "6604d8c3351e664b679749672aba08b8fd5ff359cbb20393ae210b193b9aaa70",
+      "mode": 33188
+    },
+    "app/harness/test/differential.test.mjs": {
+      "source": "harness/test/differential.test.mjs",
+      "sha256": "261e7cc7d4a022ed44e5f7ffb81c2cdb7ce572f7ba492968fb022ebbafb9b9d2",
+      "mode": 33188
+    },
+    "app/harness/test/protocol.test.mjs": {
+      "source": "harness/test/protocol.test.mjs",
+      "sha256": "bf298353308dbb1fc990e8af66615891a605f586e004ae451f0675703f112a3f",
+      "mode": 33188
+    },
+    "app/harness/test/storage.test.mjs": {
+      "source": "harness/test/storage.test.mjs",
+      "sha256": "b4531c66c9ae016eb3421ad1163146bf58623e69890b0741e50bc672ba7dceb2",
+      "mode": 33188
+    },
+    "app/harness/test/stream-timeout.test.mjs": {
+      "source": "harness/test/stream-timeout.test.mjs",
+      "sha256": "ec8eef9d16666eba5a285585b12b74c325e181718c22a506e7420131b7101776",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/LICENSE": {
+      "source": "harness/vendor/pi/LICENSE",
+      "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/extension-hooks.ts": {
+      "source": "harness/vendor/pi/extension-hooks.ts",
+      "sha256": "0c6d3f58f6d0c77b25b49b1d8f764e63c45194a8296aba08aed173d75544cade",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/agent/src/agent-loop.ts": {
+      "source": "harness/vendor/pi/packages/agent/src/agent-loop.ts",
+      "sha256": "a2c7dc92644bae8655a263e1f5b6ecca6a0d3057002f978e709ed27ec8dd5a92",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/agent/src/agent.ts": {
+      "source": "harness/vendor/pi/packages/agent/src/agent.ts",
+      "sha256": "6d0e56bf4443f0cfc5c6a82ce31a3b99f15ff816075bed36403dfa0c95a609c6",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/agent/src/stream-fn.ts": {
+      "source": "harness/vendor/pi/packages/agent/src/stream-fn.ts",
+      "sha256": "1f9dee101a5ce1052558458d9ce47e53e05187224e879217899059a80d90bc45",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/agent/src/types.ts": {
+      "source": "harness/vendor/pi/packages/agent/src/types.ts",
+      "sha256": "6ad1a3e1ea6cfa0770421aca9a23726061d8d31fdeb5c17c8acd5d7cea0e74b1",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/constrained-sampling.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/constrained-sampling.ts",
+      "sha256": "486e616ebdad5521b2d31859d95b7612e261fd18fd4edbfd019d71df2d4ce5ab",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/github-copilot-headers.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/github-copilot-headers.ts",
+      "sha256": "32d154965223d746140957ca6754f69955f1c631ed5e8445dcf2be11bb4b5180",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/openai-completions.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/openai-completions.ts",
+      "sha256": "21740f1217f53ee3e33378784b87de383d308ace948d8b134f63288d880f2e7b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/openai-prompt-cache.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/openai-prompt-cache.ts",
+      "sha256": "78727b9b42d5c5cdc47d17f44d532cdf951cbee3b158cacfb3e640d8f792e8a4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/simple-options.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/simple-options.ts",
+      "sha256": "2c68efb886b99998a8f3951a250243476ff0296b60c141ee4ed9515d50f6c5e9",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/api/transform-messages.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/api/transform-messages.ts",
+      "sha256": "1afe70d8ab9ac24fcfc7ee46bf002b24f9557396ffe3c61e44d3e35c692e27f4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/models.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/models.ts",
+      "sha256": "4bed4bca67bb9eff9cc2bc8ce3f9247e92a9616a7f30c2497613d5d05288f4bb",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/types.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/types.ts",
+      "sha256": "8f6b4b9f443708c567dea650d40d247c547e5f3a36481d86acbee545cd038f22",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/error-body.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/error-body.ts",
+      "sha256": "aebab90c2e64630dc834ef5e65af4d56a5f9d24aeaff020891539497b160ba8a",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/estimate.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/estimate.ts",
+      "sha256": "b1fb184f293167b9f270567a09bf43e296ff7dd809e26fa4bc5c1f968946eaed",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/event-stream.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/event-stream.ts",
+      "sha256": "9fd5e33a8e295d88b5911af71d7afbfd437c9620288808d18331f16811e24dac",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/hash.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/hash.ts",
+      "sha256": "2cdfce4af41810d1a92c7f0a55c78637a3173041038aafd85b378be345761ed8",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/headers.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/headers.ts",
+      "sha256": "423ded49de35ee755f62229ccd64bed6448739c78c6111226ff8e4a201cf9732",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/identity.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/identity.ts",
+      "sha256": "873fded86c5310497e6cc375256f3c85fffb2a9528145d96e6464142778ba1de",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/json-parse.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/json-parse.ts",
+      "sha256": "b101d288394a45498a50e06966c753ffb55a2b4900bec24ecbecafb7c17591bd",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/openrouter-cost.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/openrouter-cost.ts",
+      "sha256": "be85df657d240b950f243471e09252660fb51fd0560e6318f7ed4846dbc23269",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/provider-env.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/provider-env.ts",
+      "sha256": "3829251ae0674cef7ca09800cee9f46d4e305770129b72b822ea2f6f85efe675",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/provider-retry.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/provider-retry.ts",
+      "sha256": "91350009509d50845ff0c609bf98bd8818081b6fcc64d034e6d45522f41db9ab",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/retry.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/retry.ts",
+      "sha256": "26f62cff36fc6cb5fdb356d381aa4b0a28bd5c995a3184eb62f5109f27bbdea0",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/sanitize-unicode.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/sanitize-unicode.ts",
+      "sha256": "f8ef2c957f9f13a77df45ebf344f1b852dfe8f2e3d164d815127ea7290c12e22",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/sleep.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/sleep.ts",
+      "sha256": "c6d01d46a40b0aa99d3308a5ecec37417f434bdc839ea8f8853f776e2fb1981c",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/streaming-json.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/streaming-json.ts",
+      "sha256": "eb237f041513bae5780b7a6f526c91028bb9eb1bf78b7dd5a5f7dc1b8f712210",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/text.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/text.ts",
+      "sha256": "afd14685bef440b184b32c2ddb8bc5c751c542e5114d4384b66befbc6af0cec3",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/transcript.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/transcript.ts",
+      "sha256": "1a99597907e03b3716de601e3beff5b97698f8b1d5ba67f71f37eeea57b92218",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/uuid.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/uuid.ts",
+      "sha256": "234a48d4b999e69188fdfa49173ccfa7887d947e443ef206cc30219515105a1f",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/validation.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/validation.ts",
+      "sha256": "78675918c09c649aba19b6d268cc07aacb25629351ae2950d18d5b3d282867ad",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/ai/src/utils/version.ts": {
+      "source": "harness/vendor/pi/packages/ai/src/utils/version.ts",
+      "sha256": "ab4da932eb2578ed1026c610c7cd2e4b1af93daf7c3a11f211096cdb811caf45",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/coding-agent/src/core/extensions/wrapper.ts": {
+      "source": "harness/vendor/pi/packages/coding-agent/src/core/extensions/wrapper.ts",
+      "sha256": "7783d9e41dcb99fd10ebdd4e3d7aa4cef84fcf387f42be95265a5b7f6dcee14b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/coding-agent/src/core/messages.ts": {
+      "source": "harness/vendor/pi/packages/coding-agent/src/core/messages.ts",
+      "sha256": "5397e3c96c9504266e4ee8b6e88d5098b3280ee7dbb0c687b74708c62a06c8d4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/coding-agent/src/core/nested-tool-calls.ts": {
+      "source": "harness/vendor/pi/packages/coding-agent/src/core/nested-tool-calls.ts",
+      "sha256": "15b0d9d5b24df2add64e7347b4f904c1948f97a0dd6512eb4f7de7884a9286b7",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts": {
+      "source": "harness/vendor/pi/packages/coding-agent/src/core/tools/tool-definition-wrapper.ts",
+      "sha256": "dcc1e90f646f4feff9dea53b5b22fe05f898a379b5b494b23a338a74c5247519",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/coding-agent/src/core/usage-totals.ts": {
+      "source": "harness/vendor/pi/packages/coding-agent/src/core/usage-totals.ts",
+      "sha256": "9295795b1320f73c7778296a788a9216185439dec117d5e3c7d83ab17f86a361",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/THIRD_PARTY_NOTICES/typebox-LICENSE": {
+      "source": "harness/vendor/pi/packages/schema/THIRD_PARTY_NOTICES/typebox-LICENSE",
+      "sha256": "e8a7cc256941a26ba8234f04390165243a4d42f74fd6491934140605bf7eae2d",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/annotations.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/annotations.ts",
+      "sha256": "026b1ced7f5bf5b226403da294b03eb084c5609e607ecc7c5e49d7f7154fd545",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/builders.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/builders.ts",
+      "sha256": "24ddac642ce8dc3b7ee61b7fb5b406e8a4e5f120383f9c4b0f761e1dc3eeebdc",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/checks.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/checks.ts",
+      "sha256": "2f8f2bfbc03da9af440cc76d0b72714f31c65ec1e4afb4bdddcb319d5498e6fd",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/coerce.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/coerce.ts",
+      "sha256": "24082dc163740800b6e692e33ace6af4659c974d07d2be1f8b2a2b58c0d873e5",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/compiler.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/compiler.ts",
+      "sha256": "68d686ea84b1340e3f2c247e6f5aaf76049e42cff3199636f7059c58821a92e4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/explain.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/explain.ts",
+      "sha256": "660f5da517156522da13b6d4d0971c5454be5a407a9d311e25df2d47bf573fda",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/index.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/index.ts",
+      "sha256": "3ef8c2ef13abed6435130021d9f86c2a2a57afa53919cca46132c9fe195a1abd",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/date.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/date.ts",
+      "sha256": "4e7236a32373ebb191c23429c247e5b8dd1e1b51db47db61a0458427b50f218b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/date_time.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/date_time.ts",
+      "sha256": "7e17fae3ba72d3d9b156e0979f95c14b54ad7ec5788d968ec3752589a7a7d245",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/duration.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/duration.ts",
+      "sha256": "2dc2a8e50308e99872d72f37c364a552dd79a0a2e83f197a962cf994192e44a1",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/email.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/email.ts",
+      "sha256": "a25fdcd9556f0cb16351e0e238091625ca015fc0bcfefb736545c1cd624c185b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/hostname.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/hostname.ts",
+      "sha256": "8da0f6293ab2c31e11ab58123b0c5d54df8565bfe528670bd662eda8602680cb",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idn_email.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idn_email.ts",
+      "sha256": "6106132bdc225657c56a535d29df8bfe1a5a5550b1fb716ca6ffd7a0fa2fec6b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idn_hostname.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idn_hostname.ts",
+      "sha256": "dc49ef8d5f5ef13969d5300d7aacc527ca4513f1653c4adea1db094fd021c682",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/format/bidi.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/format/bidi.ts",
+      "sha256": "2d230f8653145259c4c8f6636dd2f3bc2c0c4ac43b3738c9d06300b2bdfc112a",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/format/puny.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/format/puny.ts",
+      "sha256": "9684a1b30818e6907c9ae4fe5fb7c6bb57c0515749b0faf7b0f9477842f94af5",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/hostname.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/hostname.ts",
+      "sha256": "130f7a2c457da01680c41e55c9f7dfba8ac8e980140ac9d951ce43da59502a88",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/idn-hostname.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/idn-hostname.ts",
+      "sha256": "8c1a28e5abe830f9145f1b93e345eac68be796dfb3d9f824f86863b8fdfced4b",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/index.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/index.ts",
+      "sha256": "7a6931b89002a711a4376dd73c6151ed74d42ad72d0e4c7a557c6649552fe612",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/ascii.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/ascii.ts",
+      "sha256": "78921bb06c6e3cb12b9f12e572be5a3a829bb73e5e51b94537db85b0518f86d7",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/puny.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/puny.ts",
+      "sha256": "4a9391d029e091db5783012e0d4c54009d6ed36ca36da87f07e493ebafc691d6",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/unicode.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/label/unicode.ts",
+      "sha256": "d6924a583f7d9b8f78425969a4e6dc1fb063340c7e144ebae542d2712199abe4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/idna/pattern/pattern.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/idna/pattern/pattern.ts",
+      "sha256": "28250478aba9902dde7c688d40d03d45a20eb2bec6b50da85d3269d160552afa",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/ipv4.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/ipv4.ts",
+      "sha256": "5d3ac28bb7416a9baa5a83c8730e18dcda6b80b20ad0faa72f182b78c341d997",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/ipv6.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/ipv6.ts",
+      "sha256": "3032b0ce5a6b31efccd7724d73042e6cb264f8a0daf1dc9b00dd760bdac1591c",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/iri.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/iri.ts",
+      "sha256": "6cb40c02152c80b019c2e18c41afee952da30fdf66cd465c4a4b68be2a42a4f6",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/iri_reference.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/iri_reference.ts",
+      "sha256": "19a7cdf721c7839a0f4689241d3c5e62d6aa0b17cd16e54a1edc29d74cf6729f",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/json_pointer.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/json_pointer.ts",
+      "sha256": "21850b35d7ba4abb03ea6476e40088f06cd1ecda8bd98580bbc5250fa441e770",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/json_pointer_uri_fragment.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/json_pointer_uri_fragment.ts",
+      "sha256": "e815f3595527684f07f92fcff0ca49f8ed67776bf1079f5a328429e7e7673a93",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/regex.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/regex.ts",
+      "sha256": "27c362e3b0d1fc3ab3cd0fb310061634ce814e618664a130f2d873fde4f8cfd0",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/relative_json_pointer.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/relative_json_pointer.ts",
+      "sha256": "f1c9313b17afea1197da7e9e6c19c351c4a0f9d0966229b3368d5eb2300bacf4",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/time.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/time.ts",
+      "sha256": "e960d95a550422e2c69d8b74af65305dc8cb425d2ef3d8a4140d2b89099ffb47",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/uri.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/uri.ts",
+      "sha256": "be17dccf4ea743684e63c5fa0d18b313b20af4a8ed67a40477ed31a055300c89",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/uri_reference.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/uri_reference.ts",
+      "sha256": "e4516dd7ad28fd96557609878d3f4db2a865918a7601a9720fa7be3ae945b0c1",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/uri_template.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/uri_template.ts",
+      "sha256": "588d34367c65d3f8d81f6c5d8f9bdc3ccabe7db77ed06898a27d2128d6c5691c",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/url.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/url.ts",
+      "sha256": "b628eb1f8dea2ff51d58472998be998933c4aa5802cf265a45b3da55e49c497d",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/formats/typebox/uuid.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/formats/typebox/uuid.ts",
+      "sha256": "f2da24b55cecc9b975a944c4eb98566a2c1a5761190d42febfef52b6da722f59",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/index.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/index.ts",
+      "sha256": "a346d771ead9f32e78c3823df38547486528f53b8026db7ec3f83cec36465688",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/resolver.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/resolver.ts",
+      "sha256": "f928532fb72d5f6ee7bebbdc9207dee63ee2a465644e1ff238a237e6b38c720c",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/shared.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/shared.ts",
+      "sha256": "9625cd5c7708d645724451bf9ad25112b7bbbef022df7b5c7028ba25c131e0df",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/typebox-static.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/typebox-static.ts",
+      "sha256": "258ee678eb46c22d9f6f9fdcb8ca17e48bb3756722efc4132d3c7ea41865aca9",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/types.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/types.ts",
+      "sha256": "80974ecbd34add9253bf96ee4876e463f69744d6bffd7043627342cbc8b71824",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/packages/schema/src/validator.ts": {
+      "source": "harness/vendor/pi/packages/schema/src/validator.ts",
+      "sha256": "173734355e3c770dad137503635e87e2438fc2769f37800470cb0b555ea182cd",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/projection.ts": {
+      "source": "harness/vendor/pi/projection.ts",
+      "sha256": "403a0a57f966f89b55ba7b497bf837af9b278af9767f0dc35bbafe218fbc9401",
+      "mode": 33188
+    },
+    "app/harness/vendor/pi/session-hooks.ts": {
+      "source": "harness/vendor/pi/session-hooks.ts",
+      "sha256": "65223e8feadb950eb8bc4d9547af38dc8db998f5b8521fbd9e86b06dcf6a1d06",
+      "mode": 33188
+    },
     "app/migration/cubism-core.json": {
       "source": "migration/cubism-core.json",
       "sha256": "19029d129a917f657e4e12f47cec52a86cb35b9ccf0c08adc3c84fcb4b93181f",
@@ -5008,7 +5583,7 @@
     },
     "app/plugin-host/src/host.mjs": {
       "source": "plugin-host/src/host.mjs",
-      "sha256": "734d53fd0c1b4a7c1e1de68f3be561f22b6c992df20406a297faae2af16f65c5",
+      "sha256": "549ea0d0d2f00054ebc2c58b5383cb9615072eb667fb975f97824ea5bb59b377",
       "mode": 33188
     },
     "app/plugin-host/src/index.mjs": {
@@ -5113,7 +5688,7 @@
     },
     "app/plugin-host/test/host.test.mjs": {
       "source": "plugin-host/test/host.test.mjs",
-      "sha256": "5906c201c8fa8a8f92ea0f77c7408f43bb6b44ad817ca13bed73c8efc901098f",
+      "sha256": "4f804aaa9ed6cac3edd04e00181991e17341182037c09225ee6e77603e1907b8",
       "mode": 33188
     },
     "app/plugin-host/test/minecraft-adapter.test.mjs": {

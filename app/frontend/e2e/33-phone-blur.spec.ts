@@ -1,7 +1,15 @@
 import {test,expect} from './fixtures';
 import {bootChat} from './helpers';
 
-test('blur and avatar share a 350ms clock in both directions',async({page},info)=>{
+test('blur and avatar share a 350ms clock in both directions',async({page,request},info)=>{
+ // The final frame deliberately leaves the phone open. Keep that preference
+ // in this synthetic presentation fixture rather than altering later journeys.
+ let state=await (await request.get('/api/state')).json();
+ state.settings.general.phonePresentation='closed';
+ await page.route('**/api/state',route=>{
+  if(route.request().method()==='PUT')state=route.request().postDataJSON();
+  return route.fulfill({json:state});
+ });
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/intro',r=>r.fulfill({json:{phase:'completed',languageConfirmed:true,configurationValid:true}}));
  await page.route('**/api/meeting**',r=>r.fulfill({json:{leaseId:'blur-fixture',epoch:1,expiresIn:3600,activation:'active',focus:false,phonePaused:false,busy:false,activity:null,presentation:null}}));
@@ -9,13 +17,16 @@ test('blur and avatar share a 350ms clock in both directions',async({page},info)
  await bootChat(page);
  const fx=page.locator('.blur-presence'),content=page.locator('.blur-presence-source'),toggle=page.locator('.phone-toggle');
  for(const opening of [true,false]){
-  await toggle.click();
-  await page.waitForFunction(()=>{const source=document.querySelector('.blur-presence-source'),avatar=document.querySelector('.live2d-home');return source?.getAnimations().some(a=>a.playState==='running'&&a.startTime!==null)&&avatar?.getAnimations().some(a=>a.playState==='running'&&a.startTime!==null);},{},{polling:'raf'});
-  const timing=await page.evaluate(()=>{
-   const el=document.querySelector('.blur-presence-source')!,home=document.querySelector('.live2d-home')!;
-   const phone=el.getAnimations()[0],avatar=home.getAnimations()[0];
+  const sample=page.waitForFunction(()=>{
+   const el=document.querySelector('.blur-presence-source'),home=document.querySelector('.live2d-home');
+   const running=(a:Animation)=>a.playState==='running'&&a.startTime!==null;
+   const phone=el?.getAnimations().find(running),avatar=home?.getAnimations().find(running);
+   if(!el||!phone||!avatar)return null;
    return {phone:phone.effect!.getTiming(),avatar:avatar.effect!.getTiming(),startDelta:Math.abs(Number(phone.startTime)-Number(avatar.startTime)),opacity:+getComputedStyle(el).opacity,filter:getComputedStyle(el).filter};
-  });
+  },undefined,{polling:'raf'});
+  await toggle.click();
+  const captured=await sample, timing=await captured.jsonValue();
+  await captured.dispose();
   expect(timing.phone.duration).toBe(350);expect(timing.avatar.duration).toBe(350);
   expect(timing.phone.easing).toBe(timing.avatar.easing);expect(timing.startDelta).toBeLessThan(20);
   expect(timing.opacity).toBeGreaterThan(0);expect(timing.opacity).toBeLessThan(1);expect(timing.filter).toContain('blur(');

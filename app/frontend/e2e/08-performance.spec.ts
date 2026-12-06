@@ -21,7 +21,7 @@ async function face(page: import('@playwright/test').Page): Promise<string | nul
 
 test('default model previews all four expressions inside its resource editor', async ({ page }) => {
   await page.goto('/#/settings');
-  await page.getByRole('button', { name: '显示', exact: true }).click();
+  await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
   await page.locator('.avatar-row').first().click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
@@ -49,11 +49,22 @@ test('queued cues follow visible text, while transcript stays plain', async ({ p
   await bootChat(page);
   await expect.poll(() => presentation(page).then(snapshot => snapshot?.expressions.length ?? 0)).toBe(4);
   await waitForChatReady(page);
+  // The next reaction can replace an expression between two browser polls.
+  // Capture the visible stage state immediately after each real cue application.
+  const observed = await page.evaluateHandle(async () => {
+    const entry = performance.getEntriesByType('resource').find(r => new URL(r.name).pathname === '/src/live2d/stage.ts')!;
+    const stage = (await import(entry.name)).getStage();
+    const history: (string | null)[] = [];
+    const original = stage.applyCue.bind(stage);
+    stage.applyCue = (...args: unknown[]) => {
+      original(...args);
+      history.push(stage.getPresentation()?.expressionState.name ?? null);
+    };
+    return history;
+  });
   await page.getByPlaceholder(/输入|说点/).fill('你好');
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect.poll(() => face(page)).toBe('happy');
-  await expect.poll(() => face(page)).toBe('curious');
-  await expect.poll(() => face(page)).toBe('shy');
+  await expect.poll(() => observed.jsonValue()).toEqual(['happy', 'curious', 'shy']);
   await expect(page.locator('.subtitle')).not.toContainText('ACT');
   await expect.poll(() => face(page), { timeout: 10000 }).toBe(null);
 });
