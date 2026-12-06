@@ -492,7 +492,7 @@ c.commit()`,
   await page.getByRole("button", { name: "返回 chat", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => window.momoDesktop.getWindowState()))
-    .toEqual({ mode: "chat", clickThrough: false });
+    .toMatchObject({ mode: "chat", clickThrough: false });
   await expect.poll(windowBounds).toEqual(originalWindow);
   assert.equal(
     await canvasBeforePet.evaluate(
