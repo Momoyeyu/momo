@@ -270,7 +270,7 @@ def test_new_game_observation_retires_only_old_read_snapshot_not_action_receipts
  assert 'visibleEntities' not in retired and len(messages[1]['content'])<500
 
 def test_compaction_refresh_does_not_restore_retired_large_game_snapshot():
- from app.services.turn import ContextMessages
+ from app.services.prompt_projection import ContextMessages
  event={'role':'system','content':tools.GAME_EVENT_PREFIX+json.dumps({'observedAt':1,'x':2,'visibleEntities':['x'*12000]})}
  messages=ContextMessages([dict(event)]);messages.base_count=1
  messages.rebuild=lambda:[dict(event)]
@@ -280,7 +280,7 @@ def test_compaction_refresh_does_not_restore_retired_large_game_snapshot():
 
 def test_retiring_known_read_keeps_a_conservative_measured_prefix_bound():
  import copy
- from app.services.turn import ContextMessages
+ from app.services.prompt_projection import ContextMessages
  from app.services.context_policy import estimate_request,estimate
  event={'role':'system','content':tools.GAME_EVENT_PREFIX+json.dumps({'observedAt':1,'x':2,'visibleEntities':['x'*12000]})}
  messages=ContextMessages([{'role':'system','content':'unchanged'*5000},event])
@@ -466,7 +466,7 @@ def test_plan_coordinate_guidance_only_describes_a_body_with_the_new_fields(rela
 def test_small_current_game_observation_is_not_charged_for_retired_entities():
     import copy
     from app.services.context_policy import Budget, estimate, estimate_request
-    from app.services.turn import ContextMessages
+    from app.services.prompt_projection import ContextMessages
 
     definitions = [{'type': 'function', 'function': {'name': 'minecraft_action'}}]
     observe = {'id': 'obs-1', 'function': {'name': 'minecraft_action', 'arguments': '{"action":"observe"}'}}

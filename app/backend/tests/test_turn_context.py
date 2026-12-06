@@ -113,7 +113,7 @@ def test_clock_anchor_refreshes_after_history_each_turn(monkeypatch):
     assert len(anchor(second))==1 and '17:31:00' in anchor(second)[0]
 
 def test_provider_usage_bounds_unchanged_prefix_and_byte_counts_only_new_suffix():
-    from app.services.turn import ContextMessages
+    from app.services.prompt_projection import ContextMessages
     from app.services.context_policy import estimate_request, estimate
     prefix = [{'role':'system','content':'中文上下文'*4000}]
     tools = [{'type':'function','function':{'name':'observe','description':'pixels'}}]
@@ -132,7 +132,7 @@ def test_provider_usage_bounds_unchanged_prefix_and_byte_counts_only_new_suffix(
 
 
 def test_owned_refresh_charges_new_prefix_and_unmeasured_effects_without_forgetting_usage():
-    from app.services.turn import ContextMessages
+    from app.services.prompt_projection import ContextMessages
     from app.services.context_policy import estimate_request, estimate
     common={'role':'system','content':'unchanged instructions '*2500}
     old=[common,{'role':'user','content':'old dialogue'},{'role':'assistant','content':'old answer'}]
@@ -157,7 +157,7 @@ def test_owned_refresh_charges_new_prefix_and_unmeasured_effects_without_forgett
 
 
 def test_refresh_usage_bound_counts_duplicate_additions_and_rejects_untracked_prefix_changes():
-    from app.services.turn import ContextMessages
+    from app.services.prompt_projection import ContextMessages
     from app.services.context_policy import estimate_request,estimate
     common={'role':'system','content':'unchanged '*5000};repeated={'role':'system','content':'Fresh repeated fact'}
     old=[common,repeated];messages=ContextMessages(copy.deepcopy(old));messages.base_count=2

@@ -1,5 +1,6 @@
 """ACT stream: chunk boundaries, invalid controls and independent channels."""
 
+from app.services import prompt_projection
 from app.core.performance import ActStream
 from app.core.sentences import SentenceStream
 
@@ -131,7 +132,7 @@ def test_performance_reminder_precedes_input_without_replaying_stored_history():
         "motions": [],
         "expressionState": {"name": None, "intensity": 0},
     }
-    messages = turn.build_messages(normalize_state({}), "now", catalog)
+    messages = prompt_projection.build_messages(normalize_state({}), "now", catalog)
     assert all(message["role"] != "assistant" for message in messages)
     reminder = next(i for i, message in enumerate(messages) if message["role"] == "system" and "Live performance mode remains active" in message["content"])
     assert reminder < len(messages) - 1

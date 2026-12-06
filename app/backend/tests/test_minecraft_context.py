@@ -1,6 +1,6 @@
 from unittest.mock import patch
 from app.core import state,db
-from app.services import checkpoint,turn
+from app.services import checkpoint,turn, prompt_projection
 from app.services.minecraft import minecraft
 from app.services import minecraft_journal as journal
 import json
@@ -62,23 +62,23 @@ def test_durable_goal_is_retrieved_only_on_demand_in_owner_local_context():
  goal={'title':'做花园','reason':'好奇','source':'curiosity','expected':'看到花','status':'active'}
  journal.set_goal(binding,goal)
  with patch.object(minecraft,'binding',binding):
-  local=turn.build_messages(state.load(),'hello')
+  local=prompt_projection.build_messages(state.load(),'hello')
   assert all('做花园' not in str(message['content']) for message in local)
   assert any("query='journal'" in str(message['content']) for message in local)
-  remote=turn.build_messages(state.load(),'hello',source='qq',plugin_context=None)
+  remote=prompt_projection.build_messages(state.load(),'hello',source='qq',plugin_context=None)
   assert not any('private-world' in str(message['content']) or '做花园' in str(message['content']) for message in remote)
 
 def test_game_event_is_not_stored_as_a_player_utterance():
  generation=checkpoint.generation();at=db.now_iso()
  checkpoint.begin_turn('',generation,at,observation={'source':'Minecraft','observedAt':123})
  assert checkpoint.live_messages()==[]
- messages=turn.build_messages(state.load(),'',observation={'kind':'minecraft','state':{'health':20}})
+ messages=prompt_projection.build_messages(state.load(),'',observation={'kind':'minecraft','state':{'health':20}})
  assert messages[-1]['role']=='system'
  assert 'gameplay decision event' in messages[-1]['content']
 
 def test_recaptured_event_replaces_old_reads_but_keeps_action_receipts():
  old={'kind':'minecraft','generation':7,'decisionRevision':3,'state':{'observedAt':1,'marker':'oldview'}}
- messages=turn.build_messages(state.load(),'',observation=old)
+ messages=prompt_projection.build_messages(state.load(),'',observation=old)
  messages.extend([
   {'role':'assistant','tool_calls':[{'id':'read','function':{'name':'minecraft_action','arguments':'{"action":"observe"}'}}]},
   {'role':'tool','tool_call_id':'read','content':json.dumps({'observedAt':1,'marker':'oldtoolview'})},
@@ -154,9 +154,9 @@ def test_active_game_keeps_the_full_avatar_catalog_without_the_long_tutorial():
               'desc':f'可见姿态{i}：侧头并缓慢收回手臂','context':'平静倾听；不适用于悲伤安慰','duration':2.5} for i in range(10)]}
  presentation={**resources,'avatarId':'fixture','revision':'7','expressionState':{'name':'curious','intensity':0.7}}
  cfg=state.load()
- ordinary=turn.build_messages(cfg,'继续聊聊',presentation)
+ ordinary=prompt_projection.build_messages(cfg,'继续聊聊',presentation)
  with patch.object(minecraft,'binding',{'world':'world','account':'player'}):
-  game=turn.build_messages(cfg,'继续聊聊',presentation)
+  game=prompt_projection.build_messages(cfg,'继续聊聊',presentation)
  from app.services.prompt import build_system_prompt
  baseline=build_system_prompt(cfg,[])
  header=game[0]['content']
@@ -186,7 +186,7 @@ def test_game_event_has_live_acting_but_no_second_visual_novel_tutorial():
  presentation={'avatarId':'fixture','revision':'7','expressions':[{'name':'curious','desc':'raised eyebrow'}],
                'motions':[],'expressionState':{'name':None,'intensity':0}}
  with patch.object(minecraft,'binding',{'world':'world','account':'player'}):
-  messages=turn.build_messages(state.load(),'',presentation,observation={'kind':'minecraft','state':{'health':20}})
+  messages=prompt_projection.build_messages(state.load(),'',presentation,observation={'kind':'minecraft','state':{'health':20}})
  current_face=next(m['content'] for m in messages if str(m.get('content','')).startswith('Current face:'))
  assert 'intensity' in current_face
  reminder=next(m['content'] for m in messages if 'Live performance mode remains active' in str(m.get('content','')))

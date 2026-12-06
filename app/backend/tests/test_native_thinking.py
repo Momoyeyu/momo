@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.core import llm, state
-from app.services import checkpoint, turn
+from app.services import checkpoint, turn, prompt_projection
 from test_llm_stream import _patch
 
 DS = {"url": "https://api.deepseek.com", "model": "deepseek-chat", "key": "test"}
@@ -162,7 +162,7 @@ def test_react_roundtrips_empty_and_multitool_reasoning_without_persisting(monke
     assert [m["reasoning_content"] for m in assistant] == ["private", ""]
     assert "private" not in json.dumps(events)
     assert "private" not in json.dumps(checkpoint.live_messages())
-    assert all("reasoning_content" not in m for m in turn.build_messages(cfg, "Again"))
+    assert all("reasoning_content" not in m for m in prompt_projection.build_messages(cfg, "Again"))
 
 
 def test_reasoning_only_completion_is_bounded_without_failed_history(monkeypatch):

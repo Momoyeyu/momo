@@ -148,15 +148,15 @@ def guard_request(cfg, messages, tools, *, cancelled, extra_messages=()):
 
 
 def _summary_messages(state, seg, request, snapshot):
-    from . import turn, checkpoint
+    from . import checkpoint, prompt_projection
     expected = str(snapshot['summary']).strip()
-    summaries = [m['content'] for m in (request or []) if m.get('role') == 'system' and m.get('content','').startswith(turn.SUMMARY_PREFIX)]
-    if request is None or summaries != ([turn.SUMMARY_PREFIX + expected] if expected else []):
-        return turn.build_messages(state, '', history_rows=seg, for_compact=True, summary_override=expected)
+    summaries = [m['content'] for m in (request or []) if m.get('role') == 'system' and m.get('content','').startswith(prompt_projection.SUMMARY_PREFIX)]
+    if request is None or summaries != ([prompt_projection.SUMMARY_PREFIX + expected] if expected else []):
+        return prompt_projection.build_messages(state, '', history_rows=seg, for_compact=True, summary_override=expected)
     # Same system/header and tools as the actual foreground prefix. Only retain
     # matching source rows; no recalled content or late plugin facts from another turn.
     first = next((i for i, m in enumerate(request) if m['role'] != 'system'), len(request))
-    return [dict(m) for m in request[:first]] + turn._merge_assistant([checkpoint.context_message(r) for r in seg])
+    return [dict(m) for m in request[:first]] + prompt_projection.merge_assistant([checkpoint.context_message(r) for r in seg])
 
 
 def _bounded_summary_messages(state, seg, snapshot, target):
@@ -176,7 +176,7 @@ def _bounded_summary_messages(state, seg, snapshot, target):
 
 
 def compress_once(request=None, tools=None, *, hard=False) -> bool:
-    from . import checkpoint, intro, turn
+    from . import checkpoint, intro, prompt_projection
     if intro.restricted():
         return False
     state = load_state()
@@ -203,11 +203,11 @@ def compress_once(request=None, tools=None, *, hard=False) -> bool:
                 return False
             policy = Policy(llm_cfg, checkpoint.audience(), tools)
     header = _summary_messages(state, [], request, snapshot)
-    header = [m for m in header if not str(m.get('content','')).startswith(turn.SUMMARY_PREFIX)]
+    header = [m for m in header if not str(m.get('content','')).startswith(prompt_projection.SUMMARY_PREFIX)]
     # The previous summary is replaced by the candidate, not retained beside it.
     # Count it as compressible input while keeping tool rounds/pixel reservations
     # in the fixed overhead. The actual rebuilt request still passes the guard.
-    without_summary = [m for m in (request or []) if not (m.get('role') == 'system' and isinstance(m.get('content'), str) and m['content'].startswith(turn.SUMMARY_PREFIX))]
+    without_summary = [m for m in (request or []) if not (m.get('role') == 'system' and isinstance(m.get('content'), str) and m['content'].startswith(prompt_projection.SUMMARY_PREFIX))]
     overhead = max(estimate(header, tools), estimate(without_summary, tools)-estimate(history) if request else 0)
     selected = policy.select(history, Budget.from_config(llm_cfg), overhead, hard=hard, previous_summary_size=len(old_summary.encode('utf-8')))
     fold_n = choose_latest(history, selected) if selected is not None else 0
@@ -221,7 +221,7 @@ def compress_once(request=None, tools=None, *, hard=False) -> bool:
         # Foreground tools, pixels and current goals still occupy their full
         # budget. They are not sources for the history maintenance request.
         available = budget.safe - math.ceil(budget.window * .02) - overhead - estimate(history[fold_n:])
-        target = min(6000, int(available) - len(turn.SUMMARY_PREFIX.encode()) - 128)
+        target = min(6000, int(available) - len(prompt_projection.SUMMARY_PREFIX.encode()) - 128)
         if target < 256:
             return False
     def prepare(prefix):
@@ -266,7 +266,7 @@ def compress_once(request=None, tools=None, *, hard=False) -> bool:
 
 
 def _recompress_summary(llm_cfg, request, tools, snapshot, policy):
-    from . import turn, checkpoint
+    from . import checkpoint, prompt_projection
     old = str(snapshot['summary'] or '').strip()
     if not request or not old:
         return None
@@ -274,9 +274,9 @@ def _recompress_summary(llm_cfg, request, tools, snapshot, policy):
     if estimate(request, tools) <= budget.safe:
         return None
     fixed = [m for m in request if not (m.get('role') == 'system'
-             and isinstance(m.get('content'), str) and m['content'].startswith(turn.SUMMARY_PREFIX))]
+             and isinstance(m.get('content'), str) and m['content'].startswith(prompt_projection.SUMMARY_PREFIX))]
     target = min(int(len(old.encode()) * .6), budget.safe - estimate(fixed, tools)
-                 - len(turn.SUMMARY_PREFIX.encode()) - 128)
+                 - len(prompt_projection.SUMMARY_PREFIX.encode()) - 128)
     if target < 256:
         return None  # More than the old summary must be folded; retain the normal path.
     # Only the previous summary is a source here. Current pixels, goal receipts,

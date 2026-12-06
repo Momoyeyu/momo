@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.core import llm
-from app.services import checkpoint, turn
+from app.services import checkpoint, turn, prompt_projection
 
 
 def acknowledge_events(events):
@@ -171,7 +171,7 @@ def test_tool_memory_update_dispatch():
 
 def test_merge_assistant_groups_sentences_per_turn():
     """回放给 LLM 前，同回合的多句 assistant 必须合并成一条。"""
-    merged = turn._merge_assistant(
+    merged = prompt_projection.merge_assistant(
         [
             {"role": "user", "text": "问1", "at": "t", "runId": "run1"},
             {"role": "assistant", "text": "答1。", "at": "t", "runId": "run1"},
@@ -251,7 +251,7 @@ def test_unanswered_failure_is_not_in_backlog_or_next_prompt(monkeypatch):
     assert checkpoint.live_messages() == before
     assert all(
         m.get("content") != "failed message"
-        for m in turn.build_messages(turn.load_state(), "retry")
+        for m in prompt_projection.build_messages(turn.load_state(), "retry")
     )
 
 

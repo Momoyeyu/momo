@@ -1,6 +1,6 @@
 import copy
 import pytest
-from app.services.turn import ContextMessages
+from app.services.prompt_projection import ContextMessages
 from app.services.context_policy import Budget, estimate_request
 from app.services.prefix_budget import MeasuredPrefixes
 

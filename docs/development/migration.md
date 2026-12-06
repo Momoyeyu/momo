@@ -10,6 +10,10 @@ Electron main 管理窗口、单实例、资源入口和 Python 子进程。沙�
 
 ## 开发与安装资源
 
+从源码运行用 Node 22.19 或更高版本。在 `app/harness` 执行 `npm ci --ignore-scripts` 和 `npm run build` 得到 `dist/cli.mjs`。后端开发服务器默认读取这个入口，浏览器回归同样经过 Pi。桌面打包由 `prepare-plugin-runtime.py` 生成并收集 Pi 入口和许可证，安装包使用自带的 Node。
+
+升级既有档案时，首次启动会在 `data/migrations` 写入经过完整性检查的 SQLite 备份，然后启用 Pi。运行中的调度、命令回执、可见对白和记忆继续由后端持久化，Pi 的模型工作上下文单独记录。用隔离档案恢复旧快照的步骤见 [会话内核说明](../../app/harness/README.md#existing-profiles-and-rollback)。
+
 macOS arm64 先交付候选。Electron 45.2.3 / Forge 8.0.1；shell strict TypeScript 编译，现有 Vite 构建 renderer，不增加第二套 Vite 插件管线。Forge 使用 hoisted pnpm 布局，按白名单打入 `.desktop` 和 `frontend/dist`；Python / Node / 模型 / 插件 / helper 放在 asar 外。普通玩家不用安装 Python、Node 或 Docker。
 
 ```sh

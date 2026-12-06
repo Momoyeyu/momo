@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core import db, state, llm
-from app.services import onboarding, checkpoint, memory
+from app.services import onboarding, checkpoint, memory, prompt_projection
 from conftest import add_turn
 
 client = TestClient(app)
@@ -307,14 +307,14 @@ def test_session_switch_during_prompt_build_cannot_land_old_turn(monkeypatch):
 
     configured()
     seen_opening()
-    original = turn.build_messages
+    original = prompt_projection.build_messages
 
     def switching(*args, **kwargs):
         messages = original(*args, **kwargs)
         invalidate_generation()
         return messages
 
-    monkeypatch.setattr(turn, "build_messages", switching)
+    monkeypatch.setattr(prompt_projection, "build_messages", switching)
     monkeypatch.setattr(
         llm,
         "chat_stream",

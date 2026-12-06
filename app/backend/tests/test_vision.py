@@ -3,7 +3,7 @@ import asyncio,base64,io,json
 import pytest,httpx
 from PIL import Image
 from app.core import db,state
-from app.services import vision,checkpoint,turn
+from app.services import vision,checkpoint,turn, prompt_projection
 from app.services.context_policy import estimate
 from app.services.archive import export_data,import_data
 
@@ -52,8 +52,8 @@ def test_history_compact_reopen_backup():
     checkpoint.begin_turn('look',gen,at);rid=checkpoint.current_run(gen,at);vision.bind(rid,[item['id']],'owner')
     checkpoint.append_sentence('It is red.',gen,at);checkpoint.acknowledge(rid,'It is red.',gen);checkpoint.finish_turn(gen,at)
     assert checkpoint.live_messages()[0]['images'][0]['id']==item['id']
-    assert item['id'] not in json.dumps(turn.build_messages(state.load(),'what color?'))
-    compact=turn.build_messages(state.load(),'',for_compact=True)
+    assert item['id'] not in json.dumps(prompt_projection.build_messages(state.load(),'what color?'))
+    compact=prompt_projection.build_messages(state.load(),'',for_compact=True)
     assert item['id'] in json.dumps(compact) and 'image_url' not in json.dumps(compact)
     assert json.loads(vision.read_tool({'imageId':item['id']}))=={'imageId':item['id']}
     with checkpoint.audience_scope('other'):
@@ -94,7 +94,7 @@ def test_deletion_is_durable_but_keeps_reference():
     vision.remove_image(item['id'])
     assert vision.for_run(rid)[0]['unavailable']
     with pytest.raises(vision.VisionError):vision.body(item['id'])
-    assert 'image_url' not in json.dumps(turn.build_messages(state.load(),'what was it?'))
+    assert 'image_url' not in json.dumps(prompt_projection.build_messages(state.load(),'what was it?'))
 
 
 def test_incoming_qq_images_match_the_admitted_event_and_conversation(monkeypatch, enabled_qq_mod):
@@ -291,12 +291,12 @@ def test_default_32k_turn_selects_readable_resolution_with_real_guard(monkeypatc
     from app.services.context_policy import Budget
     configured();values=state.load();values['settings']['llm'].update(contextWindow=32768,maxOutputTokens=4096);state.write_state(values)
     cfg=values['settings']['llm'];budget=Budget.from_config(cfg)
-    monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'')
+    monkeypatch.setattr(prompt_projection,'build_system_prompt',lambda *a,**k:'')
     declared=turn.TOOLS + [{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}]
-    overhead=estimate(turn.build_messages(values,'Observe.'),declared)
+    overhead=estimate(prompt_projection.build_messages(values,'Observe.'),declared)
     header_size=budget.safe-available-overhead
-    monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*header_size)
-    assert estimate(turn.build_messages(values,'Observe.'),declared)==budget.safe-available
+    monkeypatch.setattr(prompt_projection,'build_system_prompt',lambda *a,**k:'H'*header_size)
+    assert estimate(prompt_projection.build_messages(values,'Observe.'),declared)==budget.safe-available
     monkeypatch.setattr(computer_tools,'require_local',lambda:'adaptive-turn')
     monkeypatch.setattr(computer_tools,'declarations',lambda *_:[{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}])
     # A narrow window may become square before the helper captures it.
@@ -339,10 +339,10 @@ def test_proactive_turn_reduces_large_snapshot_without_waiting_or_resetting_ttl(
     from app.services.context_policy import Budget
     configured();values=state.load();values['settings']['llm'].update(contextWindow=32768,maxOutputTokens=4096);state.write_state(values)
     cfg=values['settings']['llm'];observation={'source':'fixture','observedAt':1}
-    monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'')
-    overhead=estimate(turn.build_messages(values,'',observation=observation),[])
+    monkeypatch.setattr(prompt_projection,'build_system_prompt',lambda *a,**k:'')
+    overhead=estimate(prompt_projection.build_messages(values,'',observation=observation),[])
     header_size=Budget.from_config(cfg).safe-6000-overhead
-    monkeypatch.setattr(turn,'build_system_prompt',lambda *a,**k:'H'*header_size)
+    monkeypatch.setattr(prompt_projection,'build_system_prompt',lambda *a,**k:'H'*header_size)
     monkeypatch.setattr(computer_tools,'require_local',lambda:'reaction-turn')
     monkeypatch.setattr(computer_tools,'declarations',lambda *_:[])
     monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
@@ -508,7 +508,7 @@ def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
         add_turn(f"History question {index}. " + "过往对话。" * 90,
                  f"History reply {index}. " + "较早回复。" * 90)
     history_count = len(checkpoint.context_rows(limit=None))
-    messages = turn.build_messages(values, 'Describe the latest picture.', source='qq', image_ids=[item['id']])
+    messages = prompt_projection.build_messages(values, 'Describe the latest picture.', source='qq', image_ids=[item['id']])
     assert estimate(messages) <= Budget.from_config(cfg).safe
     calls = []
 

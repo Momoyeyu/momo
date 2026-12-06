@@ -7,7 +7,7 @@ import time
 import pytest
 from app.core import db
 from app.core.plugin_host import PluginHost
-from app.services import capability,checkpoint,coordinator,social_media,social_tools
+from app.services import capability,checkpoint,coordinator,social_media,social_tools, prompt_projection
 from app.services.coordinator import Coordinator
 from app.services.social import social
 from conftest import configured_native_social
@@ -1187,7 +1187,7 @@ def test_received_qq_sticker_fits_real_tools_before_provider(full_chain, monkeyp
     token = coordinator.current_run.set(row['run_id'])
     try:
         with checkpoint.audience_scope(audience):
-            before = turn.build_messages(config, qq_context.model_input(row['run_id'], row['text']),
+            before = prompt_projection.build_messages(config, qq_context.model_input(row['run_id'], row['text']),
                 presentation=None, source='qq', image_ids=[stored['id']], plugin_context=context)
             decls = [tool for tool in turn.TOOLS if tool['function']['name'] != 'attention_control'] + social_tools.declarations(source='qq')
             assert estimate_request(before,decls) > Budget.from_config(cfg).safe

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import pytest
 
 from app.core import db
-from app.services import checkpoint, memory, turn
+from app.services import checkpoint, memory, turn, prompt_projection
 from app.services.coordinator import Coordinator, CoordinationError
 from conftest import configured_native_social, set_qq_owner
 
@@ -687,13 +687,13 @@ def test_delayed_plugin_context_revalidates_owner_binding_before_private_history
 
     monkeypatch.setattr(core.host, "request", transport)
     monkeypatch.setattr(llm, "chat_stream", provider)
-    original_build = turn.build_messages
+    original_build = prompt_projection.build_messages
 
     def build(*args, **kwargs):
         assembled.append(True)
         return original_build(*args, **kwargs)
 
-    monkeypatch.setattr(turn, "build_messages", build)
+    monkeypatch.setattr(prompt_projection, "build_messages", build)
     try:
         core.enter("client-one")
         core.event("inbox", event)

@@ -10,7 +10,7 @@ const executable = process.env.MOMO_E2E_APP;
 if (!executable) throw Error("Set MOMO_E2E_APP to a packaged executable");
 const modDirectory = process.argv[2];
 const profile = await mkdtemp(path.join(tmpdir(), "momo-electron-smoke-"));
-const evidence = path.resolve(".workbuddy/electron-smoke");
+const evidence = path.resolve("target/native-smoke");
 await mkdir(evidence, { recursive: true });
 const provider = createServer(async (req, res) => {
   let raw = "";

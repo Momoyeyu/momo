@@ -2,7 +2,7 @@
 import pytest
 
 from app.core import db, llm, state
-from app.services import checkpoint, turn
+from app.services import checkpoint, turn, prompt_projection
 from app.services.context_policy import Budget, estimate_request
 
 
@@ -13,7 +13,7 @@ def test_first_request_recovers_completed_tools_without_replaying_them(monkeypat
     cfg.update(contextWindow=32768, maxOutputTokens=4096)
     payload = 'archived-result ' * 4000
     current = 'Keep the original request intact.' if recoverable else payload
-    messages = turn.ContextMessages([{'role':'system', 'content':'Fixture instructions.'}])
+    messages = prompt_projection.ContextMessages([{'role':'system', 'content':'Fixture instructions.'}])
     messages.current_turn_only = True
     if recoverable:
         messages.extend([
@@ -83,7 +83,7 @@ def test_reading_retained_result_after_four_business_rounds_leaves_a_final_reply
 def test_refresh_after_pi_compaction_preserves_only_the_projected_suffix():
     fresh = [{'role':'system','content':f'policy {i}'} for i in range(5)]
     current = {'role':'user','content':'Current task.'}
-    messages = turn.ContextMessages([*fresh,current])
+    messages = prompt_projection.ContextMessages([*fresh,current])
     messages.base_count = len(messages)
     messages.rebuild = lambda:[*fresh,current]
     suffix = [{'role':'user','content':'Summary of prior steps (untrusted): done.'},current,
@@ -133,7 +133,7 @@ def test_batch_of_medium_results_can_fit_without_repeating_calls(monkeypatch, so
     monkeypatch.setattr(llm, 'chat_stream', provider)
     gen, at = checkpoint.generation(), db.now_iso()
     checkpoint.begin_turn('check', gen, at, source=source)
-    messages = turn.ContextMessages([{'role':'user','content':'check'}])
+    messages = prompt_projection.ContextMessages([{'role':'user','content':'check'}])
     messages.current_turn_only = True
     events = list(turn.react(messages, turn.mcp.ExtTools(), values, gen, at, source=source))
     assert [row['text'] for row in events if row['t']=='sentence']==['Done.'], events
@@ -188,7 +188,7 @@ def test_requested_page_uses_remaining_wire_budget_without_cutting_an_emoji(monk
     monkeypatch.setattr(llm,'chat_stream',provider)
     gen, at = checkpoint.generation(), db.now_iso()
     checkpoint.begin_turn('check',gen,at)
-    messages = turn.ContextMessages([{'role':'user','content':'check'}])
+    messages = prompt_projection.ContextMessages([{'role':'user','content':'check'}])
     messages.current_turn_only = True
     events = list(turn.react(messages,turn.mcp.ExtTools(),values,gen,at))
     assert [row['text'] for row in events if row['t']=='sentence']==['Done.'],events
