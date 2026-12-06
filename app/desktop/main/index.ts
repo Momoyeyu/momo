@@ -10,6 +10,7 @@ import {
   screen,
   globalShortcut,
 } from "electron";
+import { createPetRecovery } from "./pet-recovery.ts";
 import { WindowModeController } from "./window-mode.ts";
 import { createDialogTexts } from "./dialog-locale.ts";
 import type { RuntimeConnection, WindowState } from "../contracts.ts";
@@ -85,8 +86,11 @@ else {
         : path.join(app.getAppPath(), "resources");
       window = createWindow(getTexts);
       const permissionGuide = createPermissionGuide(window);
-      const publishWindowState = (state: WindowState) =>
-        window?.webContents.send("momo:window-state", state);
+      const mainWindow = window;
+      const publishWindowState = (state: WindowState) => {
+        if (!mainWindow.isDestroyed() && !mainWindow.webContents.isCrashed())
+          mainWindow.webContents.send("momo:window-state", state);
+      };
       modes = new WindowModeController(
         window,
         () => screen.getDisplayMatching(window!.getBounds()).workArea,
@@ -200,59 +204,86 @@ else {
           )
         )
           throw new Error("Runtime access denied");
-        if (!backend) throw new Error("Backend unavailable");
+        if (quitting || !connection || !backend)
+          throw new Error("Backend unavailable");
         return backend.start();
       });
-      while (!quitting) {
-        try {
-          const resources = resourcePaths(root);
-          backend = new BackendProcess({
-            command: resources.backend,
-            dataDir: path.join(dataRoot, "data"),
-            resourcesDir: resources.models,
-            onFailure: () => {
-              if (!quitting && window)
-                void getTexts()
-                  .then((texts) =>
-                    dialog.showMessageBox(window!, {
-                      type: "error",
-                      message: texts.stopped,
-                      detail: texts.reconnect,
-                      buttons: [texts.quit],
-                    }),
-                  )
-                  .then(() => app.quit());
-            },
-          });
-          const runtime = await backend.start();
-          endpoint = runtime.baseUrl;
-          connection = runtime;
-          await getTexts();
-          await window.loadURL("momo://app/index.html");
-          return;
-        } catch (error) {
-          console.error(
-            "momo startup failed:",
-            error instanceof Error ? error.message : "Unknown startup error",
-          );
-          await backend?.stop();
-          backend = undefined;
-          connection = undefined;
-          const texts = await getTexts();
-          const result = await dialog.showMessageBox({
-            type: "error",
-            message: texts.failed,
-            detail: texts.help,
-            buttons: [texts.retry, texts.quit],
-            defaultId: 0,
-            cancelId: 1,
-          });
-          if (result.response !== 0) {
-            app.quit();
+      const openMainWindow = async () => {
+        while (!quitting && !mainWindow.isDestroyed()) {
+          try {
+            const resources = resourcePaths(root);
+            backend = new BackendProcess({
+              command: resources.backend,
+              dataDir: path.join(dataRoot, "data"),
+              resourcesDir: resources.models,
+              onFailure: () => {
+                if (!quitting && window)
+                  void getTexts()
+                    .then((texts) =>
+                      dialog.showMessageBox(window!, {
+                        type: "error",
+                        message: texts.stopped,
+                        detail: texts.reconnect,
+                        buttons: [texts.quit],
+                      }),
+                    )
+                    .then(() => app.quit());
+              },
+            });
+            const runtime = await backend.start();
+            if (quitting || mainWindow.isDestroyed()) return;
+            endpoint = runtime.baseUrl;
+            connection = runtime;
+            await getTexts();
+            await mainWindow.loadURL("momo://app/index.html");
             return;
+          } catch (error) {
+            console.error(
+              "momo startup failed:",
+              error instanceof Error ? error.message : "Unknown startup error",
+            );
+            await backend?.stop();
+            backend = undefined;
+            connection = undefined;
+            if (quitting || mainWindow.isDestroyed()) return;
+            const texts = await getTexts();
+            const result = await dialog.showMessageBox({
+              type: "error",
+              message: texts.failed,
+              detail: texts.help,
+              buttons: [texts.retry, texts.quit],
+              defaultId: 0,
+              cancelId: 1,
+            });
+            if (result.response !== 0) {
+              app.quit();
+              return;
+            }
           }
         }
-      }
+      };
+      const recoverPet = createPetRecovery({
+        active: () => !quitting && !mainWindow.isDestroyed(),
+        isPet: () => modes?.getState().mode === "pet",
+        stop: async () => {
+          connection = undefined;
+          endpoint = "";
+          await backend?.stop();
+        },
+        reopen: async () => {
+          modes?.recover();
+          await openMainWindow();
+        },
+      });
+      mainWindow.webContents.on("render-process-gone", (_event, details) => {
+        void recoverPet(details.reason).catch(() => {
+          console.error(
+            "Unable to recover the desktop pet after renderer loss",
+          );
+          if (!quitting) app.quit();
+        });
+      });
+      await openMainWindow();
     })
     .catch(async (error) => {
       console.error(

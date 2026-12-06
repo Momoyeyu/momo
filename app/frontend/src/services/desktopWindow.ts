@@ -101,8 +101,8 @@ export async function setDesktopMode(mode:'chat'|'pet', allowObservation=false){
   // An IPC error does not establish which window the player is now seeing.
   // Keep the backend restricted unless the live shell confirms its actual mode.
   try {
-   const actual=await bridge.getWindowState();
-   if(request===modeRequest){switching=0;publish(actual);}
+   const actual=await bridge.getWindowState?.();
+   if(request===modeRequest){switching=0;if(actual)publish(actual);}
   } catch { if(request===modeRequest)switching=0; }
   throw error;
  }

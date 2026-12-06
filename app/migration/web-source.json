@@ -1,7 +1,7 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "6d26d3c24a8992cdf22ee6aadbfdabf343a3de20",
+  "revision": "d6a9444bbcc139a79ce46b3d880f75efeea90f7a",
   "checks": [
     "Pet-only display observation, live authorization, and fresh visual input verified with isolated fixtures"
   ],
@@ -3843,7 +3843,7 @@
     },
     "app/frontend/src/services/desktopWindow.ts": {
       "source": "frontend/src/services/desktopWindow.ts",
-      "sha256": "cbb4048ea4c0d1105c6238d84427356a6ddddb8c1606b2e59314619d6f8bf681",
+      "sha256": "0a87bda71199421a5378ef220529f7e6ca26253c075d717dff31f87c2611d347",
       "mode": 33188
     },
     "app/frontend/src/services/extClient.ts": {
