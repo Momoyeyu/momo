@@ -19,6 +19,10 @@ test('game control brings the same meeting into desktop pet once per connection'
    onWindowStateChanged:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
   };
  },baseURL!);
+ const automaticVisits: {mode:string;observation:boolean}[] = [];
+ await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:true,blocked:[]}}));
+ await page.route('**/api/computer/access/system',r=>r.fulfill({json:{screenPermission:true,inputPermission:true}}));
+ await page.route('**/api/computer/desktop/presence',r=>{automaticVisits.push(r.request().postDataJSON());return r.fulfill({json:{ok:true}});});
  const session={id:'game-one',pid:8123,world:'local:test',account:'test',playerName:'Player',worldName:'Fixture',ready:true};
  let permissions:string[]=[],generation=0,paused=false;
  const status=()=>({active:!!permissions.length,sessionId:permissions.length?session.id:null,generation,permissions,paused,autonomous:false,decisionNeeded:false,tasks:[],goal:null});
@@ -45,6 +49,7 @@ test('game control brings the same meeting into desktop pet once per connection'
  await panel.getByRole('switch',{name:zh.minecraft.play,exact:true}).click();
  await start();
  await expect(page.locator('html')).toHaveClass(/desktop-pet/);
+ await expect.poll(()=>automaticVisits.at(-1)).toMatchObject({mode:'pet',observation:false});
  expect(await lease()).toBe(owner);
  await expect(page.locator('html')).toHaveAttribute('data-game-overlay','true');
  await expect(page.locator('.dialog-box')).toBeHidden();
@@ -89,6 +94,8 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:true,blocked:[]}}));
  await page.route('**/api/computer/access/system',r=>r.fulfill({json:{screenPermission:true,inputPermission:true,applications:[]}}));
  await page.route('**/api/computer/access/precheck',r=>r.fulfill({json:{missing:[]}}));
+ const presence: {mode:string;observation:boolean}[] = [];
+ await page.route('**/api/computer/desktop/presence', r => {presence.push(r.request().postDataJSON());return r.fulfill({json:{ok:true}});});
  let observing=false,allowed=true,desktopError='',reacting=false;let requests=0,frames=0;
  const computerStatus=()=>({observing:false,desktopAllowed:allowed,desktopAccessGranted:true,desktopError,proactive:reacting,reactions:reacting});
  await page.route('**/api/computer/settings',r=>{const data=r.request().postDataJSON();expect(data.proactive).toBe(data.reactions);reacting=data.proactive;return r.fulfill({json:computerStatus()});});
@@ -117,6 +124,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.getByRole('button',{name:copy.desktop.enter,exact:true}).click();
  await page.setViewportSize({width:360,height:520});
  await expect(page.locator('html')).toHaveClass(/desktop-pet/);
+ await expect.poll(()=>presence.at(-1)).toMatchObject({mode:'pet',observation:true});
  await expect(proactive).toHaveAttribute('aria-pressed','true');
  await proactive.click();await expect(proactive).toHaveAttribute('aria-pressed','false');
  const stoppedFrames=frames;await page.waitForTimeout(2800);expect(frames).toBe(stoppedFrames);
@@ -212,13 +220,50 @@ test('pet mode and its return control work with desktop access declined',async({
  await page.route('**/api/extensions/activities',r=>r.fulfill({json:{enabled:{computer:false,browser:false,minecraft:false},supported:{computer:true,browser:true,minecraft:false}}}));
  await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:false,blocked:[]}}));
  await page.route('**/api/computer/status',r=>r.fulfill({json:{desktopAllowed:true,desktopAccessGranted:false,proactive:true,reactions:true}}));
- const frames:string[]=[];page.on('request',r=>{if(r.url().includes('/api/computer/desktop/frame'))frames.push(r.url());});
+ const records: {mode: string; observation: boolean; revision: number}[] = [];
+ const sideEffects: string[] = [];
+ let missing: string[] = ['screen'];
+ await page.route('**/api/computer/access/precheck', r => {
+   expect(r.request().postDataJSON().operation).toBe('observe');
+   return r.fulfill({json:{missing}});
+ });
+ await page.route('**/api/computer/desktop/presence', async r => {
+   records.push(r.request().postDataJSON());
+   await r.fulfill({json:{ok:true}});
+ });
+ page.on('request', r => {
+   if (/\/api\/(computer\/(desktop\/frame|frames|start|access\/consent)|chat(?:$|\/screen-reaction))$/.test(new URL(r.url()).pathname)) sideEffects.push(r.url());
+ });
  await bootChat(page);
- await page.getByRole('button',{name:zh.desktop.enter,exact:true}).click();
+ const enter = page.getByRole('button',{name:zh.desktop.enter,exact:true});
+ const rail = page.locator('.desktop-pet-controls');
+ const home = rail.getByRole('button',{name:zh.desktop.return,exact:true});
+ // The same native pet can run with no camera grant.
+ await enter.click();
+ await page.getByRole('button',{name:zh.petObservation.companion,exact:true}).click();
  await expect(page.locator('html')).toHaveClass(/desktop-pet/);
- const rail=page.locator('.desktop-pet-controls');
- await expect(rail.getByRole('button',{name:zh.desktop.observe,exact:true})).toHaveCount(0);
- await rail.getByRole('button',{name:zh.desktop.return,exact:true}).click();
+ await expect.poll(()=>records.at(-1)).toMatchObject({mode:'pet',observation:false});
+ await home.click();
  await expect(page.locator('html')).not.toHaveClass(/desktop-pet/);
- expect(frames).toEqual([]);
+ // Cancelling the screen-only system permission flow also enters as a companion.
+ await enter.click();
+ await page.getByRole('button',{name:zh.petObservation.allow,exact:true}).click();
+ const prompt = page.getByRole('dialog',{name:zh.desktopAccess.requestTitle});
+ await expect(prompt.getByText(zh.desktopAccess.screen,{exact:true})).toBeVisible();
+ await expect(prompt.getByText(zh.desktopAccess.input,{exact:true})).toHaveCount(0);
+ await expect(prompt.getByText(zh.desktopAccess.title,{exact:true})).toHaveCount(0);
+ await prompt.getByRole('button',{name:zh.petObservation.companion,exact:true}).click();
+ await expect(page.locator('html')).toHaveClass(/desktop-pet/);
+ await expect.poll(()=>records.at(-1)).toMatchObject({mode:'pet',observation:false});
+ await home.click();
+ // A new explicit choice authorizes this visit only. The UI never captures or starts a turn.
+ missing = [];
+ await enter.click();
+ await page.getByRole('button',{name:zh.petObservation.allow,exact:true}).click();
+ await expect.poll(()=>records.at(-1)).toMatchObject({mode:'pet',observation:true});
+ const granted = records.at(-1)!.revision;
+ await page.reload();
+ await expect.poll(()=>records.at(-1)).toMatchObject({mode:'chat',observation:false});
+ expect(records.at(-1)!.revision).toBeGreaterThan(granted);
+ expect(sideEffects).toEqual([]);
 });

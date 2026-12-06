@@ -45,6 +45,7 @@ export const zh = {
     "pending": "待验证",
     "grantedOff": "未授权"
   },
+  petObservation: {"title": "允许 momo 查看屏幕？", "description": "桌宠模式下，momo 可在对话需要时截图。返回聊天窗口后，本次许可结束。", "allow": "允许本次观察", "companion": "仅陪伴", "error": "暂时无法启用屏幕观察。"},
   desktop: {"startObservation": "开始观察", "stopObservation": "停止观察", "observe": "观察桌面", "observing": "观察已开启", "otherActivities": "浏览器与游戏", "halfBody": "半身", "controls": "桌宠工具栏", "expandDialog": "展开对话框", "collapseDialog": "收起对话框", "enter": "进入桌面", "return": "返回 chat", "enterHint": "让 momo 留在桌面陪伴你。看屏幕与操作应用独立，点击和输入需要授权。", "drag": "拖动 momo 的身体可移动桌宠。", "clickThrough": "鼠标穿透", "clickThroughHint": "穿透人物与空白区域；工具栏和展开的对话框仍可操作。", "error": "无法切换桌面模式。请先退出全屏后重试。", "operate": "操作应用", "operateHint": "桌面授权生效后，momo 可按任务查看和操作应用。", "observeHint": "momo 可以直接查看你当前看到的屏幕。点击暂停或恢复；这不授予点击和输入权限。", "observationPaused": "观察已禁止", "observationUnavailable": "观察暂不可用", "screenPermissionHint": "需要 macOS 录屏许可。系统设置会在首次需要时打开；完成后点击重试。", "observationLoading": "正在读取状态", "pauseObservationHint": "点击禁止 momo 看屏幕；这不会改变应用操作的授权。", "resumeObservationHint": "点击允许 momo 看屏幕；点击、输入仍需要单独的应用授权。", "retryObservationHint": "目前无法读取画面。点击重试；这不会申请应用操作授权。"},
   activities: {
     platformUnsupported: "此平台暂不支持","title": "一起做点什么", "computerSummary": "观察与陪伴你的桌面", "browserSummary": "连接你已打开的浏览器", "minecraftSummary": "加入当前角色与世界", "disabled": "未启用", "empty": "先在设置中启用一个活动插件。"},

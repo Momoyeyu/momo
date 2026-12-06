@@ -483,6 +483,23 @@ export interface paths {
         patch: operations["desktop_observation_preference_api_computer_desktop_observation_patch"];
         trace?: never;
     };
+    "/api/computer/desktop/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Desktop Presence */
+        post: operations["desktop_presence_api_computer_desktop_presence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/computer/frames": {
         parameters: {
             query?: never;
@@ -2217,6 +2234,22 @@ export interface components {
             /** Leaseid */
             leaseId: string;
         };
+        /** DesktopPresence */
+        DesktopPresence: {
+            /** Clientid */
+            clientId: string;
+            /** Leaseid */
+            leaseId: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "pet" | "chat";
+            /** Observation */
+            observation: boolean;
+            /** Revision */
+            revision: number;
+        };
         /** FaceIn */
         FaceIn: {
             /**
@@ -3750,6 +3783,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ObservationPreference"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    desktop_presence_api_computer_desktop_presence_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopPresence"];
             };
         };
         responses: {

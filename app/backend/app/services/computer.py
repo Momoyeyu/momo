@@ -1,4 +1,5 @@
 """Ephemeral selected-source observations; reasoning stays in Python's attention lane."""
+from dataclasses import dataclass, replace
 import base64
 import hashlib
 import io
@@ -13,10 +14,19 @@ from .app_permissions import (
     DesktopPermissionError, SystemPermissionRequired, native_desktop, permissions,
     read_system_permissions, require_system_permissions,
 )
-from .coordinator import runtime
+from .coordinator import CoordinationError, runtime
 
 class ComputerError(ValueError):
     pass
+
+@dataclass(frozen=True)
+class DesktopVisit:
+    lease: str
+    epoch: int
+    revision: int
+    mode: str
+    observation: bool
+
 
 class Computer:
     def __init__(self):
@@ -40,6 +50,58 @@ class Computer:
         self.desktop_allowed = True
         self.desktop_error = ''
         self.capture_lock = threading.Lock()
+        self.visit: DesktopVisit | None = None
+
+    def set_presence(self, client, lease, mode, revision, observation):
+        with runtime.condition:
+            if lease != runtime.active_meeting_id():
+                raise CoordinationError('Desktop observation requires the active meeting')
+            runtime.require_meeting(client, lease)
+            with self.lock:
+                old = self.visit
+                if not old or (old.lease, old.epoch) != (lease, runtime.epoch) or revision > old.revision:
+                    self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, mode == 'pet' and observation)
+                    if mode == 'pet' or (old and old.mode == 'pet'):
+                        self.stop('desktop-mode')
+                return {'mode': self.visit.mode, 'observation': self.visit.observation, 'revision': self.visit.revision}
+
+    def pet_visit(self):
+        lease = runtime.active_meeting_id()
+        with self.lock:
+            visit = self.visit
+            if visit and visit.mode == 'pet' and visit.lease == lease and visit.epoch == runtime.epoch:
+                return visit
+        return None
+
+    def revoke_pet_observation(self):
+        with self.lock:
+            if self.visit and self.visit.observation:
+                self.visit = replace(self.visit, observation=False)
+
+    def observe_pet(self, visit, run_id):
+        """Capture one frame for this tool call. A visit alone never starts a capture loop."""
+        from . import computer_tools
+        from .minecraft import minecraft
+        cfg = state.load()['settings']['llm']
+        policy_version, blocked = permissions.screen_filter()
+
+        def validate():
+            if self.pet_visit() != visit or not visit.observation or minecraft.binding:
+                raise ComputerError('computer.revoked')
+            if computer_tools.require_local() != run_id:
+                raise ComputerError('computer.revoked')
+            permissions.screen_filter(version=policy_version)
+            current = state.load()['settings']['llm']
+            if vision.fingerprint(current) != vision.fingerprint(cfg):
+                raise ComputerError('vision.changed')
+            vision.require_enabled(current)
+            require_system_permissions('observe', read_system_permissions(runtime.host))
+
+        with self.capture_lock:
+            validate()
+            result = runtime.host.request('native.screen', {'permit': runtime.host.permit(run_id), 'blocked': blocked})
+            dimensions = computer_tools.stage(base64.b64decode(result['data'], validate=True), validate)
+            return {**dimensions, 'source':'Desktop', 'observedAt':time.time(), 'pixelsFollow':True}
 
     def reload_preferences(self):
         """Only preferences cross boot/restore; never retain pixels or a running observation."""
@@ -140,8 +202,16 @@ class Computer:
 
     def desktop_frame(self):
         """Read the visible display through the current desktop policy."""
+        native = native_desktop()
+        with self.lock:
+            entry = self.visit
         with self.capture_lock:
+            visit = self.pet_visit() if native else None
             with self.lock:
+                if native and self.visit != entry:
+                    raise ComputerError('computer.revoked')
+                if visit and not visit.observation:
+                    raise ComputerError('computer.paused')
                 self.gate()
                 if not native_desktop() and not self.desktop_allowed: raise ComputerError('computer.paused')
                 if self.observing and self.shared_source and not native_desktop():
@@ -172,7 +242,8 @@ class Computer:
                 raw = base64.b64decode(result['data'],validate=True)
                 with self.lock:
                     self.gate()
-                    if generation != self.generation or (not native_desktop() and not self.desktop_allowed):
+                    if (generation != self.generation or (native and self.visit != entry)
+                            or (not native and not self.desktop_allowed)):
                         raise ComputerError('computer.revoked')
                     self.capture(raw,generation,continuous=True,policy_version=policy_version)
                     self.desktop_error = ''
@@ -188,7 +259,9 @@ class Computer:
             self.desktop_allowed = enabled
             self._persist_preferences()
             self.desktop_error = ''
-            if not enabled: self.stop('paused')
+            if not enabled:
+                self.revoke_pet_observation()
+                self.stop('paused')
             return self.snapshot()
 
     def expire_frame(self, generation, observed):
@@ -251,17 +324,20 @@ class Computer:
         """Project pixels once into the regular turn, never a separate inference."""
         from .computer_tools import stage
         with self.lock:
+            frame = self.frame
+            source, observed = self.source, getattr(self, 'observed', None)
             def validate():
-                self.gate()
-                if (generation != self.generation or not self.observing or not self.proactive
-                        or not self.reactions or not self.frame or time.monotonic()-self.last > 15):
-                    raise ComputerError('computer.revoked')
-                self.validate_frame()
+                with self.lock:
+                    self.gate()
+                    if (generation != self.generation or not self.observing or not self.proactive
+                            or not self.reactions or not frame or self.frame is not frame or time.monotonic()-self.last > 15):
+                        raise ComputerError('computer.revoked')
+                    self.validate_frame()
             validate()
             if self.analyses >= 12: raise ComputerError('computer.budget')
             self.analyses += 1
-            stage(self.frame, validate)
-            return {"source": self.source, "observedAt": self.observed}
+        stage(frame, validate)
+        return {"source": source, "observedAt": observed}
 
 
 computer = Computer()

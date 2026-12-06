@@ -8,6 +8,8 @@ export type PermissionRequest = {
   missing: PermissionKind[];
   operation: DesktopOperation;
   continueAction: () => Promise<void>;
+  screenOnly?: boolean;
+  cancelAction?: () => Promise<void>;
 };
 
 let pending: PermissionRequest | null = null;
@@ -33,7 +35,14 @@ export function clearPermissionRequest(expected: PermissionRequest) {
   return true;
 }
 
-export async function checkDesktopPermissions(operation: DesktopOperation, signal?: AbortSignal): Promise<PermissionKind[]> {
+export async function checkDesktopPermissions(operation: DesktopOperation, signal?: AbortSignal, screenOnly = false): Promise<PermissionKind[]> {
+  if (screenOnly) {
+    const result = await apiJson<{missing: SystemPermission[]}>('/api/computer/access/precheck', {
+      ...jsonInit('POST', {operation:'observe'}), signal,
+    });
+    if (!Array.isArray(result.missing) || result.missing.some(key => key !== 'screen')) throw new Error('Invalid screen permission status');
+    return result.missing;
+  }
   const [system, access] = await Promise.all([
     apiJson<{missing: SystemPermission[]}>('/api/computer/access/precheck', {
       ...jsonInit('POST', {operation}), signal,

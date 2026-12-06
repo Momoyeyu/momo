@@ -183,10 +183,20 @@ class AppPermissions:
             if target is not None and ((plugin == 'browser' and not is_browser(target))
                                        or (not browser_granted and is_browser(target))):
                 raise DesktopPermissionError('Application is outside the granted scope')
-            blocked = set(data['blocked'])
-            if not browser_granted:
-                blocked.update(BROWSER_BUNDLES)
-            return self.version, sorted(blocked)
+            return self._screen_filter(data)
+
+    def screen_filter(self, *, version=None):
+        """The same window exclusions apply to a read-only desktop visit."""
+        with self.lock:
+            if version is not None and version != self.version:
+                raise DesktopPermissionError('Desktop access has changed')
+            return self._screen_filter(self._read())
+
+    def _screen_filter(self, data):
+        blocked = set(data['blocked'])
+        if not data.get('browserGranted', False):
+            blocked.update(BROWSER_BUNDLES)
+        return self.version, sorted(blocked)
 
 
 permissions = AppPermissions()
