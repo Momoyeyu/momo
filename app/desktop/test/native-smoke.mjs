@@ -320,19 +320,36 @@ c.commit()`,
     (await (await api("/api/computer/access")).json()).granted,
     false,
   );
-  await page.getByRole("button", { name: "进入桌面", exact: true }).click();
-  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  const observe = page.locator(".tb-observation");
-  await expect(observe).toHaveAttribute("aria-pressed", "false");
-  await observe.click();
-  const accessAgain = page.getByRole("dialog", {
-    name: "桌面访问",
-    exact: true,
+  const enterDesktop = () =>
+    page.getByRole("button", { name: "进入桌面", exact: true }).click();
+  const companion = () =>
+    page.getByRole("button", { name: "仅陪伴", exact: true }).click();
+  const reportedVisits = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/computer/desktop/presence")
+      reportedVisits.push(request.postDataJSON());
   });
-  await expect(accessAgain).toBeVisible();
-  await accessAgain
-    .getByRole("button", { name: "稍后再说", exact: true })
-    .click();
+  await enterDesktop();
+  await companion();
+  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
+  await expect.poll(() => reportedVisits.at(-1)?.observation).toBe(false);
+  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await enterDesktop();
+  const screenStatus = await (await api("/api/computer/access/system")).json();
+  await page.getByRole("button", { name: "允许本次观察", exact: true }).click();
+  if (!screenStatus.screenPermission) {
+    const rows = page.locator(".desktop-permission-row");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("屏幕录制");
+    await companion();
+  }
+  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
+  await expect
+    .poll(() => reportedVisits.at(-1))
+    .toMatchObject({
+      mode: "pet",
+      observation: screenStatus.screenPermission,
+    });
   assert.equal(
     (await (await api("/api/computer/access")).json()).granted,
     false,
@@ -352,6 +369,14 @@ c.commit()`,
     ).status,
     200,
   );
+  async function enterGrantedPet() {
+    await enterDesktop();
+    if (
+      !(await (await api("/api/computer/access/system")).json())
+        .screenPermission
+    )
+      await companion();
+  }
   const reminder = page.getByRole("dialog", { name: "桌面访问", exact: true });
   await page.addLocatorHandler(reminder, async () => {
     await reminder
@@ -379,10 +404,10 @@ c.commit()`,
   await expect(proactive).toBeVisible();
   await expect(proactive).toHaveAttribute("aria-pressed", "false");
   const proactiveShape = await proactive.locator("svg").innerHTML();
-  await page.getByRole("button", { name: "进入桌面", exact: true }).click();
+  await enterGrantedPet();
   await expect
     .poll(() => page.evaluate(() => window.momoDesktop.getWindowState()))
-    .toEqual({ mode: "pet", clickThrough: false });
+    .toMatchObject({ mode: "pet", clickThrough: false });
   await expect(page.locator("html")).toHaveClass(/desktop-pet/);
   await expect(proactive).toBeVisible();
   assert.equal(await proactive.locator("svg").innerHTML(), proactiveShape);
@@ -482,7 +507,7 @@ c.commit()`,
   );
   await canvasBeforePet.dispose();
   // Preferences survive real native mode transitions and renderer reload.
-  await page.getByRole("button", { name: "进入桌面", exact: true }).click();
+  await enterGrantedPet();
   await expect(page.locator(".dialog-drawer")).toBeVisible();
   await page.getByRole("button", { name: "半身", exact: true }).click();
   await page.getByRole("button", { name: "返回 chat", exact: true }).click();
@@ -496,7 +521,7 @@ c.commit()`,
   await expect(
     page.getByRole("button", { name: "进入桌面", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "进入桌面", exact: true }).click();
+  await enterGrantedPet();
   await expect(
     page
       .locator(".desktop-pet-controls")
