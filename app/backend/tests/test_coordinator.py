@@ -210,3 +210,65 @@ def test_restore_adopts_imported_preferences_without_reactivating(core):
     assert core.mode == 'paused' and core.owner is None
     assert not computer.proactive and computer.reactions and not computer.desktop_allowed
     assert not computer.observing and computer.frame is None
+
+
+@pytest.mark.parametrize('count, text', [(128, 'a'), (8, '界' * 87381 + 'a')], ids=['count', 'utf8-bytes'])
+def test_full_inbox_returns_original_duplicate_and_still_records_group_observations(count, text):
+    core = Coordinator()
+    route = {'peer_id':'group:one','self_id':'self','audience':'qq:test'}
+    first = core.enqueue('qq','account','0',text,**route,attachments=[{'id':'saved'}],
+                         display_text='first', qq_metadata={'note':'original'})
+    for index in range(1, count):
+        core.enqueue('qq','account',str(index),text,**route)
+    repeated = core.enqueue('qq','account','0','changed',**route,display_text='changed')
+    assert repeated == {**first, 'acceptedNew':False}
+    with pytest.raises(CoordinationError, match='inbox is full'):
+        core.enqueue('qq','account','0','!',peer_id='group:another',self_id='self')
+    observation = core.enqueue('qq','account','observed','!',**route,observed=True)
+    assert observation['status'] == 'observed'
+    assert db.query('SELECT COUNT(*) FROM inbox')[0][0] == count + 1
+
+
+def test_observed_group_history_is_trimmed_only_for_its_account_identity_and_peer():
+    core = Coordinator()
+    kept = []
+    for account, self_id, peer in [('other','self','group:one'), ('account','other','group:one'),
+                                   ('account','self','group:two')]:
+        row = core.enqueue('qq',account,'first','elsewhere',self_id=self_id,peer_id=peer,observed=True)
+        kept.append(row['id'])
+    route = {'self_id':'self','peer_id':'group:one'}
+    queued = core.enqueue('qq','account','pending','still waiting',**route)
+    for index in range(101):
+        core.enqueue('qq','account',str(index),'group chatter',**route,observed=True)
+    assert [r[0] for r in db.query("""SELECT raw_external_id FROM inbox WHERE account_id='account'
+                                       AND self_id='self' AND peer_id='group:one' AND status='observed' ORDER BY seq""")] == [
+        str(i) for i in range(1,101)]
+    assert {r[0] for r in db.query('SELECT id FROM inbox')} >= {*kept, queued['id']}
+
+
+def test_releasing_remote_messages_preserves_original_sequence_and_local_head(monkeypatch):
+    from app.services import delivery_ledger, intro
+
+    core = Coordinator()
+    monkeypatch.setattr(intro, 'restricted', lambda:False)
+    remote = core.enqueue('qq','account','first','oldest')
+    local = core.enqueue('meeting','player','second','next')
+    later = core.enqueue('virtual','account','third','last')
+    observed = core.enqueue('qq','account','fourth','group',observed=True)
+    assert delivery_ledger.next_queued()['id'] == local['id']
+
+    core.mode = 'meeting'
+    core.phone_paused = True
+    with core.condition:
+        core._release_held()
+    assert delivery_ledger.incoming_for_run(remote['run_id'])['status'] == 'held_paused'
+    assert delivery_ledger.next_queued()['id'] == local['id']
+
+    core.phone_paused = False
+    with core.condition:
+        core._release_held()
+    for expected in (remote, local, later):
+        assert delivery_ledger.next_queued()['id'] == expected['id']
+        core.inbox_status(expected['id'],'completed')
+    assert delivery_ledger.next_queued() is None
+    assert delivery_ledger.incoming_for_run(observed['run_id'])['status'] == 'observed'

@@ -1,9 +1,9 @@
 {
   "format": "momo-web-source",
   "version": 1,
-  "revision": "0288af96ff2ed42e68a624889bebe1141f448de8",
+  "revision": "7ace9172ae6ad7c6ed19a75136d60c00e57149e3",
   "checks": [
-    "Backend receipt/continuity focused suites passed; frontend build, 283 unit tests and 15 browser tests passed; MCP host and protocol suites passed."
+    "173 inbox, receipt, QQ and restore checks; 286 frontend checks; 234-event SQLite parity replay."
   ],
   "files": {
     "app/.env.example": {
@@ -318,12 +318,12 @@
     },
     "app/backend/app/services/coordinator.py": {
       "source": "backend/app/services/coordinator.py",
-      "sha256": "cf880bcade65f357d605d819b782c7db8dbb7806a453d446d843f000b59d860c",
+      "sha256": "f4aea10ac782003876b99b107608598d66530ade7d2b6f2857ef4464baf81462",
       "mode": 33188
     },
     "app/backend/app/services/delivery_ledger.py": {
       "source": "backend/app/services/delivery_ledger.py",
-      "sha256": "068b95a2478a664d7d93e10d157f43e7423442567181dc2c8160666f4360dad5",
+      "sha256": "c95328e2f0bd7a5129c62f973c892429e947e76ce25b3963bb1751099d2a438c",
       "mode": 33188
     },
     "app/backend/app/services/dialogue_history.py": {
@@ -703,7 +703,7 @@
     },
     "app/backend/tests/test_coordinator.py": {
       "source": "backend/tests/test_coordinator.py",
-      "sha256": "c905c4af637c09c8eec51b293b6a6c891f1346c5e13d60e4927bcbd8d9eea71d",
+      "sha256": "e506850b168f174463886573e6185f1c40391d9f7b6357779eccb13574c7d7c1",
       "mode": 33188
     },
     "app/backend/tests/test_coordinator_edges.py": {
@@ -3546,6 +3546,11 @@
       "sha256": "397037360739160189f978604befe5555996631b7908b901adc995506c16d886",
       "mode": 33188
     },
+    "app/frontend/src/module-boundaries.test.ts": {
+      "source": "frontend/src/module-boundaries.test.ts",
+      "sha256": "ac7adfdd991a4a3c443933afd2b8d584c13d751df32d7417b0a6188d202a96a4",
+      "mode": 33188
+    },
     "app/frontend/src/pages/Backlog.tsx": {
       "source": "frontend/src/pages/Backlog.tsx",
       "sha256": "d424dc5942208a59d22b4fa3fbb031b435ef2dc9e810c0a50eb6509e1631c3b7",
@@ -5232,10 +5237,6 @@
       "mode": 33188
     }
   },
-  "deleted": [
-    "app/frontend/src/components/DesktopPetActivities.tsx",
-    "app/frontend/src/pages/settings/MinecraftCompanion.tsx",
-    "app/frontend/src/services/useMinecraftDecisions.ts"
-  ],
+  "deleted": [],
   "bootstrapRevision": "13022fbf859dda454258b299e96b81284b3d3d59"
 }

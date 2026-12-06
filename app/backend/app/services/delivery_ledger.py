@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import sqlite3
+import uuid
 
 from ..core import db
 
@@ -77,6 +78,85 @@ def retire_after_restore() -> None:
     with db.tx() as c:
         c.execute("UPDATE inbox SET status='interrupted' WHERE status IN ('processing','queued','held_inactive','held_focus','held_paused','held_interrupt')")
         c.execute("UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')")
+
+
+def _inbox_has_room(conn: sqlite3.Connection, text: str) -> bool:
+    count, size = conn.execute("""
+        SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox
+        WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')
+    """).fetchone()
+    return count < 128 and size + len(text.encode("utf-8")) <= 2097152
+
+
+def record_incoming(source, account, external_id, text, *, status, peer_id, sender_id, self_id,
+                    audience, policy_revision, attachments, display_text, qq_metadata) -> dict | None:
+    """Return the original row on redelivery, or None when a new queued message cannot fit."""
+    # Native message IDs are scoped to an account and peer. Keep the original ID for the adapter.
+    canonical = json.dumps([self_id, peer_id, external_id], ensure_ascii=False, separators=(",", ":")) if peer_id else str(external_id)
+    key = (source, account, canonical)
+    observed = status == "observed"
+    with db.tx() as conn:
+        duplicate = conn.execute("SELECT id FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
+        if not observed and not duplicate and not _inbox_has_room(conn, str(text)):
+            return None
+        inserted = conn.execute("""
+            INSERT OR IGNORE INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,
+                sender_id,self_id,audience,policy_revision,raw_external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """, (uuid.uuid4().hex, *key, text, status, uuid.uuid4().hex, db.now_iso(),
+              peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id)))
+        if inserted.rowcount and observed:
+            scope = (account, self_id, peer_id)
+            conn.execute("""
+                DELETE FROM inbox WHERE source='qq' AND status='observed'
+                AND account_id=? AND self_id=? AND peer_id=? AND seq NOT IN (
+                    SELECT seq FROM inbox WHERE source='qq' AND status='observed'
+                    AND account_id=? AND self_id=? AND peer_id=? ORDER BY seq DESC LIMIT 100
+                )
+            """, (*scope, *scope))
+        if inserted.rowcount:
+            conn.execute("""UPDATE inbox SET attachments=?,display_text=?,qq_metadata=?
+                            WHERE source=? AND account_id=? AND external_id=?""",
+                         (json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False), *key))
+        row = conn.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
+    return dict(row) | {"acceptedNew": inserted.rowcount == 1}
+
+
+def queue_observed_if_room(inbox_id: str, text: str) -> bool:
+    """Return False at capacity. An already retired observation is left untouched."""
+    with db.tx() as conn:
+        if not _inbox_has_room(conn, text):
+            return False
+        conn.execute("UPDATE inbox SET status='queued',group_relevant=1 WHERE id=? AND status='observed'", (inbox_id,))
+    return True
+
+
+def set_inbox_status(inbox_id: str, status: str, failure_code: str | None) -> None:
+    with db.tx() as conn:
+        conn.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=?", (status, failure_code, inbox_id))
+
+
+def next_queued() -> sqlite3.Row | None:
+    rows = db.query("SELECT * FROM inbox WHERE status='queued' ORDER BY seq LIMIT 1")
+    return rows[0] if rows else None
+
+
+def incoming_for_run(run_id: str) -> sqlite3.Row | None:
+    rows = db.query("SELECT * FROM inbox WHERE run_id=? ORDER BY seq DESC LIMIT 1", (run_id,))
+    return rows[0] if rows else None
+
+
+def update_waiting_remote(conn: sqlite3.Connection, status: str) -> None:
+    conn.execute("""UPDATE inbox SET status=?
+                    WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt')
+                    AND source IN ('qq','virtual')""", (status,))
+
+
+def requeue_unsubmitted(conn: sqlite3.Connection, item: sqlite3.Row, status: str) -> None:
+    """Rebind an existing run only after the caller ruled out any command in this transaction."""
+    prior = conn.execute("SELECT 1 FROM runs WHERE id=?", (item["run_id"],)).fetchone()
+    origin = item["retry_of"] or (item["run_id"] if prior else "")
+    next_run = uuid.uuid4().hex if prior else item["run_id"]
+    conn.execute("UPDATE inbox SET status=?,retry_of=?,run_id=? WHERE id=?", (status, origin, next_run, item["id"]))
 
 
 def unknown_commands(*, newest_first: bool = False) -> list[sqlite3.Row]:

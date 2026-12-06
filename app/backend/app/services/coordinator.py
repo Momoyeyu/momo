@@ -407,11 +407,8 @@ class Coordinator:
                     current = social.authorize_event(incoming, group_relevant=True)
                     if not current or not current["allowReply"] or current["audience"] != row["audience"]:
                         continue
-                    with db.tx() as c:
-                        if not self._inbox_has_room(c, row["text"]):
-                            continue
-                        c.execute("""UPDATE inbox SET status='queued',group_relevant=1
-                                     WHERE id=? AND status='observed'""", (row["id"],))
+                    if not delivery_ledger.queue_observed_if_room(row["id"], row["text"]):
+                        continue
                     self.condition.notify_all()
             except Exception:
                 # Failure to assess an optional reply leaves the received message in history.
@@ -431,47 +428,31 @@ class Coordinator:
             return "held_interrupt"
         return "queued"
 
-    @staticmethod
-    def _inbox_has_room(c, text):
-        count, size = c.execute("""SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox
-                                   WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')""").fetchone()
-        return count < 128 and size + len(text.encode("utf-8")) <= 2097152
-
     def enqueue(self, source, account, external_id, text, *, peer_id="", sender_id="", self_id="", audience="owner", policy_revision="", attachments=None, display_text=None, qq_metadata=None, observed=False):
         if source not in {"meeting", "qq", "virtual"}:
             raise CoordinationError("Unsupported message source")
         if len(str(text).encode('utf-8')) > 262144:
             raise CoordinationError("Message exceeds the input limit")
         self.schema()
-        # Provider ids are local to an account AND peer, never globally unique.
-        canonical = json.dumps([self_id, peer_id, external_id], ensure_ascii=False, separators=(",", ":")) if peer_id else str(external_id)
         with self.condition:
             pending_status = "observed" if observed else self._pending_status(source)
-            with db.tx() as c:
-                duplicate = c.execute("SELECT id FROM inbox WHERE source=? AND account_id=? AND external_id=?", (source, account, canonical)).fetchone()
-                if not observed and not duplicate and not self._inbox_has_room(c, str(text)):
-                    raise CoordinationError("Message inbox is full; please retry later")
-                inserted = c.execute("INSERT OR IGNORE INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,sender_id,self_id,audience,policy_revision,raw_external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (uuid.uuid4().hex, source, account, canonical, text, pending_status, uuid.uuid4().hex, db.now_iso(), peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id)))
-                if inserted.rowcount and observed:
-                    c.execute("""DELETE FROM inbox WHERE source='qq' AND status='observed'
-                        AND account_id=? AND self_id=? AND peer_id=? AND seq NOT IN (
-                            SELECT seq FROM inbox WHERE source='qq' AND status='observed'
-                            AND account_id=? AND self_id=? AND peer_id=? ORDER BY seq DESC LIMIT 100
-                        )""", (account, self_id, peer_id, account, self_id, peer_id))
-                if inserted.rowcount:
-                    c.execute("UPDATE inbox SET attachments=?,display_text=?,qq_metadata=? WHERE source=? AND account_id=? AND external_id=?", (json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False), source, account, canonical))
-                row = c.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", (source, account, canonical)).fetchone()
+            row = delivery_ledger.record_incoming(
+                source, account, external_id, text, status=pending_status, peer_id=peer_id, sender_id=sender_id,
+                self_id=self_id, audience=audience, policy_revision=policy_revision, attachments=attachments,
+                display_text=display_text, qq_metadata=qq_metadata,
+            )
+            if row is None:
+                raise CoordinationError("Message inbox is full; please retry later")
             self.condition.notify_all()
-        return dict(row) | {"acceptedNew": inserted.rowcount == 1}
+        return row
 
     def inbox_status(self, inbox_id, status, *, failure_code=None):
-        with db.tx() as c:
-            c.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=?", (status, failure_code, inbox_id))
+        delivery_ledger.set_inbox_status(inbox_id, status, failure_code)
 
     def _release_held(self):
         self.schema()
         with db.tx() as c:
-            c.execute("UPDATE inbox SET status=? WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt') AND source IN ('qq','virtual')", (self._pending_status("qq"),))
+            delivery_ledger.update_waiting_remote(c, self._pending_status("qq"))
 
     def record_receipt(self, receipt):
         applied = delivery_ledger.apply_receipt(receipt)
@@ -1086,9 +1067,7 @@ class Coordinator:
             with db.tx() as c:
                 if delivery_ledger.run_has_command(c, item["run_id"]):
                     return False
-                prior = c.execute("SELECT 1 FROM runs WHERE id=?", (item["run_id"],)).fetchone()
-                origin = item["retry_of"] or (item["run_id"] if prior else "")
-                c.execute("UPDATE inbox SET status=?,retry_of=?,run_id=? WHERE id=?", (self._pending_status(item["source"]), origin, uuid.uuid4().hex if prior else item["run_id"], item["id"]))
+                delivery_ledger.requeue_unsubmitted(c, item, self._pending_status(item["source"]))
             return True
 
     def valid_run(self, run_id):
@@ -1107,10 +1086,10 @@ class Coordinator:
             from . import intro
             if self.focus or self.phone_paused or intro.restricted():
                 raise CoordinationError("QQ activity is paused")
-            rows = db.query("SELECT * FROM inbox WHERE run_id=? ORDER BY seq DESC LIMIT 1",(run_id,))
-            if not rows or rows[0]['audience'] != checkpoint.audience():
+            incoming = delivery_ledger.incoming_for_run(run_id)
+            if incoming is None or incoming['audience'] != checkpoint.audience():
                 raise CoordinationError("QQ action audience is not the admitted conversation")
-            local = rows[0]['source'] == 'meeting' and rows[0]['audience'] == 'owner'
+            local = incoming['source'] == 'meeting' and incoming['audience'] == 'owner'
             if self.interrupt_hold and not local:
                 raise CoordinationError('QQ activity is held for local conversation')
             run_epoch, run_generation = self.epoch, checkpoint.generation()
@@ -1118,7 +1097,6 @@ class Coordinator:
                 if not local or social._account('qq').get('permissions',{}).get('media') is not True or not social._account('qq').get('enabled'):
                     raise CoordinationError("QQ media library is not granted")
                 return {'items': social_media.listing()}
-            incoming = rows[0]
             if not local and incoming["source"] != "qq":
                 raise CoordinationError("QQ tools require a QQ conversation or the local player")
             revision = incoming["policy_revision"]
@@ -1272,9 +1250,9 @@ class Coordinator:
                 from . import intro
                 if self.mode != "meeting" or self.restoring or self.active or self.presentation or self.focus or self.phone_paused or self.interrupt_hold or intro.restricted():
                     continue
-            rows = db.query("SELECT * FROM inbox WHERE status='queued' ORDER BY seq LIMIT 1")
-            if not rows or rows[0]["source"] == "meeting": continue
-            first = rows[0]
+            first = delivery_ledger.next_queued()
+            if first is None or first["source"] == "meeting":
+                continue
             # Historical and restored inbox rows keep their text, but only
             # reviewed current transports can acquire inference or delivery.
             if first["source"] != "qq" and not (first["source"] == "virtual" and self.virtual_enabled):
