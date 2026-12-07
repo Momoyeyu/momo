@@ -30,6 +30,23 @@ class Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+def tool_schema(model):
+    """Drop documentation annotations from the model-visible schema."""
+    def compact(value):
+        if isinstance(value, list):
+            return [compact(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        return {
+            key: {name: compact(schema) for name, schema in item.items()}
+            if key in {"properties", "$defs"} else compact(item)
+            for key, item in value.items()
+            if key not in {"title", "default"}
+        }
+
+    return compact(model.model_json_schema())
+
+
 class ReadPreferences(Arguments):
     section: Literal["language", "audio", "appearance"]
 
@@ -213,20 +230,16 @@ def _update(args):
 
 _TOOLS = {
     "settings_read": (
-        "Read the current application language, audio controls, or installed avatars. "
-        "Read appearance before selecting an avatar by ID. Only available in direct local chat.",
-        ReadPreferences.model_json_schema(),
+        "Read language, audio settings, or installed avatar IDs in local chat.",
+        tool_schema(ReadPreferences),
         _read,
     ),
     "settings_update": (
-        "Change momo's application settings only when explicitly requested by the current local player. "
-        "Set interface and dialogue languages independently; auto dialogue follows the interface. "
-        "Use audio.music for BGM, audio.voice for spoken replies, and audio.sfx for effects. "
-        "Use enabled:true to turn on/unmute and enabled:false to mute; volume is a percent (0–100). "
-        "To turn on BGM and voice together, set both enabled:true in one call. ACT music cues only select a track. "
-        "Set avatarId to an exact installed ID from settings_read. "
-        "Wait for the tool result before confirming a change. A saved voice setting is not proof of audible speech.",
-        UpdatePreferences.model_json_schema(),
+        "Change settings only at the local player's explicit request. Dialogue:auto follows interface language. "
+        "For BGM, voice or effects set audio.music/voice/sfx enabled:true to unmute, false to mute, and volume 0–100. "
+        "ACT only selects music tracks. Look up avatarId with settings_read. Confirm the saved result after the tool, "
+        "without claiming playback was heard.",
+        tool_schema(UpdatePreferences),
         _update,
     ),
 }

@@ -15,12 +15,9 @@ from . import preferences_tools
 
 NAME = "settings_mcp"
 DESCRIPTION = (
-    "List MCP connections or change them at the local player's explicit request. "
-    "Use list to find a configured name. Add an HTTP or SSE address supplied by the player. "
-    "To change a connection, pass its name and only the fields to update. Set enabled to enable or disable. "
-    "When a name occurs more than once, include the selected ref from list. "
-    "Use remove only when the player requests deletion. Use the MCP settings screen for credentials and local commands. "
-    "A saved connection is not a connectivity check. Its tools become available on a later turn if the connection succeeds."
+    "List MCP connections. Add, update or remove only at the local player's explicit request. "
+    "Use the player's HTTP/SSE address. For duplicates include name and ref from list. Set enabled to toggle. "
+    "Credentials and local commands use Settings. Saved connections are discovered on a later turn."
 )
 PAGE_SIZE = 30
 REMOTE_TRANSPORTS = {"http", "sse"}
@@ -38,7 +35,7 @@ class McpRequest(preferences_tools.Arguments):
     ref: Annotated[str, Field(pattern=r"^[0-9a-f]{24}$")] | None = None
 
 
-PARAMETERS = McpRequest.model_json_schema()
+PARAMETERS = preferences_tools.tool_schema(McpRequest)
 
 
 def _error(message):

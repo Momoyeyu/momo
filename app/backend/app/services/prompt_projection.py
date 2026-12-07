@@ -15,6 +15,7 @@ SUMMARY_PREFIX = "以下是本次对话此前部分的摘要，其后的最新�
 class ContextMessages(list):
     """A request-local prompt that preserves tool exchanges when live state refreshes."""
     current_turn_only = False
+    compact_performance = False
 
     def apply_pi_projection(self, rows, *, folded):
         self[:] = rows
@@ -56,7 +57,7 @@ class ContextMessages(list):
 
 
 def build_messages(
-    state: State, text: str, presentation: dict | None = None, *, source="meeting", plugin_context=None, history_rows=None, for_compact=False, summary_override=None, image_ids=None, image_note=None, observation=None
+    state: State, text: str, presentation: dict | None = None, *, source="meeting", plugin_context=None, history_rows=None, for_compact=False, summary_override=None, image_ids=None, image_note=None, observation=None, compact_performance=False
 ) -> list[ChatMessage]:
     """Build a fresh foreground request, or explicitly project records for maintenance."""
     if source != "meeting":
@@ -67,7 +68,10 @@ def build_messages(
     messages: list[ChatMessage] = [
         {
             "role": "system",
-            "content": build_system_prompt(state, memory.pins() if for_compact else [], presentation, compact_performance=game_performance),
+            "content": build_system_prompt(
+                state, memory.pins() if for_compact else [], presentation,
+                compact_performance=game_performance or compact_performance,
+            ),
         }
     ]
     if checkpoint.audience() != "owner":
@@ -103,7 +107,7 @@ def build_messages(
                 "role": "system",
                 "content": (
                     'Live performance mode remains active. Use the catalog and hidden ACT cues for spoken intent; serious listening/protest prefers expression:null.'
-                    if game_performance else
+                    if game_performance or compact_performance else
                     "Live performance mode remains active for THIS reply. "
                     "Act out your response using fitting controls; use expression:null when none of the available faces fits serious comfort or displeasure. Place a cue before the relevant words, "
                     "and switch within a sentence at a meaningful turn rather than only between sentences. "
@@ -145,7 +149,12 @@ def build_messages(
     projection.base_count = len(messages)
     projection.current_turn_only = True
     projection.presentation = presentation
-    projection.rebuild = lambda: build_messages(state, text, projection.presentation, source=source, plugin_context=plugin_context, image_ids=image_ids, image_note=image_note, observation=observation)
+    projection.compact_performance = compact_performance
+    projection.rebuild = lambda: build_messages(
+        state, text, projection.presentation, source=source, plugin_context=plugin_context,
+        image_ids=image_ids, image_note=image_note, observation=observation,
+        compact_performance=projection.compact_performance,
+    )
     if observation is not None and observation.get('kind')=='minecraft':
         def refresh_observation():
             from .minecraft import minecraft

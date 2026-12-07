@@ -103,21 +103,26 @@ test('settings gates vision verification, resets on model edit, and stale upload
 });
 
 
-test('GIF drafts show the normalized first frame and mixed text sends intact',async({page,request})=>{
+test('GIF drafts show the normalized first frame and mixed text sends with four images',async({page,request})=>{
  const original=await(await request.get('/api/state')).json();
  try{
   const config=structuredClone(original);config.settings.llm.vision=false;config.settings.general.lang='zh';config.settings.general.phonePresentation='closed';
   await request.put('/api/state',{data:config});expect((await(await request.post('/api/vision/probe',{data:config.settings.llm})).json()).ok).toBe(true);
   config.settings.llm.vision=true;await request.put('/api/state',{data:config});await bootChat(page);
+  await paste(page,3);
+  await expect(page.locator('.image-draft')).toHaveCount(3);
   await page.locator('.input-row input').evaluate((el,encoded)=>{
    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),clipboardData=new DataTransfer();
    clipboardData.items.add(new File([bytes],'animation.gif',{type:'image/gif'}));
    el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
   },'R0lGODlhCgAKAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAACgAKAAAIEgABCBxIsKDBgwgTKlzIsGHCgAAh+QQBBQABACwAAAAACgAKAIEAAP8AAAAAAAAAAAAIEgABCBxIsKDBgwgTKlzIsGHCgAA7');
+  await expect(page.locator('.image-draft')).toHaveCount(4);
   await expect(page.locator('.image-draft>small')).toHaveText('静态帧');
-  expect(await page.locator('.image-draft>img').evaluate(async el=>(await(await fetch((el as HTMLImageElement).src)).blob()).type)).toBe('image/jpeg');
+  expect(await page.locator('.image-draft>img').last().evaluate(async el=>(await(await fetch((el as HTMLImageElement).src)).blob()).type)).toBe('image/jpeg');
   await page.locator('.input-row input').fill('Look at this image.');await page.locator('.send-btn').click();
   await expect(page.locator('.terminal-output-text')).toContainText('red');
   await expect(page.locator('.image-drafts')).toHaveCount(0);
+  await page.evaluate(()=>{location.hash='#/backlog';});
+  await expect(page.locator('.bl-item.user').last().locator('.image-attachment')).toHaveCount(4);
  }finally{await request.put('/api/state',{data:original});}
 });

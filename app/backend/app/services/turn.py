@@ -129,7 +129,11 @@ def _run_turn(
         tool_scope=nullcontext(mcp.ExtTools()) if game_event else mcp.open_tools(
             state["settings"]["extensions"] if source == "meeting" and checkpoint.audience() == "owner" and not intro.restricted() else [], [] if intro.restricted() else builtin_names())
         with tool_scope as ext_tools:
-            for event in react(messages, ext_tools, state, gen, at, presentation, source=source, observation_only=observation is not None and observation.get("kind")!="minecraft",game_event=game_event,validate_event=validate_event):
+            for event in react(
+                messages, ext_tools, state, gen, at, presentation, source=source,
+                observation_only=observation is not None and not game_event, game_event=game_event,
+                validate_event=validate_event, player_text=bool(model_text.strip()), player_images=bool(image_ids),
+            ):
                 if event['t'] == 'sentence' and event.get('text'):
                     spoken = True
                 if event["t"] == "error":
@@ -198,6 +202,7 @@ def react(
     at: str,
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
+    player_text=False, player_images=False,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
     import copy
@@ -217,11 +222,12 @@ def react(
     audience = checkpoint.audience()
     rid = checkpoint.current_run(gen, at)
     direct_owner = source == "meeting" and audience == "owner" and not (observation_only or game_event)
+    local_preferences = direct_owner and player_text
 
     def declarations():
         return capability.declarations(ext_tools, source=source, base=TOOLS, restricted=intro.restricted(),
                                        game_event=game_event, observation_only=observation_only,
-                                       local_settings=direct_owner and runtime.owns_local_run(rid))
+                                       local_settings=local_preferences and runtime.owns_local_run(rid))
 
     tools = declarations()
     scope = {"runId": rid or uuid.uuid4().hex, "generation": gen, "audience": audience,
@@ -303,7 +309,7 @@ def react(
                 messages.apply_pi_projection(rows, folded=params.get("folded", False))
             else:
                 messages[:] = rows
-        if refresh_preferences and isinstance(messages, prompt_projection.ContextMessages):
+        if isinstance(messages, prompt_projection.ContextMessages) and (refresh_preferences or messages.compact_performance):
             messages.refresh()
         domain_tools = tools if first_round else declarations()
         if ack_only:
@@ -328,6 +334,12 @@ def react(
         clock = runtime.opening_clock(rid) if first_round and direct_owner else None
         clock_messages = [{"role": "system", "content": clock}] if clock else []
         reservation = computer_tools.observation_budget()
+        if (direct_owner and player_images and presenter.presentation
+                and isinstance(messages, prompt_projection.ContextMessages)
+                and not messages.compact_performance and not intro.restricted()
+                and estimate_request(messages, live_tools, extra_messages=[*reservation, *clock_messages]) > budget.safe):
+            messages.compact_performance = True
+            messages.refresh()
         if isinstance(messages, prompt_projection.ContextMessages):
             messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=[*reservation, *clock_messages])
         vision.fit_history(messages, cfg, live_tools, extra_messages=[*reservation, *clock_messages])
@@ -413,7 +425,7 @@ def react(
             raise llm.LlmError("Mismatched Pi extension binding")
         with (memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
-              preferences_tools.invocation(rid if direct_owner else None, gen, name, settings_events.append)):
+              preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append)):
             result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
         try:
             content = json.loads(result["content"])

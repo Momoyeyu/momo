@@ -168,7 +168,8 @@ def build_system_prompt(
             'Only an explicit local music request permits music:next, music:auto, or title (Standby Heart), '
             'connection (First Connection), daily (In Phase), night (Afterglow), uplift (Quantum Hop), comfort (Stay Here). '
             'Example <|ACT {"music":"next"}|>. One music cue; selection persists until auto/title, bypassing mood debounce. '
-            'No volume/mute change, playback claim or unsupported IDs/URLs. Speak naturally in the configured language.'
+            'For volume or mute use settings_update when offered. Do not claim playback or use unsupported IDs/URLs. '
+            'Speak naturally in the configured language.'
         )
         return "\n\n".join(sections)
     if presentation:
