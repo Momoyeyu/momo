@@ -1,6 +1,7 @@
 """The model sees the actual current channel, independently of memory ownership."""
 
 import copy
+import json
 
 import pytest
 
@@ -33,6 +34,7 @@ def test_linked_owner_qq_turn_identifies_actual_channel(monkeypatch):
     assert "use attention_control" not in systems
     assert "attention_control" not in {item["function"]["name"] for item in tools}
     assert prompt.load_soul() in messages[0]["content"]
+    assert "Chat opened at" not in systems
 
 
 def test_current_plugin_context_reaches_provider_without_replaying_history(monkeypatch):
@@ -101,16 +103,97 @@ def test_mismatched_or_unbounded_plugin_context_is_rejected_before_model(monkeyp
     assert not called
 
 
-def test_clock_anchor_refreshes_after_history_each_turn(monkeypatch):
-    from app.core import time as clock
-    moments=iter(['2026-11-05 17:30:00','2026-11-05 17:31:00'])
-    monkeypatch.setattr(clock,'now_info',lambda:{'local_24h':next(moments),'tz':'UTC+08:00','time_of_day':'afternoon'})
-    first,_=capture(monkeypatch)
-    second,_=capture(monkeypatch)
-    def anchor(messages):
-        return [m['content'] for m in messages if m['role']=='system' and m['content'].startswith('Current player-computer')]
-    assert len(anchor(first))==1 and '17:30:00' in anchor(first)[0]
-    assert len(anchor(second))==1 and '17:31:00' in anchor(second)[0]
+def test_activation_clock_reaches_only_one_model_request(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+    from app.api import chat, meeting, onboarding
+    from app.core import db, state, time as clock
+    from app.services import coordinator, intro
+
+    core = coordinator.Coordinator()
+    for module in (main, chat, meeting, onboarding, coordinator):
+        monkeypatch.setattr(module, "runtime", core)
+    cfg = state.load()
+    cfg["settings"]["llm"] = {"url": "https://example.test", "model": "test", "key": ""}
+    state.write_state(cfg)
+    with db.tx() as connection:
+        intro._save(connection, {"version": 1, "phase": "completed", "legacy": True, "languageConfirmed": True})
+
+    local_time = "2026-11-05 17:30:00"
+    clock_reads = []
+    requests = []
+
+    def now():
+        clock_reads.append(local_time)
+        return {"local_24h": local_time, "tz": "UTC+08:00"}
+
+    def provider(_config, messages, tools=None, **_kwargs):
+        requests.append(copy.deepcopy(messages))
+        user = next((row["content"] for row in reversed(messages) if row["role"] == "user"), None)
+        if user in {"Initial time?", "Current time?"} and not any(row["role"] == "tool" for row in messages):
+            assert "common_time" in {item["function"]["name"] for item in tools}
+            yield {"type": "tool_calls", "calls": [{"id": "get-time", "type": "function",
+                   "function": {"name": "common_time", "arguments": "{}"}}]}
+            return
+        yield {"type": "text", "delta": "Hello."}
+
+    monkeypatch.setattr(clock, "now_info", now)
+    monkeypatch.setattr("app.services.capability.now_info", now)
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    with TestClient(main.app) as client:
+        owner = {"clientId": "clock-test"}
+
+        def enter(**options):
+            response = client.post("/api/meeting/enter", json={**owner, **options})
+            assert response.status_code == 200
+            assert "pendingClock" not in response.json()
+            owner["leaseId"] = response.json()["leaseId"]
+
+        def send(text):
+            response = client.post("/api/chat", json={**owner, "text": text})
+            assert response.status_code == 200
+            events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+            assert not [event for event in events if event["t"] == "error"]
+            done = next(event for event in events if event["t"] == "done")
+            assert client.post("/api/meeting/presentation", json={
+                **owner, "runId": done["runId"], "generation": done["generation"], "token": done["presentationToken"],
+                "outcome": "completed", "text": "".join(event["text"] for event in events if event["t"] == "sentence"),
+            }).status_code == 200
+
+        enter()
+        local_time = "2026-11-05 17:31:00"
+        assert client.post("/api/meeting/heartbeat", json=owner).status_code == 200
+        enter(restore=True)
+        with core.run("auto-reaction", client=owner["clientId"], lease=owner["leaseId"]):
+            observation = {"source": "test desktop", "observedAt": local_time}
+            events = list(turn.run_turn("", run_id="auto-reaction", observation=observation))
+        assert not [event for event in events if event["t"] == "error"]
+        oversized = client.post("/api/chat", json={**owner, "text": "x" * 60_000})
+        assert "exceeds the configured context budget" in oversized.text
+        send("Initial time?")
+        send("Let's talk.")
+        enter(restore=True)
+        local_time = "2026-11-05 17:32:00"
+        send("Current time?")
+        assert client.post("/api/meeting/leave", json=owner).status_code == 200
+        del owner["leaseId"]
+        local_time = "2026-11-05 17:40:00"
+        enter()
+        send("I'm back.")
+
+    anchors = [[row["content"] for row in messages if row["role"] == "system"
+                and row["content"].startswith("Chat opened at")] for messages in requests]
+    assert [len(items) for items in anchors] == [0, 1, 0, 0, 0, 0, 1]
+    assert "17:30:00" in anchors[1][0]
+    assert "17:40:00" in anchors[6][0]
+    assert clock_reads == ["2026-11-05 17:30:00", "2026-11-05 17:31:00",
+                           "2026-11-05 17:32:00", "2026-11-05 17:40:00"]
+    for index, hour in ((2, "17:31:00"), (5, "17:32:00")):
+        result = next(row for row in requests[index] if row["role"] == "tool")
+        assert result["tool_call_id"] == "get-time"
+        assert json.loads(result["content"])["local_24h"].endswith(hour)
+    assert not db.query("SELECT body FROM pi_harness_entries WHERE body LIKE '%Chat opened at%'")
 
 def test_provider_usage_bounds_unchanged_prefix_and_byte_counts_only_new_suffix():
     from app.services.prompt_projection import ContextMessages

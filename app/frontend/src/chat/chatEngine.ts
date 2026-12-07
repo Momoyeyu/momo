@@ -13,13 +13,12 @@ import { TtsPlayer } from "../audio/player";
 import { getStage } from "../live2d/stage";
 import type { Live2DStage } from "../live2d/stage";
 import { ServiceError } from "../lib/errors";
-import { getSettings, updateGeneral, newId, subscribe } from "../lib/store";
+import { beginChatSettings, getAvatarId, getSettings, updateGeneral, newId, subscribe } from "../lib/store";
 import type {
   ImageRef,
   ChatMessage,
   ChatStatus,
   StoredMessage,
-  Settings,
 } from "../lib/types";
 import { resolveChatLang } from "../i18n";
 import { cancelWarmup } from "../services/ttsWarmup";
@@ -92,6 +91,7 @@ interface Turn {
   presentation: PresentationSnapshot | null;
   id: string;
   abort: AbortController;
+  interruptionDone?: Promise<void>;
   /** 只杀 TTS 合成不杀 LLM：静音时 abort 在途 speech 请求并跳过新句子。 */
   audioAbort: AbortController;
   firstAudio?: Promise<void>;
@@ -439,7 +439,7 @@ export class ChatEngine {
     if(screenGeneration===undefined)this.lastDisplay = "";
     turn.timer = setInterval(() => this.displayTick(turn), DISPLAY_TICK_MS);
     if(screenGeneration===undefined){this.events.onAssistantStart(turn.id);this.setPhase("thinking");}
-    void this.runTurn(turn, cfg, trimmed);
+    void this.runTurn(turn, trimmed);
   }
 
   /** 开启麦克风 → ASR 流；SpeechStarted 在 speaking 时触发 barge-in。幂等。 */
@@ -691,6 +691,7 @@ export class ChatEngine {
           ? sendInterrupt(turn.userText,seen,turn.generation ?? undefined,turn.runId,turn.owner)
           : turn.generation == null ? sendInterrupt(turn.userText,seen) : sendInterrupt(turn.userText,seen,turn.generation))
       : Promise.resolve();
+    turn.interruptionDone = done;
     // Keep each durable event's identity. Backlog may group by runId for display,
     // but collapsing rows here would duplicate them when the ledger page arrives.
     if (seen) {
@@ -704,9 +705,24 @@ export class ChatEngine {
     return done;
   }
 
-  private async runTurn(turn: Turn, cfg: Settings, userText: string): Promise<void> {
+  private async runTurn(turn: Turn, userText: string): Promise<void> {
+    let settings: Awaited<ReturnType<typeof beginChatSettings>> | undefined;
+    let requestStarted = false;
+    let done = false;
     try {
+      if (!turn.opening && turn.screenGeneration === undefined) settings = await beginChatSettings();
+      if (this.turn !== turn) return;
+      requestStarted = true;
       for await (const ev of chat(userText, turn.abort.signal, turn.presentation, turn.opening, turn.id, turn.images?.map(image=>image.id),turn.screenGeneration)) {
+        if (ev.t === "settings_changed") {
+          // A committed setting still applies if the user interrupted speech while the receipt arrived.
+          if (settings) {
+            const avatar = getAvatarId();
+            await settings.apply(ev);
+            if (avatar !== getAvatarId()) this.tryStage(stage => { void stage.loadAvatar().catch(() => {}); });
+          }
+          continue;
+        }
         if (this.turn !== turn) return; // 已被打断
         if (ev.t === "sentence") {
           if(turn.screenGeneration!==undefined&&!turn.silentGame&&!turn.text&&ev.text.trim()){this.events.onAssistantStart(turn.id);this.setPhase("thinking");}
@@ -722,9 +738,10 @@ export class ChatEngine {
             }
           }
           turn.text += ev.text;
-          this.pushSentence(turn, cfg, ev.text, ev.cues, ev);
+          this.pushSentence(turn, ev.text, ev.cues, ev);
           if(this.presentationPaused)this.applyPresentationVisibility();
         } else if(ev.t==='done') {
+          done = true;
           if(ev.suppressed&&typeof turn.screenGeneration==='object')this.silenceGame(turn);
           if(ev.generation!=null)turn.generation=ev.generation;
           if(ev.runId)turn.runId=ev.runId;
@@ -736,6 +753,19 @@ export class ChatEngine {
       }
     } catch (err) {
       if (this.turn === turn) {turn.imageResult?.(false);turn.imageResult=undefined;this.events.onError(toError(err));}
+    } finally {
+      if (settings) {
+        try {
+          if (requestStarted && (!done || turn.abort.signal.aborted)) {
+            await turn.interruptionDone?.catch(() => {});
+            const avatar = getAvatarId();
+            await settings.reconcile();
+            if (avatar !== getAvatarId()) this.tryStage(stage => { void stage.loadAvatar().catch(() => {}); });
+          }
+        } finally {
+          settings.close();
+        }
+      }
     }
     if (this.turn !== turn) return; // 已被打断，已落句子由 interruptNow 对齐
     if (!turn.text.trim()) {
@@ -753,7 +783,6 @@ export class ChatEngine {
   /** 一句成句 → 入展示队列（tts=null 时走驻留），并立刻发 streamSpeech 并发合成。 */
   private pushSentence(
     turn: Turn,
-    cfg: Settings,
     sentence: string,
     cues: PerformanceCue[],
     identity: SentenceIdentity = {},
@@ -770,6 +799,7 @@ export class ChatEngine {
       role:"assistant",text:"",at:new Date().toISOString(),
     };
     if (turn.silentGame || this.voiceMuted || turn.audioAbort.signal.aborted) return;
+    const cfg = getSettings();
     // Voice is optional; missing configuration is a valid text-only mode.
     if (!ttsConfigured(cfg.tts)) return;
     cancelWarmup();

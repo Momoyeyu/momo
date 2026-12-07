@@ -187,8 +187,8 @@ def build_system_prompt(
                         'comfort (留在这里 / Stay Here, gentle). music:auto returns to automatic selection. '
                         'Use at most one music command per reply, only for an explicit local player music request. '
                         'Explicit selection bypasses mood debounce and stays selected until auto or returning to title. '
-                        'Volume and mute remain under player control: this requests a track, does not unmute, '
-                        'and is not proof that audio loaded or was heard. No external songs/search/URLs are supported. '
+                        'This only selects a track. For volume, mute, or enabling music, voice, or effects, use settings_update '
+                        'when offered and confirm the saved settings after its receipt. No external songs/search/URLs are supported. '
                         'Mood cues remain available for automatic accompaniment without a player request.')
     if presentation and (presentation['expressions'] or presentation['motions']):
         controls = {kind: presentation[kind] for kind in ('expressions', 'motions')}

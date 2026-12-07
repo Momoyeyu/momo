@@ -312,7 +312,17 @@ class ErrorEvent(TypedDict):
 class DoneEvent(TypedDict):
     t: Literal["done"]
 
+class SettingsPatch(TypedDict, total=False):
+    general: dict[str, str | int | bool]
+    avatarId: str
+
+
+class SettingsChangedEvent(TypedDict):
+    t: Literal["settings_changed"]
+    patch: SettingsPatch
+    extensionsChanged: NotRequired[bool]
+
 
 #: agent 层产出的事件（done 由 api 层在回合成功后追加）。
-TurnEvent = SentenceEvent | ErrorEvent | ReplyBoundaryFallback
-SseEvent = SentenceEvent | ErrorEvent | DoneEvent
+TurnEvent = SentenceEvent | ErrorEvent | ReplyBoundaryFallback | SettingsChangedEvent
+SseEvent = SentenceEvent | ErrorEvent | DoneEvent | SettingsChangedEvent

@@ -49,6 +49,25 @@ def safe_path(value):
     return value
 
 
+def _settings_tools(ident, value):
+    prefix = "mod_settings_" + OFFICIAL[ident] + "_"
+    names = set()
+    if not isinstance(value, list) or not 1 <= len(value) <= 4:
+        raise ValueError("Invalid Mod settings tool list")
+    for tool in value:
+        if not isinstance(tool, dict) or set(tool) != {"name", "description", "parameters"}:
+            raise ValueError("Invalid Mod settings tool")
+        name, description, schema = tool["name"], tool["description"], tool["parameters"]
+        if (not isinstance(name, str) or not re.fullmatch(prefix + r"[a-z][a-z0-9_]{0,31}", name)
+                or name in names or not isinstance(description, str) or not description.strip()
+                or len(description) > 600 or not isinstance(schema, dict)
+                or schema.get("type") != "object" or schema.get("additionalProperties") is not False
+                or not isinstance(schema.get("properties"), dict)
+                or len(json.dumps(schema, ensure_ascii=False).encode()) > 8192):
+            raise ValueError("Invalid Mod settings tool declaration")
+        names.add(name)
+
+
 def _manifest(data):
     def unique(pairs):
         values = dict(pairs)
@@ -62,12 +81,17 @@ def _manifest(data):
     shared = {"formatVersion", "id", "name", "kind", "version", "momoApi", "platforms", "files"}
     kind = m.get("kind")
     extra = {"resources"} if kind == "content" else {"capabilities", "entrypoints", "signature"}
+    if kind == "integration" and "settingsTools" in m:
+        extra.add("settingsTools")
     if set(m) != shared | extra or type(m["formatVersion"]) is not int or m["formatVersion"] != 1:
         raise ValueError("Unsupported manifest fields or format")
     ident = mod_id(m["id"])
     if not isinstance(m["version"], str) or not re.fullmatch(r"\d{1,6}\.\d{1,6}\.\d{1,6}", m["version"]):
         raise ValueError("Invalid release version")
-    if m["momoApi"] not in ("^1.0.0", "1.0.0"):
+    supported_apis = ("^1.0.0", "1.0.0")
+    if kind == "integration":
+        supported_apis += ("^1.1.0", "1.1.0")
+    if m["momoApi"] not in supported_apis:
         raise ValueError("Incompatible momo API")
     if not isinstance(m["name"], str) or not m["name"].strip() or len(m["name"]) > 100:
         raise ValueError("Invalid Mod name")
@@ -97,6 +121,10 @@ def _manifest(data):
         if set(declared) != set(files) or len(declared) != len(files):
             raise ValueError("Content package must declare every media file once")
     elif kind == "integration" and ident in OFFICIAL:
+        if "settingsTools" in m:
+            if m["momoApi"] not in ("^1.1.0", "1.1.0"):
+                raise ValueError("Mod settings tools require momo API 1.1")
+            _settings_tools(ident, m["settingsTools"])
         entries = m["entrypoints"]
         if (not isinstance(entries, dict) or set(entries) != set(platforms) or "*" in platforms
                 or any(safe_path(entry) not in files or not entry.endswith(".mjs") for entry in entries.values())

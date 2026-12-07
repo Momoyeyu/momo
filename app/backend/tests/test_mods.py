@@ -158,6 +158,78 @@ def test_official_signature_and_independent_stop(integration, tmp_path):
     assert mods.integration_root("momo.qq") and private.read_text() == "keep"
 
 
+@pytest.mark.parametrize("interleaving", ["none", "policy_change", "disable_mod"])
+def test_signed_mod_settings_tool_runs_through_pi_and_updates_real_account(monkeypatch, interleaving):
+    from app.core import db, llm, state
+    from app.services import intro, mod_settings_tools
+    from app.services.social import social
+
+    name = "mod_settings_qq_group_replies"
+    signer = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(mod_bundle, "PUBLIC_KEY", base64.b64encode(signer.public_key().public_bytes_raw()).decode())
+    entry = b"""
+    export async function openQQ() {
+      return { stop: () => ({ executorQuiescent: true }) };
+    }
+    export function prepareSettingsChange(name, args) {
+      if (name !== 'mod_settings_qq_group_replies' || typeof args.enabled !== 'boolean'
+          || Object.keys(args).length !== 1) throw new Error('Invalid arguments');
+      return { setting: 'qq.groupProactiveReply', enabled: args.enabled };
+    }
+    """
+    tool = {"name": name, "description": "Change proactive QQ group replies.",
+            "parameters": {"type": "object", "properties": {"enabled": {"type": "boolean"}},
+                           "required": ["enabled"], "additionalProperties": False}}
+    mods.install(package(ident="momo.qq", files={"entry.mjs": entry}, key=signer,
+                         momoApi="^1.1.0", settingsTools=[tool]))
+    assert mod_settings_tools.declarations(source="meeting") == []
+    cfg = state.load()
+    cfg["settings"]["llm"] = {"url": "https://example.test", "model": "test", "key": ""}
+    state.write_state(cfg)
+    with db.tx() as connection:
+        intro._save(connection, {"version": 1, "phase": "completed", "legacy": True, "languageConfirmed": True})
+    social.put("qq", {"permissions": {"groups": True}})
+    receipts = []
+
+    def provider(_config, messages, tools=None, **_kwargs):
+        result = next((row for row in messages if row["role"] == "tool"), None)
+        if result is None:
+            assert name in {item["function"]["name"] for item in tools}
+            yield {"type": "tool_calls", "calls": [{"id": "policy", "type": "function",
+                   "function": {"name": name, "arguments": '{"enabled":true}'}}]}
+            return
+        receipts.append(json.loads(result["content"]))
+        yield {"type": "text", "delta": "Policy checked."}
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    with TestClient(app) as live:
+        mods.set_enabled("momo.qq", True)
+        assert mod_settings_tools.declarations(source="qq") == []
+        assert json.loads(mod_settings_tools.execute(name, {"enabled": True}))["code"] == "SETTINGS_LOCAL_ONLY"
+        request = runtime.host.request
+
+        def host_request(method, params=None, **kwargs):
+            result = request(method, params, **kwargs)
+            if method == "mods.prepareSettingsChange":
+                if interleaving == "policy_change":
+                    social.put("qq", {"permissions": {"groups": False}})
+                if interleaving == "disable_mod":
+                    mods.set_enabled("momo.qq", False)
+            return result
+
+        monkeypatch.setattr(runtime.host, "request", host_request)
+        owner = {"clientId": "mod-settings-test"}
+        owner["leaseId"] = live.post("/api/meeting/enter", json=owner).json()["leaseId"]
+        response = live.post("/api/chat", json={**owner, "text": "Enable proactive QQ group replies."})
+        frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+        assert frames[-1]["t"] == "done", frames
+        committed = interleaving == "none"
+        assert social.get("qq")["permissions"]["groupProactiveReply"] is committed
+        assert len(receipts) == 1 and receipts[0]["ok"] is committed
+        mods.set_enabled("momo.qq", False)
+        assert mod_settings_tools.declarations(source="meeting") == []
+
+
 def test_restart_revalidates_executable_and_preserves_core(integration):
     host, build = integration
     mods.install(build())

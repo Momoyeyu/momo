@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import nullcontext
 
 from ..core.private_profile import store_directory
 from ..core import db, state
@@ -388,15 +389,17 @@ class SocialAccounts:
         if runtime.started:
             runtime.refresh_social_plugins()
 
-    def put(self, provider, values):
+    def put(self, provider, values, *, commit_scope=nullcontext, expected_account=None):
         if not isinstance(values, dict):
             raise SocialError("Account configuration must be an object")
         allowed = {"enabled", "accountId", "expectedSelfId", "permissions", "allowlistEnabled", "allowlist", "groupAllowlist", "proactivePolicy"}
         if set(values) - allowed:
             raise SocialError("Unknown account field")
-        with self.lock:
+        with commit_scope(), self.lock:
             data = self._read()
             old = data.get(provider, self._default(provider))
+            if expected_account is not None and any(old[key] != value for key, value in expected_account.items()):
+                raise QQAccountChanged("QQ settings changed; reload the current account")
             account = copy.deepcopy(old)
             if values.get("enabled") is True:
                 raise SocialError("Use the verified QQ connection action to enable managed chat")

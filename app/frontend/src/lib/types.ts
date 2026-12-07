@@ -194,3 +194,16 @@ export interface PersistedState {
   /** 当前形象：avatars[].id。 */
   avatarId: string;
 }
+
+export const CHAT_SETTING_KEYS = [
+  "lang", "chatLang", "voiceVolume", "musicVolume", "sfxVolume", "voiceMuted", "musicMuted", "sfxMuted",
+] as const;
+
+export type SettingsReceipt = {
+  t: "settings_changed";
+  patch: {
+    general?: Partial<Pick<GeneralConfig, typeof CHAT_SETTING_KEYS[number]>>;
+    avatarId?: string;
+  };
+  extensionsChanged?: boolean;
+};

@@ -7,7 +7,9 @@ import type {
   McpExtension,
   PersistedState,
   Settings,
+  SettingsReceipt,
 } from "./types";
+import { CHAT_SETTING_KEYS } from "./types";
 import { mergeBuiltinResources } from "../live2d/controlCatalog";
 import { fetchState, putState } from "../services/stateClient";
 import {mcpPermissions} from './mcpPermissions';
@@ -121,6 +123,11 @@ function storePendingGeneral(){
   try{backend.setItem(GENERAL_PENDING_KEY,JSON.stringify(pendingGeneral));}catch{/* In-memory preferences still work. */}
 }
 async function saveSnapshot(snapshot: Record<string,unknown>): Promise<boolean>{
+  if (refreshBeforeSave) {
+    if (!await refreshBeforeSave()) return false;
+    refreshBeforeSave = null;
+    snapshot = { ...passthrough, ...state };
+  }
   const ok=await putState(snapshot);
   if(ok){
     const general=(snapshot as unknown as PersistedState).settings.general;
@@ -189,6 +196,43 @@ function normalizeExtensions(raw: unknown): McpExtension[] {
     }));
 }
 
+function mergeExtensionChanges(baseline: McpExtension[], local: McpExtension[], remote: McpExtension[]): McpExtension[] {
+  if (baseline === local) return remote;
+  const byName = (entries: McpExtension[]) => {
+    const groups = new Map<string, McpExtension[]>();
+    for (const entry of entries) {
+      const group = groups.get(entry.name);
+      if (group) group.push(entry);
+      else groups.set(entry.name, [entry]);
+    }
+    return groups;
+  };
+  const previous = byName(baseline);
+  const edited = byName(local);
+  const changed = new Map<string, McpExtension[]>();
+  for (const [name] of previous) {
+    if (!edited.has(name)) changed.set(name, []);
+  }
+  for (const [name, group] of edited) {
+    if (JSON.stringify(previous.get(name)) !== JSON.stringify(group)) changed.set(name, group);
+  }
+  // Preserve unedited entries in remote order, including legacy duplicate names.
+  const merged: McpExtension[] = [];
+  const used = new Set<string>();
+  for (const entry of remote) {
+    const group = changed.get(entry.name);
+    if (!group) merged.push(entry);
+    else if (!used.has(entry.name)) {
+      merged.push(...group);
+      used.add(entry.name);
+    }
+  }
+  for (const [name, group] of changed) {
+    if (!used.has(name)) merged.push(...group);
+  }
+  return merged;
+}
+
 /** 记下 schema 外顶层字段，PUT 时原样带回。 */
 function capturePassthrough(raw: Record<string, unknown>): void {
   for (const k of Object.keys(raw)) {
@@ -233,6 +277,8 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveInFlight: Promise<boolean> = Promise.resolve(true);
 let persistencePaused = 0;
 let saveQueued = false;
+let settingsTurnDone: Promise<void> | null = null;
+let refreshBeforeSave: (() => Promise<boolean>) | null = null;
 
 const inBrowser = (): boolean =>
   typeof window !== "undefined" && typeof fetch === "function";
@@ -254,7 +300,7 @@ export async function bootPersist(): Promise<void> {
 /** 防抖 PUT /api/state；失败静默（localStorage 仍兜底）。 */
 function remoteSave(): void {
   if (!inBrowser()) return;
-  if (persistencePaused) { saveQueued = true; return; }
+  if (persistencePaused || settingsTurnDone) { saveQueued = true; return; }
   if (saveTimer !== null) clearTimeout(saveTimer);
   saveTimer = setTimeout(writePendingState, 300);
 }
@@ -272,17 +318,107 @@ export async function flushPendingState(): Promise<void> {
   if (!await saveInFlight) throw new Error("Could not save configuration");
 }
 
+/** Keep full-document saves ordered around committed changes from a local Chat turn. */
+export async function beginChatSettings() {
+  while (settingsTurnDone) await settingsTurnDone;
+  writePendingState();
+  let finish!: () => void;
+  settingsTurnDone = new Promise<void>(resolve => { finish = resolve; });
+  const close = (): void => {
+    settingsTurnDone = null;
+    finish();
+    resumeQueuedSave();
+  };
+  let settledAvatar = state.avatarId;
+  let settledExtensions = state.settings.extensions;
+  try {
+    if (!await saveInFlight) {
+      settledAvatar = state.avatarId;
+      settledExtensions = state.settings.extensions;
+      saveInFlight = saveSnapshot({ ...passthrough, ...state });
+      if (!await saveInFlight) throw new Error("Could not save configuration");
+    }
+    if (refreshBeforeSave && await refreshBeforeSave()) {
+      refreshBeforeSave = null;
+      settledAvatar = state.avatarId;
+      settledExtensions = state.settings.extensions;
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+
+  function applyPatch(patch: SettingsReceipt["patch"]): void {
+    const general = { ...patch.general, ...pendingGeneral };
+    const avatarId = patch.avatarId;
+    const applyAvatar = avatarId !== undefined && state.avatarId === settledAvatar
+      && state.avatars.some(avatar => avatar.id === avatarId);
+    if (Object.keys(general).length || applyAvatar) {
+      state = {
+        ...state,
+        settings: { ...state.settings, general: { ...state.settings.general, ...general } },
+        ...(applyAvatar ? { avatarId } : {}),
+      };
+      if (applyAvatar) settledAvatar = avatarId;
+      cacheState();
+      for (const listener of listeners) listener();
+    }
+  }
+
+  function applyExtensions(extensions: McpExtension[]): void {
+    const remote = normalizeExtensions(extensions);
+    const merged = mergeExtensionChanges(settledExtensions, state.settings.extensions, remote);
+    settledExtensions = remote;
+    if (JSON.stringify(merged) === JSON.stringify(state.settings.extensions)) return;
+    state = { ...state, settings: { ...state.settings, extensions: merged } };
+    cacheState();
+    for (const listener of listeners) listener();
+  }
+
+  async function refreshCommitted(): Promise<boolean> {
+    const remote = await fetchState(AbortSignal.timeout(5000));
+    if (!remote?.settings) return false;
+    const current = remote.settings;
+    const general = Object.fromEntries(CHAT_SETTING_KEYS.flatMap(key => {
+      const value = current.general?.[key];
+      return value === undefined || value === state.settings.general[key] ? [] : [[key, value]];
+    }));
+    applyPatch({ general, avatarId: remote.avatarId });
+    if (Array.isArray(current.extensions)) applyExtensions(current.extensions);
+    return true;
+  }
+
+  async function reconcile(): Promise<void> {
+    if (inBrowser()) refreshBeforeSave = await refreshCommitted() ? null : refreshCommitted;
+  }
+
+  async function apply({ patch, extensionsChanged }: SettingsReceipt): Promise<void> {
+    applyPatch(patch);
+    if (extensionsChanged) await reconcile();
+  }
+
+  return { apply, reconcile, close };
+}
+
+function resumeQueuedSave(): void {
+  if (!persistencePaused && !settingsTurnDone && saveQueued) {
+    saveQueued = false;
+    remoteSave();
+  }
+}
+
 /** Hold debounced writes across a consistent backup or destructive restore.
  * Successful restore leaves the hold active until document reload; otherwise
  * an old local calibration update could overwrite the imported configuration.
  */
 export async function pausePersistence(): Promise<() => void> {
+  while (settingsTurnDone) await settingsTurnDone;
   persistencePaused++;
   if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
   saveQueued = false;
   const resume = (): void => {
     persistencePaused--;
-    if (!persistencePaused && saveQueued) { saveQueued = false; remoteSave(); }
+    resumeQueuedSave();
   };
   try {
     await saveInFlight;
@@ -292,12 +428,16 @@ export async function pausePersistence(): Promise<() => void> {
   } catch (error) { resume(); throw error; }
 }
 
-function persist(): void {
+function cacheState(): void {
   try {
     backend.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // 存储满/隐私模式：内存态仍然生效
   }
+}
+
+function persist(): void {
+  cacheState();
   remoteSave();
 }
 
@@ -340,7 +480,7 @@ export function getAvatarId(): string {
 
 /** 局部更新 + 持久化 + 通知订阅者。 */
 export function update(patch: Partial<PersistedState>): void {
-  if(patch.settings&&!persistencePaused){
+  if(patch.settings&&!persistencePaused&&inBrowser()){
     for(const key of Object.keys(DEFAULT_SETTINGS.general) as (keyof Settings['general'])[]){
       const value=patch.settings.general[key];
       if(value!==undefined&&value!==state.settings.general[key])Object.assign(pendingGeneral,{[key]:value});

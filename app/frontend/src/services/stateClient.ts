@@ -7,9 +7,9 @@ import type { PersistedState } from "../lib/types";
 const STATE_API = "/api/state";
 
 /** 拉取远端 state；不可达/空/非法返回 null。 */
-export async function fetchState(): Promise<Partial<PersistedState> | null> {
+export async function fetchState(signal?: AbortSignal): Promise<Partial<PersistedState> | null> {
   try {
-    const raw = await apiFetch(STATE_API).then((r) => r.text());
+    const raw = await apiFetch(STATE_API, signal ? { signal } : undefined).then((r) => r.text());
     if (!raw.trim()) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     if (!parsed || typeof parsed !== "object" || !("settings" in parsed)) {

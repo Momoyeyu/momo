@@ -205,8 +205,8 @@ def react(
     import logging
     import uuid
     from ..core import state as state_store
-    from . import capability, computer_tools
-    from .context_policy import Budget, Policy, estimate, estimate_request, fingerprint
+    from . import capability, computer_tools, preferences_tools
+    from .context_policy import Budget, Policy, PrefixUpperBound, estimate, estimate_request, fingerprint
     from .coordinator import runtime, current_run
     from .minecraft import minecraft
     from .native_control import native_control
@@ -214,13 +214,16 @@ def react(
 
     cfg = state["settings"]["llm"]
     budget = Budget.from_config(cfg)
-    def declarations():
-        return capability.declarations(ext_tools, source=source, base=TOOLS, restricted=intro.restricted(),
-                                       game_event=game_event, observation_only=observation_only)
-
-    tools = declarations()
     audience = checkpoint.audience()
     rid = checkpoint.current_run(gen, at)
+    direct_owner = source == "meeting" and audience == "owner" and not (observation_only or game_event)
+
+    def declarations():
+        return capability.declarations(ext_tools, source=source, base=TOOLS, restricted=intro.restricted(),
+                                       game_event=game_event, observation_only=observation_only,
+                                       local_settings=direct_owner and runtime.owns_local_run(rid))
+
+    tools = declarations()
     scope = {"runId": rid or uuid.uuid4().hex, "generation": gen, "audience": audience,
              "configId": fingerprint({"llm": cfg, "tools": tools})}
     if source == "qq" and rid and db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
@@ -252,10 +255,13 @@ def react(
     prepared_count = 0
     page_rounds = 0
     measured = None
+    measured_with_clock = False
     callback = pi_transport.callback_model()
     image_extras = {}
     retired = {}
     live_tools = tools
+    settings_events = []
+    refresh_preferences = False
 
     def delta(text):
         nonlocal round_text
@@ -269,7 +275,7 @@ def react(
 
     admitted_session_reads = set()
     def prepare(params):
-        nonlocal held_lock, first_round, prepared_count, measured, live_tools, ack_only, round_text
+        nonlocal held_lock, first_round, prepared_count, measured, measured_with_clock, live_tools, ack_only, round_text
         if source == "qq" and qq_final_text == "":
             from .qq_delivery import delivery_outcome
             if delivery_outcome(rid) is not None:
@@ -297,6 +303,8 @@ def react(
                 messages.apply_pi_projection(rows, folded=params.get("folded", False))
             else:
                 messages[:] = rows
+        if refresh_preferences and isinstance(messages, prompt_projection.ContextMessages):
+            messages.refresh()
         domain_tools = tools if first_round else declarations()
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
@@ -317,10 +325,12 @@ def react(
         held_lock = True
         if cancelled(refresh=True):
             return {"stop":True}
+        clock = runtime.opening_clock(rid) if first_round and direct_owner else None
+        clock_messages = [{"role": "system", "content": clock}] if clock else []
         reservation = computer_tools.observation_budget()
         if isinstance(messages, prompt_projection.ContextMessages):
-            messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
-        vision.fit_history(messages, cfg, live_tools, extra_messages=reservation)
+            messages.fit_images = lambda: vision.fit_history(messages, cfg, live_tools, extra_messages=[*reservation, *clock_messages])
+        vision.fit_history(messages, cfg, live_tools, extra_messages=[*reservation, *clock_messages])
         # Fit scoped pixels before asking Pi to shrink the journal. A rejected
         # prepare consumes neither a model round nor an observation reservation.
         can_recover = params.get("canRecover") and budget.output < budget.window
@@ -332,7 +342,7 @@ def react(
                 if str(error) != "computer.budget":
                     raise
         if can_recover:
-            excess = estimate_request(messages, live_tools, extra_messages=reservation) - budget.safe
+            excess = estimate_request(messages, live_tools, extra_messages=[*reservation, *clock_messages]) - budget.safe
             if excess > 0:
                 runtime.reasoning_lock.release()
                 held_lock = False
@@ -343,7 +353,7 @@ def react(
                 raise vision.VisionError("computer.observationExpired")
             if estimate_request(messages, live_tools, extra_messages=reservation) > budget.safe:
                 raise vision.VisionError("computer.budget")
-        compress.guard_request(cfg, messages, live_tools, cancelled=cancelled, extra_messages=reservation)
+        compress.guard_request(cfg, messages, live_tools, cancelled=cancelled, extra_messages=[*reservation, *clock_messages])
         if cancelled(refresh=True):
             return {"stop":True}
         first_round = False
@@ -351,6 +361,16 @@ def react(
         round_text = ""
         measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=bool(reservation))
+        if clock and cancelled():
+            return {"stop":True}
+        if clock and runtime.opening_clock(rid, consume=True):
+            # Only this provider request sees the snapshot. Pi's journal and
+            # tool continuations use the base messages.
+            index = next((i for i, row in enumerate(projection) if row["role"] != "system"), len(projection))
+            projection[index:index] = clock_messages
+            measured_with_clock = True
+        else:
+            measured_with_clock = False
         return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
                 "readOnlyTools":capability.parallel_reads(domain_tools, ext_tools),
                 "callbackModel":callback, "config":model_config}
@@ -387,9 +407,13 @@ def react(
         if cancelled(refresh=True):
             raise llm.LlmError("cancelled")
         bindings = capability.extension_bindings(live_tools, ext_tools)
-        if projection is not None and bindings.get(name) != projection:
+        # A replaced Mod is a normal withdrawal. Its executor checks the exact
+        # package binding and returns an unavailable receipt to Pi.
+        if projection is not None and not name.startswith("mod_settings_") and bindings.get(name) != projection:
             raise llm.LlmError("Mismatched Pi extension binding")
-        with memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen), computer_tools.capture_scope(capture_edge), capability.projection_owner(projection):
+        with (memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
+              computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
+              preferences_tools.invocation(rid if direct_owner else None, gen, name, settings_events.append)):
             result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
         try:
             content = json.loads(result["content"])
@@ -435,6 +459,18 @@ def react(
                         run.send("result", id=request_id, result={"allowed":allowed})
                     elif method == "tool":
                         run.send("result", id=request_id, result=dispatch(params["call"],params.get("projection")))
+                        for event in settings_events:
+                            patch = event["patch"]
+                            general = patch.get("general", {})
+                            state["settings"]["general"].update(general)
+                            if "avatarId" in patch:
+                                state["avatarId"] = patch["avatarId"]
+                                presenter.presentation = None
+                                if isinstance(messages, prompt_projection.ContextMessages):
+                                    messages.presentation = None
+                            refresh_preferences |= "avatarId" in patch or any(key in general for key in preferences_tools.LANGUAGE_KEYS)
+                            yield event
+                        settings_events.clear()
                     elif method == "model" and callback:
                         usage, reasoning = {}, {}
                         for chunk in llm.chat_stream(cfg, params["messages"], tools=live_tools,
@@ -503,7 +539,8 @@ def react(
                                  "completion_tokens":usage.get("output",0), "prompt_cache_hit_tokens":usage.get("cacheRead",0)}
                     if measured is not None and raw_usage["prompt_tokens"] > 0:
                         if isinstance(messages, prompt_projection.ContextMessages):
-                            messages.usage_anchor = (measured, copy.deepcopy(live_tools), raw_usage["prompt_tokens"])
+                            prior = (measured, copy.deepcopy(live_tools), raw_usage["prompt_tokens"])
+                            messages.usage_anchor = PrefixUpperBound(*prior) if measured_with_clock else prior
                         if prefix_scope:
                             measured_prefixes.remember(measured, cfg, live_tools, prefix_scope, raw_usage["prompt_tokens"])
                     Policy(cfg, audience, live_tools).record_usage(raw_usage)

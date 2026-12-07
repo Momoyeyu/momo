@@ -179,9 +179,9 @@ _TOOLS: tuple[Tool, ...] = (
         name="common_time",
         read_only=True,
         description=(
-            "获取玩家电脑的当前本地日期、24小时制时间、UTC偏移和时段（另附UTC）。需要精确当前时刻时调用：计算时间间隔、"
-            "确认「现在几点/今天几号」；local_24h已是本地时间，不要再次换算，不要从旧记忆猜测时区；一般闲聊无需调用"
-            "（回合开始时间已注入系统提示词）"
+            "读取玩家电脑此刻的本地日期、24 小时制时间、UTC 偏移和时段（另附 UTC）。回答当前日期或时间、"
+            "判断此刻的时段、计算与现在相关的时间间隔时调用。local_24h 已是本地时间。"
+            "旧对话、记忆和进入对话时的时间只能描述过去。普通闲聊无需主动报时。"
         ),
         parameters={"type": _OBJ, "properties": {}},
         run=_common_time,
@@ -205,6 +205,8 @@ class ToolProvider:
     execute: Callable[[str, dict[str, Any]], str | None]
     project: Callable[[str, str], str]
     invalid_arguments: str
+    local_only: bool = False
+    read_only: frozenset[str] = frozenset()
 
 
 def _identity(_name, content):
@@ -213,12 +215,15 @@ def _identity(_name, content):
 
 def _providers():
     # Import on use: the domain services share the coordinator's process lifecycle.
-    from . import computer_tools, social_tools
+    from . import computer_tools, preferences_tools, social_tools
     return (
         ToolProvider('momo.qq', frozenset(social_tools.NAMES), social_tools.declarations, social_tools.execute,
                      social_tools.posthook, '{"ok":false,"code":"QQ_ARGUMENTS_INVALID"}'),
         ToolProvider('momo.computer', frozenset(computer_tools.NAMES), lambda *, source: computer_tools.declarations(source), computer_tools.execute,
                      _identity, "工具参数解析失败"),
+        ToolProvider(preferences_tools.EXTENSION, frozenset(preferences_tools.tool_specs()), preferences_tools.declarations,
+                     preferences_tools.execute, _identity, '{"ok":false,"code":"SETTINGS_ARGUMENTS_INVALID"}',
+                     local_only=True, read_only=frozenset({"settings_read"})),
     )
 
 
@@ -226,14 +231,19 @@ def builtin_names() -> set[str]:
     return set(_BY_NAME).union(*(provider.names for provider in _providers()))
 
 
-def declarations(ext, *, source, base, restricted=False, game_event=False, observation_only=False):
+def declarations(ext, *, source, base, restricted=False, game_event=False, observation_only=False, local_settings=False):
     """Take one snapshot of the tools this origin can feed into Pi's registration pipeline."""
+    from . import mod_settings_tools
+
     if observation_only or restricted:
         return []
     local = base if source == 'meeting' else [tool for tool in base if tool['function']['name'] != 'attention_control']
-    additional = list(ext.decls)
+    additional = [item for item in ext.decls if not item["function"]["name"].startswith("mod_settings_")]
     for provider in _providers():
-        additional.extend(provider.declarations(source=source))
+        if not provider.local_only or local_settings and source == "meeting" and not game_event:
+            additional.extend(provider.declarations(source=source))
+    if local_settings and source == "meeting" and not game_event:
+        additional.extend(mod_settings_tools.declarations(source=source))
     tools = local + additional if additional else local
     return [tool for tool in tools if tool['function']['name'] in GAME_EVENT_TOOLS] if game_event else tools
 
@@ -241,6 +251,8 @@ def declarations(ext, *, source, base, restricted=False, game_event=False, obser
 def parallel_reads(tools, ext):
     """Internal scheduling hints. Calling any tool still needs the current grant."""
     names = {name for name, tool in _BY_NAME.items() if tool.read_only}
+    for provider in _providers():
+        names.update(provider.read_only)
     names.add("computer_targets")
     names.update(getattr(ext, "read_only_names", ()))
     return [tool["function"]["name"] for tool in tools if tool["function"]["name"] in names]
@@ -248,9 +260,13 @@ def parallel_reads(tools, ext):
 
 def extension_bindings(tools, ext):
     """Routes for the trusted Pi extension host, separate from the model-visible schemas."""
+    from . import mod_settings_tools
+
     registered = {name: tool.extension for name, tool in _BY_NAME.items()}
     for provider in _providers():
         registered.update(dict.fromkeys(provider.names, provider.extension))
+    if any(item["function"]["name"].startswith("mod_settings_") for item in tools):
+        registered.update(mod_settings_tools.extension_ids())
     registered.update(dict.fromkeys(('minecraft_action', 'minecraft_goal'), 'momo.minecraft'))
     if hasattr(ext, 'extension_ids'):
         for name, identity in ext.extension_ids().items():
@@ -317,6 +333,10 @@ def run_call(call: dict[str, Any], ext: ExtTools | None = None, *, origin='direc
         else:
             if provider is not None:
                 content = provider.execute(name, args)
+            elif name.startswith("mod_settings_"):
+                from . import mod_settings_tools
+
+                content = mod_settings_tools.execute(name, args, projection=_model_projection.get())
             elif name in _BY_NAME:
                 content = _builtin(name, args)
             elif ext is not None and origin != 'minecraft_event' and ext.has(name):

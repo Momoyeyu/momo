@@ -5,15 +5,11 @@ from app.services.context_policy import Budget, estimate, choose_latest
 
 def _maintenance_request(cfg, text, *, source="meeting"):
     """Build an explicit history-bearing request to exercise legacy summary maintenance."""
-    from app.services import turn
-
     prefix = prompt_projection.build_messages(cfg, '', source=source, for_compact=True)
     current = prompt_projection.build_messages(cfg, text, source=source)
-    # Preserve the live clock, channel instructions and test input beside the
-    # explicitly requested history. This path tests maintenance, never chat.
-    time_anchor_index = next(i for i, m in enumerate(current)
-                             if str(m['content']).startswith('Current player-computer'))
-    messages = prompt_projection.ContextMessages([*prefix, *current[time_anchor_index:]])
+    current_index = next(i for i, m in enumerate(current)
+                         if str(m['content']).startswith('# Current interaction'))
+    messages = prompt_projection.ContextMessages([*prefix, *current[current_index:]])
     messages.base_count = len(messages)
     messages.rebuild = lambda: _maintenance_request(cfg, text, source=source)
     return messages

@@ -67,3 +67,82 @@ it('does not erase a newer choice when an older save finishes',async()=>{
  finish(true);await Promise.resolve();await Promise.resolve();
  expect(JSON.parse(values.get('momo-general.pending.v1')!)).toEqual({petCloseUp:false});
 });
+
+it('flushes before chat, holds manual autosaves, then writes the merged settings', async () => {
+  const store = await browserStore();
+  vi.mocked(putState).mockResolvedValue(true);
+  store.updateGeneral({ voiceMuted: true, musicMuted: true });
+  const turn = await store.beginChatSettings();
+  expect(putState).toHaveBeenCalledTimes(1);
+  expect(putState).toHaveBeenLastCalledWith(expect.objectContaining({
+    settings: expect.objectContaining({ general: expect.objectContaining({ voiceMuted: true, musicMuted: true }) }),
+  }));
+  store.updateGeneral({ voiceVolume: 51, textSpeed: 73 });
+  await turn.apply({ t: 'settings_changed', patch: { general: { voiceMuted: false, musicMuted: false, voiceVolume: 70 } } });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(putState).toHaveBeenCalledTimes(1);
+  expect(store.getSettings().general).toMatchObject({ voiceMuted: false, musicMuted: false, voiceVolume: 51, textSpeed: 73 });
+  turn.close();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(putState).toHaveBeenCalledTimes(2);
+  expect(putState).toHaveBeenLastCalledWith(expect.objectContaining({
+    settings: expect.objectContaining({ general: expect.objectContaining({
+      voiceMuted: false, musicMuted: false, voiceVolume: 51, textSpeed: 73,
+    }) }),
+  }));
+});
+
+it('reflects a committed installed avatar and MCP registry without reposting them', async () => {
+  const store = await browserStore();
+  vi.mocked(putState).mockResolvedValue(true);
+  const initial = store.getState();
+  store.update({ avatars: [...initial.avatars, { ...initial.avatars[0], builtin: undefined, id: 'another-avatar' }] });
+  const turn = await store.beginChatSettings();
+  vi.mocked(fetchState).mockResolvedValue({ ...initial, avatarId: 'another-avatar', settings: {
+    ...initial.settings, general: { ...initial.settings.general, lang: 'en' }, extensions: [{
+    name: 'fixture', transport: 'http', enabled: false, command: '', args: [], env: {},
+    endpoint: 'https://example.test/mcp', headers: {},
+  }] } });
+  await turn.apply({ t: 'settings_changed', patch: { avatarId: 'another-avatar', general: { lang: 'en' } }, extensionsChanged: true });
+  turn.close();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(putState).toHaveBeenCalledTimes(1);
+  expect(store.getAvatarId()).toBe('another-avatar');
+  expect(store.getSettings().general.lang).toBe('en');
+  expect(store.getSettings().extensions).toMatchObject([{ name: 'fixture', enabled: false }]);
+});
+
+it('recovers a missed receipt before allowing a queued whole-document save', async () => {
+  const store = await browserStore();
+  vi.mocked(putState).mockResolvedValue(true);
+  const ext = (name: string): McpExtension => ({
+    name, transport: 'http', enabled: true, command: '', args: [], env: {},
+    endpoint: `https://example.test/${name}`, headers: {},
+  });
+  const before = store.getSettings();
+  const duplicate = { ...ext('first'), endpoint: 'https://example.test/legacy' };
+  store.update({ settings: { ...before, extensions: [ext('first'), duplicate] } });
+  const turn = await store.beginChatSettings();
+  const initial = store.getState();
+  store.update({ settings: {
+    ...initial.settings, general: { ...initial.settings.general, textSpeed: 93 },
+    extensions: [ext('first'), { ...duplicate, enabled: false }, ext('manual')],
+  } });
+  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({
+    ...initial, settings: { ...initial.settings, general: { ...initial.settings.general, musicMuted: true },
+      extensions: [...initial.settings.extensions, ext('committed')] },
+  });
+  await turn.reconcile();
+  turn.close();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(putState).toHaveBeenCalledTimes(1);
+  store.updateGeneral({ sentenceSpeed: 66 });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(putState).toHaveBeenCalledTimes(2);
+  expect(putState).toHaveBeenLastCalledWith(expect.objectContaining({
+    settings: expect.objectContaining({
+      general: expect.objectContaining({ musicMuted: true, textSpeed: 93, sentenceSpeed: 66 }),
+      extensions: [ext('first'), { ...duplicate, enabled: false }, ext('committed'), ext('manual')],
+    }),
+  }));
+});

@@ -15,7 +15,17 @@ import Pager from "../../ui/Pager";
 import Switch from "../../ui/Switch";
 import ExtConfigModal from "./ExtConfigModal";
 
-type Editor = {mode:'add'|'import'} | {mode:'edit'; index:number};
+type Editor = {mode:'add'|'import'} | {mode:'edit'; original:McpExtension};
+
+function connectionIndex(list: McpExtension[], original: McpExtension): number {
+  const unchanged = list.indexOf(original);
+  if (unchanged >= 0) return unchanged;
+  const matches = list.flatMap((item, index) =>
+    item.name === original.name && item.transport === original.transport &&
+    (item.transport === "stdio" ? item.command === original.command : item.endpoint === original.endpoint)
+      ? [index] : []);
+  return matches.length === 1 ? matches[0] : -1;
+}
 
 export default function McpSettings() {
   const t = useT();
@@ -90,9 +100,10 @@ export default function McpSettings() {
     if (!editor) return;
     const list = [...getState().settings.extensions];
     if (editor.mode==='edit') {
-      const current=list[editor.index];
+      const index = connectionIndex(list, editor.original);
+      const current=list[index];
       if (!current) return;
-      list[editor.index] = {...ext, enabled:current.enabled};
+      list[index] = {...ext, enabled:current.enabled};
     }
     else list.push(ext);
     patchExtensions(list);
@@ -101,7 +112,7 @@ export default function McpSettings() {
 
   /** JSON 多条导入：逐条追加进列表（弹窗内草稿随之丢弃）。 */
   const importExts = (exts: McpExtension[]): void => {
-    patchExtensions([...settings.extensions, ...exts]);
+    patchExtensions([...getState().settings.extensions, ...exts]);
     setEditor(null);
   };
 
@@ -112,6 +123,7 @@ export default function McpSettings() {
     return probe.ok ? t("settings.extStOk", { n: String(probe.tools) })
       : probe.error || t("settings.extStFail");
   }
+  const editIndex = editor?.mode === "edit" ? connectionIndex(settings.extensions, editor.original) : -1;
 
   return (
     <div className="extension-settings" ref={panel}>
@@ -137,7 +149,7 @@ export default function McpSettings() {
                 onChange={enabled => patchExtensions(settings.extensions.map((item, index) =>
                   index === i ? { ...item, enabled } : item))} />
               <IconButton icon="edit" size="sm" label={t("common.edit")} tip={t("common.edit")}
-                onClick={() => setEditor({mode:'edit',index:i})} />
+                onClick={() => setEditor({mode:'edit',original:ext})} />
               <IconButton icon="trash" size="sm" danger label={t("common.del")} tip={t("common.del")}
                 onClick={() => setRemoving(ext)} />
             </div>
@@ -148,8 +160,8 @@ export default function McpSettings() {
       {editor && (
         <ExtConfigModal
           mode={editor.mode}
-          initial={editor.mode==='edit' ? settings.extensions[editor.index] : blankExt()}
-          status={editor.mode==='edit' ? statusLabel(editor.index, settings.extensions[editor.index]) : undefined}
+          initial={editor.mode==='edit' ? editor.original : blankExt()}
+          status={editIndex >= 0 ? statusLabel(editIndex, settings.extensions[editIndex]) : undefined}
           onSave={saveExt}
           onImport={importExts}
           onClose={() => setEditor(null)}
@@ -159,7 +171,7 @@ export default function McpSettings() {
         subject={removing.name} message={t("settings.extRemoveConfirm")}
         confirmLabel={t("common.del")} danger onCancel={()=>setRemoving(null)} onConfirm={()=>{
           const list=getState().settings.extensions;
-          const index=list.indexOf(removing);
+          const index=connectionIndex(list, removing);
           if (index>=0) patchExtensions(list.filter((_, i)=>i!==index));
           setRemoving(null);
         }}/>}

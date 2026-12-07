@@ -1,4 +1,4 @@
-"""Host-local clock shared by the per-turn anchor and common_time tool.
+"""Host-local clock shared by chat activation and the common_time tool.
 
 The Web backend runs on the player's computer. UTC is supplementary, never a
 value the model must convert to discover the player's current wall-clock time.
@@ -23,11 +23,8 @@ def now_info() -> dict[str, str]:
     }
 
 
-def time_anchor() -> str:
+def chat_opened_clock() -> str:
     info = now_info()
-    return (f"Current player-computer local time (24-hour clock): {info['local_24h']}; "
-            f"timezone {info['tz']}; local time of day: {info['time_of_day']}. "
-            "Use this fresh clock for current-time statements, not old dialogue, summaries or memories. "
-            "Hours 12–23 are after noon; hours 00–11 are before noon. Do not convert this local time again. "
-            "This clock describes the host player, not the location of every external contact. "
-            "Call common_time if you need a fresh precise reading; never infer a timezone from language.")
+    return (f"Chat opened at {info['local_24h']} ({info['tz']}, player-computer local time). "
+            "This is background context. Mention the time only if relevant. "
+            "Call common_time when the current date or time matters.")

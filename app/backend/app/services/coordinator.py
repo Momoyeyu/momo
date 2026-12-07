@@ -16,6 +16,7 @@ from ..core import db, state
 from ..core.instance_lock import InstanceLock
 from ..core.private_profile import migrate_private_stores
 from ..core.plugin_host import PluginHost, HostError
+from ..core.time import chat_opened_clock
 from . import channel_ingress, channel_reply, delivery_ledger
 from .social_actions import MUTATIONS as QQ_MUTATIONS
 
@@ -52,6 +53,7 @@ class Coordinator:
         self.mode = "dormant"
         self.owner = None
         self.active = None
+        self._active_lease = None
         self.activity = None
         self.last_phone_activity = None
         self.phone_draft = None
@@ -90,6 +92,7 @@ class Coordinator:
         self.core_id = uuid.uuid4().hex
         self.closed = threading.Event()
         self.mode, self.owner, self.active, self.activity = "dormant", None, None, None
+        self._active_lease = None
         self.presentation, self.queue = None, []
         self.focus = self.phone_paused = self.interrupt_hold = False
         self.lock = InstanceLock(state.DATA_DIR).acquire()
@@ -699,6 +702,7 @@ class Coordinator:
                     raise CoordinationError("Another window is using momo; return there or leave it first")
                 if self._unresolved_commands():
                     raise CoordinationError("Reconcile unknown external command outcomes before continuing")
+                pending_clock = self.owner.get("pendingClock") if matching else None
                 self.rebinding = matching
                 self.interrupt_hold = matching
                 self.mode = "stopping"
@@ -711,7 +715,9 @@ class Coordinator:
                     self.mode = "meeting"
                     self.rebinding = False
                     self.interrupt_hold = False
-                    self.owner = {"clientId": client, "leaseId": uuid.uuid4().hex, "expiresAt": time.monotonic() + LEASE_SECONDS}
+                    self.owner = {"clientId": client, "leaseId": uuid.uuid4().hex,
+                                  "expiresAt": time.monotonic() + LEASE_SECONDS,
+                                  "pendingClock": pending_clock if matching else chat_opened_clock()}
                     intro.did_boot()
                     self._release_held()
                     self.condition.notify_all()
@@ -944,6 +950,7 @@ class Coordinator:
                 if self.restoring: raise CoordinationError("Data maintenance is in progress")
                 self.queue.remove(run_id)
                 self.active = run_id
+                self._active_lease = lease if source == "meeting" else None
                 self.activity = {"runId": run_id, "source": source, "accountId": account_id, "phase": "thinking"}
                 self._note_phone_activity()
                 from . import checkpoint
@@ -958,12 +965,30 @@ class Coordinator:
             with self.condition:
                 if self.active == run_id:
                     self.active = None
+                    self._active_lease = None
                     self.activity = None
                     self.phone_draft = None
                 if source == "meeting" and not self.presentation:
                     self.interrupt_hold = False
                     self._release_held()
                 self.condition.notify_all()
+
+    def opening_clock(self, run_id: str | None, *, consume=False) -> str | None:
+        """Peek for budget checks, then consume when the first local request is ready."""
+        with self.condition:
+            if not self.owns_local_run(run_id):
+                return None
+            if consume:
+                return self.owner.pop("pendingClock", None)
+            return self.owner.get("pendingClock")
+
+    def owns_local_run(self, run_id: str | None) -> bool:
+        """Check the admitted local lease without causing an attention transition."""
+        with self.condition:
+            return bool(run_id and self.active == run_id and self.mode == "meeting"
+                        and not self.restoring and self.owner
+                        and self._active_lease == self.owner["leaseId"]
+                        and self.owner["expiresAt"] > time.monotonic())
 
     def present(self, run_id, generation, *, display_run_id=None):
         if not self.started: return None

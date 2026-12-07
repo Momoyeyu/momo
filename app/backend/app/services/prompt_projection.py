@@ -94,8 +94,6 @@ def build_messages(
                 item['text'] = model_input(item.get('runId'), item['text'], account=qq_account)
             history.append(item)
         return messages + merge_assistant(history)
-    from ..core.time import time_anchor
-    messages.append({"role": "system", "content": time_anchor()})
     if presentation and presentation["expressions"]:
         import json
         messages.append({"role":"system", "content":"Current face: " + json.dumps(presentation["expressionState"], ensure_ascii=False)})
@@ -146,7 +144,8 @@ def build_messages(
     projection = ContextMessages(messages)
     projection.base_count = len(messages)
     projection.current_turn_only = True
-    projection.rebuild = lambda: build_messages(state, text, presentation, source=source, plugin_context=plugin_context, image_ids=image_ids, image_note=image_note, observation=observation)
+    projection.presentation = presentation
+    projection.rebuild = lambda: build_messages(state, text, projection.presentation, source=source, plugin_context=plugin_context, image_ids=image_ids, image_note=image_note, observation=observation)
     if observation is not None and observation.get('kind')=='minecraft':
         def refresh_observation():
             from .minecraft import minecraft

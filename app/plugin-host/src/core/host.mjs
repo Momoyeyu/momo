@@ -22,6 +22,7 @@ export class PluginHost {
     this.minecraft = minecraftModule?.createMinecraftAdapter();
     this.retiringMods = new Set();
     this.configuringMods = new Set();
+    this.modSettings = new Map();
     this.computer = { observing: false, source: null, generation: 0 };
     this.hostInstance = randomUUID();
     this.emit = emit;
@@ -195,6 +196,7 @@ export class PluginHost {
         return this.mutate(() => this.configure(params, revision));
       }
       case 'plugins.listTools': return this.listTools();
+      case 'mods.prepareSettingsChange': return this.prepareModSettingsChange(params);
       case 'plugins.promptContext': return this.promptContext(params);
       case 'plugins.callTool': return this.callTool(params);
       case 'commands.reconcile': return this.reconcileCommand(params);
@@ -234,6 +236,10 @@ export class PluginHost {
       if (!inside || inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside))
         fail('CONFIG', 'Mod entrypoint is outside the installation');
       entry = await import(pathToFileURL(binding.modEntrypoint).href);
+      if (binding.settingsTools && (typeof entry.prepareSettingsChange !== 'function'
+          || !/^[0-9a-f]{32}$/.test(binding.packageRevision)
+          || !Array.isArray(binding.settingsTools)))
+        fail('MOD_SETTINGS_UNAVAILABLE', 'Invalid signed Mod settings binding');
     }
     if (id === 'momo.minecraft') {
       await this.minecraft?.stop();
@@ -260,8 +266,27 @@ export class PluginHost {
       this.qqRuntime = entry && await entry.openQQ(binding);
       this.qqModule = entry;
     }
+    this.modSettings.delete(id);
+    if (binding?.settingsTools) this.modSettings.set(id, {
+      names: new Set(binding.settingsTools), revision: binding.packageRevision,
+      prepare: entry.prepareSettingsChange,
+    });
     this.retiringMods.delete(id);
     return { id, enabled: Boolean(entry), stopped: !entry };
+  }
+
+  async prepareModSettingsChange({ id, name, packageRevision, args, permit }) {
+    this.checkPermit(permit);
+    const toolset = this.modSettings.get(id);
+    if (!toolset || this.retiringMods.has(id) || toolset.revision !== packageRevision || !toolset.names.has(name))
+      fail('MOD_SETTINGS_UNAVAILABLE', 'Mod settings tool is unavailable');
+    if (!args || typeof args !== 'object' || Array.isArray(args) || Buffer.byteLength(JSON.stringify(args)) > 8192)
+      fail('MOD_SETTINGS_INVALID', 'Invalid Mod settings arguments');
+    const plan = await toolset.prepare(name, args);
+    this.checkPermit(permit);
+    if (this.modSettings.get(id) !== toolset || this.retiringMods.has(id))
+      fail('MOD_SETTINGS_UNAVAILABLE', 'Mod settings changed while preparing');
+    return { plan };
   }
 
   mutate(fn) {

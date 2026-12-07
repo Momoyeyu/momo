@@ -41,6 +41,7 @@ export function interrupt(user: string, assistant: string, generation?: number, 
 }
 
 import type { PerformanceCue, PresentationSnapshot } from "../live2d/performanceTypes";
+import type { SettingsReceipt } from "../lib/types";
 
 export interface SentenceIdentity {
   runId?: string;
@@ -60,7 +61,36 @@ export function acknowledgeDisplay(runId: string, generation: number, text: stri
 export type ChatEvent =
   | ({ t: "sentence"; no: number; generation?: number; text: string; cues: PerformanceCue[]; at: string } & SentenceIdentity)
   | { t: "done";runId?:string;generation?:number;presentationToken?:string;suppressed?:boolean }
-  | { t: "error"; message: string };
+  | { t: "error"; message: string }
+  | SettingsReceipt;
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function parseSettingsReceipt(patch: unknown, extensionsChanged: unknown): SettingsReceipt {
+  const { general: rawGeneral, avatarId } = asObject(patch);
+  const { lang, chatLang, ...audio } = asObject(rawGeneral);
+  const general: NonNullable<SettingsReceipt["patch"]["general"]> = {};
+  if (lang === "zh" || lang === "en" || lang === "ja") general.lang = lang;
+  if (chatLang === "zh" || chatLang === "en" || chatLang === "ja" || chatLang === "auto") general.chatLang = chatLang;
+  for (const key of ["voiceMuted", "musicMuted", "sfxMuted"] as const) {
+    const value = audio[key];
+    if (typeof value === "boolean") general[key] = value;
+  }
+  for (const key of ["voiceVolume", "musicVolume", "sfxVolume"] as const) {
+    const value = audio[key];
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100) general[key] = value;
+  }
+  return {
+    t: "settings_changed",
+    patch: {
+      ...(Object.keys(general).length ? { general } : {}),
+      ...(typeof avatarId === "string" ? { avatarId } : {}),
+    },
+    ...(extensionsChanged === true ? { extensionsChanged: true } : {}),
+  };
+}
 
 function isAbortError(e: unknown): boolean {
   return (
@@ -88,7 +118,10 @@ function parseEvent(data: string): ChatEvent | null {
       at?: unknown;
       presentationToken?:unknown;
       suppressed?:unknown;
+      patch?: unknown;
+      extensionsChanged?: unknown;
     };
+    if (j.t === "settings_changed") return parseSettingsReceipt(j.patch, j.extensionsChanged);
     if (j.t === "sentence" && typeof j.text === "string") {
       return {
         t: "sentence",

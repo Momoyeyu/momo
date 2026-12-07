@@ -25,5 +25,5 @@ export function factoryFor(id, readOffers) {
 }
 
 export function modelProjection(id) {
-  return domain.has(id);
+  return domain.has(id) || id.startsWith("momo.mod-settings.");
 }

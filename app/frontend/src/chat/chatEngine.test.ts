@@ -72,6 +72,11 @@ const tick = async (n = 3): Promise<void> => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
+const untilAborted = (signal?: AbortSignal): Promise<void> => new Promise(resolve => {
+  if (signal?.aborted) resolve();
+  else signal?.addEventListener("abort", () => resolve(), { once: true });
+});
+
 const setVoiceInput = (v: boolean): void => {
   const s = getSettings();
   update({
@@ -150,9 +155,9 @@ describe("打断落账一致性（seenText）", () => {
   });
 
   it("一个字都没看到就不落账（assistant 可空）", async () => {
-    chatMock.mockImplementation(async function* () {
+    chatMock.mockImplementation(async function* (_text, signal) {
       yield { t: "sentence" as const, no: 0, text: "还没来得及看。", cues: [], at: "" };
-      await new Promise(() => {}); // 回合悬挂，无人看屏
+      await untilAborted(signal);
     });
     const { eng, done } = makeEngine();
     eng.sendText("你好");
@@ -172,10 +177,10 @@ describe("打断落账一致性（seenText）", () => {
 describe("interrupt → send 顺序", () => {
   it("打断回传落地后才发新回合请求", async () => {
     const order: string[] = [];
-    chatMock.mockImplementation(async function* (text: string) {
+    chatMock.mockImplementation(async function* (text, signal) {
       order.push(`chat:${text}`);
       yield { t: "sentence" as const, no: 0, text: "在写。", cues: [], at: "" };
-      await new Promise(() => {}); // 悬挂保持回合存活
+      await untilAborted(signal);
     });
     const { eng } = makeEngine();
     eng.sendText("第一轮");
@@ -416,10 +421,10 @@ describe('scripted first meeting', () => {
 
 describe("durable displayed transcript", () => {
   it("does not publish unseen generated sentences and acknowledges only the shown prefix", async () => {
-    chatMock.mockImplementation(async function* () {
+    chatMock.mockImplementation(async function* (_text, signal) {
       yield {t:"sentence" as const,no:0,text:"第一句还很长。",cues:[],at:"t",runId:"server-run",eventId:"server-event",seq:2,generation:7,userEventId:"server-user",userSeq:1};
       yield {t:"sentence" as const,no:1,text:"未展示的第二句。",cues:[],at:"t",runId:"server-run",eventId:"server-event-2",seq:3,generation:7};
-      await new Promise(() => {});
+      await untilAborted(signal);
     });
     const {eng} = makeEngine();eng.sendText("你好");await tick();
     const turn = internals(eng).turn!;clearInterval(turn.timer);
@@ -434,9 +439,9 @@ describe("durable displayed transcript", () => {
 
 it('pauses displayed text and ACK behind subpages, then resumes the same reply',async()=>{
   update({settings:{...getSettings(),general:{...getSettings().general,textSpeed:100}}});
-  chatMock.mockImplementation(async function*(){
+  chatMock.mockImplementation(async function*(_text, signal){
     yield {t:'sentence' as const,no:0,text:'这一句等你回来。',cues:[],at:'t',runId:'held-run',eventId:'held-event',generation:8};
-    await new Promise(()=>{});
+    await untilAborted(signal);
   });
   const {eng}=makeEngine();eng.sendText('hello');eng.setSceneActive(false);await tick();
   const turn=internals(eng).turn!;clearInterval(turn.timer);
@@ -452,11 +457,11 @@ it('stops each capability delivered while hidden and resumes the newest one',asy
   vi.mocked(meetingIdentity).mockReturnValue({clientId:'test-client',leaseId:'test-lease'});
   let releaseSecond:()=>void=()=>{};
   const second=new Promise<void>(resolve=>{releaseSecond=resolve;});
-  chatMock.mockImplementation(async function*(){
+  chatMock.mockImplementation(async function*(_text, signal){
     yield {t:'sentence' as const,no:0,text:'第一句。',cues:[],at:'t',runId:'held-run',eventId:'first',generation:8,presentationToken:'token-a'};
     await second;
     yield {t:'sentence' as const,no:1,text:'第二句。',cues:[],at:'t',runId:'held-run',eventId:'second',generation:8,presentationToken:'token-b'};
-    await new Promise(()=>{});
+    await untilAborted(signal);
   });
   const {eng}=makeEngine();
   eng.sendText('hello');eng.setSceneActive(false);await tick();
@@ -514,7 +519,10 @@ describe('screen reactions',()=>{
  });
  it('screen reactions wait behind player activity instead of interrupting it',async()=>{
   vi.mocked(meetingIdentity).mockReturnValue({clientId:'owner',leaseId:'lease'});
-  chatMock.mockImplementation(async function*(){yield {t:'sentence',no:0,text:'hello',cues:[],at:''};await new Promise(()=>{});});
+  chatMock.mockImplementation(async function*(_text, signal){
+   yield {t:'sentence',no:0,text:'hello',cues:[],at:''};
+   await untilAborted(signal);
+  });
   const {eng}=makeEngine();eng.sendText('hello');await tick();
   eng.sendScreenReaction(42);await tick();
   expect(chatMock).toHaveBeenCalledTimes(1);expect(interruptMock).not.toHaveBeenCalled();eng.dispose();
@@ -531,6 +539,30 @@ it('restores mute and microphone intent in a new engine without recording before
  eng.suspendMic();expect(getSettings().general.microphoneEnabled).toBe(true);
  eng.setMuted(false);expect(getSettings().general.voiceMuted).toBe(false);
  eng.dispose();update({settings});
+});
+
+it("plays the same turn's reply in the new language after unmuting voice", async () => {
+  const settings = getSettings();
+  update({ settings: { ...settings, general: { ...settings.general, voiceMuted: true },
+    tts: { ...settings.tts, voice: "test-reference" } } });
+  const { streamSpeech } = await import("../services/ttsClient");
+  chatMock.mockImplementation(async function* () {
+    yield { t: "settings_changed", patch: { general: { voiceMuted: false, musicMuted: false, chatLang: "ja" } } };
+    yield { t: "sentence", no: 0, text: "はい。", cues: [], at: "" };
+    yield { t: "done" };
+  });
+  const { eng } = makeEngine();
+  try {
+    expect(eng.muted).toBe(true);
+    eng.sendText("Unmute voice and music, and switch the conversation to Japanese.");
+    await tick();
+    expect(eng.muted).toBe(false);
+    expect(getSettings().general).toMatchObject({ voiceMuted: false, musicMuted: false, chatLang: "ja" });
+    expect(streamSpeech).toHaveBeenCalledWith("はい。", expect.objectContaining({ lang: "ja" }));
+  } finally {
+    eng.dispose();
+    update({ settings });
+  }
 });
 
 it('game decisions share the normal engine without a fabricated player message',async()=>{

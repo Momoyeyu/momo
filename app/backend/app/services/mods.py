@@ -123,6 +123,9 @@ def _binding(record):
     private.mkdir(mode=0o700, parents=True, exist_ok=True)
     result = {"modRoot": str(root.resolve()), "modEntrypoint": str((root / m["entrypoints"][mod_bundle.current_platform()]).resolve()),
               "privateRoot": str(private.resolve())}
+    if "settingsTools" in m:
+        result["settingsTools"] = [tool["name"] for tool in m["settingsTools"]]
+        result["packageRevision"] = record["package"]
     if private.resolve() != private.absolute():
         raise ValueError("Invalid integration data directory")
     private.chmod(0o700)
