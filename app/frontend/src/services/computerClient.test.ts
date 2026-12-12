@@ -125,7 +125,7 @@ it("delivers a shared-screen reaction to the active game without starting captur
   }
 });
 
-it("separates local preferences from owner-scoped observation, capture and questions", async () => {
+it("separates local preferences from owner-scoped observation and capture", async () => {
   const client = await import("./computerClient");
   vi.mocked(apiJson).mockResolvedValue({ generation: 17 });
   await client.readComputer();
@@ -133,14 +133,12 @@ it("separates local preferences from owner-scoped observation, capture and quest
   await client.setDesktopObservation(true, "settings");
   await client.setDesktopObservation(false);
   await client.captureDesktop();
-  await client.askComputer("What is on screen?");
   expect(requests()).toEqual([
     { method: "GET", path: "/api/computer/status" },
     { method: "PATCH", path: "/api/computer/settings" },
     { method: "PATCH", path: "/api/computer/desktop/observation" },
     { method: "POST", path: "/api/computer/desktop/observation" },
     { method: "POST", path: "/api/computer/desktop/frame" },
-    { method: "POST", path: "/api/computer/ask" },
   ]);
   const owner = { clientId: "test", leaseId: "test" };
   expect(
@@ -153,6 +151,5 @@ it("separates local preferences from owner-scoped observation, capture and quest
     { enabled: true },
     { ...owner, enabled: false },
     owner,
-    { ...owner, generation: 17, question: "What is on screen?" },
   ]);
 });

@@ -20,6 +20,8 @@ test("every published desktop operation round-trips against the HTTP adapter", (
       // Phone changes have their own event port. Historical mutations return 410.
       if (
         route === "GET /api/phone/events" ||
+        route === "POST /api/computer/ask" ||
+        route === "POST /api/computer/react" ||
         (name.startsWith("/api/checkpoints") && method !== "get")
       )
         continue;
@@ -170,4 +172,14 @@ test("large local snapshots support backpressure and never fall through on query
   );
   assert.equal(replies[2].body.byteLength, 1);
   assert.equal(writes.length, 0);
+});
+
+test("retired screen prompts cannot use the native channel", () => {
+  for (const endpoint of ["ask", "react"]) {
+    assert.throws(() => address("POST", "/api/computer/" + endpoint));
+  }
+  assert.equal(
+    address("POST", "/api/chat/screen-reaction").command,
+    "conversation.screenReaction",
+  );
 });

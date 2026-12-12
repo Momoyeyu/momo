@@ -18,9 +18,8 @@ export type ComputerView = {
   confirmedConsent?: boolean | null;
   busy: boolean;
   error: boolean;
-  text: string;
 };
-let view: ComputerView = { status: null, busy: false, error: false, text: "" };
+let view: ComputerView = { status: null, busy: false, error: false };
 let stream: MediaStream | null = null,
   video: HTMLVideoElement | null = null,
   timer: ReturnType<typeof setTimeout> | undefined,
@@ -73,7 +72,7 @@ export function stopComputer(): Promise<void> {
   stream = null;
   video = null;
   old?.getTracks().forEach((track) => track.stop());
-  publish({ busy: true, text: "", status: view.status ? { ...view.status, observing: false } : null });
+  publish({ busy: true, status: view.status ? { ...view.status, observing: false } : null });
   stopping = (async () => {
     try {
       await pendingStart?.catch(() => {});
@@ -97,7 +96,7 @@ export async function configureComputer(proactive: boolean, reactions: boolean) 
 }
 export async function startComputer() {
   if (view.busy || stream) return;
-  publish({ busy: true, error: false, text: "" });
+  publish({ busy: true, error: false });
   const own = ++epoch;
   try {
     if (!meetingIdentity()) throw new Error("Boot required");
@@ -172,24 +171,6 @@ export async function startComputer() {
       await stopComputer();
       publish({ error: true });
     }
-  } finally {
-    if (own === epoch) publish({ busy: false });
-  }
-}
-export async function askComputer(question: string) {
-  const identity = meetingIdentity(),
-    generation = view.status?.generation,
-    own = epoch;
-  if (!identity || generation === undefined) return;
-  publish({ busy: true, error: false });
-  try {
-    const result = await apiJson<{ text: string }>(
-      command("computer.ask"),
-      jsonBody({ ...identity, generation, question }),
-    );
-    if (own === epoch) publish({ text: result.text });
-  } catch {
-    if (own === epoch) publish({ error: true });
   } finally {
     if (own === epoch) publish({ busy: false });
   }

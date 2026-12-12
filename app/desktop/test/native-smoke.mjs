@@ -281,8 +281,11 @@ try {
     false,
   );
   if (modDirectory) {
+    const { mods: catalog } = await (await api("/api/mods/official")).json();
     for (const id of ["momo.qq", "momo.minecraft"]) {
-      const filename = id + "-1.0.0.momomod";
+      const item = catalog.find((mod) => mod.id === id);
+      assert.match(item?.version ?? "", /^\d+\.\d+\.\d+$/);
+      const filename = id + "-" + item.version + ".momomod";
       const form = new FormData();
       form.append(
         "file",
@@ -294,7 +297,10 @@ try {
         body: form,
       });
       assert.equal(installed.status, 200);
-      assert.equal((await installed.json()).enabled, false);
+      const record = await installed.json();
+      assert.equal(record.enabled, false);
+      assert.equal(record.id, id);
+      assert.equal(record.version, item.version);
       assert.equal(
         (
           await api("/api/mods/" + id, {

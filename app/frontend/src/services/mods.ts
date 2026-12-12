@@ -1,57 +1,89 @@
-import {useSyncExternalStore} from 'react';
-import {command} from '../../../contracts/commands';
-import {apiJson,jsonBody} from './http';
-import {runtimeFetch} from './runtime';
+import { useSyncExternalStore } from "react";
+import { command } from "../../../contracts/commands";
+import { apiJson, jsonBody } from "./http";
+import { runtimeFetch } from "./runtime";
 
-export type ModResource = {type:'background'|'bgm'; path:string; url:string};
-export type InstalledMod = {id:string; name:string; version:string; kind:'content'|'integration'; source:'official'|'local'; platforms:string[]; enabled:boolean; runtimeError?:string|null; resources:ModResource[]};
-export type OfficialMod = {id:string; name:string; version:string; compatible:boolean};
+export type ModResource = {
+  type: "background" | "bgm";
+  path: string;
+  url: string;
+};
+export type InstalledMod = {
+  id: string;
+  name: string;
+  version: string;
+  kind: "content" | "integration";
+  source: "official" | "local";
+  platforms: string[];
+  enabled: boolean;
+  runtimeError?: string | null;
+  resources: ModResource[];
+};
+export type OfficialMod = {
+  id: string;
+  name: string;
+  version: string;
+  compatible: boolean;
+};
 export type ModChange =
-  | { action: 'install'; file: File }
-  | { action: 'installOfficial'; id: string }
-  | { action: 'configure'; id: string; enabled: boolean }
-  | { action: 'remove'; id: string };
-type ModFailure = 'incompatible' | 'integrity' | 'download' | 'size' | 'actionError';
+  | { action: "install"; file: File }
+  | { action: "installOfficial"; id: string }
+  | { action: "configure"; id: string; enabled: boolean }
+  | { action: "remove"; id: string };
+type ModFailure =
+  | "incompatible"
+  | "integrity"
+  | "download"
+  | "size"
+  | "actionError";
 
 let records: InstalledMod[] = [];
 let revision = 0;
-const subscribers = new Set<()=>void>();
-let changes:BroadcastChannel|null=null;
+const subscribers = new Set<() => void>();
+let changes: BroadcastChannel | null = null;
 
 function publish(next: InstalledMod[]) {
-  records=next;
-  subscribers.forEach(fn=>fn());
+  records = next;
+  subscribers.forEach((fn) => fn());
 }
 
 // The backend acknowledges the new record before a subsequent list refresh.
 // Apply it immediately so a failed refresh cannot leave a disabled asset active.
-export function applyModChange(id:string, record:InstalledMod|null) {
+export function applyModChange(id: string, record: InstalledMod | null) {
   revision++;
-  const next=records.filter(item=>item.id!==id);
-  if(record)next.push(record);
-  publish(next.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0));
-  changes?.postMessage('changed');
+  const next = records.filter((item) => item.id !== id);
+  if (record) next.push(record);
+  publish(next.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  changes?.postMessage("changed");
 }
 
-export async function officialMods(signal: AbortSignal): Promise<OfficialMod[]> {
-  const result = await apiJson<{mods: OfficialMod[]}>(command('mods.catalog'), {signal});
-  if (!Array.isArray(result.mods)) throw Error('Invalid mod catalog');
+export async function officialMods(
+  signal: AbortSignal,
+): Promise<OfficialMod[]> {
+  const result = await apiJson<{ mods: OfficialMod[] }>(
+    command("mods.catalog"),
+    { signal },
+  );
+  if (!Array.isArray(result.mods)) throw Error("Invalid mod catalog");
   return result.mods;
 }
 
 function submit(change: ModChange): Promise<Response> {
   switch (change.action) {
-    case 'install': {
+    case "install": {
       const body = new FormData();
-      body.append('file', change.file);
-      return runtimeFetch(command('mods.install'), {body});
+      body.append("file", change.file);
+      return runtimeFetch(command("mods.install"), { body });
     }
-    case 'installOfficial':
-      return runtimeFetch(command('mods.installOfficial', change.id));
-    case 'configure':
-      return runtimeFetch(command('mods.configure', change.id), jsonBody({enabled: change.enabled}));
-    case 'remove':
-      return runtimeFetch(command('mods.remove', change.id));
+    case "installOfficial":
+      return runtimeFetch(command("mods.installOfficial", change.id));
+    case "configure":
+      return runtimeFetch(
+        command("mods.configure", change.id),
+        jsonBody({ enabled: change.enabled }),
+      );
+    case "remove":
+      return runtimeFetch(command("mods.remove", change.id));
   }
 }
 
@@ -59,50 +91,71 @@ export async function changeMod(change: ModChange): Promise<ModFailure | null> {
   const response = await submit(change);
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    const reason = String(error?.detail || '');
-    if (/incompatible platform|incompatible momo api/i.test(reason)) return 'incompatible';
-    if (/checksum|signature|digest/i.test(reason)) return 'integrity';
-    if (/download failed/i.test(reason)) return 'download';
-    return response.status === 413 ? 'size' : 'actionError';
+    const reason = String(error?.detail || "");
+    if (/incompatible platform|incompatible momo api/i.test(reason))
+      return "incompatible";
+    if (/checksum|signature|digest/i.test(reason)) return "integrity";
+    if (/download failed/i.test(reason)) return "download";
+    // A streamed multipart upload has no Content-Length. Starlette reports a
+    // rejected part as 400, while the preflight size check rejects with 413.
+    if (
+      response.status === 413 ||
+      (response.status === 400 &&
+        /^(Mod upload|Official release|Package) exceeds size limit$/i.test(
+          reason,
+        ))
+    )
+      return "size";
+    return "actionError";
   }
-  if (change.action === 'remove') {
+  if (change.action === "remove") {
     applyModChange(change.id, null);
   } else {
-    const record = await response.json() as InstalledMod;
+    const record = (await response.json()) as InstalledMod;
     applyModChange(record.id, record);
   }
   return null;
 }
 
 export function observeMods() {
-  const refresh=()=>{void refreshMods().catch(()=>{});};
-  if(typeof BroadcastChannel!=='undefined'){
-    changes=new BroadcastChannel('momo-mod-catalog');
-    changes.onmessage=refresh;
+  const refresh = () => {
+    void refreshMods().catch(() => {});
+  };
+  if (typeof BroadcastChannel !== "undefined") {
+    changes = new BroadcastChannel("momo-mod-catalog");
+    changes.onmessage = refresh;
   }
-  window.addEventListener('focus',refresh);
+  window.addEventListener("focus", refresh);
   refresh();
-  return ()=>{changes?.close();changes=null;window.removeEventListener('focus',refresh);};
+  return () => {
+    changes?.close();
+    changes = null;
+    window.removeEventListener("focus", refresh);
+  };
 }
 
 export async function refreshMods() {
   const request = ++revision;
-  const response = await apiJson<{mods:InstalledMod[]}>(command('mods.list'));
-  if (!Array.isArray(response.mods)) throw Error('Invalid mod list');
+  const response = await apiJson<{ mods: InstalledMod[] }>(
+    command("mods.list"),
+  );
+  if (!Array.isArray(response.mods)) throw Error("Invalid mod list");
   if (request !== revision) return;
   publish(response.mods);
 }
 export function useMods() {
-  return useSyncExternalStore(subscribeMods,()=>records);
+  return useSyncExternalStore(subscribeMods, () => records);
 }
-export function subscribeMods(fn:()=>void) {
+export function subscribeMods(fn: () => void) {
   subscribers.add(fn);
-  return ()=>{subscribers.delete(fn);};
+  return () => {
+    subscribers.delete(fn);
+  };
 }
-export function activeResource(type:ModResource['type']) {
+export function activeResource(type: ModResource["type"]) {
   // Prefer the last enabled pack in the catalog's stable order.
   for (const mod of [...records].reverse()) {
-    const resource=mod.enabled && mod.resources.find(r=>r.type===type);
+    const resource = mod.enabled && mod.resources.find((r) => r.type === type);
     if (resource) return resource.url;
   }
   return null;
