@@ -61,6 +61,31 @@ def test_phone_and_transcript_batch_reads_preserve_mixed_replies(monkeypatch):
     assert len(requests) < 40  # Independent of the number of conversations and user messages.
 
 
+def test_unanswered_peer_does_not_scan_unrelated_local_transcript():
+    from app.services import phone_history
+
+    runtime.schema()
+    with db.tx() as conn:
+        for peer in ("answered", "unanswered"):
+            conn.execute("""
+                INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,self_id)
+                VALUES(?,'qq','test',?,'hello','completed',?,'t',?,'10001')
+            """, (peer, peer, peer, peer))
+        conn.execute("""INSERT INTO messages(session_id,seq,role,text,event_id,run_id,source,visible)
+                        VALUES('live',0,'assistant','old answer','old','answered','qq',1)""")
+        conn.executemany("""
+            INSERT INTO messages(session_id,seq,role,text,event_id,run_id,source,visible)
+            VALUES('live',?,'assistant','local',?,?,'meeting',1)
+        """, ((seq, str(seq), str(seq)) for seq in range(1, 10001)))
+    # A full join against all ten thousand local rows exhausts this VM budget.
+    db.conn().set_progress_handler(lambda: 1, 50000)
+    try:
+        latest = phone_history._recent("test", "10001")
+        assert phone_history._latest_replies("test", "10001", latest) == {"answered": "answered"}
+    finally:
+        db.conn().set_progress_handler(None, 0)
+
+
 def test_phone_does_not_show_unacknowledged_reply(monkeypatch):
     from app.services import checkpoint
     runtime.schema()

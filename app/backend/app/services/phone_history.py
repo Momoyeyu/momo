@@ -85,25 +85,32 @@ def _recent(account, identity):
 
 
 def _latest_replies(account, identity, latest):
-    # Replies can arrive out of inbox order. Walk the visible transcript once,
-    # newest first, and stop as soon as every preview has a candidate.
-    missing = {row["peer_id"] for row in latest}
-    runs = {}
-    if not missing:
-        return runs
-    with db._lock:
-        rows = db.conn().execute("""
-            SELECT i.peer_id, m.run_id FROM messages m INDEXED BY visible_replies
-            CROSS JOIN inbox i INDEXED BY qq_inbox_lookup ON i.run_id=m.run_id
-            WHERE m.role='assistant' AND m.visible=1 AND i.source='qq'
-              AND i.account_id=? AND i.self_id=? ORDER BY m.seq DESC
-        """, (account, identity))
-        for peer, run_id in rows:
-            if peer in missing:
-                runs[peer] = run_id
-                missing.remove(peer)
-                if not missing:
-                    break
+    # A group can have no replies. Bound the newest-first pass, then look
+    # up unresolved peers through their own inbox instead of scanning chat.
+    if not latest:
+        return {}
+    rows = db.query("""
+        WITH recent AS MATERIALIZED (
+            SELECT run_id, seq FROM messages WHERE role='assistant' AND visible=1
+            ORDER BY seq DESC LIMIT ?
+        )
+        SELECT i.peer_id, r.run_id, MAX(r.seq) FROM recent r
+        CROSS JOIN inbox i INDEXED BY qq_inbox_lookup ON i.run_id=r.run_id
+        WHERE i.source='qq' AND i.account_id=? AND i.self_id=? GROUP BY i.peer_id
+    """, (MAX_CONVERSATIONS * 2, account, identity))
+    requested = {row["peer_id"] for row in latest}
+    runs = {peer: run_id for peer, run_id, _ in rows if peer in requested}
+    missing = list(requested.difference(runs))
+    if missing:
+        # SQLite returns the run_id from the same row as the sole MAX(seq).
+        rows = db.query("""
+            SELECT i.peer_id, m.run_id, MAX(m.seq) FROM inbox i INDEXED BY qq_contact_messages
+            CROSS JOIN messages m INDEXED BY messages_run ON m.run_id=i.run_id
+            WHERE i.source='qq' AND i.account_id=? AND i.self_id=?
+              AND i.peer_id IN (SELECT value FROM json_each(?))
+              AND m.role='assistant' AND m.visible=1 GROUP BY i.peer_id
+        """, (account, identity, json.dumps(missing)))
+        runs.update({peer: run_id for peer, run_id, _ in rows})
     return runs
 
 

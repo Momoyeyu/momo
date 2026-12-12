@@ -119,7 +119,11 @@ def normalize_state(state: dict[str, Any] | None) -> State:
 @lru_cache(maxsize=1)
 def _parse_snapshot(contents: str):
     """Cache only the last document. Reads still observe edits and atomic restores immediately."""
-    raw = yaml.safe_load(contents)
+    try:
+        raw = yaml.safe_load(contents)
+    except Exception:
+        # Explicit YAML scalar tags can raise plain Python constructor errors.
+        return None, None
     if isinstance(raw, dict):
         return raw, normalize_state(raw)
     return None, None
@@ -128,7 +132,7 @@ def _parse_snapshot(contents: str):
 def _snapshot():
     try:
         return _parse_snapshot(STATE_PATH.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError, OverflowError):
+    except (OSError, UnicodeError):
         return None, None
 
 

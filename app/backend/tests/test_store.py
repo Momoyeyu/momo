@@ -89,6 +89,9 @@ def test_read_state_tolerates_corrupt_yaml():
     store.STATE_PATH.write_text("a: [1, 2", encoding="utf-8")  # 非法 YAML
     assert store.read_state() is None
     assert store.get_state() == {}
+    store.STATE_PATH.write_text("settings: {general: {lang: !!bool invalid}}", encoding="utf-8")
+    assert store.read_state() is None
+    assert store.load()["settings"]["general"]["lang"] == "zh"
 
 
 def test_read_state_non_mapping_returns_none():
