@@ -1,30 +1,60 @@
-// state 客户端：GET/PUT /api/state。backend 权威，localStorage 是离线缓存；
-// 不可达/空/非法一律返回 null/false，由调用方静默降级。
-
+/** Credentials travel in an explicit settings request, never a notification. */
+import { runtimeFetch } from "./runtime";
 import { apiFetch, jsonInit } from "./http";
+import type { SettingsPatch } from "../../../contracts/settings";
 import type { PersistedState } from "../lib/types";
 
 const STATE_API = "/api/state";
+const REVISION = "x-momo-settings-revision";
 
-/** 拉取远端 state；不可达/空/非法返回 null。 */
-export async function fetchState(signal?: AbortSignal): Promise<Partial<PersistedState> | null> {
+export interface StateSnapshot {
+  state: Partial<PersistedState>;
+  /** Only pre-revision HTTP servers omit this header. */
+  revision: number | null;
+}
+
+function revisionOf(response: Response): number | null {
+  const header = response.headers.get(REVISION);
+  if (header === null) return null;
+  if (!/^\d+$/.test(header) || !Number.isSafeInteger(Number(header))) {
+    throw new Error("Invalid settings revision");
+  }
+  return Number(header);
+}
+
+export async function fetchState(signal?: AbortSignal): Promise<StateSnapshot | null> {
   try {
-    const raw = await apiFetch(STATE_API, signal ? { signal } : undefined).then((r) => r.text());
-    if (!raw.trim()) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    if (!parsed || typeof parsed !== "object" || !("settings" in parsed)) {
-      return null;
-    }
-    return parsed;
+    const response = await apiFetch(STATE_API, { signal });
+    const state = await response.json();
+    if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+    const revision = revisionOf(response);
+    if (revision === null && typeof window !== "undefined" && window.momoDesktop?.onSettingsChanged) return null;
+    return { state, revision };
   } catch {
     return null;
   }
 }
 
-/** 整体写入远端 state；成功 true，失败 false。 */
+/** A conflict is retriable after refreshing the baseline. Never blind-retry a failed write. */
+export async function patchState(revision: number, patch: SettingsPatch, signal?: AbortSignal):
+  Promise<number | "conflict" | null> {
+  try {
+    const response = await runtimeFetch(STATE_API, {
+      ...jsonInit("PATCH", patch),
+      headers: { "content-type": "application/json", "if-match": '"' + revision + '"' },
+      signal,
+    });
+    if (response.status === 409) return "conflict";
+    return response.status === 204 ? revisionOf(response) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Compatibility with standalone servers that only support full replacements. */
 export async function putState(state: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
   try {
-    await apiFetch(STATE_API, {...jsonInit("PUT", state), signal});
+    await apiFetch(STATE_API, { ...jsonInit("PUT", state), signal });
     return true;
   } catch {
     return false;

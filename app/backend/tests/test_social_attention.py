@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 import pytest
 
+from app.services.channel_processing import process_channel
 from app.core import db
 from app.services import checkpoint, memory, turn, prompt_projection
 from app.services.coordinator import Coordinator, CoordinationError
@@ -40,7 +41,7 @@ def test_restored_retired_queue_is_preserved_without_inference_or_virtual_delive
     called = []
     monkeypatch.setattr(turn, "run_turn", lambda *a, **k: called.append("inference") or iter([]))
     monkeypatch.setattr(core, "command", lambda *a, **k: called.append("delivery") or {})
-    worker = threading.Thread(target=core._worker, daemon=True)
+    worker = threading.Thread(target=core._worker, args=(process_channel,), daemon=True)
     worker.start()
     try:
         for _ in range(100):
@@ -48,7 +49,7 @@ def test_restored_retired_queue_is_preserved_without_inference_or_virtual_delive
                 break
             time.sleep(.01)
     finally:
-        core.closed.set()
+        core.stop_inbox()
         worker.join(1)
     row = db.query("SELECT * FROM inbox WHERE id='old'")[0]
     assert row["status"] == "held_scope"
@@ -87,7 +88,7 @@ def test_retired_unknown_send_remains_historical_and_late_receipt_only_records_o
 def test_runtime_starts_dormant_and_title_leave_never_enables_background(monkeypatch):
     monkeypatch.setenv("MOMO_TEST_VIRTUAL", "1")
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     try:
         assert core.snapshot()["activation"] == "dormant"
         lease = core.enter("client-one")
@@ -223,7 +224,7 @@ def test_focus_and_phone_pause_are_independent_idempotent_policy():
 def test_focus_and_phone_pause_survive_title_boot_and_process_restart(monkeypatch):
     monkeypatch.setenv("MOMO_TEST_VIRTUAL", "1")
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     try:
         first = core.enter("client-one")
         core.control("client-one", first["leaseId"], "pause", "stop")
@@ -237,7 +238,7 @@ def test_focus_and_phone_pause_survive_title_boot_and_process_restart(monkeypatc
         assert second["focus"] is True
         assert second["phonePaused"] is True
         core.close()
-        core.start()
+        core.start(process_channel)
         assert core.snapshot()["activation"] == "dormant"
         assert core.snapshot()["focus"] is True
         assert core.owner is None
@@ -455,7 +456,7 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     account = configured_native_social(social, **{'accountId': 'qq-main', 'expectedSelfId': '10001', 'permissions': {'receive': True, 'reply': True}})
     started, sent = threading.Event(), threading.Event()
     prompts = []
@@ -510,7 +511,7 @@ def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypa
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     configured_native_social(social, **{'expectedSelfId': '10001'})
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "one", "text": "which app?"}
     if owner:
@@ -558,7 +559,7 @@ def test_unavailable_plugin_context_holds_input_without_inference_or_send(monkey
     from app.core.plugin_host import HostError
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     account = configured_native_social(social, **{'expectedSelfId': '10001'})
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "one", "text": "preserve this input", "policyRevision": account["policyRevision"]}
     original = core.host.request
@@ -596,7 +597,7 @@ def test_delayed_plugin_context_cannot_start_inference_after_attention_revocatio
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     account = configured_native_social(social, **{'expectedSelfId': '10001'})
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "delayed", "text": "preserve interrupted question", "policyRevision": account["policyRevision"]}
     original = core.host.request
@@ -663,7 +664,7 @@ def test_delayed_plugin_context_revalidates_owner_binding_before_private_history
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     configured_native_social(social, **{'expectedSelfId': '10001'})
     if initial_owner:
         set_qq_owner(social, "20002")
@@ -733,7 +734,7 @@ def test_worker_uses_generation_captured_atomically_when_its_run_is_admitted(mon
     from app.core import llm
     from app.services.social import social
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     account = configured_native_social(social, **{'expectedSelfId': '10001'})
     event = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "admission-race", "text": "do not rebase old admission", "policyRevision": account["policyRevision"]}
     original_run, original_request = core.run, core.host.request
@@ -799,12 +800,12 @@ def test_turn_rechecks_captured_generation_after_waiting_for_the_single_brain(mo
 
 def test_user_phone_pause_survives_restart_and_boot_until_explicit_resume(monkeypatch):
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     lease = core.enter("client-one")
     core.control("client-one", lease["leaseId"], "stop", "stop")
     core.close()
     replacement = Coordinator()
-    replacement.start()
+    replacement.start(process_channel)
     try:
         assert replacement.snapshot()["activation"] == "dormant"
         lease = replacement.enter("client-two")
@@ -854,7 +855,7 @@ def test_qq_worker_commits_only_confirmed_segments_and_never_dispatches_a_suffix
     from app.services.social import social
 
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     monkeypatch.setattr(phone, "runtime", core)
     monkeypatch.setattr(phone.mods, "integration_root", lambda _: True)
     account = configured_native_social(social, expectedSelfId="10001", enabled=True)
@@ -906,7 +907,7 @@ def test_qq_worker_commits_only_confirmed_segments_and_never_dispatches_a_suffix
     monkeypatch.setattr(core.host, "request", transport)
     monkeypatch.setattr(social, "authorize_send", authorize)
     # Resolve a late receipt ourselves so there cannot be an automatic dispatch in the test.
-    monkeypatch.setattr(core, "_schedule_qq_recovery", lambda: None)
+    monkeypatch.setattr(core.qq, "schedule_recovery", lambda: None)
     try:
         core.enter("client")
         core.event("inbox", {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main",

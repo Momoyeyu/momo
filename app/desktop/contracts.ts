@@ -1,7 +1,5 @@
-export interface RuntimeConnection {
-  baseUrl: string;
-  token: string;
-}
+import type { RuntimeBridge, RuntimeInfo } from "../contracts/runtime";
+export type RuntimeConnection = RuntimeInfo;
 export interface WindowState {
   mode: "chat" | "pet";
   clickThrough: boolean;
@@ -19,7 +17,7 @@ export interface PermissionGuideCopy {
   openSettingsLabel?: string;
   revealLabel?: string;
 }
-export interface DesktopBridge {
+export interface DesktopBridge extends RuntimeBridge {
   chooseMinecraftInstance(): Promise<string | null>;
   requestSystemPermission(kind: DesktopPermissionKind): Promise<void>;
   openPermissionGuide(
@@ -66,6 +64,7 @@ export const enum DesktopChannel {
   SetPetClickThrough = "momo:set-pet-click-through",
   WindowState = "momo:window-state",
   GetRuntime = "momo:get-runtime",
+  RuntimePort = "momo:runtime-port",
 }
 
 type Method<K extends keyof DesktopBridge> = DesktopBridge[K];

@@ -1,0 +1,189 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { defaults } from "./settingsSchema";
+import { fetchState, patchState, putState, type StateSnapshot } from "../services/stateClient";
+import type { McpExtension } from "./types";
+
+vi.mock("../services/stateClient", () => ({ fetchState: vi.fn(), patchState: vi.fn(), putState: vi.fn() }));
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+  vi.resetModules();
+});
+
+function snapshot(revision: number, changes: Partial<ReturnType<typeof defaults>["settings"]["general"]> = {}) {
+  const state = defaults();
+  state.settings.llm.key = "fixture-secret";
+  state.settings.tts.indexKey = "fixture-voice-secret";
+  Object.assign(state.settings.general, changes);
+  return { state, revision };
+}
+
+function extension(name: string): McpExtension {
+  return {
+    name, transport: "http", enabled: true, command: "", endpoint: "https://fixture.test/mcp",
+    headers: { Authorization: "fixture-mcp-secret" }, args: [], env: {},
+  };
+}
+
+async function editor(initial?: StateSnapshot, oldCache?: object) {
+  vi.useFakeTimers();
+  const storage = new Map<string, string>();
+  if (oldCache) storage.set("momo-web.v1", JSON.stringify(oldCache));
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  });
+  let event!: (value: { revision: number }) => void;
+  vi.stubGlobal("window", {
+    momoDesktop: {
+      onSettingsChanged(listener: typeof event) {
+        event = listener;
+        return () => {};
+      },
+    },
+  });
+  const store = await import("./store");
+  if (initial) {
+    vi.mocked(fetchState).mockResolvedValueOnce(initial);
+    await store.bootPersist();
+  }
+  return { store, storage, announce: (revision: number) => event({ revision }) };
+}
+
+it("coalesces slider changes, writes only edited fields and ignores the acknowledgment echo", async () => {
+  const current = snapshot(12);
+  current.state.settings.extensions = [extension("installed")];
+  const { store, storage, announce } = await editor(current);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(putState).not.toHaveBeenCalled();
+  expect(patchState).not.toHaveBeenCalled();
+  vi.mocked(patchState).mockImplementationOnce(async () => {
+    announce(13);
+    return 13;
+  });
+  for (let volume = 0; volume <= 99; volume++) store.updateGeneral({ voiceVolume: volume });
+  store.updateGeneral({ voiceMuted: true });
+  await vi.advanceTimersByTimeAsync(300);
+  announce(12);
+  announce(13);
+  await store.flushPendingState();
+  expect(fetchState).toHaveBeenCalledTimes(1);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(12, { general: { voiceVolume: 99, voiceMuted: true } });
+  expect(storage.get("momo-general.pending.v1")).toBe("{}");
+  expect(Array.from(storage.values()).join("")).not.toContain("fixture");
+  expect(store.getSettings().llm.key).toBe("fixture-secret");
+});
+
+it("subscribes before the first read and folds notifications that race with launch", async () => {
+  const { store, announce } = await editor();
+  vi.mocked(fetchState).mockResolvedValueOnce(snapshot(1)).mockResolvedValueOnce(snapshot(9, { lang: "ja" }));
+  const boot = store.bootPersist();
+  announce(3);
+  announce(9);
+  await boot;
+  await store.flushPendingState();
+  expect(store.getSettings().general.lang).toBe("ja");
+  expect(fetchState).toHaveBeenCalledTimes(2);
+  expect(patchState).not.toHaveBeenCalled();
+});
+
+it("rebases a stale edit on newer language, model and avatar data without overwriting them", async () => {
+  const { store } = await editor(snapshot(3));
+  const concurrent = snapshot(4, { lang: "en" });
+  concurrent.state.settings.llm.key = "new-secret";
+  concurrent.state.avatars.push({ ...concurrent.state.avatars[0], id: "imported" });
+  concurrent.state.avatarId = "imported";
+  vi.mocked(fetchState).mockResolvedValueOnce(concurrent);
+  vi.mocked(patchState).mockResolvedValueOnce("conflict").mockResolvedValueOnce(5);
+  store.updateGeneral({ textSpeed: 23 });
+  await store.flushPendingState();
+  expect(store.getSettings().llm.key).toBe("new-secret");
+  expect(store.getSettings().general).toMatchObject({ textSpeed: 23, lang: "en" });
+  expect(store.getAvatarId()).toBe("imported");
+  expect(patchState).toHaveBeenNthCalledWith(1, 3, { general: { textSpeed: 23 } });
+  expect(patchState).toHaveBeenNthCalledWith(2, 4, { general: { textSpeed: 23 } });
+});
+
+it("projects a chat receipt immediately while independent MCP and manual edits are pending", async () => {
+  const initial = snapshot(4);
+  initial.state.settings.extensions = [extension("first")];
+  initial.state.avatars.push({ ...initial.state.avatars[0], id: "second" });
+  const { store, announce } = await editor(initial);
+  const turn = await store.beginChatSettings();
+  const manual = { ...extension("first"), enabled: false };
+  store.update({ settings: { ...store.getSettings(), extensions: [manual] } });
+  store.updateGeneral({ musicVolume: 86 });
+  store.updateGeneral({ musicVolume: 22 });
+  announce(5);
+  await turn.apply({ t: "settings_changed", patch: { general: { voiceMuted: true, musicVolume: 57 }, avatarId: "second" } });
+  expect(store.getAvatarId()).toBe("second");
+  expect(store.getSettings().general).toMatchObject({ voiceMuted: true, musicVolume: 22 });
+  const next = structuredClone(initial);
+  next.revision = 6;
+  next.state.avatarId = "second";
+  Object.assign(next.state.settings.general, { voiceMuted: true, musicVolume: 57 });
+  next.state.settings.extensions.push(extension("from-model"));
+  vi.mocked(fetchState).mockResolvedValueOnce(next);
+  announce(6);
+  await turn.apply({ t: "settings_changed", patch: {}, extensionsChanged: true });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(patchState).not.toHaveBeenCalled();
+  vi.mocked(patchState).mockResolvedValueOnce(7);
+  turn.close();
+  await store.flushPendingState();
+  const merged = [manual, extension("from-model")];
+  expect(store.getSettings().extensions).toEqual(merged);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(6, { general: { musicVolume: 22 }, extensions: merged });
+});
+
+it("never rewrites a restored profile from a late UI update", async () => {
+  const { store, announce } = await editor(snapshot(8));
+  await store.pausePersistence();
+  announce(9);
+  store.updateGeneral({ voiceVolume: 23 });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(fetchState).toHaveBeenCalledTimes(1);
+  expect(patchState).not.toHaveBeenCalled();
+  expect(putState).not.toHaveBeenCalled();
+});
+
+it("retains pending fields after an interrupted acknowledgment and retries against a fresh snapshot", async () => {
+  const { store, storage } = await editor(snapshot(9));
+  vi.mocked(patchState).mockResolvedValueOnce(null);
+  store.updateGeneral({ voiceMuted: true });
+  await expect(store.flushPendingState()).rejects.toThrow("Could not save");
+  expect(storage.get("momo-general.pending.v1")).toContain("voiceMuted");
+  vi.mocked(fetchState).mockResolvedValueOnce(snapshot(10, { voiceMuted: true, musicMuted: true }));
+  const turn = await store.beginChatSettings();
+  turn.close();
+  expect(patchState).toHaveBeenCalledTimes(1);
+  expect(store.getSettings().general).toMatchObject({ voiceMuted: true, musicMuted: true });
+  expect(storage.get("momo-general.pending.v1")).toBe("{}");
+});
+
+it("migrates a legacy local document only into an empty profile and removes credentials after acknowledgment", async () => {
+  const legacy = snapshot(2, { lang: "ja" }).state;
+  vi.mocked(patchState).mockResolvedValueOnce(1);
+  const { store, storage } = await editor({ state: {}, revision: 0 }, legacy);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(0, expect.objectContaining({
+    general: { lang: "ja" }, llm: legacy.settings.llm, tts: legacy.settings.tts,
+  }));
+  expect(store.getSettings().llm.key).toBe(legacy.settings.llm.key);
+  expect(storage.get("momo-web.v1")).toBe(JSON.stringify({ settings: { general: { lang: "ja" } } }));
+});
+
+it("does not replace the logged-in model until the first-meeting save succeeds", async () => {
+  const { store, storage } = await editor(snapshot(1));
+  const candidate = { ...store.getSettings().llm, key: "candidate-secret" };
+  vi.mocked(fetchState).mockResolvedValue(snapshot(1));
+  vi.mocked(patchState).mockResolvedValueOnce("conflict").mockResolvedValueOnce(2);
+  const signal = new AbortController().signal;
+  await expect(store.saveModelConnection(candidate, signal)).rejects.toThrow();
+  expect(store.getSettings().llm.key).toBe("fixture-secret");
+  await store.saveModelConnection(candidate, signal);
+  expect(store.getSettings().llm.key).toBe("candidate-secret");
+  expect(patchState).toHaveBeenLastCalledWith(1, { llm: candidate }, signal);
+  expect(Array.from(storage.values()).join("")).not.toContain("secret");
+});

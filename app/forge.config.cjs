@@ -5,7 +5,6 @@ const { copyFile } = require("node:fs/promises");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
   normalizeResourceLinks,
-  pruneHostSources,
   resourceNames,
 } = require("./desktop/packaging/resources.cjs");
 const { FusesPlugin } = require("@electron-forge/plugin-fuses");
@@ -46,7 +45,6 @@ module.exports = {
           path.join(__dirname, "resources"),
           resources,
         );
-        await pruneHostSources(resources);
         if (platform === "darwin") {
           await run("/usr/bin/clang", [
             "-arch",
@@ -91,7 +89,7 @@ module.exports = {
         return true;
       return (
         file !== "" &&
-        !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
+        !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|\/(contracts|core(?!\/test(?:\/|$)))(\/|$))|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
           file,
         )
       );

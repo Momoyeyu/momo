@@ -7,20 +7,27 @@ import pytest
 from pydantic import ValidationError
 
 from app.core import state
-from app.services import coordinator, extend, mcp_settings_tool, preferences_tools
+from app.services import checkpoint, coordinator, extend, mcp_settings_tool, preferences_tools, state as settings
 
 
 @pytest.fixture
 def reconcile(monkeypatch):
     events, snapshots = [], []
-    monkeypatch.setattr(coordinator, "runtime", SimpleNamespace(condition=threading.RLock(), started=True))
-    monkeypatch.setattr(preferences_tools, "require_local", lambda: SimpleNamespace(publish=events.append))
+    runtime = SimpleNamespace(condition=threading.RLock(), started=True, owns_local_run=lambda run: run == "mcp-run")
+    monkeypatch.setattr(coordinator, "runtime", runtime)
     monkeypatch.setattr(extend, "configure", lambda entries: snapshots.append(copy.deepcopy(entries)))
-    return events, snapshots
+    token = coordinator.current_run.set("mcp-run")
+    try:
+        with preferences_tools.invocation("mcp-run", checkpoint.generation(), mcp_settings_tool.NAME, events.append,
+                                          session=runtime, notify=settings.notify):
+            yield events, snapshots
+    finally:
+        coordinator.current_run.reset(token)
 
 
 def execute(action, **fields):
-    return mcp_settings_tool.execute({"action": action, **fields})
+    _, _, handler = preferences_tools.tool_specs()[mcp_settings_tool.NAME]
+    return handler({"action": action, **fields})
 
 
 def test_mcp_tool_adds_updates_and_removes_normal_settings_records(reconcile):

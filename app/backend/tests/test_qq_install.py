@@ -49,3 +49,15 @@ def test_external_resource_symlink_rejected(tmp_path):
     outside.write_text('private')
     (bundle / 'resources/escape').symlink_to(outside)
     with pytest.raises(ValueError): install_bundled_qq(bundle, tmp_path / 'profile', lambda *args: None)
+
+
+def test_existing_external_binding_survives_without_a_bundled_runtime(tmp_path):
+    profile = tmp_path / 'profile'
+    profile.mkdir(mode=0o700)
+    binding = profile / 'qq-runtime-binding.json'
+    original = json.dumps({'configPath': str(tmp_path / 'legacy/private/runtime-config.json')})
+    binding.write_text(original)
+    binding.chmod(0o600)
+    assert install_bundled_qq(tmp_path / 'missing', profile, lambda *args: pytest.fail()) == binding
+    assert binding.read_text() == original
+    assert not (profile / 'qq-runtime').exists()

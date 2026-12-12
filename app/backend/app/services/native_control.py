@@ -5,6 +5,7 @@ import time
 from .coordinator import runtime
 from . import vision, activities
 from .app_permissions import is_browser, permissions, read_system_permissions, require_system_permissions
+from . import activity_lifecycle
 from ..core import state
 
 class NativeControl:
@@ -24,8 +25,8 @@ class NativeControl:
 
     def gate(self,client=None,lease=None,allow_busy=False):
         if client is None:
-            from .computer_tools import require_local
-            require_local()
+            from .observation import require_local
+            require_local(runtime)
         else: runtime.require_meeting(client,lease)
         activities.require_enabled(self.plugin)
         if not runtime.started or runtime.mode!='meeting' or runtime.focus or runtime.restoring:
@@ -75,8 +76,7 @@ class NativeControl:
                 return self.status()
             if self.target or self.stop_unconfirmed or self.stopping:
                 raise ValueError('Stop the current application activity first')
-            from .minecraft import minecraft
-            if minecraft.binding:
+            if activity_lifecycle.occupied("minecraft"):
                 raise ValueError('Another activity owns attention')
             self.plugin=plugin
             self.gate(client,lease)
@@ -185,3 +185,7 @@ class NativeControl:
         return self.status()
 
 native_control=NativeControl()
+activity_lifecycle.register("native", activity_lifecycle.Controller(
+    busy=lambda: bool(native_control.target or native_control.stopping or native_control.stop_unconfirmed),
+    stop=lambda reason: native_control.stop(reason), scope=lambda: native_control.plugin,
+))

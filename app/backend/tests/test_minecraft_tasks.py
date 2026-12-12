@@ -223,7 +223,7 @@ def test_claimed_decision_rechecks_eligibility_after_capture_without_hiding_dire
  with patch('app.services.minecraft.runtime',rt),patch.object(m,'gate',return_value='cfg'),patch.object(m,'poll_tasks'),patch('app.services.intro.restricted',return_value=False):
   claim=m.claim_decision(0,'owner','lease')
   assert type(claim.get('decisionRevision')) is int
-  with patch.object(m,'execute',side_effect=captured),patch('app.services.computer_tools.stage') as stage:
+  with patch.object(m,'execute',side_effect=captured),patch('app.services.observation.stage') as stage:
    with pytest.raises(MinecraftError,match='revoked'):m.stage_decision(0,claim['decisionRevision'])
    stage.assert_not_called()
   # Eligibility is an automatic-decision restriction, not a ban on owner reads.

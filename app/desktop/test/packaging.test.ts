@@ -11,29 +11,42 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { resourcePaths } from "../main/resources.ts";
+
 const {
   normalizeResourceLinks,
-  pruneHostSources,
-} = require("../../desktop/packaging/resources.cjs");
+  resourceNames,
+} = require("../../../desktop/packaging/resources.cjs");
 
-test("packaged host drops SDK source maps and types while preserving runtime and licenses", async () => {
+test("the packaged runtime needs a licensed MCP bundle but no extra Node installation", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "momo-host-"));
-  const modules = path.join(root, "plugin-host/node_modules");
-  const keep = ["zod/index.js", "zod/src/LICENSE", "other/src/index.ts"];
-  const drop = ["zod/src/index.ts", "zod/index.d.cts", "other/index.js.map"];
+  const backend =
+    process.platform === "win32"
+      ? "backend/momo-backend.exe"
+      : "backend/momo-backend";
+  const required = [
+    backend,
+    "plugin-host/src/index.mjs",
+    "plugin-host/src/core/mcp/sdk.mjs",
+    "plugin-host/licenses/mcp.txt",
+    "harness/cli.mjs",
+    "helpers/momo-native-control",
+    "models/resource-manifest.json",
+    "models/live2d/live2dcubismcore.min.js",
+  ];
   try {
-    for (const name of [...keep, ...drop]) {
-      const file = path.join(modules, name);
+    for (const name of required) {
+      const file = path.join(root, name);
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, name);
     }
-    await pruneHostSources(root);
-    for (const name of keep)
-      assert.equal(await readFile(path.join(modules, name), "utf8"), name);
-    for (const name of drop)
-      await assert.rejects(readFile(path.join(modules, name)), {
-        code: "ENOENT",
-      });
+    assert.equal(resourceNames.includes("node"), false);
+    assert.deepEqual(resourcePaths(root), {
+      backend: path.join(root, backend),
+      models: path.join(root, "models"),
+    });
+    await rm(path.join(root, "plugin-host/src/core/mcp/sdk.mjs"));
+    assert.throws(() => resourcePaths(root), /incomplete/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

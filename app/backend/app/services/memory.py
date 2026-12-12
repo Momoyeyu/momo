@@ -52,10 +52,6 @@ class MemoryError(Exception):
 _audience: ContextVar[str] = ContextVar("memory_audience", default="owner")
 
 
-def _audience_schema(conn):
-    conn.execute("CREATE TABLE IF NOT EXISTS memory_audiences(memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,audience TEXT NOT NULL)")
-
-
 @contextmanager
 def audience_scope(audience="owner"):
     token = _audience.set(str(audience or "owner"))
@@ -66,15 +62,10 @@ def audience_scope(audience="owner"):
 
 
 def _audience_rows(pinned=None):
-    with db.tx() as conn:
-        _audience_schema(conn)
-    allowed = {r["id"] for r in db.query("SELECT m.id FROM memories m LEFT JOIN memory_audiences a ON a.memory_id=m.id WHERE COALESCE(a.audience,'owner')=?", (_audience.get(),))}
-    return [m for m in memories.all_rows(pinned) if m["id"] in allowed]
+    return memories.all_rows(pinned, audience=_audience.get())
 
 
 def _require_audience(mem_id):
-    with db.tx() as conn:
-        _audience_schema(conn)
     rows = db.query("SELECT COALESCE(a.audience,'owner') AS audience FROM memories m LEFT JOIN memory_audiences a ON a.memory_id=m.id WHERE m.id=?", (mem_id,))
     if not rows or rows[0]["audience"] != _audience.get():
         raise MemoryError("记忆不存在", kind="not_found")
@@ -270,7 +261,6 @@ def add_memory(content: str, pinned: bool = False) -> Memory:
     with db.tx() as conn:
         _check_sources(conn, _sources.get())
         memories.insert(conn, mem)
-        _audience_schema(conn)
         conn.execute("INSERT INTO memory_audiences VALUES(?,?)", (mem["id"], _audience.get()))
         for eid in _sources.get():
             conn.execute(

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import shutil
 import pytest
+from app.services.channel_processing import process_channel
 from app.core import db
 from app.core.plugin_host import HostError
 from app.services.coordinator import Coordinator, CoordinationError
@@ -56,7 +57,7 @@ def test_late_receipt_missing_from_restored_snapshot_is_retained_without_replay(
 
 def test_activity_start_ack_does_not_replace_the_full_started_receipt():
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     try:
         core.host.request(
             "plugins.configure", {"plugins": [{"id": "virtual", "type": "virtual"}]}
@@ -84,7 +85,7 @@ def test_unknown_mcp_outcome_survives_restart_until_explicit_reconciliation():
             "INSERT INTO outbox VALUES('uncertain','old-run',0,'pending',?,NULL,?)",
             (json.dumps({"method": "plugins.callTool"}), db.now_iso()),
         )
-    core.start()
+    core.start(process_channel)
     try:
         assert core.mode == "paused"
         with pytest.raises(CoordinationError, match="[Rr]econcil"):
@@ -103,7 +104,7 @@ def test_unknown_mcp_outcome_survives_restart_until_explicit_reconciliation():
 
 def test_rejected_mcp_dispatch_does_not_create_an_unknown_effect_barrier():
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     try:
         lease = core.enter("client-one")
         with core.run("rejected-run", source="virtual"):
@@ -179,7 +180,7 @@ def test_late_unsent_error_code_cannot_downgrade_an_unknown_channel_receipt(monk
 
 def test_real_mcp_timeout_requires_observed_outcome_before_a_new_meeting():
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     try:
         core.host.request("plugins.configure", {"plugins": [{
             "id": "echo", "type": "mcp", "transport": "stdio",
@@ -250,7 +251,7 @@ def test_receipt_for_another_command_scope_cannot_schedule_recovery(monkeypatch,
     with db.tx() as conn:
         conn.execute("INSERT INTO outbox VALUES('command','run',0,'pending',?,NULL,?)",
                      (json.dumps(payload), db.now_iso()))
-    monkeypatch.setattr(core, '_schedule_qq_recovery', lambda:pytest.fail('foreign receipt was accepted'))
+    monkeypatch.setattr(core.qq, 'schedule_recovery', lambda:pytest.fail('foreign receipt was accepted'))
     receipt = {**payload, 'commandId':'command', 'runId':'run', 'status':'unknown', field:'another'}
     core.record_receipt(receipt)
     assert tuple(db.query('SELECT status,receipt FROM outbox')[0]) == ('pending', None)

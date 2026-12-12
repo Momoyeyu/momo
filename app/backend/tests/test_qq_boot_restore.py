@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.services import coordinator
+from app.services import coordinator, qq_session
 from app.services.coordinator import Coordinator, CoordinationError
 from app.services.social import QQRuntimeError, SocialAccounts
 
@@ -70,14 +70,14 @@ def boot_core(monkeypatch, enabled_qq_mod):
     core.schema()
     core.started = True
     core.host = CapturedHost()
-    monkeypatch.setattr(coordinator, "QQ_RESTORE_SECONDS", .25, raising=False)
-    monkeypatch.setattr(coordinator, "QQ_RESTORE_POLL_SECONDS", .005, raising=False)
+    monkeypatch.setattr(qq_session, "RESTORE_SECONDS", .25)
+    monkeypatch.setattr(qq_session, "RESTORE_POLL_SECONDS", .005)
     yield core, store
     core.close()
 
 
 def joined(core):
-    thread = getattr(core, "qq_restore_thread", None)
+    thread = core.qq.restores.thread
     if thread:
         thread.join(1)
         assert not thread.is_alive(), "owned restoration must be bounded"
@@ -282,7 +282,7 @@ def test_old_worker_cannot_consume_or_clear_a_new_lifetimes_pending_boot(boot_co
     old_host.begin_release.clear()
     first = core.enter("player")
     assert old_host.begin_started.wait(.3)
-    old_thread = core.qq_restore_thread
+    old_thread = core.qq.restores.thread
     core.leave("player", first["leaseId"])
     core.closed.set()
     core.closed = threading.Event()
@@ -298,14 +298,14 @@ def test_old_worker_cannot_consume_or_clear_a_new_lifetimes_pending_boot(boot_co
     monkeypatch.setattr(threading.Thread, "start", stage)
     try:
         core.enter("player")
-        fresh_thread = core.qq_restore_thread
+        fresh_thread = core.qq.restores.thread
         assert fresh_thread is not old_thread
-        fresh_pending = core.qq_restore_pending
+        fresh_pending = core.qq.restores.pending
         old_host.begin_release.set()
         old_thread.join(1)
         assert not old_thread.is_alive()
-        assert core.qq_restore_thread is fresh_thread
-        assert core.qq_restore_pending is fresh_pending
+        assert core.qq.restores.thread is fresh_thread
+        assert core.qq.restores.pending is fresh_pending
         original_start(fresh_thread)
         joined(core)
         assert len(configured(core.host)) == 1
@@ -413,3 +413,21 @@ def test_failed_boot_with_unknown_delivery_never_starts_account_restoration(boot
     with pytest.raises(CoordinationError, match="unknown"):
         core.enter("player")
     assert not any(method.startswith("qq.runtime") for method, _, _ in core.host.calls)
+
+
+def test_profile_swap_with_the_same_host_withdraws_the_original_login(boot_core):
+    core, _ = boot_core
+    host = core.host
+    host.begin_release.clear()
+    core.enter("player")
+    assert host.begin_started.wait(.3)
+    worker = core.qq.restores.thread
+    try:
+        with core.maintenance():
+            pass
+    finally:
+        host.begin_release.set()
+        worker.join(1)
+    assert not worker.is_alive()
+    assert configured(host) == []
+    assert core.mode == "paused"

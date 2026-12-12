@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
-# ==================== 配置层（data/momo.yaml） ====================
+# ==================== 配置层（桌面版 SQLite、独立 Web 版 YAML） ====================
 
 Transport = Literal["stdio", "http", "sse"]
 
@@ -109,12 +109,8 @@ class Avatar(TypedDict):
 class State(TypedDict):
     """归一化后的完整配置（`state.normalize_state` 的产物）。
 
-    **不含人设**：名称/年龄/身份/性格写死在 resources/soul.md，用户改不到
-    （避免用户在设置里乱玩人设），改人设＝改那个常量。
-
-    归一化保证这些键都存在，因此内部消费方无需防御式下钻。
-    注意：这是**读视图**——momo.yaml 里 schema 外的键会原样透传（PUT 时原样带回），
-    所以实际 dict 可能比这里多键。
+    人设单独保存在 resources/soul.md。设置服务保留旧资料中的其他字段，
+    因此实际读取的字典可能包含此类型以外的键。
     """
 
     settings: Settings

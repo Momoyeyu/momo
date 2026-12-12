@@ -96,8 +96,8 @@ def _history_read(args):
 
 
 def _image_read(args):
-    from . import vision
-    try: return vision.read_tool(args)
+    from . import dialogue_history, vision
+    try: return dialogue_history.read_image(args)
     except vision.VisionError: return json.dumps({'error':'Image unavailable or not authorized. Do not guess its content.'})
 
 

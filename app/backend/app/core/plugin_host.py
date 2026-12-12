@@ -1,4 +1,4 @@
-"""Private, versioned pipe to the single Node host. No listening management port."""
+"""One authenticated plugin session over Electron IPC or standalone stdio."""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ import os
 import re
 from pathlib import Path
 import secrets
+import shutil
 import stat
 import sys
 import subprocess
 import threading
 import uuid
+
+from . import worker_link
 
 
 def _minecraft_validation(value):
@@ -120,19 +123,26 @@ def managed_qq_runtime_config():
 
 
 class PluginHost:
-    def __init__(self, core_instance: str, on_event, epoch):
+    def __init__(self, core_instance: str, on_event, epoch, *, probe=False):
         self.core_instance = core_instance
         self.on_event = on_event
         self.epoch = epoch
+        self._probe = probe
         self.token = secrets.token_urlsafe(32)
         self.host_instance = ""
         self.process = None
+        self.channel = None
         self.pending = {}
         self.lock = threading.Lock()
+        self._write_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._reader_thread = None
+        self._disconnected = False
+        self._pause_reported = False
         self.closed = threading.Event()
         self.control = threading.RLock()
 
-    def start(self):
+    def _start_stdio(self):
         root = Path(__file__).resolve().parents[3]
         resources = Path(
             os.environ.get("MOMO_RESOURCES_DIR", root / "resources/models")
@@ -142,13 +152,9 @@ class PluginHost:
         )
         if not entry.exists():
             entry = root / "plugin-host/src/index.mjs"
-        node = os.environ.get("MOMO_NODE") or str(
-            resources / ("node/node.exe" if os.name == "nt" else "node/bin/node")
-        )
-        if not Path(node).is_file():
-            if getattr(__import__("sys"), "frozen", False):
-                raise HostError("Bundled plugin runtime is missing")
-            node = "node"
+        node = os.environ.get("MOMO_NODE") or (None if getattr(sys, "frozen", False) else shutil.which("node"))
+        if not node:
+            raise HostError("Plugin runtime is unavailable")
         if not entry.is_file():
             raise HostError(
                 "Plugin host is missing; install locked plugin-host dependencies"
@@ -162,9 +168,15 @@ class PluginHost:
             encoding="utf-8",
             bufsize=1,
         )
-        threading.Thread(
+
+    def start(self):
+        self.channel = worker_link.open_channel("plugin", probe=self._probe)
+        if self.channel is None:
+            self._start_stdio()
+        self._reader_thread = threading.Thread(
             target=self._reader, name="momo-host-pipe", daemon=True
-        ).start()
+        )
+        self._reader_thread.start()
         result = self.request(
             "hello",
             {
@@ -179,10 +191,26 @@ class PluginHost:
             target=self._heartbeat, name="momo-host-heartbeat", daemon=True
         ).start()
 
+    def _packets(self):
+        if self.channel is not None:
+            for packet, _ in self.channel.packets():
+                yield packet
+        else:
+            for line in self.process.stdout:
+                yield json.loads(line)
+
+    def _pause_once(self, reason):
+        # A lost channel can wake a pending heartbeat and the reader at once.
+        # Only one of them may withdraw the coordinator's attention epoch.
+        with self.lock:
+            if self.closed.is_set() or self._pause_reported:
+                return
+            self._pause_reported = True
+        self.on_event("host.paused", {"reason": reason})
+
     def _reader(self):
         try:
-            for line in self.process.stdout:
-                packet = json.loads(line)
+            for packet in self._packets():
                 if packet.get("v") != 1:
                     raise HostError("Plugin protocol version mismatch")
                 if "event" in packet:
@@ -204,40 +232,37 @@ class PluginHost:
             pass
         finally:
             with self.lock:
+                self._disconnected = True
                 pending, self.pending = self.pending, {}
             for future in pending.values():
                 if not future.done():
                     future.set_exception(HostError("Plugin host disconnected"))
-            if not self.closed.is_set():
-                self.on_event("host.paused", {"reason": "disconnected"})
+            if self.channel is not None:
+                self.channel.close()
+            self._pause_once("disconnected")
 
     def request(self, method, params=None, timeout=12):
         request_id = uuid.uuid4().hex
         future = concurrent.futures.Future()
-        with self.lock:
-            if (
-                self.closed.is_set()
-                or not self.process
-                or self.process.poll() is not None
-            ):
-                raise HostError("Plugin host is unavailable")
-            self.pending[request_id] = future
+        with self._write_lock:
+            # The reader must be free to deliver earlier results while a large
+            # outbound request waits for pipe capacity.
+            with self.lock:
+                connected = (not self.channel.closed if self.channel is not None
+                             else self.process is not None and self.process.poll() is None)
+                if self._disconnected or not connected or self.closed.is_set() and method != "shutdown":
+                    raise HostError("Plugin host is unavailable")
+                self.pending[request_id] = future
+            packet = {"v": 1, "id": request_id, "token": self.token, "method": method, "params": params or {}}
             try:
-                self.process.stdin.write(
-                    json.dumps(
-                        {
-                            "v": 1,
-                            "id": request_id,
-                            "token": self.token,
-                            "method": method,
-                            "params": params or {},
-                        }
-                    )
-                    + "\n"
-                )
-                self.process.stdin.flush()
+                if self.channel is not None:
+                    self.channel.send(packet)
+                else:
+                    self.process.stdin.write(json.dumps(packet) + "\n")
+                    self.process.stdin.flush()
             except Exception as error:
-                self.pending.pop(request_id, None)
+                with self.lock:
+                    self.pending.pop(request_id, None)
                 raise HostError("Plugin pipe failed") from error
         try:
             return future.result(timeout=timeout)
@@ -256,7 +281,7 @@ class PluginHost:
             except HostError as error:
                 if str(error) in {"EPOCH_MISMATCH", "STALE_EPOCH"}:
                     continue
-                self.on_event("host.paused", {"reason": "heartbeat_failed"})
+                self._pause_once("heartbeat_failed")
                 return
 
     def permit(self, run_id):
@@ -272,17 +297,24 @@ class PluginHost:
         }
 
     def close(self):
-        if self.closed.is_set():
-            return
-        try:
-            self.request("shutdown", timeout=3)
-        except HostError:
-            pass
-        self.closed.set()
-        if self.process:
+        with self._close_lock:
+            if self.closed.is_set():
+                return
+            self.closed.set()
             try:
-                self.process.stdin.close()
-                self.process.wait(timeout=3)
-            except (subprocess.TimeoutExpired, OSError):
-                self.process.kill()
-                self.process.wait(timeout=2)
+                # The host has a five-second bounded drain. Keep its channel
+                # alive until the last delivery receipts have been observed.
+                self.request("shutdown", timeout=5.5 if self.channel else 3)
+            except HostError:
+                pass
+            if self.channel is not None:
+                self.channel.close()
+            if self.process:
+                try:
+                    self.process.stdin.close()
+                    self.process.wait(timeout=3)
+                except (subprocess.TimeoutExpired, OSError):
+                    self.process.kill()
+                    self.process.wait(timeout=2)
+            if self._reader_thread and self._reader_thread is not threading.current_thread():
+                self._reader_thread.join(timeout=.5)

@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .services import memory, state as state_service, extend
 from .core.state import load as load_state
 from .services.coordinator import runtime
+from .services.channel_processing import process_channel
 from .api import (
     resources,
     onboarding,
@@ -21,6 +22,7 @@ from .api import (
     asr,
     chat,
     checkpoints,
+    phone,
     extensions,
     memories,
     mods,
@@ -39,7 +41,7 @@ async def lifespan(app: FastAPI):
     try:
         from .services import intro as intro_service
         intro_service.initialize()
-        await __import__("asyncio").to_thread(runtime.start)
+        await __import__("asyncio").to_thread(runtime.start, process_channel)
         try:
             state_service.migrate_legacy_services()
             await __import__("asyncio").to_thread(
@@ -68,6 +70,7 @@ app.include_router(state.router)
 app.include_router(memories.router)
 app.include_router(mods.router)
 app.include_router(checkpoints.router)
+app.include_router(phone.router)
 app.include_router(extensions.router)
 app.include_router(chat.router)
 app.include_router(asr.router)
@@ -113,7 +116,7 @@ app.add_middleware(
     else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Sample-Rate", "X-Momo-Generation"],
+    expose_headers=["X-Sample-Rate", "X-Momo-Generation", "X-Momo-Settings-Revision"],
 )
 app.add_middleware(DesktopAuth)
 

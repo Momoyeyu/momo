@@ -1,7 +1,7 @@
 """Reviewed QQ operation scopes; native results remain data, never instructions.
 
-This module does not execute IO. The coordinator owns attention, command IDs,
-permits and receipts; it calls this gate both before projection and dispatch.
+The request is checked before projection and again at dispatch. Only the
+dispatch check may consume an account-level sending allowance.
 """
 from __future__ import annotations
 import base64
@@ -9,7 +9,7 @@ import copy
 import re
 import time
 
-from .social import SocialError
+from .social_accounts import SocialError
 
 ACTIONS = {
     'contacts.list': ('contacts',), 'contacts.get': ('contacts',), 'contacts.remark': ('contacts',), 'history.list': ('history',),
@@ -264,7 +264,7 @@ def authorize_action(store, action, params, *, account_id=None, revision=None, a
                     or not store._scope_allowed(account,source) or not local_owner and source != peer):
                 raise SocialError('QQ forward source is outside this turn’s authorized history')
         if action == 'media.incoming':
-            from .coordinator import current_run
+            from .run_context import current_run
             from ..core import db
             import json
             rows = db.query('SELECT * FROM inbox WHERE run_id=?', (current_run.get(),))

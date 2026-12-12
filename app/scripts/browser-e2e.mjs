@@ -109,15 +109,19 @@ try{
   const seed=`import sys\nfrom app.core import state,db\nfrom app.services import checkpoint\nstate.write_state({'settings':{'llm':{'url':sys.argv[1],'model':'deterministic','key':''},'general':{'lang':'zh','voiceInput':False,'textSpeed':100,'sentenceSpeed':100}}})\nat=db.now_iso();gen=checkpoint.generation()\ncheckpoint.begin_turn('隔离测试会话',gen,at)\ncheckpoint.append_sentence('欢迎回来。',gen,at)\ncheckpoint.acknowledge(checkpoint.current_run(gen,at),'欢迎回来。',gen)\ndb.reset()`;
   if(!options.fresh && await start(python,['-c',seed,providerUrl],path.join(app,'backend'),env,path.join(evidence,'seed.log')).done!==0)throw new Error('Could not seed synthetic test profile');
   const backend=start(python,['-m','uvicorn','app.main:app','--host','127.0.0.1','--port',String(options.apiPort)],path.join(app,'backend'),env,path.join(evidence,'backend.log'));
-  const web=start(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(options.webPort),'--strictPort'],frontend,{...env,MOMO_WEB_API_UPSTREAM:`http://127.0.0.1:${options.apiPort}`,MOMO_WEB_LLM_UPSTREAM:providerUrl,MOMO_WEB_ASR_UPSTREAM:providerUrl,MOMO_WEB_TTS_UPSTREAM:providerUrl},path.join(evidence,'frontend.log'));
   const baseURL=`http://127.0.0.1:${options.webPort}`;
+  const web=start(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',String(options.webPort),'--strictPort'],frontend,{...env,MOMO_E2E_BASE_URL:baseURL,MOMO_WEB_API_UPSTREAM:`http://127.0.0.1:${options.apiPort}`,MOMO_WEB_LLM_UPSTREAM:providerUrl,MOMO_WEB_ASR_UPSTREAM:providerUrl,MOMO_WEB_TTS_UPSTREAM:providerUrl},path.join(evidence,'frontend.log'));
   await Promise.race([Promise.all([ready(`http://127.0.0.1:${options.apiPort}/api/health`,backend.child),ready(baseURL,web.child)]),interruption]);
   await writeFile(path.join(evidence,'instance.json'),JSON.stringify({dataDir:data,baseURL,provider:'synthetic loopback only',realProviderOptIns:false},null,2));
   console.log(`Browser regression instance: ${baseURL}\nSynthetic data: ${data}\nEvidence: ${evidence}`);
   const args=['node_modules/@playwright/test/cli.js','test','--output',path.join(evidence,'test-results')];
   if(options.smoke)args.push('e2e/01-smoke.spec.ts');
   else args.push(...options.specs);
-  const run=start(process.execPath,args,frontend,{...env,MOMO_E2E_BASE_URL:baseURL},path.join(evidence,'playwright.log'));
+  // Each subprocess fixture creates a separate profile. Never inherit the
+  // browser server's profile path, even during module-level initialization.
+  const runner={...env,MOMO_E2E_BASE_URL:baseURL,MOMO_E2E_PROVIDER_URL:providerUrl};
+  delete runner.MOMO_DATA_DIR;
+  const run=start(process.execPath,args,frontend,runner,path.join(evidence,'playwright.log'));
   run.child.stdout.pipe(process.stdout);run.child.stderr.pipe(process.stderr);
   process.exitCode=await Promise.race([run.done,interruption]);
 }catch(error){console.error(`Browser regressions failed: ${error.message}`);process.exitCode=1;}

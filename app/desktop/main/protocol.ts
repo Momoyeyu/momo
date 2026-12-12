@@ -4,10 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { assetPath, contentSecurityPolicy } from "./security.ts";
 
-export function registerProtocol(
-  rendererRoot: string,
-  connection: () => string,
-) {
+export function registerProtocol(rendererRoot: string) {
   let resolvedRoot: string | undefined;
   protocol.handle("momo", async (request) => {
     if (request.method !== "GET" && request.method !== "HEAD")
@@ -27,10 +24,7 @@ export function registerProtocol(
         return new Response(null, { status: 403 });
       const result = await net.fetch(pathToFileURL(file).toString());
       const headers = new Headers(result.headers);
-      headers.set(
-        "Content-Security-Policy",
-        contentSecurityPolicy(connection()),
-      );
+      headers.set("Content-Security-Policy", contentSecurityPolicy());
       headers.set("X-Content-Type-Options", "nosniff");
       return new Response(request.method === "HEAD" ? null : result.body, {
         status: result.status,

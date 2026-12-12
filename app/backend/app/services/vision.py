@@ -19,9 +19,9 @@ from contextvars import ContextVar
 from typing import NamedTuple
 
 import httpx
-from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 from ..core import db, state
 from ..core.llm import LlmError, _thinking_payload
+from . import phone_events
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_COUNT = 4
@@ -58,7 +58,7 @@ def prepare_sticker_preview(result, authorization):
 
 
 def prepare_qq_preview(raw, authorization, response):
-    from . import checkpoint
+    from . import run_context
     if not enabled():
         return {**response, 'previewStatus': 'vision_disabled'}
     previews = _sticker_previews.get()
@@ -68,7 +68,7 @@ def prepare_qq_preview(raw, authorization, response):
     if len(previews) >= MAX_COUNT:
         del previews[next(iter(previews))]
     ident = secrets.token_hex(16)
-    previews[ident] = _StickerPreview(pixels, w, h, animated, authorization, checkpoint.audience())
+    previews[ident] = _StickerPreview(pixels, w, h, animated, authorization, run_context.audience())
     return {**response, 'previewStatus': 'ready', 'previewId': ident, 'width': w, 'height': h}
 
 
@@ -122,6 +122,8 @@ def require_enabled(cfg=None):
 
 def _qq_animation(image, max_edge):
     """A bounded left-to-right sample, including what appears after a blank cover."""
+    from PIL import Image
+
     frames = []
     # Pillow composites disposal/transparency as it advances through GIF/APNG/WebP.
     # Bound both decoding work and retained thumbnails for very long animations.
@@ -160,6 +162,8 @@ def normalize(raw, *, max_edge=1536, qq_media=False):
     if max_edge not in (512,1024,1536): raise VisionError("vision.size")
     if not raw or len(raw) > MAX_BYTES:
         raise VisionError('vision.size')
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
     try:
         with warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
@@ -241,9 +245,11 @@ def body(image_id):
 
 
 def remove_image(image_id):
-    _row(image_id)  # Locally authenticated explicit deletion, same account gates.
+    row = _row(image_id)  # Locally authenticated explicit deletion, same account gates.
     with db.tx() as c:
         c.execute('DELETE FROM vision_images WHERE id=?', (image_id,))
+    if json.loads(row["scope"]).get("source") == "qq":
+        phone_events.changed("conversation")
 
 
 def remove_draft(image_id):
@@ -322,6 +328,8 @@ def image_cost(width, height):
 
 def _qq_palette(data):
     """Report measured canvas colors only when a few swatches cover nearly all pixels."""
+    from PIL import Image
+
     with Image.open(io.BytesIO(data)) as image:
         image.draft('RGB', (64, 64))
         image.thumbnail((64, 64), Image.Resampling.NEAREST)
@@ -362,8 +370,8 @@ def fit_history(messages, cfg, tools=None, *, extra_messages=()):
         return
     if estimate_request(messages, tools, extra_messages=extra_messages) <= safe:
         return
-    from . import checkpoint
-    audience = checkpoint.audience()
+    from . import run_context
+    audience = run_context.audience()
     parts = messages[latest_user]['content']
     sizes = []
     for part in parts:
@@ -453,6 +461,8 @@ def materialize(messages, cfg, audience):
                     raise VisionError('vision.size')
                 # Decode the already-normalized JPEG, including the sampled strip for
                 # animations. The gallery and any later query retain their originals.
+                from PIL import Image
+
                 with Image.open(io.BytesIO(pixels)) as image:
                     image.thumbnail((edge,edge), Image.Resampling.LANCZOS)
                     buffer = io.BytesIO()
@@ -480,6 +490,8 @@ async def probe(cfg):
         if not cfg.get('model'): raise ValueError()
     except ValueError:
         return {'ok':False,'detail':'unconfigured'}
+    from PIL import Image, ImageDraw, ImageFont
+
     code = ''.join(secrets.choice('23456789') for _ in range(6))
     image = Image.new('RGB',(360,100),'white')
     font = ImageFont.load_default(size=55)
@@ -512,10 +524,10 @@ def qq_images(incoming, fetch_media, failures=None):
     """Fetch only image elements in this already admitted event, not history."""
     refs = [item for item in json.loads(incoming['attachments']) if item.get('kind') == 'image']
     if not refs: return []
-    from . import checkpoint
-    from .coordinator import CoordinationError
+    from . import run_context
+    from .run_context import CoordinationError
     from ..core.plugin_host import HostError
-    with checkpoint.audience_scope(incoming['audience']):
+    with run_context.audience_scope(incoming['audience']):
         schema()
         cached = db.query('''SELECT r.image_id,json_extract(v.scope,'$.elementId') AS element
                              FROM run_images r LEFT JOIN vision_images v ON r.image_id=v.id
@@ -538,6 +550,7 @@ def qq_images(incoming, fetch_media, failures=None):
                 image = store(raw, audience=incoming['audience'], scope={'source':'qq','accountId':incoming['account_id'],
                               'selfId':incoming['self_id'],'peerId':incoming['peer_id'], 'elementId':ref['elementId']})
                 bind(incoming['run_id'], [image['id']], incoming['audience'])
+                phone_events.changed("conversation")
                 ids.append(image['id'])
             except (ValueError, HostError, CoordinationError, KeyError) as error:
                 if failures is not None:
@@ -557,19 +570,10 @@ def qq_images(incoming, fetch_media, failures=None):
         return ids
 
 
-def read_tool(args):
-    from . import checkpoint
-    image_id = args.get('imageId')
+def attached_image_scope(image_id, audience):
+    """Stored bytes are eligible only after admission to a recorded turn."""
     require_enabled()
-    row = _row(image_id, checkpoint.audience())
-    # Only already admitted facts can be read by a model, never draft assets.
-    if not db.query('SELECT 1 FROM run_images WHERE image_id=?', (image_id,)):
-        raise VisionError('vision.unavailable')
-    scope = json.loads(row['scope'])
-    from .dialogue_history import check_image
-    check_image(image_id, scope)
-    if scope.get('source') == 'qq':
-        from .social import social
-        if not social._account('qq')['permissions'].get('history'):
-            raise VisionError('vision.historyDenied')
-    return json.dumps({'imageId':image_id})
+    row = _row(image_id, audience)
+    if not db.query("SELECT 1 FROM run_images WHERE image_id=? LIMIT 1", (image_id,)):
+        raise VisionError("vision.unavailable")
+    return json.loads(row["scope"])

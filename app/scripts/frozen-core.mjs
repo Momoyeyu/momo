@@ -1,0 +1,170 @@
+/** Exercise the real application bridge against frozen assets without a window.
+ * The build machine provides the test runner. No test driver ships in the app. */
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { start } from "../core/runtime.ts";
+import { NativeTransport } from "../frontend/src/services/nativeTransport.ts";
+
+const [root, dataDir, mode] = process.argv.slice(2);
+const { bindPluginPort } = await import(
+  pathToFileURL(join(root, "plugin-host/src/core/utility.mjs")).href
+);
+function asMainPort(port) {
+  return {
+    on(event, handler) {
+      port.addEventListener(event, handler);
+    },
+    once(event, handler) {
+      port.addEventListener(event, handler, { once: true });
+    },
+    start() {
+      port.start();
+    },
+    close() {
+      port.close();
+    },
+    postMessage(frame) {
+      port.postMessage(frame);
+    },
+  };
+}
+
+const plugins = new MessageChannel();
+const stopPlugin = bindPluginPort(asMainPort(plugins.port1));
+const renderer = new MessageChannel();
+const signal = AbortSignal.timeout(150_000);
+const { promise: expired, reject } = Promise.withResolvers();
+signal.addEventListener("abort", () => reject(signal.reason));
+const core = await start(
+  {
+    type: "init",
+    root,
+    dataDir,
+    resourcesDir: join(root, "models"),
+    command: join(
+      root,
+      "backend",
+      process.platform === "win32" ? "momo-backend.exe" : "momo-backend",
+    ),
+  },
+  asMainPort(plugins.port2),
+  {
+    postMessage(frame) {
+      if (frame.type === "failed") reject(Error("Runtime failed"));
+    },
+  },
+  signal,
+);
+
+function attach() {
+  core.connect(asMainPort(renderer.port1));
+  const port = renderer.port2;
+  port.start();
+  return new NativeTransport(
+    {
+      postRuntime: (frame) => port.postMessage(frame),
+      onRuntimeReply(fn) {
+        const listener = ({ data }) => {
+          if (data.type !== "event") fn(data);
+        };
+        port.addEventListener("message", listener);
+        return () => port.removeEventListener("message", listener);
+      },
+    },
+    () => reject(Error("Renderer disconnected")),
+  );
+}
+
+async function verify() {
+  const transport = attach();
+  const request = async (name, init) => {
+    const response = await transport.request("/api/" + name, {
+      ...init,
+      signal,
+    });
+    assert.ok(response.ok, name + " returned " + response.status);
+    return response;
+  };
+  assert.deepEqual(await (await request("health")).json(), { ok: true });
+  assert.deepEqual(await (await request("memories")).json(), []);
+  const state = await request("state");
+  const revision = state.headers.get("x-momo-settings-revision");
+  assert.ok(revision && Number.isSafeInteger(Number(revision)));
+  const write = await request("state", {
+    method: "PATCH",
+    headers: { "if-match": revision, "content-type": "application/json" },
+    body: JSON.stringify({ general: { lang: "zh", sfxVolume: 17 } }),
+  });
+  assert.equal(write.status, 204);
+  assert.equal(
+    (await (await request("state")).json()).settings.general.sfxVolume,
+    17,
+  );
+  const file = new FormData();
+  file.set("file", new Blob([new Uint8Array(750_000)]), "invalid.zip");
+  const invalid = await transport.request("/api/mods", {
+    method: "POST",
+    body: file,
+    signal,
+  });
+  assert.ok(
+    [400, 422].includes(invalid.status),
+    "Expected multipart validation, got " + invalid.status,
+  );
+  console.error(
+    "PASS isolated worker, native settings and multi-frame multipart validation",
+  );
+  if (mode === "--transport-only") return;
+
+  const content = "我们喜欢在夜晚一起看星星";
+  await request("memories", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+  assert.equal((await (await request("memories")).json())[0].content, content);
+  let status;
+  for (let retry = 0; retry < 120; retry++) {
+    status = await (await request("resources/status")).json();
+    if (status.index.indexed === 1 || status.index.state === "degraded") break;
+    await delay(500);
+  }
+  assert.equal(status.embedding.state, "loaded");
+  assert.equal(status.index.indexed, 1);
+  console.error("PASS frozen E5 inference and sqlite-vec index");
+  await new Promise((resolve, reject) => {
+    const mic = transport.microphone(
+      (raw) => {
+        const event = JSON.parse(raw);
+        if (event.type === "ready") {
+          mic.send(new Uint8Array(32_000));
+          mic.finalize();
+        } else if (event.type === "error") reject(Error("ASR error"));
+        else if (event.type === "finalized") {
+          resolve();
+          mic.close();
+        }
+      },
+      (code) => reject(Error("ASR closed before finalize: " + code)),
+    );
+  });
+  console.error("PASS frozen SenseVoice/VAD session and silence finalization");
+}
+
+try {
+  await Promise.race([verify(), expired]);
+  const inputClosed = once(process.stdin, "end");
+  process.stdin.resume();
+  console.log(JSON.stringify({ pid: core.pid, verified: true }));
+  await Promise.race([inputClosed, expired]);
+} finally {
+  renderer.port2.close();
+  try {
+    await core.close();
+  } finally {
+    await stopPlugin();
+  }
+}

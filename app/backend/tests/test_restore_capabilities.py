@@ -3,6 +3,7 @@
 from pathlib import Path
 import shutil
 import pytest
+from app.services.channel_processing import process_channel
 from app.core import mcp, state
 from app.services import checkpoint, memory
 from app.services import archive, extend, coordinator
@@ -20,7 +21,7 @@ def restore_runtime(monkeypatch):
     monkeypatch.setattr(mcp, "_coordinator", core)
     monkeypatch.setattr(mcp, "hub", facade)
     monkeypatch.setattr(extend, "hub", facade)
-    core.start()
+    core.start(process_channel)
     try:
         yield core, facade, node
     finally:

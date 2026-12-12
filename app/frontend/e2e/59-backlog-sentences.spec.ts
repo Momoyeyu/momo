@@ -66,10 +66,9 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
       expect((await permit).postDataJSON().eventId).toEqual(entry.eventId);
       await expect.poll(() => speech).toEqual([entry.text]);
     }
-    // Startup debounces a settings write. Finish it before the fixture restores
-    // the previous profile, or the closed loopback provider could leak to the next test.
+    // Boot reads the selected profile without rewriting the loopback provider.
     const reloadedState = page.waitForResponse(response =>
-      new URL(response.url()).pathname === '/api/state' && response.request().method() === 'PUT');
+      new URL(response.url()).pathname === '/api/state' && response.request().method() === 'GET');
     await page.reload();
     await expect(entries.locator('.bl-text')).toHaveText(fixture.sentences);
     expect((await reloadedState).ok()).toBe(true);

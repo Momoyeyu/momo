@@ -1,19 +1,24 @@
-"""data/momo.yaml 读写与默认值归一化。
+"""Mutable views over a revisioned settings snapshot.
 
-momo.yaml 是配置层持久化（gitignored）。读取时做 defaults 深合并：
-缺失键补默认值，多余键原样透传（前端字段后端不消费的也保留）。
+The desktop application core owns SQLite. The standalone HTTP adapter keeps
+supporting editable YAML, also used for migration and portable backups.
 """
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 import tempfile
 import threading
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
+
+from . import runtime_link
 
 # Serialize configuration replacement with intro validation/Boot admission.
 configuration_lock = threading.RLock()
@@ -22,8 +27,7 @@ if TYPE_CHECKING:
     from ..models import State
 
 
-# 数据目录（momo.db + momo.yaml）。env 可覆盖——用于测试隔离与多实例共存，
-# 免得跑集成测试时写坏真实配置。
+# Data locations are scoped to the owning application instance.
 DATA_DIR = Path(
     os.environ.get("MOMO_DATA_DIR")
     or (Path(__file__).resolve().parent.parent.parent / "data")
@@ -129,11 +133,135 @@ def _parse_snapshot(contents: str):
     return None, None
 
 
-def _snapshot():
+def _yaml_snapshot(*, migrating=False):
+    """Web reads are tolerant. A failed migration must leave SQLite unseeded for retry."""
     try:
-        return _parse_snapshot(STATE_PATH.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError):
+        contents = STATE_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return None, None
+    except (OSError, UnicodeError):
+        if migrating:
+            raise OSError("Cannot read momo.yaml. Check file access and UTF-8 encoding before retrying.") from None
+        return None, None
+    snapshot = _parse_snapshot(contents)
+    if migrating and snapshot[0] is None:
+        raise ValueError("Invalid settings. Repair momo.yaml before retrying the upgrade.")
+    return snapshot
+
+
+def _legacy_document():
+    raw, _ = _yaml_snapshot(migrating=True)
+    if raw is None:
+        return None
+    clean = _retire_remote_services(raw)
+    # Preserve YAML timestamps in the same ISO form used by the Web API.
+    # Reject circular aliases and non-finite scalars before seeding SQLite.
+    def scalar(value):
+        if isinstance(value, date):
+            return value.isoformat()
+        raise TypeError("Unsupported YAML value")
+
+    try:
+        document = json.dumps(clean, allow_nan=False, ensure_ascii=False, default=scalar)
+        return json.loads(document.encode("utf-8"))
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError("Invalid settings. Repair momo.yaml before retrying the upgrade.") from None
+
+
+class RevisionConflict(ValueError):
+    """The editor is based on an earlier snapshot."""
+
+
+_committed = None
+
+
+def _accept(snapshot):
+    global _committed
+    raw = snapshot["state"]
+    _committed = (snapshot["revision"], raw, normalize_state(raw) if raw is not None else None)
+    if snapshot.get("conflict"):
+        raise RevisionConflict("Settings changed")
+    return _committed
+
+
+def _core_snapshot():
+    if _committed is not None:
+        return _committed
+    # The desktop core requests YAML only for an uninitialized database. A stale
+    # legacy file is never parsed or sent once an SQLite record exists.
+    opened = runtime_link.call("settings.open", {"defaults": DEFAULT_STATE})
+    if opened.get("needsLegacy"):
+        opened = runtime_link.call("settings.open", {"legacy": _legacy_document()})
+    return _accept(opened)
+
+
+def _snapshot():
+    with configuration_lock:
+        if runtime_link.connected():
+            return _core_snapshot()[1:]
+        return _yaml_snapshot()
+
+
+def revision() -> int:
+    with configuration_lock:
+        if runtime_link.connected():
+            return _core_snapshot()[0]
+        # A user can edit a standalone web profile with an ordinary text editor.
+        try:
+            contents = STATE_PATH.read_bytes()
+        except FileNotFoundError:
+            return 0
+        return int.from_bytes(hashlib.blake2b(contents, digest_size=6).digest(), "big")
+
+
+def close_settings() -> None:
+    """Release SQLite before the archive service swaps or restores profile directories."""
+    global _committed
+    with configuration_lock:
+        _committed = None
+        if runtime_link.connected():
+            runtime_link.call("settings.close", {})
+
+
+def begin_restore() -> bool:
+    """Hold the published desktop projection and close the memory reader before a swap."""
+    if not runtime_link.connected():
+        return False
+    with configuration_lock:
+        _core_snapshot()
+        try:
+            runtime_link.call("settings.beginRestore", {})
+        except (OSError, RuntimeError):
+            # The acknowledgment may have been lost after the reader was suspended.
+            if runtime_link.call("settings.restoreStatus", {}).get("restoring"):
+                finish_restore()
+            raise
+    return True
+
+
+def finish_restore() -> None:
+    """Commit the projection only after the profile and its capabilities are ready."""
+    with configuration_lock:
+        expected = _core_snapshot()[0]
+        try:
+            runtime_link.call("settings.finishRestore", {"revision": expected})
+        except (OSError, RuntimeError):
+            # Never roll back a profile already published to the renderer just
+            # because the response was lost. The private pipe is ordered.
+            status = runtime_link.call("settings.restoreStatus", {})
+            if status.get("restoring") is not False or status.get("revision") != expected:
+                raise
+
+
+def _commit(method, **change):
+    global _committed
+    try:
+        snapshot = runtime_link.call(method, {"baseRevision": revision(), **change})
+    except RuntimeError as error:
+        # If a receipt was lost, the next access must re-read the committed row.
+        _committed = None
+        raise OSError("The settings service is unavailable") from error
+    return _accept(snapshot)[0]
 
 
 def load() -> State:
@@ -142,22 +270,32 @@ def load() -> State:
     return copy.deepcopy(normalized if normalized is not None else DEFAULT_STATE)
 
 
+def section(name: Literal["general", "llm", "tts", "extensions"]) -> Any:
+    """Read just one independent section, avoiding copies of unrelated Live2D catalogs."""
+    _, normalized = _snapshot()
+    return copy.deepcopy((normalized if normalized is not None else DEFAULT_STATE)["settings"][name])
+
+
 def read_state() -> dict[str, Any] | None:
-    """读原始 state；文件不存在或 YAML 损坏返回 None。"""
+    """Read the raw document, including opaque fields used by older versions."""
     raw, _ = _snapshot()
     return copy.deepcopy(raw)
 
 
 def write_state(state: dict[str, Any]) -> None:
-    """整体写入 momo.yaml（不做归一化，读取时再合并默认值）。"""
+    """Replace the document through the active storage adapter."""
     with configuration_lock:
+        clean = _retire_remote_services(state)
+        if runtime_link.connected():
+            _commit("settings.commit", state=clean)
+            return
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=DATA_DIR,
                                              prefix=".momo-", suffix=".yaml", delete=False) as stream:
                 temporary = Path(stream.name)
-                stream.write(yaml.safe_dump(_retire_remote_services(state), allow_unicode=True, sort_keys=False))
+                stream.write(yaml.safe_dump(clean, allow_unicode=True, sort_keys=False))
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, STATE_PATH)
@@ -165,6 +303,34 @@ def write_state(state: dict[str, Any]) -> None:
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
+
+
+def patch_state(changes: dict[str, Any]) -> int:
+    """Apply an admitted editor or Pi change without replacing unrelated sections."""
+    with configuration_lock:
+        if runtime_link.connected():
+            return _commit("settings.patch", patch=changes)
+        current = load()
+        for name, value in changes.items():
+            if name == "general":
+                current["settings"]["general"].update(value)
+            elif name in {"llm", "tts", "extensions"}:
+                current["settings"][name] = value
+            elif name in {"avatars", "avatarId"}:
+                current[name] = value
+            else:
+                raise ValueError("Unknown settings field")
+        write_state(current)
+        return revision()
+
+
+def export_yaml() -> bytes:
+    """Project the current committed document into the original portable format."""
+    with configuration_lock:
+        if not runtime_link.connected() and STATE_PATH.exists():
+            return STATE_PATH.read_bytes()
+        raw = read_state()
+        return yaml.safe_dump(raw if raw is not None else DEFAULT_STATE, allow_unicode=True).encode("utf-8")
 
 
 def retire_legacy_services() -> bool:
@@ -180,6 +346,6 @@ def retire_legacy_services() -> bool:
 
 
 def get_state() -> dict[str, Any]:
-    """GET /api/state 用：无文件返回 {}，否则返回归一化后的完整 state。"""
+    """Preserve the historical empty-profile response for first-run setup."""
     _, normalized = _snapshot()
     return copy.deepcopy(normalized) if normalized is not None else {}

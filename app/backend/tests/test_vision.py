@@ -3,6 +3,7 @@ import asyncio,base64,io,json
 from functools import partial
 import pytest,httpx
 from PIL import Image
+from app.services import compress
 from app.core import db,state
 from app.services import vision,checkpoint,turn, prompt_projection
 from app.services.context_policy import estimate
@@ -49,6 +50,7 @@ def test_ephemeral_payload_and_revocation():
     with pytest.raises(vision.VisionError):vision.materialize(messages,cfg,'owner')
 
 def test_history_compact_reopen_backup():
+    from app.services import dialogue_history
     cfg=configured();item=vision.store(png());gen=checkpoint.generation();at=db.now_iso()
     checkpoint.begin_turn('look',gen,at);rid=checkpoint.current_run(gen,at);vision.bind(rid,[item['id']],'owner')
     checkpoint.append_sentence('It is red.',gen,at);checkpoint.acknowledge(rid,'It is red.',gen);checkpoint.finish_turn(gen,at)
@@ -56,15 +58,15 @@ def test_history_compact_reopen_backup():
     assert item['id'] not in json.dumps(prompt_projection.build_messages(state.load(),'what color?'))
     compact=prompt_projection.build_messages(state.load(),'',for_compact=True)
     assert item['id'] in json.dumps(compact) and 'image_url' not in json.dumps(compact)
-    assert json.loads(vision.read_tool({'imageId':item['id']}))=={'imageId':item['id']}
+    assert json.loads(dialogue_history.read_image({'imageId':item['id']}))=={'imageId':item['id']}
     with checkpoint.audience_scope('other'):
-        with pytest.raises(vision.VisionError):vision.read_tool({'imageId':item['id']})
+        with pytest.raises(vision.VisionError):dialogue_history.read_image({'imageId':item['id']})
     vision.remove_draft(item['id']);assert vision.body(item['id'])
     backup=export_data();import_data(backup);assert vision.body(item['id'])
 
 def test_image_only_turn(monkeypatch):
     cfg=configured();item=vision.store(png());seen=[]
-    monkeypatch.setattr(turn.compress,'guard_request',lambda *a,**k:None);monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:None)
+    monkeypatch.setattr(compress,'guard_request',lambda *a,**k:None);monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:None)
     def stream(config,messages,**kwargs):seen.append(messages);yield {'type':'text','delta':'A red image.'}
     monkeypatch.setattr(turn.llm,'chat_stream',stream)
     events=list(turn.run_turn('',image_ids=[item['id']]))
@@ -191,13 +193,13 @@ def test_turn_observation_followup_keeps_saved_image_costs_and_reservation(monke
     monkeypatch.setattr(native_control,'validate',lambda *_:None)
     monkeypatch.setattr(native_control,'bind_observation',lambda generation,version,dimensions:{'imageWidth':dimensions['width'],'imageHeight':dimensions['height'],'coordinateSpace':'image-pixels'})
     # Keep the real guard but suppress unrelated asynchronous background maintenance.
-    monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
-    guard=turn.compress.guard_request
+    monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:False)
+    guard=compress.guard_request
     reservations=[]
     def checked_guard(*args,**kwargs):
         reservations.append(kwargs.get('extra_messages'))
         return guard(*args,**kwargs)
-    monkeypatch.setattr(turn.compress,'guard_request',checked_guard)
+    monkeypatch.setattr(compress,'guard_request',checked_guard)
     requests=[]
     def stream(config,messages,**kwargs):
         requests.append(messages)
@@ -233,12 +235,12 @@ def test_observation_capacity_maintenance_finishes_before_fresh_capture(monkeypa
     def capture(*args,**kwargs):
         captures.append(now[0]);return {'data':base64.b64encode(png()).decode(),'version':1}
     monkeypatch.setattr(native_control,'execute',capture)
-    real_guard=turn.compress.guard_request
+    real_guard=compress.guard_request
     def guard(*args,**kwargs):
         if kwargs.get('extra_messages') and not captures:now[0]+=20
         return real_guard(*args,**kwargs)
-    monkeypatch.setattr(turn.compress,'guard_request',guard)
-    monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
+    monkeypatch.setattr(compress,'guard_request',guard)
+    monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:False)
     def stream(config,messages,**kwargs):
         requests.append(messages)
         if len(requests)==1:yield {'type':'tool_calls','calls':[{'id':'observe','type':'function','function':{'name':'computer_observe','arguments':'{}'}}]}
@@ -262,12 +264,12 @@ def test_observation_preflight_capacity_failure_never_captures_or_claims_pixels(
     monkeypatch.setattr(computer_tools,'require_local',lambda:'denied-preflight')
     monkeypatch.setattr(computer_tools,'declarations',lambda *_:[{'type':'function','function':{'name':'computer_observe','parameters':{'type':'object','properties':{}}}}])
     monkeypatch.setattr(native_control,'execute',lambda *a,**k:captures.append(True))
-    real_guard=turn.compress.guard_request
+    real_guard=compress.guard_request
     def guard(*args,**kwargs):
         if kwargs.get('extra_messages'):raise LlmError('Context capacity reached; please retry after maintenance')
         return real_guard(*args,**kwargs)
-    monkeypatch.setattr(turn.compress,'guard_request',guard)
-    monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
+    monkeypatch.setattr(compress,'guard_request',guard)
+    monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:False)
     def stream(config,messages,**kwargs):
         requests.append(messages)
         if len(requests)==1:yield {'type':'tool_calls','calls':[{'id':'observe','type':'function','function':{'name':'computer_observe','arguments':'{}'}}]}
@@ -310,7 +312,7 @@ def test_default_32k_turn_selects_readable_resolution_with_real_guard(monkeypatc
         captured.append(True);return {'data':base64.b64encode(raw).decode(),'version':1}
     monkeypatch.setattr(native_control,'execute',capture)
     # No old prefix exists to summarize; the real hard guard must try smaller images.
-    monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
+    monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:False)
     def stream(config,messages,**kwargs):
         requests.append(messages)
         if len(requests)==1:
@@ -346,7 +348,7 @@ def test_proactive_turn_reduces_large_snapshot_without_waiting_or_resetting_ttl(
     monkeypatch.setattr(prompt_projection,'build_system_prompt',lambda *a,**k:'H'*header_size)
     monkeypatch.setattr(computer_tools,'require_local',lambda:'reaction-turn')
     monkeypatch.setattr(computer_tools,'declarations',lambda *_:[])
-    monkeypatch.setattr(turn.compress,'maybe_compress',lambda *a,**k:False)
+    monkeypatch.setattr(compress,'maybe_compress',lambda *a,**k:False)
     token=current_run.set('reaction-turn')
     try:
         computer_tools.stage(png((1600,1600)),lambda:None)
@@ -519,11 +521,11 @@ def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
 
     monkeypatch.setattr(llm, 'chat_stream', stream)
     # Reproduce a first request whose history maintenance has not produced a summary.
-    monkeypatch.setattr(turn.compress, 'maybe_compress', lambda *a, **k: None)
+    monkeypatch.setattr(compress, 'maybe_compress', lambda *a, **k: None)
     from threading import Event
     complete = Event()
     complete.set()
-    monkeypatch.setattr(turn.compress, '_done', complete)
+    monkeypatch.setattr(compress, '_done', complete)
     gen, at = checkpoint.generation(), db.now_iso()
     checkpoint.begin_turn('Describe the latest picture.', gen, at)
     events = list(turn.react(messages, turn.mcp.ExtTools(), values, gen, at, source='qq'))

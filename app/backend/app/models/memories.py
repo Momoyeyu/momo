@@ -25,25 +25,16 @@ def _row(r: sqlite3.Row) -> Memory:
     }
 
 
-# No provenance means a deliberate manual/legacy memory. Source-bound facts
-# become active only after an actual conversation delivery acknowledgement.
-# Suppression prevents re-extraction from historical text; it does not revoke
-# other independently stored facts that happened to share the same source event.
-ACTIVE_SQL = """(NOT EXISTS (SELECT 1 FROM memory_sources ms WHERE ms.memory_id=m.id)
-    OR EXISTS (SELECT 1 FROM memory_sources ms JOIN messages e ON e.event_id=ms.event_id
-               WHERE ms.memory_id=m.id AND e.visible=1))"""
-
-
-def all_rows(pinned: bool | None = None) -> list[Memory]:
-    params = () if pinned is None else (1 if pinned else 0,)
-    condition = "" if pinned is None else " AND m.pinned=?"
-    rows = db.query(
-        "SELECT m.* FROM memories m WHERE "
-        + ACTIVE_SQL
-        + condition
-        + " ORDER BY m.rowid",
-        params,
-    )
+def all_rows(pinned: bool | None = None, *, audience: str | None = None) -> list[Memory]:
+    conditions, params = [], []
+    if audience is not None:
+        conditions.append("audience=?")
+        params.append(audience)
+    if pinned is not None:
+        conditions.append("pinned=?")
+        params.append(int(pinned))
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
+    rows = db.query("SELECT * FROM visible_memories" + where + " ORDER BY ordinal", tuple(params))
     return [_row(r) for r in rows]
 
 

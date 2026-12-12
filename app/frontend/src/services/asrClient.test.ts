@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAsr, parseBuiltinEvent } from "./asrClient";
+import type { RuntimeInfo } from "../../../contracts/runtime";
 
 describe("parseBuiltinEvent", () => {
   it("解析 transcript / speech_started / error", () => {
@@ -56,4 +57,53 @@ it("uses only the builtin socket, and stop discards late transcription", async (
   expect(onTranscript).toHaveBeenCalledTimes(1);
   await vi.runAllTimersAsync();
   expect(ws.close).toHaveBeenCalledWith(1000);
+});
+
+it("rejects a browser handshake on socket error without waiting for a close event", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("location", {protocol: "https:", host: "example.test"});
+  const pending = createAsr({}).connect();
+  const ws = FakeSocket.current;
+  expect(ws.url).toBe("wss://example.test/api/asr/stream");
+  ws.onerror?.();
+  const observed = await Promise.race([
+    pending.catch(reason => reason), new Promise(resolve => setTimeout(resolve, 0)),
+  ]);
+  expect(observed).toMatchObject({name:"ServiceError", service:"asr", failure:"unreachable"});
+});
+
+it("reports a passive browser close only after recognition was ready", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("location", {protocol:"https:", host:"example.test"});
+  const onClose = vi.fn();
+  const opening = createAsr({onClose}).connect();
+  FakeSocket.current.onclose?.({code:1011});
+  await expect(opening).rejects.toMatchObject({service:"asr", status:1011});
+  expect(onClose).not.toHaveBeenCalled();
+  const active = createAsr({onClose}).connect();
+  FakeSocket.current.emit({type:"ready"});
+  await active;
+  FakeSocket.current.onerror?.();
+  FakeSocket.current.onclose?.({code:1006});
+  expect(onClose).toHaveBeenCalledExactlyOnceWith(1006);
+});
+
+it("does not open a native microphone after stop while the runtime is still connecting", async () => {
+  let open!: (value: RuntimeInfo) => void;
+  const postRuntime = vi.fn();
+  const getRuntime = vi.fn(() => new Promise<RuntimeInfo>(resolve => { open = resolve; }));
+  vi.stubGlobal("location", {protocol:"momo:", host:"app"});
+  vi.stubGlobal("window", {momoDesktop:{
+    getRuntime, postRuntime, onRuntimeReply: () => () => {},
+  }});
+  const asr = createAsr({});
+  const opening = asr.connect();
+  asr.close();
+  const observed = await Promise.race([
+    opening.catch(reason => reason), new Promise(resolve => setTimeout(resolve, 0)),
+  ]);
+  open({transport:"message-port", instanceId:"test"});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(postRuntime).not.toHaveBeenCalled();
+  expect(observed).toMatchObject({name:"AbortError"});
 });

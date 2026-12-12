@@ -15,7 +15,7 @@ def test_unknown_reviewed_qq_mutation_is_selected_for_automatic_recovery():
     payload={'method':'channels.action','pluginId':'momo-qq','accountId':'qq-main','action':'groups.manage','peerId':'group:20002'}
     with db.tx() as connection:
         connection.execute('INSERT INTO outbox VALUES(?,?,?,?,?,?,?)',('review-action','review-run',0,'unknown',json.dumps(payload),None,db.now_iso()))
-    assert [row['command_id'] for row,_ in core._qq_unknown_commands()]==['review-action']
+    assert [row['command_id'] for row,_ in core.qq.unknown_commands()]==['review-action']
 
 
 def test_media_store_refuses_symlink_library_parent(tmp_path):

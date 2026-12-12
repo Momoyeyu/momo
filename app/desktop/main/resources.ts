@@ -8,15 +8,11 @@ export function resourcePaths(root: string) {
     process.platform === "win32" ? "momo-backend.exe" : "momo-backend",
   );
   const models = path.join(root, "models");
-  const node = path.join(
-    root,
-    "node",
-    process.platform === "win32" ? "node.exe" : "bin/node",
-  );
   const required = [
     backend,
-    node,
     path.join(root, "plugin-host/src/index.mjs"),
+    path.join(root, "plugin-host/src/core/mcp/sdk.mjs"),
+    path.join(root, "plugin-host/licenses/mcp.txt"),
     path.join(root, "harness/cli.mjs"),
     ...(process.platform === "darwin"
       ? [path.join(root, "helpers/momo-native-control")]

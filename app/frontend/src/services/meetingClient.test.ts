@@ -1,11 +1,58 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('./runtime',()=>({runtimeFetch:vi.fn()}));
 import {runtimeFetch} from './runtime';
-import {enterMeeting,leaveMeeting,meetingIdentity,meetingSnapshot,resetMeetingClient} from './meetingClient';
+import {controlAttention,enterMeeting,leaveMeeting,meetingIdentity,meetingSnapshot,refreshAttention,resetMeetingClient,watchAttention} from './meetingClient';
+import type {PhoneChange} from '../../../contracts/phone';
 const fetch=vi.mocked(runtimeFetch);
 beforeEach(()=>{vi.useFakeTimers();resetMeetingClient();fetch.mockReset();});
 afterEach(()=>{resetMeetingClient();vi.useRealTimers();vi.unstubAllGlobals();});
 describe('meeting lease client',()=>{
+  it('never lets an old status response undo a focus change', async () => {
+    fetch.mockResolvedValueOnce(Response.json({leaseId:'lease-1',epoch:4,expiresIn:30}));
+    await enterMeeting();
+    let finish!:(response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const earlier = refreshAttention();
+    fetch.mockResolvedValueOnce(Response.json({focus:true}));
+    await controlAttention('focus_on');
+    finish(Response.json({focus:false}));
+    await earlier;
+    expect(meetingSnapshot().attention.focus).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it('coalesces attention changes, ignores drafts and cancels stale requests on suspension', async () => {
+    const phoneVersion = {streamId:'core',revision:1};
+    const detached = vi.fn();
+    let notify!: (event: PhoneChange) => void;
+    vi.stubGlobal('window', {momoDesktop:{onPhoneChanged(fn: typeof notify){notify=fn;return detached;}}});
+    fetch.mockResolvedValueOnce(Response.json({leaseId:'lease-1',epoch:4,expiresIn:30,phoneVersion}));
+    await enterMeeting();
+    const stop = watchAttention();
+    try {
+      notify({...phoneVersion, kind:'reset'});
+      notify({...phoneVersion, revision:2, kind:'typing'});
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetch).toHaveBeenCalledOnce();
+      let finish!:(response: Response) => void;
+      fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      notify({...phoneVersion, revision:3, kind:'activity'});
+      notify({...phoneVersion, revision:4, kind:'attention'});
+      await vi.advanceTimersByTimeAsync(50);
+      notify({...phoneVersion, revision:5, kind:'activity'});
+      await vi.advanceTimersByTimeAsync(50);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/meeting');
+      stop();
+      expect(fetch.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+      finish(Response.json({focus:true}));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(meetingSnapshot().attention.focus).toBe(false);
+      expect(detached).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
   it('shares one acquisition and exposes only a confirmed lease',async()=>{
     let complete!:(response:Response)=>void;
     fetch.mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const {
   signingOptions,
   assertStableRequirement,
-} = require("../../desktop/packaging/signing.cjs");
+} = require("../../../desktop/packaging/signing.cjs");
 
 test("local builds require a validated stable identity; ad-hoc staging is explicit", () => {
   assert.equal(signingOptions().identity, "momo Local Development");
@@ -28,7 +28,7 @@ test("installation rejects ad-hoc and identifier-only identity", () => {
 
 const {
   resolveCodeSigningIdentity,
-} = require("../../desktop/packaging/signing.cjs");
+} = require("../../../desktop/packaging/signing.cjs");
 test("code-signing policy lookup rejects missing and ambiguous identities", () => {
   const a = "A".repeat(40),
     b = "B".repeat(40);

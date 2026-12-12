@@ -1,5 +1,6 @@
 import json
 from contextlib import contextmanager
+from app.services import compress, request_budget
 from app.services import capability,turn
 from app.core import llm
 from app.services import computer_tools,vision
@@ -25,7 +26,7 @@ def test_revoked_automatic_decision_cannot_infer_publish_or_dispatch_more_tools(
   nonlocal valid
   effects.append(call['id']);valid=False
   return {'role':'tool','tool_call_id':call['id'],'content':'{}'}
- monkeypatch.setattr(turn.compress,'guard_request',maintain)
+ monkeypatch.setattr(compress,'guard_request',maintain)
  monkeypatch.setattr(llm,'chat_stream',provider)
  monkeypatch.setattr(turn,'run_call',effect)
  events=list(turn.run_turn('',observation={'kind':'minecraft','source':'Minecraft','observedAt':1,'state':{}},validate_event=guard))
@@ -156,11 +157,11 @@ def test_automatic_game_decision_can_be_silent_without_twelve_empty_model_calls(
 
 def test_capacity_yields_only_automatic_game_decisions_without_hiding_provider_errors(monkeypatch):
  def full(*args,**kwargs):raise llm.LlmError('Context capacity reached; please retry after maintenance')
- monkeypatch.setattr(turn.compress,'guard_request',full)
+ monkeypatch.setattr(compress,'guard_request',full)
  event={'kind':'minecraft','source':'Minecraft','observedAt':1,'state':{}}
  assert not [e for e in turn.run_turn('',observation=event) if e['t']=='error']
  def bad_provider(*args,**kwargs):raise llm.LlmError('Provider authentication failed')
- monkeypatch.setattr(turn.compress,'guard_request',bad_provider)
+ monkeypatch.setattr(compress,'guard_request',bad_provider)
  assert [e for e in turn.run_turn('',observation=event) if e['t']=='error']
 
 
@@ -178,16 +179,16 @@ def test_game_frame_capacity_discards_then_maintains_then_recaptures(monkeypatch
  monkeypatch.setattr(computer_tools,'fit_observation',fit)
  monkeypatch.setattr(computer_tools,'discard_observation',lambda:order.append('discard'),raising=False)
  monkeypatch.setattr(computer_tools,'observation_budget',lambda:['new-reservation'])
- monkeypatch.setattr(turn.compress,'guard_request',maintain)
- result=turn._fit_pending_observation(Messages(),{},[],game_event=True,cancelled=lambda:False)
+ monkeypatch.setattr(compress,'guard_request',maintain)
+ result=request_budget.fit_pending_observation(Messages(),{},[],game_event=True,cancelled=lambda:False)
  assert result==['new-reservation'] and order==['discard','maintain','fresh','fit']
 
 
 def test_owner_screen_reaction_does_not_wait_with_old_pixels(monkeypatch):
  monkeypatch.setattr(computer_tools,'fit_observation',lambda *a:(_ for _ in ()).throw(vision.VisionError('computer.budget')))
- monkeypatch.setattr(turn.compress,'guard_request',lambda *a,**k:pytest.fail('old screen frame entered maintenance'))
+ monkeypatch.setattr(compress,'guard_request',lambda *a,**k:pytest.fail('old screen frame entered maintenance'))
  with pytest.raises(vision.VisionError,match='computer.budget'):
-  turn._fit_pending_observation([],{},[],game_event=False,cancelled=lambda:False)
+  request_budget.fit_pending_observation([],{},[],game_event=False,cancelled=lambda:False)
 
 
 def test_game_frame_revocation_during_maintenance_prevents_recapture(monkeypatch):
@@ -195,9 +196,9 @@ def test_game_frame_revocation_during_maintenance_prevents_recapture(monkeypatch
   def refresh_observation(self):pytest.fail('revoked run recaptured game pixels')
  monkeypatch.setattr(computer_tools,'fit_observation',lambda *a:(_ for _ in ()).throw(vision.VisionError('computer.budget')))
  monkeypatch.setattr(computer_tools,'discard_observation',lambda:None)
- monkeypatch.setattr(turn.compress,'guard_request',lambda *a,**k:None)
+ monkeypatch.setattr(compress,'guard_request',lambda *a,**k:None)
  with pytest.raises(llm.LlmError,match='cancelled'):
-  turn._fit_pending_observation(Messages(),{},[],game_event=True,cancelled=lambda:True)
+  request_budget.fit_pending_observation(Messages(),{},[],game_event=True,cancelled=lambda:True)
 
 @pytest.mark.parametrize('automatic',[True,False])
 @pytest.mark.parametrize('speaks',[True,False])

@@ -6,7 +6,7 @@ import uuid
 
 from ..core.plugin_host import HostError
 from .social import social
-from .turn_context import validate_plugin_context
+from .plugin_context import validate_plugin_context
 
 
 def record_qq(data, enqueue):

@@ -1,5 +1,6 @@
-"""Prevent data replacement while a turn, upload, or live ASR session owns state."""
+"""Exclude restore from profile reads and mutations without blocking lease renewal."""
 
+import asyncio
 import threading
 
 
@@ -9,57 +10,78 @@ class DataMaintenance:
         self._lock = threading.Lock()
         self._active = 0
         self._maintenance = False
+        self._importing = False
+        self._readers = 0
+        self._drained = threading.Event()
+        self._drained.set()
 
     async def __call__(self, scope, receive, send):
         kind = scope["type"]
-        if kind not in ("http", "websocket"):
+        operation = (scope.get("method"), scope.get("path"))
+        # The receipt stream never reads profile data and may stay open indefinitely.
+        if kind not in ("http", "websocket") or operation in {
+            ("POST", "/api/meeting/heartbeat"),
+            ("GET", "/api/phone/events"),
+            ("GET", "/api/health"),
+        }:
             return await self.app(scope, receive, send)
-        maintenance = (scope.get("method"), scope.get("path")) in {
+        importing = operation == ("POST", "/api/data/import")
+        transfer = importing or operation in {
             ("GET", "/api/data/export"),
-            ("POST", "/api/data/import"),
             ("POST", "/api/data/validate"),
         }
-        # Lease renewal changes only coordinator memory. Treating it as a data
-        # writer makes chat-page transfers race their background heartbeat.
-        if kind == "http" and scope.get("method") == "POST" and scope.get("path") == "/api/meeting/heartbeat":
-            return await self.app(scope, receive, send)
-        mutation = kind == "websocket" or scope.get("method") not in (
-            "GET",
-            "HEAD",
-            "OPTIONS",
-        )
-        if not maintenance and not mutation:
-            return await self.app(scope, receive, send)
+        reading = kind == "http" and not transfer and scope.get("method") in ("GET", "HEAD", "OPTIONS")
         with self._lock:
-            conflict = self._maintenance or (maintenance and self._active > 0)
+            conflict = (
+                self._importing if reading else self._maintenance or (transfer and self._active > 0)
+            )
             if not conflict:
-                if maintenance:
+                if transfer:
                     self._maintenance = True
+                    self._importing = importing
+                elif reading:
+                    self._readers += 1
+                    self._drained.clear()
                 else:
                     self._active += 1
         if conflict:
-            if kind == "websocket":
-                await send({"type": "websocket.close", "code": 1013})
-            else:
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 409,
-                        "headers": [(b"content-type", b"application/json")],
-                    }
-                )
-                await send(
-                    {
-                        "type": "http.response.body",
-                        "body": b'{"detail":"Finish the active operation before transferring data"}',
-                    }
-                )
-            return
+            return await self._reject(kind, send)
         try:
+            # Existing reads finish against the old profile. Once the swap starts
+            # no request can see a candidate whose capabilities may still roll back.
+            if (
+                importing
+                and not self._drained.is_set()
+                and not await asyncio.to_thread(self._drained.wait, 5)
+            ):
+                return await self._reject(kind, send)
             await self.app(scope, receive, send)
         finally:
             with self._lock:
-                if maintenance:
-                    self._maintenance = False
+                if transfer:
+                    self._maintenance = self._importing = False
+                elif reading:
+                    self._readers -= 1
+                    if not self._readers:
+                        self._drained.set()
                 else:
                     self._active -= 1
+
+    @staticmethod
+    async def _reject(kind, send):
+        if kind == "websocket":
+            await send({"type": "websocket.close", "code": 1013})
+            return
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 409,
+                "headers": [(b"content-type", b"application/json")],
+            }
+        )
+        await send(
+            {
+                "type": "http.response.body",
+                "body": b'{"detail":"Finish the active operation before transferring data"}',
+            }
+        )

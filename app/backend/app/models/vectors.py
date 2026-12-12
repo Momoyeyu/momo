@@ -15,7 +15,7 @@ import json
 import sqlite3
 
 from ..core import db
-from .memories import ACTIVE_SQL
+from ..core.memory_view import ACTIVE_SQL
 
 
 def dim() -> int | None:

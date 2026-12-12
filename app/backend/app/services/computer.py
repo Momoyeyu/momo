@@ -4,10 +4,10 @@ import base64
 import hashlib
 import io
 import json
-from PIL import Image, ImageStat
 import threading
 import time
 
+from . import activity_lifecycle
 from ..core import state, db
 from . import vision
 from .app_permissions import (
@@ -80,15 +80,14 @@ class Computer:
 
     def observe_pet(self, visit, run_id):
         """Capture one frame for this tool call. A visit alone never starts a capture loop."""
-        from . import computer_tools
-        from .minecraft import minecraft
+        from . import observation
         cfg = state.load()['settings']['llm']
         policy_version, blocked = permissions.screen_filter()
 
         def validate():
-            if self.pet_visit() != visit or not visit.observation or minecraft.binding:
+            if self.pet_visit() != visit or not visit.observation or activity_lifecycle.occupied("minecraft"):
                 raise ComputerError('computer.revoked')
-            if computer_tools.require_local() != run_id:
+            if observation.require_local(runtime) != run_id:
                 raise ComputerError('computer.revoked')
             permissions.screen_filter(version=policy_version)
             current = state.load()['settings']['llm']
@@ -100,7 +99,7 @@ class Computer:
         with self.capture_lock:
             validate()
             result = runtime.host.request('native.screen', {'permit': runtime.host.permit(run_id), 'blocked': blocked})
-            dimensions = computer_tools.stage(base64.b64decode(result['data'], validate=True), validate)
+            dimensions = observation.stage(run_id, base64.b64decode(result['data'], validate=True), validate)
             return {**dimensions, 'source':'Desktop', 'observedAt':time.time(), 'pixelsFollow':True}
 
     def reload_preferences(self):
@@ -143,8 +142,7 @@ class Computer:
         from .activities import require_enabled
         try: require_enabled('computer')
         except ValueError as error: raise ComputerError(str(error)) from None
-        from .minecraft import minecraft
-        if minecraft.binding:
+        if activity_lifecycle.occupied("minecraft"):
             raise ComputerError('computer.attention')
         cfg = state.load()['settings']['llm']
         if (not runtime.started or runtime.mode != 'meeting' or runtime.focus
@@ -283,6 +281,8 @@ class Computer:
             if time.monotonic()-self.last < 2: raise ComputerError('computer.rate')
             data, width, height, _ = vision.normalize(raw)
             digest = hashlib.sha256(data).hexdigest()
+            from PIL import Image, ImageStat
+
             pixels = Image.open(io.BytesIO(data)).convert("L").resize((16,16))
             self.signature = tuple(pixels.tobytes())
             self.unknown = ImageStat.Stat(pixels).mean[0] < 3
@@ -322,7 +322,7 @@ class Computer:
 
     def stage_reaction(self, generation):
         """Project pixels once into the regular turn, never a separate inference."""
-        from .computer_tools import stage
+        from .observation import require_local, stage
         with self.lock:
             frame = self.frame
             source, observed = self.source, getattr(self, 'observed', None)
@@ -336,8 +336,12 @@ class Computer:
             validate()
             if self.analyses >= 12: raise ComputerError('computer.budget')
             self.analyses += 1
-        stage(frame, validate)
+        stage(require_local(runtime), frame, validate)
         return {"source": source, "observedAt": observed}
 
 
 computer = Computer()
+activity_lifecycle.register("computer", activity_lifecycle.Controller(
+    busy=lambda: computer.observing, stop=lambda reason: computer.stop(reason),
+    reload=lambda: computer.reload_preferences(),
+))

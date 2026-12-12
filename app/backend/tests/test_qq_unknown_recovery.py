@@ -60,7 +60,7 @@ def running_core(monkeypatch, **host_options):
 
 
 def finished(core):
-    worker = getattr(core, "qq_recovery_thread", None)
+    worker = core.qq.recovery.thread
     assert worker is not None, "unknown QQ send must schedule automatic recovery"
     worker.join(2)
     assert not worker.is_alive()
@@ -173,10 +173,7 @@ def test_shutdown_invalidates_a_blocked_recovery_before_it_can_change_a_later_li
     core = running_core(monkeypatch)
     core.active = "original-run"
     core.record_receipt(seed(core))
-    with core.condition:
-        core.closed.set()
-        core.qq_recovery_owner = None
-        core.condition.notify_all()
+    core.stop_inbox()
     finished(core)
     assert core.host.calls == []
     assert db.query("SELECT status FROM outbox")[0]["status"] == "unknown"
@@ -190,7 +187,7 @@ def test_shutdown_owned_stop_receipt_persists_policy_withdrawal_without_starting
     account = social._read()["qq"]
     assert account["enabled"] is False and account["quarantined"] is True
     assert account["ownerPeerId"] == "20002"
-    assert core.qq_recovery_thread is None and core.mode == "paused"
+    assert core.qq.recovery.thread is None and core.mode == "paused"
     assert db.query("SELECT status FROM outbox")[0]["status"] == "closed_unknown"
 
 
@@ -220,3 +217,60 @@ def test_reviewed_mutation_actions_use_the_same_automatic_unknown_recovery(monke
     assert core.mode=='dormant'
     core.record_receipt({**receipt,'status':'completed','deliveryStatus':'provider_accepted'})
     assert db.query('SELECT status FROM outbox')[0]['status']=='completed'
+
+
+@pytest.mark.parametrize("field", ["hostInstance", "coreInstance"])
+def test_settlement_proof_from_another_executor_is_not_applied(monkeypatch, field):
+    core = running_core(monkeypatch)
+    original = core.host.request
+
+    def wrong_executor(method, params=None, timeout=None):
+        result = original(method, params, timeout)
+        if method == "qq.settleUnknown":
+            result["receipt"][field] = "foreign"
+        return result
+
+    monkeypatch.setattr(core.host, "request", wrong_executor)
+    core.record_receipt(seed(core))
+    finished(core)
+    assert db.query("SELECT status FROM outbox")[0]["status"] == "unknown"
+    assert core.mode == "paused"
+
+
+def test_old_stop_receipt_never_disables_a_different_login(monkeypatch):
+    core = running_core(monkeypatch)
+    core.stop_inbox()
+    receipt = seed(core)
+    with db.tx() as conn:
+        conn.execute("UPDATE outbox SET payload=json_set(payload,'$.selfId','old-login')")
+    core.record_receipt({**receipt, "status": "closed_unknown", "executorQuiescent": True, "automatic": True})
+    assert db.query("SELECT status FROM outbox")[0]["status"] == "closed_unknown"
+    assert social._account("qq")["enabled"] is True
+    assert social._account("qq")["quarantined"] is False
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_receipts_during_recovery_are_coalesced_without_losing_new_commands(monkeypatch, duplicate):
+    core = running_core(monkeypatch)
+    original = core.host.request
+    entered, release = threading.Event(), threading.Event()
+
+    def held(method, params=None, timeout=None):
+        if method == "qq.settleUnknown":
+            entered.set()
+            assert release.wait(2)
+        return original(method, params, timeout)
+
+    monkeypatch.setattr(core.host, "request", held)
+    first = seed(core)
+    core.record_receipt(first)
+    try:
+        assert entered.wait(1)
+        core.record_receipt(first if duplicate else seed(core, "second"))
+    finally:
+        release.set()
+    finished(core)
+    commands = [params["commandId"] for method, params in core.host.calls if method == "qq.settleUnknown"]
+    assert commands == (["qq-unknown"] if duplicate else ["qq-unknown", "second"])
+    assert sum(method == "revoke" for method, _ in core.host.calls) == 1
+    assert core.mode == "dormant" and core._unresolved_commands() == []

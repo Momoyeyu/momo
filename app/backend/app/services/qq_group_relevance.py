@@ -6,7 +6,8 @@ import unicodedata
 
 from ..core import db, llm, state
 from . import checkpoint, qq_names
-from .social import social
+from .qq_context import candidate
+from .social_accounts import accounts
 
 
 SYSTEM = """Decide whether the latest QQ group message clearly invites momo to respond.
@@ -20,18 +21,6 @@ A shared topic or a name appearing somewhere in the text is insufficient. Read s
 When a follow-up or quote depends on what was said before, request READ_RECENT to inspect recent messages
 from this group. If recent messages are already supplied, decide with that evidence.
 Output exactly REPLY, SKIP, or READ_RECENT. Do not answer the conversation."""
-BROADCAST = re.compile(r"@\s*(?:全体成员|全體成員|所有人|全員|everyone\b|all\b)", re.IGNORECASE)
-
-
-def candidate(details, *, self_quote=False, text=""):
-    """Called only after native direct @self handling; other native addressees take precedence."""
-    if BROADCAST.match(unicodedata.normalize("NFKC", text).lstrip()):
-        return False
-    parts = details.get("parts", [])
-    if any(part["type"] in {"mention", "mention_all"} for part in parts):
-        return False
-    quoted = details.get("replyMessageId") or details.get("replySequence") or any(p["type"] == "quote" for p in parts)
-    return self_quote or not quoted
 
 
 def _uses_name(text, name):
@@ -94,7 +83,7 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
     if not text or text == "[QQ回复引用]":
         return False
     if not self_nickname:
-        account = social._account("qq")
+        account = accounts._account("qq")
         if (account.get("accountId"), account.get("expectedSelfId")) == (row["account_id"], row["self_id"]):
             self_nickname, _ = qq_names.cache.resolve(account, [])
     names = list(dict.fromkeys(name for name in ("momo", self_nickname) if name))

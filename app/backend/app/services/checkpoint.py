@@ -8,18 +8,15 @@ from __future__ import annotations
 import sqlite3
 import hashlib
 import json
-from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Any
 from ..core import db
-from ..models import StoredMessage, CheckpointDetail, CheckpointMeta
+from ..models import StoredMessage, CheckpointDetail, CheckpointMeta, first_meeting
 from . import message_display
+from .run_context import audience, audience_scope as audience_scope, _excluded_run
 
 LIVE_ID = db.LIVE_ID
 PREVIEW_LEN = 40
 now_iso = db.now_iso
-_audience = ContextVar("transcript_audience", default="owner")
-_excluded_run = ContextVar("transcript_excluded_run", default="")
 
 
 def _scope_schema(c):
@@ -27,21 +24,6 @@ def _scope_schema(c):
     c.execute("CREATE TABLE IF NOT EXISTS run_audiences(run_id TEXT PRIMARY KEY,audience TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS run_retries(run_id TEXT PRIMARY KEY,origin_run_id TEXT NOT NULL)")
     c.execute("CREATE TABLE IF NOT EXISTS audience_summaries(audience TEXT PRIMARY KEY,summary TEXT NOT NULL DEFAULT '',cursor INTEGER NOT NULL DEFAULT -1,version INTEGER NOT NULL DEFAULT 0)")
-
-
-@contextmanager
-def audience_scope(audience="owner", *, exclude_run=None):
-    token = _audience.set(str(audience or "owner"))
-    excluded = _excluded_run.set(str(exclude_run or ""))
-    try:
-        yield
-    finally:
-        _audience.reset(token)
-        _excluded_run.reset(excluded)
-
-
-def audience():
-    return _audience.get()
 
 
 @db.once_per_connection
@@ -129,8 +111,8 @@ def context_rows(
     *, after_summary: bool = True, limit: int | None = 80, oldest: bool = True
 ) -> list[dict[str, Any]]:
     _ensure_scope()
-    from . import intro
-    include_intro = intro.restricted()
+    with db._lock:
+        include_intro = first_meeting.phase(db.conn()) != "completed"
     cursor = summary_state()["cursor"] if after_summary else -1
     rows = db.query(
         """SELECT m.* FROM messages m WHERE m.session_id=? AND m.visible=1 AND m.seq>? AND m.run_id!=?
@@ -202,8 +184,7 @@ def _run(c, gen, at, run_id=None):
 def _insert(
     c, role, text, at, run_id, source="meeting", external_message_id=None, visible=False
 ):
-    from . import intro
-    if intro.restricted():
+    if first_meeting.phase(c) != "completed":
         _scope_schema(c)
         c.execute("INSERT OR IGNORE INTO intro_runs(run_id) VALUES(?)", (run_id,))
     eid = db.new_id(32)
@@ -373,9 +354,7 @@ def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) ->
         from .memory import apply_pending
 
         apply_pending(c, run_id)
-    from .onboarding import apply_displayed
-
-    apply_displayed(c, run_id, allow_retired=allow_shrink)
+    first_meeting.apply_displayed(c, run_id, allow_retired=allow_shrink)
     return True
 
 

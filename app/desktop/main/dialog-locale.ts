@@ -1,5 +1,3 @@
-import type { RuntimeConnection } from "../contracts.ts";
-
 const messages = {
   en: {
     cancel: "Cancel",
@@ -49,33 +47,16 @@ export function dialogLocale(locale: string): keyof typeof messages {
   return language === "zh" || language === "ja" ? language : "en";
 }
 
-// Only the last language is cached; credentials and state remain ephemeral.
+/** Runtime notifications carry the language alone. Keep it across worker restarts. */
 export function createDialogTexts(
   osLocale: string,
-  connection: () => RuntimeConnection | undefined,
-  request: typeof fetch = fetch,
-  timeoutMs = 750,
-): () => Promise<DialogTexts> {
-  let language = dialogLocale(osLocale);
+  preference: () => string | undefined,
+) {
+  let selected = dialogLocale(osLocale);
   return async () => {
-    const runtime = connection();
-    if (runtime) {
-      try {
-        const response = await request(`${runtime.baseUrl}/api/state`, {
-          headers: { Authorization: `Bearer ${runtime.token}` },
-          redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (response.ok) {
-          const state = await response.json();
-          const selected = state?.settings?.general?.lang;
-          if (selected === "zh" || selected === "en" || selected === "ja")
-            language = selected;
-        }
-      } catch {
-        /* Backend unavailable: retain the last known UI language. */
-      }
-    }
-    return messages[language];
+    const language = preference();
+    if (language === "zh" || language === "ja" || language === "en")
+      selected = language;
+    return messages[selected];
   };
 }

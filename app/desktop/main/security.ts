@@ -37,8 +37,8 @@ export function assetPath(root: string, address: string): string {
   return file;
 }
 
-export function contentSecurityPolicy(baseUrl: string): string {
-  return `default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${baseUrl}; media-src 'self' blob: data: ${baseUrl}; font-src 'self' data:; connect-src 'self' blob: ${baseUrl} ${baseUrl.replace("http:", "ws:")}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-src 'none'; frame-ancestors 'none'`;
+export function contentSecurityPolicy(): string {
+  return "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-src 'none'; frame-ancestors 'none'";
 }
 
 export function mediaPermission(

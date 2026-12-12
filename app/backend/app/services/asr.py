@@ -16,9 +16,10 @@ import json
 import os
 import threading
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 SAMPLE_RATE = 16000
 #: 单段最长 30s（超长由 VAD 自身切分；这里再兜一层，防内存爆）
@@ -183,6 +184,11 @@ class AsrSession:
     def __init__(self, lang: str) -> None:
         if not ready():
             raise AsrError("模型缺失：" + ", ".join(missing_models()))
+        # Loading the array runtime belongs to the audio session, not status checks.
+        try:
+            import numpy as np
+        except ImportError as error:
+            raise AsrError("内置语音运行库不可用，请修复安装") from error
         global _active_sessions
         self._closed = True
         self._lang = _LANG.get(lang, "auto")
@@ -208,7 +214,7 @@ class AsrSession:
                 return
             self._closed = True
             self._vad = None
-            self._carry = np.zeros(0, dtype=np.float32)
+            self._carry = self._carry[:0].copy()
             _active_sessions -= 1
             if _active_sessions == 0:
                 _recognizers.clear()
@@ -221,6 +227,8 @@ class AsrSession:
             raise AsrError("语音会话已关闭")
         if not pcm:
             return []
+        import numpy as np
+
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         if self._carry.size:
             samples = np.concatenate([self._carry, samples])
@@ -259,6 +267,8 @@ class AsrSession:
         return events
 
     def _drain_segments(self) -> list[dict[str, str]]:
+        import numpy as np
+
         out: list[dict[str, str]] = []
         while not self._vad.empty():
             seg = self._vad.front

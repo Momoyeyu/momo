@@ -14,6 +14,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from app.services.channel_processing import process_channel
 from app.core import db, llm, state
 from app.services import checkpoint
 from app.services.coordinator import Coordinator, CoordinationError
@@ -32,7 +33,7 @@ def wait_for(predicate, timeout=3):
 def live_core(monkeypatch):
     monkeypatch.setenv("MOMO_TEST_VIRTUAL", "1")
     core = Coordinator()
-    core.start()
+    core.start(process_channel)
     core.host.request(
         "plugins.configure",
         {"plugins": [{"id": "virtual", "type": "virtual", "enabled": True}]},
@@ -254,8 +255,9 @@ def test_python_death_closes_its_real_node_child(tmp_path):
 
     child_code = """import json,sys
 from app.services.coordinator import Coordinator
+from app.services.channel_processing import process_channel
 core=Coordinator()
-core.start()
+core.start(process_channel)
 print(json.dumps({'pid':core.host.process.pid}),flush=True)
 sys.stdin.read()
 core.close()

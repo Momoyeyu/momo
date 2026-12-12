@@ -1,8 +1,7 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { CallToolResultSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  Client, StdioClientTransport, StreamableHTTPClientTransport, SSEClientTransport,
+  CallToolResultSchema, ToolListChangedNotificationSchema,
+} from './sdk.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fail, opaque } from '../host-protocol.mjs';
 

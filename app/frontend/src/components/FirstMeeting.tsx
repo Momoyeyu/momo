@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { loadTranscript, getChatEngine, subscribeTranscript, transcriptVersion } from '../chat/engineInstance';
 import { getStage } from '../live2d/stage';
-import { getState, update, resyncPassthrough } from '../lib/store';
+import { getState, saveModelConnection } from '../lib/store';
 import { liveTranscript } from '../services/lifeClient';
 import { firstMeetingStatus, type FirstMeetingStatus } from '../services/onboardingClient';
-import { putState } from '../services/stateClient';
-import { apiJson } from '../services/http';
 import { probeLlm } from '../services/probe';
 import { navigate } from '../router';
-import type { PersistedState } from '../lib/types';
 import { useT } from '../i18n';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
@@ -79,15 +76,7 @@ export default function FirstMeeting({connectionFailed = false}: {connectionFail
         setError(t('meeting.modelConnectionError').replace('{detail}', /^HTTP \d{3}$/.test(health.detail) ? ` (${health.detail})` : ''));
         return;
       }
-      // Read / preserve passthrough state, and await durable settings before opening.
-      const latest = await apiJson<Partial<PersistedState>>('/api/state', {signal:request.signal});
-      if (!current()) return;
-      if (!latest || typeof latest !== 'object' || Array.isArray(latest)) throw new Error();
-      const settings = {...(latest.settings ?? getState().settings), llm};
-      if (!await putState({...getState(), ...latest, settings}, request.signal)) throw new Error();
-      if (!current()) return;
-      update({settings});
-      await resyncPassthrough();
+      await saveModelConnection(llm, request.signal);
       if (!current()) return;
       setSetup(false); setRetry(n => n + 1);
     } catch { if (current()) setError(t('meeting.connectionError')); }

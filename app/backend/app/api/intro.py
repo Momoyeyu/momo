@@ -1,7 +1,7 @@
 """First-run guidance uses existing settings; no reset or skip endpoint."""
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from ..services import intro
+from ..services import coordinator, intro
 from ..core.llm import LlmError
 from .probe import Probe
 
@@ -28,7 +28,7 @@ def verify(body:Probe):
 
 @router.post('/api/intro/finish')
 def finish():
-    try:return intro.finish()
+    try:return intro.finish(coordinator.runtime)
     except ValueError as error:raise HTTPException(409,str(error)) from error
 
 

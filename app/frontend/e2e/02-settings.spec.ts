@@ -168,10 +168,10 @@ test('adapter permission policy survives JSON import, metadata edit and document
   const persisted=async()=>((await readState(request)).settings as {extensions:{name:string}[]}).extensions.find(ext=>ext.name==='e2e-scoped-renamed');
   await expect.poll(persisted).toMatchObject({...policy,enabled:false});
   await page.reload();
-  await openTab(page,'对话'); // An unrelated update sends the complete normalized state.
-  const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/state'&&response.request().method()==='PUT'&&response.status()===204);
+  await openTab(page,'对话'); // A general edit must leave the MCP policy untouched.
+  const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/state'&&response.request().method()==='PATCH'&&response.status()===204);
   await fieldRow(page,'显示对话状态').locator('.switch').click();
-  await saved;
+  expect(Object.keys((await saved).request().postDataJSON())).toEqual(['general']);
   await expect.poll(persisted).toMatchObject({...policy,enabled:false});
 });
 

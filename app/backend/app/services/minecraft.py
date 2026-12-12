@@ -2,6 +2,7 @@
 import threading
 import time
 import uuid
+from . import activity_lifecycle, mods
 from ..core import state
 from .coordinator import runtime
 from . import vision
@@ -98,15 +99,12 @@ class Minecraft:
         try: require_enabled('minecraft')
         except ValueError as error: raise MinecraftError(str(error)) from None
         if client is None:
-            from .computer_tools import require_local
-            require_local()
+            from .observation import require_local
+            require_local(runtime)
         else: runtime.require_meeting(client, lease)
         if not runtime.started or runtime.mode != 'meeting' or runtime.focus or runtime.restoring or (runtime.interrupt_hold and client is not None):
             raise MinecraftError('Minecraft attention unavailable')
-        from .computer import computer
-        from .browser import browser
-        from .native_control import native_control
-        if (runtime.active and client is not None and not allow_active) or computer.observing or browser.permissions or native_control.target or native_control.stopping or native_control.stop_unconfirmed:
+        if (runtime.active and client is not None and not allow_active) or activity_lifecycle.occupied("computer", "browser", "native"):
             raise MinecraftError('Another activity owns attention')
         cfg = state.load()['settings']['llm']
         vision.require_enabled(cfg)
@@ -245,7 +243,7 @@ class Minecraft:
                 definitions=result.pop('skillDefinitions')
                 skill=arguments.get('skill')
                 if skill=='controls':
-                    from ..api.minecraft import Action
+                    from ..models.minecraft import Action
                     properties=Action.model_json_schema()['properties']
                     result['controls']={'type':'object','properties':{k:v for k,v in properties.items() if k not in {'clientId','leaseId','generation','action'}},'required':['control'],'additionalProperties':False}
                     result['help']='Manual fallback only: action=play with args matching controls; ordinary gameplay uses submit. This does not grant permissions.'
@@ -279,7 +277,7 @@ class Minecraft:
     @staticmethod
     def _resume_input_time(client):
         if client is not None:return int(time.time()*1000)
-        from .coordinator import current_run
+        from .run_context import current_run
         from ..core import db
         from datetime import datetime
         rows=db.query("SELECT r.created_at FROM runs r JOIN messages m ON m.run_id=r.id WHERE r.id=? AND r.source='meeting' AND m.source='meeting' AND m.role='user' LIMIT 1",(current_run.get(),))
@@ -350,7 +348,7 @@ class Minecraft:
             return {'kind':'minecraft','generation':generation,'decisionRevision':self.decision_revision}
 
     def validate_decision(self, generation, revision=None, *, refresh=False):
-        from .coordinator import CoordinationError
+        from .run_context import CoordinationError
         try:fingerprint=self.gate(None,None)
         except (ValueError,CoordinationError) as error:
             raise MinecraftError('Game decision revoked',code='MINECRAFT_DECISION_REVOKED') from error
@@ -369,7 +367,7 @@ class Minecraft:
 
     def stage_decision(self, generation, revision):
         import base64
-        from .computer_tools import stage
+        from .observation import require_local, stage
         self.validate_decision(generation,revision,refresh=True)
         result=self.execute('observe',{},generation,None,None)
         self.validate_decision(generation,revision)
@@ -377,7 +375,7 @@ class Minecraft:
         if frame:
             prefix='data:image/png;base64,'
             if not frame.startswith(prefix) or len(frame)>5400000:raise MinecraftError('Invalid game frame')
-            stage(base64.b64decode(frame[len(prefix):],validate=True),lambda:self.validate_decision(generation,revision))
+            stage(require_local(runtime), base64.b64decode(frame[len(prefix):],validate=True),lambda:self.validate_decision(generation,revision))
         return {'kind':'minecraft','source':'Minecraft','observedAt':result.get('observedAt',time.time()*1000),'generation':generation,'decisionRevision':revision,'state':self.model_observation(result,compact=True)}
 
     @staticmethod
@@ -700,3 +698,8 @@ class Minecraft:
                 return
 
 minecraft = Minecraft()
+activity_lifecycle.register("minecraft", activity_lifecycle.Controller(
+    busy=lambda: bool(minecraft.binding), stop=lambda reason: minecraft.stop(reason),
+    revoke=lambda reason: minecraft.stop(reason, notify=False),
+))
+mods.bind_minecraft_stop(lambda: minecraft.stop("Mod disabled", notify=False))

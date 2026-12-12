@@ -2,7 +2,7 @@
 
 from ..core import db
 from .social import social
-from . import qq_names, phone_history
+from . import qq_names, phone_events, phone_history
 from . import dialogue_input, message_display, mods
 from .coordinator import runtime
 
@@ -91,17 +91,20 @@ def qq_friend(peer):
 
 # Reviewed extensions register a projection reader; this registry never executes
 # actions or grants permissions. Disposal removes the tile and its projections.
-_providers = {}
+_providers = {"momo-qq": qq_snapshot}
 def register_app(app_id, reader):
     if app_id in _providers: raise ValueError('Duplicate phone app')
     _providers[app_id] = reader
+    phone_events.changed("account")
     def dispose():
-        if _providers.get(app_id) is reader: _providers.pop(app_id, None)
+        if _providers.get(app_id) is reader:
+            _providers.pop(app_id)
+            phone_events.changed("account")
     return dispose
 
-register_app('momo-qq', qq_snapshot)
-
 def snapshot(peer=None, before=None, app='momo-qq'):
+    # A change during this read invalidates it, even if only the last SQL query saw it.
+    version = phone_events.version()
     apps=[]; total=0; selected=None
     for app_id, reader in list(_providers.items()):
         view=reader(peer if app_id==app else None,before if app_id==app else None)
@@ -133,4 +136,4 @@ def snapshot(peer=None, before=None, app='momo-qq'):
                 with runtime.condition:
                     if runtime.phone_draft is current:
                         draft=dict(current)
-    return {**selected,'apps':apps,'pending':total,'activity':activity,'lastActivity':last,'draft':draft}
+    return {**selected, **version, 'apps':apps,'pending':total,'activity':activity,'lastActivity':last,'draft':draft}

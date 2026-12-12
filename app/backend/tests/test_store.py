@@ -68,6 +68,35 @@ def test_get_state_endpoint_empty():
     assert r.json() == {}
 
 
+def test_revision_checked_editor_rejects_a_stale_write_and_preserves_opaque_settings():
+    client = TestClient(app)
+    store.write_state({"future": {"sentinel": 42}, "settings": {"llm": {"key": "kept"}}})
+    before = client.get("/api/state")
+    revision = before.headers["x-momo-settings-revision"]
+    updated = client.patch("/api/state", headers={"If-Match": f'"{revision}"'},
+                           json={"general": {"voiceVolume": 68, "voiceMuted": False}})
+    assert updated.status_code == 204
+    assert updated.headers["x-momo-settings-revision"] != revision
+    stale = client.patch("/api/state", headers={"If-Match": revision}, json={"general": {"voiceVolume": 13}})
+    assert stale.status_code == 409
+    assert client.put("/api/state", headers={"If-Match": revision}, json={}).status_code == 409
+    assert client.patch("/api/state", json={"general": {"voiceVolume": 2}}).status_code == 422
+    saved = client.get("/api/state").json()
+    assert saved["settings"]["general"]["voiceVolume"] == 68
+    assert saved["settings"]["llm"]["key"] == "kept"
+    assert saved["future"] == {"sentinel": 42}
+
+
+def test_settings_delta_cannot_bypass_vision_verification():
+    client = TestClient(app)
+    initial = client.get("/api/state")
+    request = {"llm": {"url": "https://example.test", "model": "synthetic", "vision": True}}
+    response = client.patch("/api/state", headers={"If-Match": initial.headers["x-momo-settings-revision"]},
+                            json=request)
+    assert response.status_code == 400
+    assert store.get_state() == {}
+
+
 def test_state_persisted_as_momo_yaml():
     """PUT 落盘为 data/momo.yaml（YAML 明文）；HTTP 层载荷仍是 JSON。"""
     assert store.STATE_PATH.name == "momo.yaml"

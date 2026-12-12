@@ -32,7 +32,7 @@ it('resumes persistence after a failed snapshot flush',async()=>{
 it('preserves restricted MCP policy through boot and the next full state PUT',async()=>{
   const store=await browserStore();
   const extension:McpExtension={name:'game',transport:'stdio',enabled:true,command:'node',args:[],env:{},endpoint:'',headers:{},declaredPermissions:['mcp.tools','activities.game'],grantedPermissions:['mcp.tools','activities.game']};
-  vi.mocked(fetchState).mockResolvedValue({...store.getState(),settings:{...store.getSettings(),extensions:[extension]}});
+  vi.mocked(fetchState).mockResolvedValue({revision:null,state:{...store.getState(),settings:{...store.getSettings(),extensions:[extension]}}});
   vi.mocked(putState).mockResolvedValue(true);
   await store.bootPersist();await vi.advanceTimersByTimeAsync(300);
   expect(store.getSettings().extensions[0]).toMatchObject({declaredPermissions:extension.declaredPermissions,grantedPermissions:extension.grantedPermissions});
@@ -47,7 +47,7 @@ it('replays only unacknowledged switches after quitting before debounce, then re
  // Simulate an immediate process exit: no pending timer gets to write the API.
  vi.clearAllTimers();vi.resetModules();
  const second=await browserStore();
- vi.mocked(fetchState).mockResolvedValue(remote);vi.mocked(putState).mockResolvedValue(true);
+ vi.mocked(fetchState).mockResolvedValue({revision:null,state:remote});vi.mocked(putState).mockResolvedValue(true);
  await second.bootPersist();
  expect(second.getSettings().general).toMatchObject({petCloseUp:true,petDialogCollapsed:false,voiceMuted:true,textSpeed:37});
  await vi.advanceTimersByTimeAsync(300);
@@ -98,11 +98,11 @@ it('reflects a committed installed avatar and MCP registry without reposting the
   const initial = store.getState();
   store.update({ avatars: [...initial.avatars, { ...initial.avatars[0], builtin: undefined, id: 'another-avatar' }] });
   const turn = await store.beginChatSettings();
-  vi.mocked(fetchState).mockResolvedValue({ ...initial, avatarId: 'another-avatar', settings: {
+  vi.mocked(fetchState).mockResolvedValue({ revision: null, state: { ...initial, avatarId: 'another-avatar', settings: {
     ...initial.settings, general: { ...initial.settings.general, lang: 'en' }, extensions: [{
     name: 'fixture', transport: 'http', enabled: false, command: '', args: [], env: {},
     endpoint: 'https://example.test/mcp', headers: {},
-  }] } });
+  }] } } });
   await turn.apply({ t: 'settings_changed', patch: { avatarId: 'another-avatar', general: { lang: 'en' } }, extensionsChanged: true });
   turn.close();
   await vi.advanceTimersByTimeAsync(300);
@@ -128,10 +128,10 @@ it('recovers a missed receipt before allowing a queued whole-document save', asy
     ...initial.settings, general: { ...initial.settings.general, textSpeed: 93 },
     extensions: [ext('first'), { ...duplicate, enabled: false }, ext('manual')],
   } });
-  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({
+  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue({ revision: null, state: {
     ...initial, settings: { ...initial.settings, general: { ...initial.settings.general, musicMuted: true },
       extensions: [...initial.settings.extensions, ext('committed')] },
-  });
+  } });
   await turn.reconcile();
   turn.close();
   await vi.advanceTimersByTimeAsync(300);

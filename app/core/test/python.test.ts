@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BackendProcess } from "../main/backend.ts";
+import { PythonWorker } from "../transport/python.ts";
 
 function fixture(mode: string) {
   const script = `
@@ -8,30 +8,37 @@ function fixture(mode: string) {
     if(mode==='hang') process.on('SIGTERM',()=>{});
     if(mode==='exit') process.exit(9);
     if(mode==='dependency') {console.error('Library not loaded: private-path token='+process.env.MOMO_DESKTOP_TOKEN);process.exit(1);}
-    const ready={type:'momo-ready', nonce:process.env.MOMO_DESKTOP_NONCE,pid:process.pid,port:49152};
+    const ready={type:'ready', nonce:process.env.MOMO_DESKTOP_NONCE,pid:process.pid};
     if(mode==='forged') ready.nonce='wrong';
-    if(mode!=='timeout') console.log(JSON.stringify(ready));
+    if(mode!=='timeout') {
+      const header=Buffer.from(JSON.stringify(ready));
+      const prefix=Buffer.alloc(8);
+      prefix.writeUInt32BE(header.length);
+      process.stdout.write(Buffer.concat([prefix,header]));
+    }
     if(mode==='dies') setTimeout(()=>process.exit(8),50);
     process.stdin.resume();
-    process.stdin.on('end',()=>{if(mode!=='hang')process.exit(0)});
+    process.stdin.on('data',()=>{if(mode!=='hang')process.exit(0)});
     setInterval(()=>{},1000);
   `;
-  return new BackendProcess({
-    command: process.execPath,
-    args: ["-e", script, "--"],
-    dataDir: "/tmp",
-    resourcesDir: "/tmp",
-    startupTimeoutMs: mode === "timeout" ? 150 : 3000,
-    shutdownTimeoutMs: 100,
-  });
+  return new PythonWorker(
+    {
+      command: process.execPath,
+      args: ["-e", script, "--"],
+      dataDir: "/tmp",
+      resourcesDir: "/tmp",
+      startupTimeoutMs: mode === "timeout" ? 150 : 3000,
+      shutdownTimeoutMs: 100,
+    },
+    () => {},
+  );
 }
 test("concurrent runtime requests share one owned backend and stop reclaims it", async () => {
   const backend = fixture("ready");
   try {
-    const [a, b] = await Promise.all([backend.start(), backend.start()]);
-    assert.equal(a, b);
-    assert.equal(a.baseUrl, "http://127.0.0.1:49152");
-    assert.ok(a.token.length >= 32);
+    const first = backend.start();
+    assert.equal(first, backend.start());
+    await first;
     const pid = backend.pid!;
     await backend.stop();
     assert.throws(() => process.kill(pid, 0));

@@ -11,7 +11,7 @@ import wave
 import secrets
 from ..core import db
 
-from . import asr, checkpoint, vision
+from . import asr, run_context, phone_events, vision
 from ..core.plugin_host import HostError
 
 
@@ -73,6 +73,8 @@ def store_voice(row, element_id, pcm):
             raise ValueError('voice storage full')
         conn.execute('INSERT INTO dialogue_voice VALUES(?,?,?,?,?,?,NULL)',
                      (secrets.token_hex(16), row['run_id'], element_id, row['audience'], json.dumps(scope), pcm))
+    if row["source"] == "qq":
+        phone_events.changed("conversation")
 
 
 def media_for_runs(run_ids):
@@ -111,7 +113,7 @@ def voice_wav(clip_id):
 
 def from_inbox(row, fetch_media):
     """Resolve current QQ elements through the caller's run-bound media.incoming operation."""
-    from .coordinator import CoordinationError
+    from .run_context import CoordinationError
     from .prompt import conversation_lang
     from ..core.state import load
     content = DialogueInput(row['text'])
@@ -121,7 +123,7 @@ def from_inbox(row, fetch_media):
     if any(ref['kind'] == 'video' for ref in refs):
         content.notes.append('A QQ video attachment was received. Do not claim to have viewed it without decoded frames.')
     errors = (HostError, CoordinationError, ValueError, asr.AsrError)
-    with checkpoint.audience_scope(row['audience']):
+    with run_context.audience_scope(row['audience']):
         if any(ref['kind'] == 'image' for ref in refs):
             try:
                 failures = []

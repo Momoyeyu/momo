@@ -83,7 +83,7 @@ def test_internal_tool_can_present_its_own_preamble_only(tmp_path, monkeypatch):
     from app.services.computer import computer
     from app.services.minecraft import minecraft
     b=Browser()
-    with patch('app.services.browser.runtime') as runtime, patch('app.services.computer_tools.require_local',return_value='run'), patch('app.services.browser.vision.require_enabled'), patch('app.services.browser.state.load',return_value={'settings':{'llm':{}}}), patch.object(computer,'observing',False), patch.object(minecraft,'binding',None):
+    with patch('app.services.browser.runtime') as runtime, patch('app.services.observation.require_local',return_value='run'), patch('app.services.browser.vision.require_enabled'), patch('app.services.browser.state.load',return_value={'settings':{'llm':{}}}), patch.object(computer,'observing',False), patch.object(minecraft,'binding',None):
         runtime.started=True; runtime.mode='meeting'
         runtime.focus=runtime.restoring=runtime.interrupt_hold=False
         runtime.active='run'; runtime.presentation={'runId':'run'}

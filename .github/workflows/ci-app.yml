@@ -47,5 +47,5 @@ jobs:
         working-directory: app
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: pnpm format:check && pnpm test:shell
+      - run: pnpm format:check && pnpm check:architecture && pnpm test:shell
         working-directory: app

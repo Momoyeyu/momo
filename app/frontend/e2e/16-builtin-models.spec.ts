@@ -21,7 +21,7 @@ test.beforeEach(async ({page}) => {
   test.skip(test.info().title.startsWith('real model') && process.env.MOMO_REAL_LLM_E2E !== '1', 'Opt in: real provider');
   dir=mkdtempSync(join(tmpdir(),'momo-first-meeting-'));
   queue=[];
-  child=spawn(join(backend,'.venv',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),[join(backend,'tests/helpers/onboarding_request.py')],{env:{...process.env,PYTHONIOENCODING:'utf-8',MOMO_ONBOARDING_BRIDGE:'1'}});
+  child=spawn(join(backend,'.venv',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),[join(backend,'tests/helpers/onboarding_request.py')],{env:{...process.env,MOMO_DATA_DIR:dir,PYTHONIOENCODING:'utf-8',MOMO_ONBOARDING_BRIDGE:'1'}});
   let buffer='', errors='';
   child.stdout!.on('data',bytes=>{
     buffer+=bytes;
@@ -43,6 +43,9 @@ test.beforeEach(async ({page}) => {
   await call('/api/state','PUT',state);
   await page.route('**/api/**',async route=>{
     const req=route.request();
+    // The JSON fixture handles one completed response at a time. The isolated
+    // browser instance owns the long-lived phone cursor stream.
+    if(new URL(req.url()).pathname==='/api/phone/events')return route.continue();
     const result=await call(new URL(req.url()).pathname+new URL(req.url()).search,req.method(),req.postData()?req.postDataJSON():undefined);
     if(!page.isClosed())await route.fulfill({status:result.status,body:result.body,contentType:result.contentType,headers:result.headers});
   });

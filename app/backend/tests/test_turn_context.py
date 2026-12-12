@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from app.services import compress
 from app.core import llm
 from app.services import checkpoint, prompt, turn
 
@@ -263,6 +264,6 @@ def test_new_turn_does_not_scan_archived_dialogue_or_start_compaction(monkeypatc
     monkeypatch.setattr(checkpoint, "context_rows", unexpected)
     monkeypatch.setattr(checkpoint, "live_summary", unexpected)
     monkeypatch.setattr(turn.memory, "pins", unexpected)
-    monkeypatch.setattr(turn.compress, "maybe_compress", unexpected)
+    monkeypatch.setattr(compress, "maybe_compress", unexpected)
     messages, _ = capture(monkeypatch, source=source)
     assert [m["role"] for m in messages if m["role"] != "system"] == ["user"]

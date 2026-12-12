@@ -1,3 +1,4 @@
+import { request, observeReplies } from "./runtime-probe.mjs";
 import { createServer } from "node:http";
 import { chromium, expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
@@ -126,15 +127,9 @@ async function launch() {
     .toBeGreaterThan(0);
   page = browser.contexts().flatMap((context) => context.pages())[0];
   page.setDefaultTimeout(15000);
-  page.on("response", async (response) => {
-    const url = new URL(response.url());
-    if (url.pathname.startsWith("/api/data/") && !response.ok())
-      console.error(
-        "Data transfer failed",
-        url.pathname,
-        response.status(),
-        (await response.text()).slice(0, 180),
-      );
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/"))
+      throw Error("Unexpected desktop HTTP call");
   });
   page.on("pageerror", (error) => console.error("Renderer:", error.message));
   await expect(page.locator(".title-screen")).toBeVisible({ timeout: 60000 });
@@ -144,19 +139,20 @@ async function launch() {
   return runtime;
 }
 async function api(route, init = {}) {
-  return fetch(runtime.baseUrl + route, {
-    ...init,
-    headers: {
-      "x-momo-token": runtime.token,
-      Origin: "momo://app",
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
-  });
+  return request(page, route, init);
 }
 async function quit() {
   if (!child) return;
   const process = child;
+  const workers = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/, 2).map(Number));
+  const owned = new Set([process.pid]);
+  for (let pass = 0; pass < 5; pass++)
+    for (const [pid, parent] of workers) if (owned.has(parent)) owned.add(pid);
+  assert.ok(owned.size >= 4, "missing utility processes");
   const exit = new Promise((resolve) => process.once("exit", resolve));
   if (page && !page.isClosed()) await page.close();
   await Promise.race([
@@ -167,11 +163,20 @@ async function quit() {
   ]);
   await browser?.close();
   child = undefined;
-  await assert.rejects(
-    fetch(runtime.baseUrl + "/api/health", {
-      signal: AbortSignal.timeout(1500),
-    }),
-  );
+  await expect
+    .poll(
+      () =>
+        [...owned].filter((pid) => {
+          try {
+            globalThis.process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      { timeout: 12000 },
+    )
+    .toEqual([]);
 }
 
 async function verifyPackagedAudio(page) {
@@ -201,14 +206,16 @@ try {
   await launch();
   assert.equal((await api("/api/health")).status, 200);
   await verifyPackagedAudio(page);
-  assert.equal((await fetch(runtime.baseUrl + "/api/health")).status, 403);
-  assert.equal(
-    (
-      await api("/api/health", {
-        headers: { Origin: "https://untrusted.invalid" },
-      })
-    ).status,
-    403,
+  assert.equal(runtime.transport, "message-port");
+  assert.ok(runtime.instanceId);
+  assert.ok(!("baseUrl" in runtime) && !("token" in runtime));
+  await assert.rejects(
+    api({ command: "settings.commit", args: [], query: "" }),
+    /Operation rejected/,
+  );
+  await assert.rejects(
+    api({ command: "mods.asset", args: ["fake", "../escape"], query: "" }),
+    /Operation rejected/,
   );
   const mods = await api("/api/mods");
   assert.equal(mods.status, 200);
@@ -249,8 +256,8 @@ try {
     0,
   );
   assert.equal(
-    (await page.evaluate(() => window.momoDesktop.getRuntime())).baseUrl,
-    runtime.baseUrl,
+    (await page.evaluate(() => window.momoDesktop.getRuntime())).instanceId,
+    runtime.instanceId,
   );
   const state = await (await api("/api/state")).json();
   state.settings ??= {};
@@ -282,10 +289,9 @@ try {
         new Blob([await readFile(path.join(modDirectory, filename))]),
         filename,
       );
-      const installed = await fetch(runtime.baseUrl + "/api/mods", {
+      const installed = await api("/api/mods", {
         method: "POST",
         body: form,
-        headers: { Origin: "momo://app", "x-momo-token": runtime.token },
       });
       assert.equal(installed.status, 200);
       assert.equal((await installed.json()).enabled, false);
@@ -349,15 +355,12 @@ c.commit()`,
     page.getByRole("button", { name: "进入桌面", exact: true }).click();
   const companion = () =>
     page.getByRole("button", { name: "仅陪伴", exact: true }).click();
-  const reportedVisits = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/computer/desktop/presence")
-      reportedVisits.push(request.postDataJSON());
-  });
+  await observeReplies(page);
+  const lastVisit = () => page.evaluate(() => window.nativeVisits.at(-1));
   await enterDesktop();
   await companion();
   await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  await expect.poll(() => reportedVisits.at(-1)?.observation).toBe(false);
+  await expect.poll(async () => (await lastVisit())?.observation).toBe(false);
   await page.getByRole("button", { name: "返回 chat", exact: true }).click();
   await enterDesktop();
   const screenStatus = await (await api("/api/computer/access/system")).json();
@@ -369,12 +372,10 @@ c.commit()`,
     await companion();
   }
   await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  await expect
-    .poll(() => reportedVisits.at(-1))
-    .toMatchObject({
-      mode: "pet",
-      observation: screenStatus.screenPermission,
-    });
+  await expect.poll(lastVisit).toMatchObject({
+    mode: "pet",
+    observation: screenStatus.screenPermission,
+  });
   assert.equal(
     (await (await api("/api/computer/access")).json()).granted,
     false,
@@ -409,6 +410,7 @@ c.commit()`,
       .click();
   });
   await page.reload();
+  await observeReplies(page);
   await expect(page.locator("canvas").first()).toBeVisible();
   const meetingBeforePet = await page.evaluate(() =>
     sessionStorage.getItem("momo.meeting-owner.v1"),
@@ -439,12 +441,10 @@ c.commit()`,
   await expect(page.locator(".chat-page")).toHaveClass(/pet-dialog-collapsed/);
   await expect(page.locator(".dialog-drawer")).toBeHidden();
   // Pet entry authorizes observation for the visit and does not bind a control target.
-  await expect
-    .poll(() => reportedVisits.at(-1))
-    .toMatchObject({
-      mode: "pet",
-      observation: screenStatus.screenPermission,
-    });
+  await expect.poll(lastVisit).toMatchObject({
+    mode: "pet",
+    observation: screenStatus.screenPermission,
+  });
   const desktopStatus = await (await api("/api/computer/status")).json();
   assert.equal(desktopStatus.executionAvailable, false);
   assert.equal(desktopStatus.observationAvailable, false);
@@ -535,6 +535,7 @@ c.commit()`,
     })
     .toBe(true);
   await page.reload();
+  await observeReplies(page);
   await expect(
     page.getByRole("button", { name: "进入桌面", exact: true }),
   ).toBeVisible();
@@ -555,13 +556,12 @@ c.commit()`,
   await expect(
     page.getByRole("button", { name: "发送", exact: true }),
   ).toBeEnabled();
-  const chatResponse = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/chat",
-  );
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  const reply = await chatResponse;
-  assert.equal(reply.status(), 200);
-  assert.match(await reply.text(), /桌面测试回复/);
+  await expect
+    .poll(() => page.evaluate(() => window.nativeReplies.length), {
+      timeout: 30000,
+    })
+    .toBeGreaterThan(0);
   await expect(page.locator(".chat-page")).toContainText("桌面测试回复", {
     timeout: 30000,
   });

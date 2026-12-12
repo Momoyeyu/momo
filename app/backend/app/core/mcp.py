@@ -255,7 +255,7 @@ def _entries(extensions):
 
 
 class McpHub:
-    """Catalog/permission bridge to the coordinator's sole Node child."""
+    """Catalog and permission bridge to the coordinator's active plugin session."""
 
     def __init__(self):
         self._lock = threading.RLock()
@@ -394,7 +394,8 @@ class McpHub:
         if not isinstance(ext, dict) or not _configured(ext):
             return {"ok": False, "tools": 0, "error": "unconfigured"}
         host = PluginHost(
-            "probe-" + __import__("uuid").uuid4().hex, lambda *_: None, lambda: 0
+            "probe-" + __import__("uuid").uuid4().hex, lambda *_: None, lambda: 0,
+            probe=True,
         )
         try:
             host.start()

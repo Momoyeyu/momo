@@ -1,4 +1,5 @@
 """Profile-scoped Mod inventory with immutable installations and atomic selection."""
+from collections.abc import Callable
 from contextlib import nullcontext
 import hashlib
 import json
@@ -14,10 +15,25 @@ from urllib.parse import quote
 import httpx
 
 from ..core import state
-from . import mod_bundle
+from . import mod_bundle, phone_events
+from .plugin_session import runtime
 
 _lock = threading.RLock()
 _retiring = set()
+_stop_minecraft: Callable[[], None] | None = None
+_invalidate_qq: Callable[[], None] | None = None
+
+
+def bind_minecraft_stop(stop: Callable[[], None]) -> None:
+    """Only a loaded game service can own live Minecraft inputs."""
+    global _stop_minecraft
+    _stop_minecraft = stop
+
+
+def bind_qq_stop(invalidate: Callable[[], None]) -> None:
+    """The QQ account service owns its private login and policy revisions."""
+    global _invalidate_qq
+    _invalidate_qq = invalidate
 
 
 class ModRuntimeError(RuntimeError):
@@ -54,6 +70,8 @@ def _save(record):
             f.flush()
             os.fsync(f.fileno())
         os.replace(name, target)
+        if record["manifest"]["id"] == "momo.qq" and "momo.qq" not in _retiring:
+            phone_events.changed("account")
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -133,7 +151,6 @@ def _binding(record):
 
 
 def _configure(record, enabled, host=None):
-    from .coordinator import runtime
     host = host or runtime.host
     if not host:
         raise ModRuntimeError("Integration host unavailable")
@@ -142,9 +159,8 @@ def _configure(record, enabled, host=None):
     # QQ resource preparation may take minutes. Keep desktop revocation and
     # Minecraft input on the coordinator control lane available meanwhile.
     with host.control if ident == "momo.minecraft" else nullcontext():
-        if not enabled and ident == "momo.minecraft":
-            from .minecraft import minecraft
-            minecraft.stop("Mod disabled", notify=False)
+        if not enabled and ident == "momo.minecraft" and _stop_minecraft:
+            _stop_minecraft()
         reply = host.request("mods.configure", {"id": ident, "binding": binding},
                      timeout=240 if enabled else 45)
         if reply.get("id") != ident or reply.get("enabled") is not enabled or (not enabled and reply.get("stopped") is not True):
@@ -162,8 +178,9 @@ def _stop(record, *, updating=False):
     try:
         _configure(record, False)
         if record["manifest"]["id"] == "momo.qq":
-            from .social import social
-            social.invalidate_mod_authority()
+            if _invalidate_qq is None:
+                raise ModRuntimeError("QQ account service unavailable")
+            _invalidate_qq()
     except Exception as error:
         _save(pending)
         raise ModRuntimeError(pending["runtimeError"]) from error
@@ -268,9 +285,10 @@ def install(bundle, *, expected_release=None):
                 raise
             finally:
                 _retiring.discard(ident)
+                if ident == "momo.qq":
+                    phone_events.changed("account")
                 if old and ident == "momo.qq" and integration_root(ident):
-                    from .social import social
-                    social._refresh()
+                    runtime.refresh_social_plugins()
             if old:
                 shutil.rmtree(_directory(old), ignore_errors=True)
             return _public(record)
@@ -291,8 +309,7 @@ def set_enabled(ident, enabled):
             if enabled:
                 record = _enable(record)
                 if ident == "momo.qq":
-                    from .social import social
-                    social._refresh()
+                    runtime.refresh_social_plugins()
             elif record["enabled"]:
                 record = _stop(record)
         else:
@@ -314,6 +331,8 @@ def uninstall(ident):
             if private.resolve() == private and cache.exists() and not cache.is_symlink():
                 shutil.rmtree(cache)
         _record_path(ident).unlink()
+        if ident == "momo.qq":
+            phone_events.changed("account")
         shutil.rmtree(_directory(record), ignore_errors=True)
         return {"ok": True}
 

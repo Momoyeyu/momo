@@ -13,7 +13,6 @@ from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from PIL import Image
 
 
 OFFICIAL = {"momo.qq": "qq", "momo.minecraft": "minecraft"}
@@ -158,6 +157,8 @@ def _wav_file(path):
 def _media_file(resource, root):
     path = root / resource["path"]
     if resource["type"] == "background":
+        from PIL import Image
+
         try:
             with Image.open(path) as img:
                 if img.width * img.height > 32_000_000 or Image.MIME.get(img.format) != MEDIA["background"][path.suffix.lower()]:

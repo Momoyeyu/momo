@@ -1,4 +1,4 @@
-"""Install bundled QQ resources into this profile without importing account data."""
+"""Private QQ file writes and backward-compatible resource installation."""
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable
 
@@ -74,21 +73,3 @@ def install_bundled_qq(bundle: Path, profile: Path, qualify: Callable[[Path, Pat
     _write_private(config_path, json.dumps(config).encode())
     _write_private(binding, json.dumps({'configPath': str(config_path)}).encode())
     return binding
-
-
-def prepare_installed_qq(resources: Path, profile: Path) -> None:
-    bundle = resources / 'qq'
-    if not bundle.is_dir():
-        return
-    node = resources / 'node/bin/node'
-    qualifier = resources / 'plugin-host/src/qq-resources.mjs'
-    script = """import {readFileSync} from 'node:fs';
-const {qualifyQQResources}=await import(process.argv[1]);
-await qualifyQQResources({root:process.argv[2],manifest:JSON.parse(readFileSync(process.argv[3],'utf8'))});"""
-    def qualify(root: Path, manifest: Path) -> None:
-        result = subprocess.run([str(node), '--input-type=module', '-e', script,
-                                 qualifier.as_uri(), str(root), str(manifest)],
-                                capture_output=True, timeout=180, check=False)
-        if result.returncode:
-            raise ValueError('Bundled QQ resource qualification failed')
-    install_bundled_qq(bundle, profile, qualify)

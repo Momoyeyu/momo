@@ -17,7 +17,7 @@ from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from anyio import CancelScope
 from pydantic import BaseModel, Field, ConfigDict
 
-from ..services import checkpoint, turn, onboarding, vision
+from ..services import turn, onboarding, vision
 from ..models import SseEvent
 from ..services.coordinator import runtime, CoordinationError, current_run
 

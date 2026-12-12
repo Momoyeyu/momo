@@ -6,31 +6,24 @@ permissions and their revision are still checked here before inference or send.
 """
 from __future__ import annotations
 
-from . import mods
+from . import mods, qq_context, qq_names, social_actions
+from .plugin_session import runtime
+from .social_accounts import (
+    BASE_CAPABILITIES, CAPABILITIES, PERMISSIONS, PROACTIVE_POLICY, PROVIDERS,
+    AccountStore, QQAccountChanged, SocialError,
+)
 
 import copy
-import hashlib
 import json
 import os
 import sys
-from pathlib import Path
 import re
-import tempfile
 import threading
 import time
 import uuid
 from contextlib import nullcontext
 
-from ..core.private_profile import store_directory
-from ..core import db, state
-
-
-class SocialError(ValueError):
-    pass
-
-
-class QQAccountChanged(SocialError):
-    """The settings form refers to an outdated QQ account or policy."""
+from ..core import db
 
 
 QQ_RUNTIME_ERRORS = {
@@ -106,15 +99,6 @@ def _public_qq_runtime_status(value):
     return result
 
 
-PROVIDERS = ("qq",)
-BASE_CAPABILITIES = dict.fromkeys(("receive", "reply", "contacts", "history", "media"), True)
-PERMISSIONS = {**BASE_CAPABILITIES, "proactive": False, "friendRequests": False,
-               "groups": False, "groupManagement": False, "groupProactiveReply": False}
-CAPABILITIES = {**dict.fromkeys(PERMISSIONS, True), "ownerBinding": True}
-PROACTIVE_POLICY = {"recipientIds": [], "maxPerHour": 6, "minIntervalSeconds": 60,
-                    "quietStart": 22, "quietEnd": 8}
-
-
 def _identifier(value, label="identity"):
     if not isinstance(value, str) or not value.strip() or len(value) > 160 or any(ord(c) < 32 for c in value):
         raise SocialError(f"Invalid {label}")
@@ -126,106 +110,15 @@ QQ_LOGIN_TIMEOUT = 300
 QQ_LOGIN_POLL = 0.75
 
 
-class SocialAccounts:
+class SocialAccounts(AccountStore):
     def __init__(self):
-        self.lock = threading.RLock()
         self._qq_logging_out = False
         self._qq_login_revision = 0
 
-    def _path(self, data_dir=None):
-        return store_directory(data_dir or state.DATA_DIR, "social") / "accounts.json"
-
-    def _read(self):
-        path = self._path()
-        if path.is_symlink() or any(p.is_symlink() for p in path.parents):
-            raise SocialError("Private account storage is unavailable")
-        try:
-            if os.name != "nt" and path.stat().st_mode & 0o077:
-                raise SocialError("Private account storage permissions are unsafe")
-            content = json.loads(path.read_text())
-            if not isinstance(content, dict):
-                raise SocialError("Private account storage is invalid")
-            account = content.get("qq")
-            if isinstance(account, dict):
-                # Disposable bridge configuration cannot enable the native
-                # account or carry an old gateway credential into the host.
-                managed = account.get("transport") == "managed"
-                account = {**self._default("qq"), **account}
-                account["permissions"] = {**PERMISSIONS, **account.get("permissions", {}), **BASE_CAPABILITIES}
-                account["proactivePolicy"] = {**copy.deepcopy(PROACTIVE_POLICY), **account.get("proactivePolicy", {})}
-                if not managed:
-                    account["enabled"] = False
-                account["transport"] = "managed"
-                for key in ("endpoint", "token", "credentialRef", "ownerChallenge"):
-                    account.pop(key, None)
-                content["qq"] = account
-            return content
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as error:
-            raise SocialError("Private account storage is unavailable") from error
-
-    def _write(self, content):
-        path = self._path()
-        if path.is_symlink() or any(p.is_symlink() for p in path.parents):
-            raise SocialError("Private account storage is unavailable")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
-        temp = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
-                temp = Path(out.name)
-                os.chmod(temp, 0o600)
-                json.dump(content, out, ensure_ascii=False)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temp, path)
-        finally:
-            if temp is not None:
-                temp.unlink(missing_ok=True)
-
-    def _default(self, provider):
-        if provider not in PROVIDERS:
-            raise SocialError("Unsupported personal-account provider")
-        return {"provider": provider, "id": "momo-" + provider,
-                "accountId": provider + "-main", "expectedSelfId": "",
-                "transport": "managed",
-                "enabled": False, "permissions": dict(PERMISSIONS), "allowlistEnabled": False,
-                "allowlist": [], "groupAllowlist": [], "proactivePolicy": copy.deepcopy(PROACTIVE_POLICY),
-                "ownerPeerId": None, "policyRevision": 0, "quarantined": False}
-
-    def _account(self, provider):
-        return self._read().get(provider, self._default(provider))
-
-    def get(self, provider):
-        with self.lock:
-            account = copy.deepcopy(self._account(provider))
-        value = {key: copy.deepcopy(account.get(key)) for key in self._default(provider)}
-        value["capabilities"] = dict(CAPABILITIES)
-        value["status"] = "quarantined" if account.get("quarantined") else "disconnected" if account["enabled"] else "disabled"
-        value["actualSelfId"] = None
-        # The host reader may be persisting an incoming event. Never hold the
-        # account lock while awaiting a reply that only that reader can deliver.
-        if account["enabled"] and not account.get("quarantined"):
-            health = self._health(provider)
-            if health:
-                value["actualSelfId"] = health.get("actualSelfId")
-                value["executorQuiescent"] = health.get("executorQuiescent") is True
-                value["status"] = health.get("status", "disconnected")
-                if health.get("error"):
-                    value["error"] = "Channel connection is unavailable"
-                supported = health.get("capabilities", {})
-                if isinstance(supported, dict):
-                    value["capabilities"] = {k: bool(v and supported.get(k, k == "ownerBinding")) for k, v in CAPABILITIES.items()}
-                    # Reply selection runs locally for every adapter that supports groups.
-                    value["capabilities"]["groupProactiveReply"] = value["capabilities"]["groups"]
-        return value
-
     def list_accounts(self):
-        from .qq_names import cache
         accounts = [self.get(p) for p in PROVIDERS]
         for account in accounts:
-            nickname, _ = cache.resolve(account, [])
+            nickname, _ = qq_names.cache.resolve(account, [])
             if nickname:
                 account["selfNickname"] = nickname
         return {"accounts": accounts,
@@ -258,7 +151,6 @@ class SocialAccounts:
 
     def managed_qq_runtime(self, action="status"):
         """Explicit login connects the verified QQ account using its saved policy."""
-        from .coordinator import runtime
         if os.environ.get("MOMO_DESKTOP_TOKEN") and sys.platform != "darwin":
             raise QQRuntimeError("PLATFORM_UNSUPPORTED")
         if action in {"begin", "refresh"}:
@@ -300,7 +192,6 @@ class SocialAccounts:
                 self._qq_logging_out = False
 
     def _owns_login(self, owner):
-        from .coordinator import runtime
         host, instance, revision = owner
         return (runtime.started and host is not None and runtime.host is host
                 and getattr(host, "host_instance", None) == instance
@@ -311,7 +202,6 @@ class SocialAccounts:
         # A QR may be scanned after the user closes settings. Read only the
         # native status here; an HTTP status poll never expresses login intent.
         deadline = time.monotonic() + QQ_LOGIN_TIMEOUT
-        from .coordinator import runtime
         while time.monotonic() < deadline and not runtime.closed.wait(QQ_LOGIN_POLL):
             with self.lock:
                 if not self._owns_login(owner):
@@ -327,7 +217,6 @@ class SocialAccounts:
                 return
 
     def _request_qq_runtime(self, action, *, bind_identity=False):
-        from .coordinator import runtime
         if action not in {"status", "begin", "refresh", "cancel", "stop", "forget"}:
             raise QQRuntimeError("INPUT")
         if not runtime.started or not runtime.host:
@@ -375,17 +264,7 @@ class SocialAccounts:
                     self._write(data)
         return result
 
-    def _health(self, provider):
-        from .coordinator import runtime
-        if not runtime.started or not runtime.host:
-            return None
-        try:
-            return runtime.host.request("channels.health", {"pluginId": "momo-" + provider}, timeout=3)
-        except Exception:
-            return None
-
     def _refresh(self):
-        from .coordinator import runtime
         if runtime.started:
             runtime.refresh_social_plugins()
 
@@ -491,19 +370,6 @@ class SocialAccounts:
                     "proactivePolicy": copy.deepcopy(row["proactivePolicy"])})
             return result
 
-    def _peer_allowed(self, account, peer):
-        return not account["allowlistEnabled"] or peer in {p["peerId"] for p in account["allowlist"]}
-
-    def _group_allowed(self, account, group_id):
-        return bool(account["permissions"].get("groups") and group_id in {p["peerId"] for p in account["groupAllowlist"]})
-
-    def _scope_allowed(self, account, peer):
-        return self._group_allowed(account, peer[6:]) if peer.startswith("group:") else self._peer_allowed(account, peer)
-
-    def _audience(self, account, peer):
-        return "owner" if not peer.startswith("group:") and account.get("ownerPeerId") == peer else "social:" + hashlib.sha256(
-            json.dumps([account["provider"], account["accountId"], peer], separators=(",", ":")).encode()).hexdigest()
-
     def authorize_event(self, event, *, group_relevant=False):
         if not mods.integration_root("momo.qq"):
             return None
@@ -554,17 +420,15 @@ class SocialAccounts:
             # Do not expose old, replayed pairing codes in chat or to a model.
             if re.fullmatch(r"momo-link-[A-Za-z0-9_-]{24}", event["text"].strip()):
                 return None
-            from .qq_context import accepted_quote, metadata
-            details = metadata(event)
+            details = qq_context.metadata(event)
             reply = account["permissions"]["reply"]
             review = False
             self_quote = False
             if kind == "group" and reply and not details.get("mentionedSelf"):
                 reply = False
                 if account["permissions"].get("groupProactiveReply") is True:
-                    from .qq_group_relevance import candidate
-                    self_quote = accepted_quote(account, peer, details.get("replyMessageId"), details.get("replySequence"))
-                    if candidate(details, self_quote=self_quote, text=event["text"]):
+                    self_quote = qq_context.accepted_quote(account, peer, details.get("replyMessageId"), details.get("replySequence"))
+                    if qq_context.candidate(details, self_quote=self_quote, text=event["text"]):
                         reply = group_relevant
                         review = not reply
             audience = self._audience(account, peer)
@@ -588,13 +452,11 @@ class SocialAccounts:
                          audience="owner", local_owner=False, consume=False, command_id=None):
         if not mods.integration_root("momo.qq"):
             raise SocialError("Enable the QQ Mod first")
-        from .social_actions import authorize_action
-        return authorize_action(self, action, params, account_id=account_id, revision=revision,
+        return social_actions.authorize_action(self, action, params, account_id=account_id, revision=revision,
                                 audience=audience, local_owner=local_owner, consume=consume, command_id=command_id)
 
     def filter_action_result(self, authorization, result):
-        from .social_actions import filter_action_result
-        return filter_action_result(self, authorization, result)
+        return social_actions.filter_action_result(self, authorization, result)
 
     @staticmethod
     def _pin_first_login(account, self_id):
@@ -604,7 +466,6 @@ class SocialAccounts:
 
     def set_owner(self, provider, peer_id, *, account_id, expected_self_id, policy_revision):
         """A local player preference. QQ never supplies or updates this association."""
-        from .coordinator import runtime
         with self.lock:
             data = self._read()
             account = data.get(provider, self._default(provider))
@@ -631,6 +492,30 @@ class SocialAccounts:
             return self.get(provider)
         return result
 
+    def record_proactive_attempt(self, params):
+        """The provider may have acted before a delayed receipt arrived."""
+        with self.lock:
+            data = self._read()
+            account = data.get("qq")
+            if (account and account.get("accountId") == params.get("accountId")
+                    and account.get("expectedSelfId") == params.get("selfId")):
+                previous = float(account.get("lastProactiveAttemptAt", 0))
+                account["lastProactiveAttemptAt"] = max(previous, time.time())
+                self._write(data)
+
+    def quarantine_command(self, params):
+        """Withdraw the affected identity without reconnecting unrelated MCP plugins."""
+        with self.lock:
+            data = self._read()
+            account = data.get("qq")
+            if not account or account.get("accountId") != params.get("accountId"):
+                return
+            if params.get("selfId") and params["selfId"] != account.get("expectedSelfId"):
+                return
+            if account.get("enabled") or not account.get("quarantined"):
+                account.update(enabled=False, quarantined=True, policyRevision=int(account["policyRevision"]) + 1)
+                self._write(data)
+
     def quarantine(self, provider):
         with self.lock:
             self._qq_login_revision += 1
@@ -645,7 +530,6 @@ class SocialAccounts:
     def connect(self, provider, *, transport=None, _login_owner=None, _attempt=None):
         if os.environ.get("MOMO_DESKTOP_TOKEN") and sys.platform != "darwin":
             raise SocialError("QQ is not supported on this platform")
-        from .coordinator import runtime
         with self.lock:
             if _login_owner is not None and not self._owns_login(_login_owner):
                 raise QQRuntimeError("ATTEMPT_CANCELLED")
@@ -667,7 +551,7 @@ class SocialAccounts:
         if original["expectedSelfId"] and native["actualSelfId"] != original["expectedSelfId"]:
             raise SocialError("The logged-in QQ account does not match the bound account")
         if runtime.started:
-            for row in runtime._unresolved_commands():
+            for row in runtime.unresolved_commands():
                 try:
                     payload = json.loads(row["payload"])
                     params = payload.get("params", payload)
@@ -763,17 +647,17 @@ class SocialAccounts:
             except (ValueError, AttributeError):
                 continue
         if bound_records:
-            from .qq_names import cache, conversation_name, recorded_names
             peers = [record["peerId"] for record in bound_records]
-            _, names = cache.resolve(account, peers)
-            prior = recorded_names(account["accountId"], account["expectedSelfId"],
+            _, names = qq_names.cache.resolve(account, peers)
+            prior = qq_names.recorded_names(account["accountId"], account["expectedSelfId"],
                                    [(peer, "") for peer in peers if peer not in names])
             for record in bound_records:
                 peer = record["peerId"]
-                label = conversation_name(peer, names, prior.get((peer, "")))
+                label = qq_names.conversation_name(peer, names, prior.get((peer, "")))
                 if label:
                     record["peerName"] = label
         return {"records": records}
 
 
 social = SocialAccounts()
+mods.bind_qq_stop(lambda: social.invalidate_mod_authority())

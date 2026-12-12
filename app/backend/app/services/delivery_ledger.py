@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 
 from ..core import db
+from . import phone_events
 
 PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt")
 # The predicate must match the partial index, including the order of its constants.
@@ -130,7 +131,10 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
                             WHERE source=? AND account_id=? AND external_id=?""",
                          (json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False), *key))
         row = conn.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
-    return dict(row) | {"acceptedNew": inserted.rowcount == 1}
+    accepted = inserted.rowcount == 1
+    if source == "qq" and accepted:
+        phone_events.changed("message")
+    return dict(row) | {"acceptedNew": accepted}
 
 
 def queue_observed_if_room(inbox_id: str, text: str) -> bool:
@@ -138,13 +142,19 @@ def queue_observed_if_room(inbox_id: str, text: str) -> bool:
     with db.tx() as conn:
         if not _inbox_has_room(conn, text):
             return False
-        conn.execute("UPDATE inbox SET status='queued',group_relevant=1 WHERE id=? AND status='observed'", (inbox_id,))
+        changed = conn.execute("UPDATE inbox SET status='queued',group_relevant=1 WHERE id=? AND status='observed'", (inbox_id,))
+    if changed.rowcount:
+        phone_events.changed("conversation")
     return True
 
 
 def set_inbox_status(inbox_id: str, status: str, failure_code: str | None) -> None:
     with db.tx() as conn:
-        conn.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=?", (status, failure_code, inbox_id))
+        row = conn.execute("""UPDATE inbox SET status=?,failure_code=? WHERE id=?
+                              AND (status IS NOT ? OR failure_code IS NOT ?) RETURNING source""",
+                           (status, failure_code, inbox_id, status, failure_code)).fetchone()
+    if row and row["source"] == "qq":
+        phone_events.changed("conversation")
 
 
 def next_queued() -> sqlite3.Row | None:
@@ -157,10 +167,11 @@ def incoming_for_run(run_id: str) -> sqlite3.Row | None:
     return rows[0] if rows else None
 
 
-def update_waiting_remote(conn: sqlite3.Connection, status: str) -> None:
-    conn.execute("""UPDATE inbox SET status=?
-                    WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt')
-                    AND source IN ('qq','virtual')""", (status,))
+def update_waiting_remote(conn: sqlite3.Connection, status: str) -> bool:
+    changed = conn.execute("""UPDATE inbox SET status=?
+        WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt')
+          AND source IN ('qq','virtual') AND status!=?""", (status, status))
+    return changed.rowcount > 0
 
 
 def requeue_unsubmitted(conn: sqlite3.Connection, item: sqlite3.Row, status: str) -> None:
@@ -292,10 +303,12 @@ def apply_receipt(receipt: dict) -> AppliedReceipt | None:
         conn.execute("INSERT INTO command_receipts(command_id,receipt,at) VALUES(?,?,?)",
                      (command_id, encoded, db.now_iso()))
         previous = command["status"]
+        changed = False
         # Keep late observations for diagnosis. Only a successful receipt can
         # supersede a terminal fact, including a previously closed unknown.
         if previous not in {"completed", "delivered", "failed", "closed_unknown"} or status in {"completed", "delivered"}:
             conn.execute("UPDATE outbox SET status=?,receipt=? WHERE command_id=?", (status, encoded, command_id))
+            changed = status != previous
 
         if payload.get("method") == "channels.action" and payload.get("action") in {"message.send", "private.send", "group.send", "media.send"}:
             from .qq_delivery import reconcile_late
@@ -303,6 +316,9 @@ def apply_receipt(receipt: dict) -> AppliedReceipt | None:
         if payload.get("method") == "channels.send" and status in {"completed", "delivered"}:
             from .checkpoint import record_external_reply
             if record_external_reply(conn, command, payload) and payload.get("segment") is not None:
+                changed = changed or not payload["segment"].get("presented")
                 payload["segment"]["presented"] = True
                 conn.execute("UPDATE outbox SET payload=? WHERE command_id=?", (json.dumps(payload), command_id))
+    if changed and payload.get("method") in {"channels.send", "channels.action"}:
+        phone_events.changed("delivery")
     return AppliedReceipt(previous, payload)

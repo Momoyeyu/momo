@@ -24,7 +24,7 @@ subprocess.run([str(python), '-m', 'PyInstaller', '--noconfirm', '--clean',
     '--runtime-hook', str(app / 'scripts/hooks/windows-onnxruntime.py'),
     '--collect-all', 'sherpa_onnx', *onnx_options,
     '--collect-all', 'sqlite_vec', '--collect-all', 'tokenizers', '--collect-all', 'av', '--hidden-import', 'PIL.Image',
-    '--collect-submodules', 'uvicorn', '--collect-submodules', 'app',
+    '--exclude-module', 'uvicorn', '--collect-submodules', 'app',
     str(backend / 'desktop.py')], cwd=backend, check=True)
 dest = app / 'resources/backend'
 if dest.exists():

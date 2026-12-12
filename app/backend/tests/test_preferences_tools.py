@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.api import chat, meeting, onboarding
 from app.core import db, llm, mcp, state
-from app.services import capability, checkpoint, coordinator, intro, preferences_tools, turn
+from app.services import capability, checkpoint, coordinator, intro, preferences_tools, turn, state as settings
 
 
 def _call(name, args):
@@ -165,10 +165,10 @@ def test_settings_dispatch_rechecks_generation_and_rejects_invalid_changes(monke
         token = coordinator.current_run.set("settings-run")
         try:
             generation = checkpoint.generation()
-            with preferences_tools.invocation("settings-run", generation + 1, "settings_update", published.append):
+            with preferences_tools.invocation("settings-run", generation + 1, "settings_update", published.append, session=runtime, notify=settings.notify):
                 receipt = capability.execute_tool("settings_update", {"audio": {"music": {"enabled": False}}})
                 assert json.loads(receipt)["code"] == "SETTINGS_LOCAL_ONLY"
-            with preferences_tools.invocation("settings-run", generation, "settings_update", published.append):
+            with preferences_tools.invocation("settings-run", generation, "settings_update", published.append, session=runtime, notify=settings.notify):
                 for args, code in [
                     ({"language": {"interface": "en"}, "avatarId": "missing"}, "SETTINGS_AVATAR_UNKNOWN"),
                     ({"audio": {"music": {"volume": -1}}}, "SETTINGS_ARGUMENTS_INVALID"),

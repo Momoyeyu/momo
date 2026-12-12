@@ -141,3 +141,39 @@ def test_native_tts_lifetime_starts_before_boot_and_survives_return_to_title(mon
 
     monkeypatch.setenv("MOMO_WEB_ORIGIN", "http://127.0.0.1:5173")
     assert tts_sessions._target() is None
+
+
+def test_desktop_session_sleeps_until_configuration_or_renewal(monkeypatch):
+    async def exercise():
+        selected = None
+        reads = []
+        calls = []
+
+        def target():
+            reads.append(selected)
+            return selected
+
+        async def gateway(request):
+            calls.append(request.method)
+            return httpx.Response(204)
+
+        monkeypatch.setattr(tts_sessions.runtime_link, "connected", lambda: True)
+        monkeypatch.setattr(tts_sessions, "_CHECK_SECONDS", .005)
+        monkeypatch.setattr(tts_sessions, "_RENEW_SECONDS", .1)
+        manager = tts_sessions.VoiceSessions(target)
+        async with manager.running(transport=httpx.MockTransport(gateway)):
+            await _until(lambda: reads)
+            await asyncio.sleep(.04)
+            assert reads == [None] and not calls
+            selected = tts_sessions.Target("desktop", "index-tts", "https://fixture.test", None)
+            manager.wake()
+            await _until(lambda: calls == ["PUT", "PUT"])
+            assert len(reads) == 3
+            selected = None
+            manager.wake()
+            await _until(lambda: calls[-1] == "DELETE")
+            await asyncio.sleep(.04)
+            assert len(reads) == 4
+        assert calls == ["PUT", "PUT", "DELETE"]
+
+    asyncio.run(exercise())

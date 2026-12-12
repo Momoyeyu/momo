@@ -5,16 +5,16 @@ name writes and stage transitions are guarded by the live session generation.
 """
 
 from __future__ import annotations
+from contextlib import nullcontext
 import json
 import time
 import uuid
 from ..core import db, llm
-from ..core.state import load
-from ..models import vectors
+from ..core.state import load, section
+from ..models import first_meeting as progress
 from . import checkpoint, intro
 from .prompt import conversation_lang
 
-KEY = "first_meeting"
 ACTIVE = {"new", "asking", "clarifying"}
 OPENING = {
     "zh": ["啊，你来了。……我叫 momo。", "我该怎么称呼你呀？"],
@@ -23,107 +23,18 @@ OPENING = {
 }
 
 
-def _save(c, value):
-    c.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-        (KEY, json.dumps(value, ensure_ascii=False)),
-    )
+def expects_name(*, allow_new=False):
+    """Read the onboarding stage before the first player message enters the ledger.
 
-
-def _discard_reply(c, value):
-    pending = value.pop("pendingReply", None)
-    if pending and pending.get("memoryId"):
-        # An unobserved name is only a tentative, source-bound fact. Retiring its
-        # reply must not leave an invisible duplicate behind for the next attempt.
-        c.execute("DELETE FROM memories WHERE id=?", (pending["memoryId"],))
-        vectors.drop(c, pending["memoryId"])
-
-
-def apply_displayed(c, run_id, *, allow_retired=False):
-    """Commit first-meeting progress in the same transaction as display ACK."""
-    row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-    if not row:
-        return
-    value = json.loads(row["value"])
-    pending = value.get("pendingReply")
-    observed = value.get("observedReply")
-    outcome = next(
-        (item for item in (pending, observed) if item and item["runId"] == run_id),
-        None,
-    )
-    if not outcome:
-        return
-    gen = int(
-        c.execute("SELECT generation FROM sessions WHERE id='live'").fetchone()[0]
-    )
-    expected = outcome["generation"]
-    if expected != gen and not (allow_retired and expected == gen - 1):
-        return
-    shown = bool(
-        c.execute(
-            "SELECT 1 FROM messages WHERE run_id=? AND role='assistant' AND visible=1 LIMIT 1",
-            (run_id,),
-        ).fetchone()
-    )
-    if not shown:
-        if allow_retired:
-            if outcome is pending:
-                _discard_reply(c, value)
-            else:
-                if outcome.get("memoryId"):
-                    c.execute("DELETE FROM memories WHERE id=?", (outcome["memoryId"],))
-                    vectors.drop(c, outcome["memoryId"])
-                    if value.get("memoryId") == outcome["memoryId"]:
-                        value.pop("memoryId", None)
-                value.pop("observedReply", None)
-            value.update(stage=outcome["previousStage"], generation=gen)
-            _save(c, value)
-        return
-    if outcome is pending:
-        value.update(stage=outcome["stage"], generation=gen)
-        if outcome.get("memoryId"):
-            value["memoryId"] = outcome["memoryId"]
-        value["observedReply"] = dict(outcome, generation=gen)
-        value.pop("pendingReply", None)
-        _save(c, value)
-
-
-def rebind_generation(c):
-    """Keep saved onboarding progress while retiring old reply ownership."""
-    row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-    if not row:
-        return
-    value = json.loads(row["value"])
-    gen = int(
-        c.execute("SELECT generation FROM sessions WHERE id='live'").fetchone()[0]
-    )
-    pending = value.get("pendingReply")
-    if pending and pending["generation"] != gen:
-        _discard_reply(c, value)
-    if value["stage"] in {"asking", "clarifying"}:
-        value.update(generation=gen, claim=None, lease=0)
-    _save(c, value)
-
-
-def _get(c):
-    row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-    if row:
-        value = json.loads(row["value"])
-    else:
-        existing = (
-            c.execute("SELECT 1 FROM messages LIMIT 1").fetchone()
-            or c.execute("SELECT 1 FROM memories WHERE pinned=0 LIMIT 1").fetchone()
-            or c.execute("SELECT 1 FROM sessions WHERE id!='live' LIMIT 1").fetchone()
-        )
-        value = {"version": 1, "stage": "legacy" if existing else "new"}
-        _save(c, value)
-    gen = int(
-        c.execute("SELECT generation FROM sessions WHERE id='live'").fetchone()[0]
-    )
-    if value["stage"] in {"asking", "clarifying"} and value.get("generation") != gen and not intro.restricted():
-        value.update(stage="skipped", claim=None)
-        _save(c, value)
-    return value, gen
+    A settled relationship needs just one read. The transactional claim in
+    resolve() rechecks the generation before any model request.
+    """
+    with db._lock:
+        value = progress.read(db.conn())
+        if value is None:
+            with db.tx() as c:
+                value, _ = progress.load(c)
+        return value["stage"] in {"asking", "clarifying"} or (allow_new and value["stage"] == "new")
 
 
 def _pending_opening(c, value, gen):
@@ -177,9 +88,9 @@ def _pending_opening(c, value, gen):
 
 def status():
     with db.tx() as c:
-        value, gen = _get(c)
+        value, gen = progress.load(c)
         pending = bool(_pending_opening(c, value, gen))
-    cfg = load()["settings"]["llm"]
+    cfg = section("llm")
     return {
         "stage": value["stage"],
         "busy": bool(value.get("claim") and value.get("lease", 0) > time.time()),
@@ -195,7 +106,7 @@ def opening(presentation):
     if not status()["configured"]:
         raise ValueError("Configure a conversation model first")
     with db.tx() as c:
-        value, gen = _get(c)
+        value, gen = progress.load(c)
         at = db.now_iso()
         if value["stage"] == "new":
             lines = OPENING[conversation_lang(load())]
@@ -217,7 +128,7 @@ def opening(presentation):
             checkpoint.append_opening(c, text, at, run_id=run_id) for _, text in pieces
         ]
         value.update(generation=gen, openingRunId=run_id)
-        _save(c, value)
+        progress.save(c, value)
     names = {e["name"] for e in (presentation or {}).get("expressions", [])}
     events = []
     for n, (original_index, text) in enumerate(pieces):
@@ -254,10 +165,9 @@ def opening(presentation):
 
 def interrupt_opening(seen):
     with db.tx() as c:
-        row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-        if not row:
+        if progress.read(c) is None:
             return
-        value, _ = _get(c)
+        value, _ = progress.load(c)
         if value["stage"] not in ACTIVE:
             return
         # Do not let a stale tab erase a player's later response.
@@ -277,13 +187,13 @@ def interrupt_opening(seen):
         )
         if value["stage"] == "new":
             value["stage"] = "asking"
-        _save(c, value)
+        progress.save(c, value)
 
 
 def rebind_after_interrupt():
     """Interrupt changes generation but does not abandon the first meeting."""
     with db.tx() as c:
-        rebind_generation(c)
+        progress.rebind_generation(c)
 
 
 TOOL = {
@@ -311,32 +221,31 @@ TOOL = {
 }
 
 
-def resolve(text, gen, at=None, allow_new=False):
+def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
     token = uuid.uuid4().hex
     with db.tx() as c:
-        value, current = _get(c)
+        value, current = progress.load(c)
         if current != gen or value["stage"] not in {"asking", "clarifying"} | (
             {"new"} if allow_new else set()
         ):
             return None
         if value["stage"] == "new":
             value.update(stage="asking", generation=gen)
-            _save(c, value)
+            progress.save(c, value)
         if value.get("claim") and value.get("lease", 0) > time.time():
             raise llm.LlmError(
                 "First meeting is already processing a reply; please retry shortly"
             )
         # A new player attempt supersedes an earlier reply that was never seen.
         # Until this point a delayed ACK may still finish that earlier attempt.
-        _discard_reply(c, value)
+        progress.discard_reply(c, value)
         stage = value["stage"]
         value.update(claim=token, lease=time.time() + 120)
-        _save(c, value)
+        progress.save(c, value)
     try:
-        from .coordinator import runtime
-        with runtime.reasoning_lock:
+        with reasoning_lock if reasoning_lock is not None else nullcontext():
             result = llm.chat_completion(
-                load()["settings"]["llm"],
+                section("llm"),
                 [
                     {
                         "role": "system",
@@ -380,13 +289,14 @@ def resolve(text, gen, at=None, allow_new=False):
         ):
             raise ValueError("name has no supporting player quote")
         with db.tx() as c:
-            value, current = _get(c)
+            value, current = progress.load(c)
             if (
                 current != gen
                 or value.get("claim") != token
                 or value["stage"] not in {"asking", "clarifying"}
             ):
                 raise llm.LlmError("First meeting was interrupted; please try again")
+            restricted = progress.phase(c) != "completed"
             outcome = {}
             if action == "name":
                 mid = db.new_id()
@@ -403,42 +313,40 @@ def resolve(text, gen, at=None, allow_new=False):
                 # The player's submitted name is an observed input even if the
                 # acknowledgement reply is interrupted by reload. Never mark
                 # generated assistant text as displayed here.
-                if at and intro.restricted():
+                if at and restricted:
                     c.execute("UPDATE messages SET visible=1,display_text=text,status='shown' WHERE role='user' AND event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=?)", (mid,))
                 outcome.update(stage="completed", memoryId=mid)
-                if intro.restricted():
+                if restricted:
                     intro.name_saved(c,mid)
                 instruction = (
                     "The preferred name is now durably saved as an editable memory: "
                     + json.dumps(name, ensure_ascii=False)
-                    + (". Acknowledge warmly using that name in one short sentence, then briefly invite the player to see this new memory in settings. Do not invite more conversation or call memory_add again." if intro.restricted() else ". Acknowledge warmly using that name, then invite natural conversation. Do not call memory_add for this fact again.")
+                    + (". Acknowledge warmly using that name in one short sentence, then briefly invite the player to see this new memory in settings. Do not invite more conversation or call memory_add again." if restricted else ". Acknowledge warmly using that name, then invite natural conversation. Do not call memory_add for this fact again.")
                 )
-            elif (action == "skip" or stage == "clarifying") and not intro.restricted():
+            elif (action == "skip" or stage == "clarifying") and not restricted:
                 outcome["stage"] = "skipped"
                 instruction = "The first meeting is now finished without a name. Respect privacy, do not ask again or guess a name. Respond naturally to the player's actual topic."
             else:
                 outcome["stage"] = "clarifying"
-                instruction = "Ask one short, gentle clarification of the preferred name. Do not claim to have saved it; no name has been confirmed. If they decline or change topic, gently invite a nickname; this introduction is not yet complete." if intro.restricted() else "Ask one short, gentle clarification of the preferred name; accept a refusal."
+                instruction = "Ask one short, gentle clarification of the preferred name. Do not claim to have saved it; no name has been confirmed. If they decline or change topic, gently invite a nickname; this introduction is not yet complete." if restricted else "Ask one short, gentle clarification of the preferred name; accept a refusal."
             run_id = checkpoint.current_run(gen, at) if at else None
-            if run_id and not intro.restricted():
+            if run_id and not restricted:
                 value["pendingReply"] = dict(
                     outcome, runId=run_id, generation=gen, at=at, previousStage=stage
                 )
             else:
                 value.update(outcome)
             value.update(claim=None, lease=0)
-            _save(c, value)
+            progress.save(c, value)
         return "First meeting direction for THIS reply only: " + instruction
     except (ValueError, KeyError, TypeError) as e:
         raise llm.LlmError("Could not confirm your answer; please try again") from e
     finally:
         with db.tx() as c:
-            row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-            if row:
-                value = json.loads(row["value"])
-                if value.get("claim") == token:
-                    value.update(claim=None, lease=0)
-                    _save(c, value)
+            value = progress.read(c)
+            if value and value.get("claim") == token:
+                value.update(claim=None, lease=0)
+                progress.save(c, value)
 
 
 def interrupt_player(user, seen, run_id=None):
@@ -446,9 +354,8 @@ def interrupt_player(user, seen, run_id=None):
     # polling tab cannot mistake an interrupt for a session change in between.
     with db._lock:
         with db.tx() as c:
-            row = c.execute("SELECT value FROM meta WHERE key=?", (KEY,)).fetchone()
-            previous = json.loads(row["value"]) if row else {}
-            value, gen = _get(c)
+            previous = progress.read(c) or {}
+            value, gen = progress.load(c)
             if (
                 previous.get("stage") in {"asking", "clarifying"}
                 and previous.get("generation") != gen
@@ -461,7 +368,7 @@ def interrupt_player(user, seen, run_id=None):
 def settle_reply(at):
     """Discard failed setup; generated replies remain eligible for a late ACK."""
     with db.tx() as c:
-        value, _ = _get(c)
+        value, _ = progress.load(c)
         pending = value.get("pendingReply")
         if not pending or pending["at"] != at:
             return
@@ -469,8 +376,8 @@ def settle_reply(at):
             "SELECT 1 FROM messages WHERE run_id=? AND role='assistant' LIMIT 1",
             (pending["runId"],),
         ).fetchone():
-            _discard_reply(c, value)
-            _save(c, value)
+            progress.discard_reply(c, value)
+            progress.save(c, value)
 
 
 def interrupt(user, seen, generation=None, run_id=None):

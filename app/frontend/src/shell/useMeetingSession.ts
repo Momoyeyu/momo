@@ -5,7 +5,7 @@ import {useMinecraftDecisions} from '../features/minecraft/useMinecraftDecisions
 import {desktopWindowAvailable, setDesktopMode, type DesktopWindowState} from '../services/desktopWindow';
 import {useActivities} from '../services/extensionActivities';
 import {historyPage} from '../services/lifeClient';
-import {enterMeeting, leaveMeeting, meetingSnapshot, refreshAttention, storedMeetingIdentity, subscribeMeeting} from '../services/meetingClient';
+import {enterMeeting, leaveMeeting, meetingSnapshot, storedMeetingIdentity, subscribeMeeting, watchAttention} from '../services/meetingClient';
 import {useMinecraftControlGeneration} from '../services/minecraftClient';
 import type {Route} from '../router';
 
@@ -65,14 +65,7 @@ export function useMeetingSession(route: Route, ready: boolean, desktopMode: Des
       location.replace('#/title');
     }
   },[route]);
-  useEffect(()=>{
-    if(meeting.state!=='active')return;
-    const request=new AbortController();
-    let timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{try{await refreshAttention(request.signal);}catch{/* Heartbeat is the authoritative ownership gate. */}if(!request.signal.aborted)timer=setTimeout(()=>void poll(),1000);};
-    void poll();
-    return()=>{request.abort();clearTimeout(timer);};
-  },[meeting.state]);
+  useEffect(() => activeLease ? watchAttention() : undefined, [activeLease]);
   useEffect(() => {
     if (meeting.state === "failed" || attentionFault) {getChatEngine().interrupt();getChatEngine().suspendMic();}
   },[meeting.state,attentionFault]);

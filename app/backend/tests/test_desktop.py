@@ -522,7 +522,7 @@ def test_native_view_can_read_audio_rate_and_interrupt_generation(monkeypatch, o
                 ","
             )
         }
-        assert exposed == {"x-sample-rate", "x-momo-generation"}
+        assert exposed == {"x-sample-rate", "x-momo-generation", "x-momo-settings-revision"}
     denied = client.post(
         "/api/tts/speech",
         headers={**headers, "origin": "https://untrusted.example"},
@@ -590,3 +590,42 @@ def test_cors_preflight_never_enters_restore_and_pause_failure_is_readable(monke
     assert calls == ["pause"]
     assert denied.status_code == 409
     assert denied.headers["access-control-allow-origin"] == origin
+
+
+def test_profile_import_drains_existing_reads_and_hides_provisional_data():
+    import asyncio
+    import httpx
+    from app.core.maintenance import DataMaintenance
+
+    async def exercise():
+        reading, finish_read = asyncio.Event(), asyncio.Event()
+        restoring, finish_restore = asyncio.Event(), asyncio.Event()
+
+        async def endpoint(scope, receive, send):
+            if scope["path"] == "/api/life/history":
+                reading.set()
+                await finish_read.wait()
+            if scope["path"] == "/api/data/import":
+                restoring.set()
+                await finish_restore.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        transport = httpx.ASGITransport(DataMaintenance(endpoint))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            old = asyncio.create_task(client.get("/api/life/history"))
+            await reading.wait()
+            replacement = asyncio.create_task(client.post("/api/data/import"))
+            await asyncio.sleep(0)
+            assert not restoring.is_set()
+            finish_read.set()
+            assert (await old).status_code == 200
+            await asyncio.wait_for(restoring.wait(), timeout=1)
+            for path in ["/api/state?fresh=true", "/api/memories", "/api/life/history", "/api/phone"]:
+                assert (await client.get(path)).status_code == 409
+            assert (await client.post("/api/meeting/heartbeat")).status_code == 200
+            assert (await client.get("/api/phone/events")).status_code == 200
+            finish_restore.set()
+            assert (await replacement).status_code == 200
+            assert (await client.get("/api/state")).status_code == 200
+    asyncio.run(exercise())

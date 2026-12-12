@@ -74,14 +74,19 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
   const changed = await readState(request) as any; changed.settings.llm.key='after-export'; changed.avatarId='builtin'; changed.avatars=changed.avatars.filter((a:any)=>a.id==='builtin');
   await writeState(request,changed); await request.delete(`/api/memories/${savedMemory.id}`);
   const after = await (await request.post('/api/memories',{data:{content:'discard post-export mutation'}})).json();
-  // Keep a genuine boot-time PUT in flight while Restore is pressed.
+  // Keep a genuine preference edit in flight while Restore is pressed.
   // The request still reaches the isolated backend; only network scheduling is delayed.
   await page.route('**/api/state',async route=>{
-    if(route.request().method()==='PUT') await new Promise(resolve=>setTimeout(resolve,500));
+    if(route.request().method()==='PATCH') await new Promise(resolve=>setTimeout(resolve,500));
     await route.continue();
   });
-  const pendingPut=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/state' && req.method()==='PUT');
-  await page.reload(); await openTab(page,'数据'); await pendingPut;
+  const pendingEdit=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/state' && req.method()==='PATCH');
+  await page.reload(); await openTab(page,'数据');
+  await page.evaluate(async () => {
+    const store = await import('/src/lib/store.ts');
+    store.updateGeneral({showStatus: !store.getSettings().general.showStatus});
+  });
+  await pendingEdit;
   const picker = page.waitForEvent('filechooser');
   await backupRow.getByRole('button',{name:'导入备份',exact:true}).click();
   await (await picker).setFiles(path);
@@ -105,7 +110,7 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
     const stage=(await import(entry.name)).getStage();
     return stage.model.visible && stage.model.internalModel.coreModel.getDrawableCount()>0;
   })).toBe(true);
-  // Let boot/calibration autosave and the deliberately delayed PUT finish too.
+  // Let calibration autosave and the deliberately delayed edit finish too.
   await page.waitForTimeout(1500);
   expect(((await readState(request)) as any).settings.llm.key).toBe('synthetic-backup-marker');
   expect((await readState(request)).avatarId).toBe(id);

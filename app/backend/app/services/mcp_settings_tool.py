@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
-from . import preferences_tools
+from ..models.preference_tools import Arguments, PreferencesError, tool_schema
 
 NAME = "settings_mcp"
 DESCRIPTION = (
@@ -24,7 +24,7 @@ REMOTE_TRANSPORTS = {"http", "sse"}
 _REFERENCE_KEY = secrets.token_bytes(32)
 
 
-class McpRequest(preferences_tools.Arguments):
+class McpRequest(Arguments):
     action: Literal["list", "add", "update", "remove"]
     name: Annotated[str, Field(max_length=128)] | None = None
     newName: Annotated[str, Field(max_length=128)] | None = None
@@ -35,11 +35,11 @@ class McpRequest(preferences_tools.Arguments):
     ref: Annotated[str, Field(pattern=r"^[0-9a-f]{24}$")] | None = None
 
 
-PARAMETERS = preferences_tools.tool_schema(McpRequest)
+PARAMETERS = tool_schema(McpRequest)
 
 
 def _error(message):
-    return preferences_tools.PreferencesError("SETTINGS_MCP_INVALID", message)
+    return PreferencesError("SETTINGS_MCP_INVALID", message)
 
 
 def _name(value):
@@ -152,9 +152,9 @@ def _updated_record(entries, index, fields):
     return updated
 
 
-def _list(start):
+def _list(start, current):
     end = start + PAGE_SIZE
-    entries = [(index, entry) for index, entry in enumerate(_extensions(preferences_tools.read_settings()))
+    entries = [(index, entry) for index, entry in enumerate(_extensions(current))
                if isinstance(entry, dict)]
     names = Counter(_name_key(entry) for _, entry in entries)
     connections = []
@@ -166,7 +166,7 @@ def _list(start):
     return {"ok": True, "connections": connections, "nextOffset": end if end < len(entries) else None}
 
 
-def execute(args):
+def execute(args, *, read, apply):
     request = McpRequest.model_validate(args).model_dump(exclude_none=True)
     action = request["action"]
     allowed = {
@@ -179,5 +179,5 @@ def execute(args):
     if request.keys() - {"action", *allowed} or not required <= request.keys():
         raise _error("Supply the fields required by the selected MCP action.")
     if action == "list":
-        return _list(request.get("offset", 0))
-    return preferences_tools.apply_settings(_editor(request), change="extensions")
+        return _list(request.get("offset", 0), read())
+    return apply(_editor(request), change="extensions")

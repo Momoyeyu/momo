@@ -4,6 +4,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from app.services.channel_processing import process_channel
 from app.core import db
 from app.main import app
 from app.services.coordinator import Coordinator, CoordinationError
@@ -58,7 +59,7 @@ def test_startup_retired_unknown_can_end_wait_idempotently_then_boot_without_rep
     called = []
     monkeypatch.setattr(turn, "run_turn", lambda *a, **k: called.append("inference") or iter([]))
     client = TestClient(app)
-    core.start()
+    core.start(process_channel)
     try:
         with pytest.raises(CoordinationError, match="[Rr]econcil"):
             core.enter("client-one")

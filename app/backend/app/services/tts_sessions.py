@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urlsplit
 
 import httpx
 
-from ..core import desktop_auth
+from ..core import desktop_auth, runtime_link
 from . import tts
 from .coordinator import runtime
 
@@ -85,8 +85,10 @@ class VoiceSessions:
         wake = asyncio.Event()
         stopping = asyncio.Event()
         self._notify = lambda: loop.call_soon_threadsafe(wake.set)
-        async with httpx.AsyncClient(trust_env=False, transport=transport) as client:
-            task = asyncio.create_task(self._run(client, wake, stopping), name="momo-tts-sessions")
+        async with AsyncExitStack() as stack:
+            task = asyncio.create_task(
+                self._run(stack, transport, wake, stopping), name="momo-tts-sessions"
+            )
             try:
                 yield
             finally:
@@ -95,7 +97,11 @@ class VoiceSessions:
                 wake.set()
                 await task
 
-    async def _run(self, client: httpx.AsyncClient, wake: asyncio.Event, stopping: asyncio.Event) -> None:
+    async def _run(self, stack: AsyncExitStack, transport, wake: asyncio.Event, stopping: asyncio.Event) -> None:
+        # The installed app receives settings commits directly. A standalone
+        # server also needs to notice hand edits to its YAML and lost leases.
+        native = runtime_link.connected()
+        client = None
         target = None
         session_id = ""
         attempted = False
@@ -116,13 +122,18 @@ class VoiceSessions:
                     attempted = unsupported = False
                     next_renewal = 0.0
                 if target is not None and not unsupported and not stopping.is_set() and clock() >= next_renewal:
+                    if client is None:
+                        client = await stack.enter_async_context(httpx.AsyncClient(trust_env=False, transport=transport))
                     attempted = True
                     code = await _request(client, "PUT", target, session_id)
                     unsupported = code in (404, 405)
                     next_renewal = clock() + _RENEW_SECONDS
                 if not stopping.is_set():
+                    deadline = _CHECK_SECONDS
+                    if native:
+                        deadline = None if target is None or unsupported else max(0, next_renewal - clock())
                     try:
-                        await asyncio.wait_for(wake.wait(), timeout=_CHECK_SECONDS)
+                        await asyncio.wait_for(wake.wait(), timeout=deadline)
                     except TimeoutError:
                         pass
         finally:

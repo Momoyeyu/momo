@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Protocol
+from types import MappingProxyType
+from threading import Condition
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import Field, StrictBool, ValidationError
 
 from ..core import db, state
-from . import checkpoint, intro
+from ..models.preference_tools import Arguments, PreferencesError, tool_schema
+from . import checkpoint, intro, mcp_settings_tool
+from .run_context import current_run
 from .prompt import conversation_lang
 
 EXTENSION = "momo.settings"
@@ -24,27 +27,6 @@ AUDIO_KEYS = {
     "sfx": ("sfxVolume", "sfxMuted"),
 }
 GENERAL_KEYS = (*LANGUAGE_KEYS, *(key for pair in AUDIO_KEYS.values() for key in pair))
-
-
-class Arguments(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-
-def tool_schema(model):
-    """Drop documentation annotations from the model-visible schema."""
-    def compact(value):
-        if isinstance(value, list):
-            return [compact(item) for item in value]
-        if not isinstance(value, dict):
-            return value
-        return {
-            key: {name: compact(schema) for name, schema in item.items()}
-            if key in {"properties", "$defs"} else compact(item)
-            for key, item in value.items()
-            if key not in {"title", "default"}
-        }
-
-    return compact(model.model_json_schema())
 
 
 class ReadPreferences(Arguments):
@@ -73,15 +55,15 @@ class UpdatePreferences(Arguments):
     avatarId: Annotated[str, Field(min_length=1, max_length=128)] | None = None
 
 
-class PreferencesError(ValueError):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-
-
 class PreferencesDenied(PreferencesError):
     def __init__(self):
         super().__init__("SETTINGS_LOCAL_ONLY", "Settings tools require the active local player's direct chat.")
+
+
+class LocalSession(Protocol):
+    condition: Condition
+
+    def owns_local_run(self, run_id: str) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -90,14 +72,16 @@ class Invocation:
     generation: int
     tool: str
     publish: Callable[[dict], None]
+    session: LocalSession
+    notify: Callable[[dict], None]
 
 
 _invocation: ContextVar[Invocation | None] = ContextVar("settings_tool_invocation", default=None)
 
 
 @contextmanager
-def invocation(run_id, generation, tool, publish):
-    token = _invocation.set(Invocation(run_id, generation, tool, publish) if run_id else None)
+def invocation(run_id, generation, tool, publish, *, session: LocalSession, notify: Callable[[dict], None]):
+    token = _invocation.set(Invocation(run_id, generation, tool, publish, session, notify) if run_id else None)
     try:
         yield
     finally:
@@ -106,55 +90,54 @@ def invocation(run_id, generation, tool, publish):
 
 def require_local() -> Invocation:
     """Shared per-tool authority check called immediately before accessing settings."""
-    from .coordinator import current_run, runtime
-
     call = _invocation.get()
     if (call is None or not (call.tool in tool_specs() or call.tool.startswith("mod_settings_"))
             or current_run.get() != call.run_id or checkpoint.audience() != "owner"
-            or not runtime.owns_local_run(call.run_id) or intro.restricted()
+            or not call.session.owns_local_run(call.run_id) or intro.restricted()
             or checkpoint.generation() != call.generation or checkpoint.pi_revoked(call.run_id)):
         raise PreferencesDenied()
     return call
 
 
-def read_settings():
-    from .coordinator import runtime
+@contextmanager
+def _access():
+    call = _invocation.get()
+    if call is None:
+        raise PreferencesDenied()
+    with call.session.condition, db._lock, state.configuration_lock:
+        yield require_local()
 
-    with runtime.condition, db._lock, state.configuration_lock:
-        require_local()
+
+def read_settings():
+    with _access():
         return state.load()
 
 
 def apply_settings(mutator, *, change="preferences"):
-    from .coordinator import runtime
-
-    with runtime.condition, db._lock, state.configuration_lock:
-        call = require_local()
+    with _access() as call:
         current = state.load()
-        before = copy.deepcopy(current)
+        settings = current["settings"]
+        before = dict(settings["general"])
+        avatar = current["avatarId"]
+        # MCP edits replace entries, never mutate individual records.
+        extensions = settings["extensions"].copy() if change == "extensions" and isinstance(settings["extensions"], list) else None
         receipt = mutator(current)
-        if current == before:
+        general = settings["general"]
+        patch = {key: general[key] for key in GENERAL_KEYS if general.get(key) != before.get(key)}
+        public = {"general": patch} if patch else {}
+        if current["avatarId"] != avatar:
+            public["avatarId"] = current["avatarId"]
+        modifications = dict(public)
+        if extensions is not None and extensions != settings["extensions"]:
+            modifications["extensions"] = settings["extensions"]
+        if not modifications:
             return receipt
-        extensions_changed = change == "extensions"
-        general = current["settings"]["general"]
-        previous = before["settings"]["general"]
-        patch = {key: general[key] for key in GENERAL_KEYS if general.get(key) != previous.get(key)}
-        update = {"general": patch} if patch else {}
-        if current["avatarId"] != before["avatarId"]:
-            update["avatarId"] = current["avatarId"]
-        state.write_state(current)
-        event = {"t": "settings_changed", "patch": update}
-        if extensions_changed:
+        state.patch_state(modifications)
+        event = {"t": "settings_changed", "patch": public}
+        if "extensions" in modifications:
             event["extensionsChanged"] = True
         call.publish(event)
-    if patch:
-        from . import tts_sessions
-
-        tts_sessions.sessions.wake()
-    if extensions_changed and runtime.started:
-        from .extend import configure
-
-        configure(state.load()["settings"]["extensions"])
+    call.notify(modifications)
     return receipt
 
 
@@ -228,7 +211,11 @@ def _update(args):
     return apply_settings(mutate)
 
 
-_TOOLS = {
+def _mcp(args):
+    return mcp_settings_tool.execute(args, read=read_settings, apply=apply_settings)
+
+
+_TOOLS = MappingProxyType({
     "settings_read": (
         "Read language, audio settings, or installed avatar IDs in local chat.",
         tool_schema(ReadPreferences),
@@ -242,15 +229,12 @@ _TOOLS = {
         tool_schema(UpdatePreferences),
         _update,
     ),
-}
+    mcp_settings_tool.NAME: (mcp_settings_tool.DESCRIPTION, mcp_settings_tool.PARAMETERS, _mcp),
+})
 
 
 def tool_specs():
-    from . import mcp_settings_tool
-
-    return {**_TOOLS, mcp_settings_tool.NAME: (
-        mcp_settings_tool.DESCRIPTION, mcp_settings_tool.PARAMETERS, mcp_settings_tool.execute,
-    )}
+    return _TOOLS
 
 
 def declarations(*, source):

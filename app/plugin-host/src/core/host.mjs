@@ -3,7 +3,6 @@ import { isAbsolute, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fail, HostError, HOST_PROTOCOL_VERSION, opaque, validateRequest } from './host-protocol.mjs';
-import { McpSession } from './mcp/session.mjs';
 
 export { HostError } from './host-protocol.mjs';
 
@@ -605,6 +604,11 @@ export class PluginHost {
   }
 
   async connectMcp(plugin) {
+    // QQ, Minecraft and desktop-only sessions never need the MCP SDK. A
+    // disable or shutdown can retire this plugin while the module is loading.
+    const { McpSession } = await import('./mcp/session.mjs');
+    if (this.closed || !plugin.enabled || this.plugins.get(plugin.id) !== plugin)
+      fail('CLOSED', 'Plugin was stopped during startup');
     const publish = () => {
       this.toolVersion++;
       this.event('tools.changed', { version: this.toolVersion, pluginId: plugin.id });

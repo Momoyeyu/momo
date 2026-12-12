@@ -1,6 +1,17 @@
 import {test,expect,type Page} from './fixtures';
 import {bootChat,waitForChatReady} from './helpers';
 
+// Vision verification sends a generated challenge image. Always use the
+// dedicated, byte-reading local fixture even after a different provider test.
+test.beforeEach(async ({request})=>{
+  const url=process.env.MOMO_E2E_PROVIDER_URL;
+  if(!url || !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(url))
+    throw Error("Use scripts/browser-e2e.mjs for the local vision provider");
+  const state=await (await request.get('/api/state')).json();
+  state.settings.llm={model:'deterministic',url,key:'',thinking:false,vision:false};
+  expect((await request.put('/api/state',{data:state})).ok()).toBeTruthy();
+});
+
 async function paste(page:Page,count=1){
  await page.locator('.input-row input').evaluate((element,count)=>{
   const canvas=document.createElement('canvas');canvas.width=120;canvas.height=80;

@@ -168,3 +168,23 @@ def test_index_tts_uses_its_own_endpoint_and_preserves_pcm(tmp_path, monkeypatch
         assert result.content == sample
     else:
         assert result.status_code == 503
+
+
+def test_reference_change_preserves_files_and_configuration_if_storage_fails(tmp_path, monkeypatch):
+    from app.core import state
+
+    monkeypatch.setattr(tts, "REF_DIR", tmp_path / "tts")
+    tts.save_ref("original.mp3", b"original")
+    before = state.read_state()
+
+    def disk_full(changes):
+        assert changes.keys() == {"tts"}
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state, "patch_state", disk_full)
+    for name in ("original.mp3", "alternate.mp3"):
+        with pytest.raises(OSError, match="disk full"):
+            tts.save_ref(name, b"new")
+        assert state.read_state() == before
+        assert (tts.REF_DIR / "original.mp3").read_bytes() == b"original"
+        assert sorted(item.name for item in tts.REF_DIR.iterdir()) == ["original.mp3"]

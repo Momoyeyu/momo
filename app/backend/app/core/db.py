@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 import os
+import sys
 import tempfile
 from pathlib import Path
 import threading
@@ -20,9 +21,10 @@ import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from functools import wraps
+from importlib.util import find_spec
 from typing import Callable, Iterator
 
-from . import state
+from . import state, memory_view
 
 LIVE_ID = "live"
 
@@ -69,10 +71,55 @@ CREATE TABLE IF NOT EXISTS messages(
 );
 """
 
-try:
-    import sqlite_vec
-except Exception:  # pragma: no cover - 扩展缺失时降级词面召回
-    sqlite_vec = None  # type: ignore[assignment]
+class _VectorLibrary:
+    """The pinned sqlite-vec wheel ships vec0 next to its package initializer."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def load(self, connection: sqlite3.Connection) -> None:
+        # Match sqlite_vec.loadable_path(): SQLite supplies the platform suffix.
+        connection.load_extension(os.fspath(self.path))
+
+
+def _vector_library():
+    # Importing sqlite_vec 0.1.9 pulls in NumPy solely for register_numpy().
+    # The app needs the native SQL functions, never that array adapter.
+    try:
+        spec = find_spec("sqlite_vec")
+        if spec and spec.origin and spec.submodule_search_locations is not None:
+            package = Path(spec.origin).parent
+            suffix = {"darwin": ".dylib", "win32": ".dll"}.get(sys.platform, ".so")
+            if package.is_absolute() and (package / ("vec0" + suffix)).is_file():
+                return _VectorLibrary(package / "vec0")
+    except (ImportError, OSError, ValueError):
+        pass
+    # Nonstandard layouts (including frozen importers without a physical
+    # origin) must resolve the library using the vendor's own loader.
+    try:
+        import sqlite_vec as vendor
+        return vendor
+    except (ImportError, OSError):
+        return None
+
+
+sqlite_vec = _vector_library()
+
+
+def _enable_vectors(connection: sqlite3.Connection) -> None:
+    if sqlite_vec is None:
+        return
+    try:
+        connection.enable_load_extension(True)
+    except (AttributeError, sqlite3.Error):
+        return  # SQLite without extension support can still use lexical recall.
+    try:
+        sqlite_vec.load(connection)
+    except (ImportError, OSError, sqlite3.Error):
+        pass
+    finally:
+        # If this fails, conn() closes the handle instead of publishing it.
+        connection.enable_load_extension(False)
 
 
 def _db_path():
@@ -87,12 +134,12 @@ def conn() -> sqlite3.Connection:
             _db_path().parent.mkdir(parents=True, exist_ok=True)
             _prepare_database()
             c = _connect(_db_path())
-            if sqlite_vec is not None:
-                try:
-                    c.enable_load_extension(True)
-                    sqlite_vec.load(c)
-                except Exception:
-                    pass
+            try:
+                _enable_vectors(c)
+                memory_view.install(c)
+            except Exception:
+                c.close()
+                raise
             _conn = c
         return _conn
 

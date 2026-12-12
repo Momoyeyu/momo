@@ -8,12 +8,14 @@
   },
   "scripts": {
     "start": "node src/index.mjs",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "bundle:mcp": "node scripts/bundle-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "silk-wasm": "3.7.1"
   }
 }

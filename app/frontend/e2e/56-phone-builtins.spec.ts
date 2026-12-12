@@ -1,5 +1,6 @@
 import {test,expect} from './fixtures';
 import {bootChat,readState,writeState,useStateRestore} from './helpers';
+import {phoneEvents} from './phoneEvents';
 
 test.use({timezoneId:'America/New_York'});
 test.afterEach(useStateRestore());
@@ -11,10 +12,12 @@ test('phone centers the notebook icon and keeps installed apps visible when retu
  await writeState(request,state);
  let channelAvailable=false;
  let channelInstalled=true;
+ const events=await phoneEvents(page,request);
  let snapshotGate: Promise<void> | undefined;
  await page.route('**/api/phone?**',async r=>{
   await snapshotGate;
   await r.fulfill(channelAvailable?{json:{
+  ...events.version,
   apps:channelInstalled?[{id:'momo-qq',provider:'qq',name:'QQ',enabled:true,pending:1}]:[],accountKey:'qq-fixture',
   pending:0,conversations:[],messages:[],operations:[],hasMore:false,nextBefore:null,activity:null,
   }}:{status:503});
@@ -41,6 +44,7 @@ test('phone centers the notebook icon and keeps installed apps visible when retu
  await phone.getByRole('button',{name:'返回',exact:true}).click();
  await expect(phone.getByRole('button',{name:'时钟',exact:true})).toBeVisible();
  channelAvailable=true;
+ await events.changed("account");
  await expect(phone.locator('.phone-app')).toHaveText(['记事本','时钟','QQ']);
 
  const qq=phone.getByRole('button',{name:'QQ',exact:true});
@@ -59,6 +63,7 @@ test('phone centers the notebook icon and keeps installed apps visible when retu
  } finally {
   channelInstalled=false;
   resumeSnapshot();
+  await events.changed("account");
  }
  await expect(qq).toHaveCount(0);
 });

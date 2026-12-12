@@ -74,13 +74,6 @@ def set_enabled(key, enabled):
     # Publish disabled before waiting for runtime cleanup. A failed stop leaves
     # admission closed; repeating disable retries reclamation.
     if not enabled:
-        from .native_control import native_control
-        if native_control.plugin == key:
-            native_control.stop("disabled")
-        if key == 'browser':
-            from .browser import browser
-            browser.stop('disabled')
-        else:
-            from .computer import computer
-            computer.stop('disabled')
+        from .activity_lifecycle import disable
+        disable(key)
     return snapshot()

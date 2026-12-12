@@ -11,7 +11,7 @@ const workers = new Map<string, {child: ReturnType<typeof spawn>; queue:{accept:
 function call(directory: string, path: string, method = 'GET', body?: unknown, options = {}): Promise<Result> {
   let worker = workers.get(directory);
   if (!worker) {
-    const child = spawn(join(backend, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'), [join(backend, 'tests/helpers/onboarding_request.py')], {env:{...process.env, PYTHONIOENCODING:'utf-8', MOMO_ONBOARDING_BRIDGE:'1'}});
+    const child = spawn(join(backend, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'), [join(backend, 'tests/helpers/onboarding_request.py')], {env:{...process.env, MOMO_DATA_DIR:directory, PYTHONIOENCODING:'utf-8', MOMO_ONBOARDING_BRIDGE:'1'}});
     worker = {child, queue:[]}; workers.set(directory, worker);
     const own = worker;
     let buffer = '', err = '';

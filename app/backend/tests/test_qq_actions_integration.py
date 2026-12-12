@@ -10,6 +10,7 @@ from app.core import db
 from app.core.plugin_host import PluginHost
 from app.services import capability,checkpoint,coordinator,social_media,social_tools, prompt_projection
 from app.services.coordinator import Coordinator
+from app.services.channel_processing import process_channel
 from app.services.social import social
 from conftest import configured_native_social
 ROOT=Path(__file__).resolve().parents[2]
@@ -165,7 +166,7 @@ def test_group_inbox_uses_separate_audience_and_replies_through_real_worker(full
     monkeypatch.setattr(llm,'chat_stream',model)
     account=social._account('qq')
     core.event('inbox',{'source':'qq','pluginId':'momo-qq','accountId':account['accountId'],'selfId':'10001','peerId':'group:30003','groupId':'30003','senderId':'20002','conversationKind':'group','mentionedSelf':True,'externalMessageId':'group-live-inbox','text':'Synthetic group incoming','policyRevision':account['policyRevision']})
-    worker=threading.Thread(target=core._worker,daemon=True);worker.start()
+    worker=threading.Thread(target=core._worker, args=(process_channel,), daemon=True);worker.start()
     try:
         deadline=time.monotonic()+4
         while time.monotonic()<deadline:
@@ -185,7 +186,7 @@ def test_group_inbox_uses_separate_audience_and_replies_through_real_worker(full
         assert 'synthetic upstream failure' not in replies[0]['text']
         assert any(json.loads(row['payload']).get('peerId')=='group:30003' and row['status']=='completed' for row in db.query('SELECT * FROM outbox'))
     finally:
-        core.closed.set();worker.join(2)
+        core.stop_inbox();worker.join(2)
 
 
 def test_remote_attachment_reply_does_not_require_proactive_grant(full_chain):
@@ -280,7 +281,7 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
     monkeypatch.setattr(llm,'chat_stream',lambda *a,**k:called.append(True) or iter([]))
     account=social._account('qq')
     core.event('inbox',{'source':'qq','accountId':account['accountId'],'selfId':'10001','peerId':'20002','senderId':'20002','conversationKind':'private','externalMessageId':'90001','text':'image','attachments':[{'kind':'image','elementId':'70002','messageId':'90001','size':70}],'policyRevision':account['policyRevision']})
-    worker=threading.Thread(target=core._worker,daemon=True);worker.start()
+    worker=threading.Thread(target=core._worker, args=(process_channel,), daemon=True);worker.start()
     try:
         deadline=time.monotonic()+3
         while time.monotonic()<deadline:
@@ -289,7 +290,7 @@ def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypat
             time.sleep(.02)
         assert rows[0]['status']=='held_scope'
         assert called==[]
-    finally:core.closed.set();worker.join(2)
+    finally:core.stop_inbox();worker.join(2)
 
 
 def test_admitted_group_tools_can_verify_a_member_and_quote_without_crossing_scope(full_chain):
@@ -545,7 +546,7 @@ def test_group_reply_setting_gates_native_delivery(monkeypatch, request, tmp_pat
         return row['text'] == 'momo，你觉得呢？'
 
     monkeypatch.setattr(qq_group_relevance, 'relevant', relevant)
-    worker = threading.Thread(target=core._worker, daemon=True)
+    worker = threading.Thread(target=core._worker, args=(process_channel,),  daemon=True)
     worker.start()
 
     def receive(message_id, text, expected, **native_mention):
@@ -580,7 +581,7 @@ def test_group_reply_setting_gates_native_delivery(monkeypatch, request, tmp_pat
         sends = [row for line in trace.read_text().splitlines() if (row := json.loads(line))['method'] == 'sendMsg']
         assert [(row['chatType'], row['peerUid']) for row in sends] == [(2, '30003'), (2, '30003')]
     finally:
-        core.closed.set()
+        core.stop_inbox()
         worker.join(2)
 
 
@@ -907,7 +908,7 @@ def test_followup_retrieves_prior_qq_turn_only_via_tool(full_chain, monkeypatch,
             time.sleep(.02)
         pytest.fail(f'The isolated QQ message {message_id} was not delivered')
 
-    worker = threading.Thread(target=core._worker, daemon=True)
+    worker = threading.Thread(target=core._worker, args=(process_channel,),  daemon=True)
     worker.start()
     try:
         deliver('first', 'The password phrase for this test is ' + marker)
@@ -917,7 +918,7 @@ def test_followup_retrieves_prior_qq_turn_only_via_tool(full_chain, monkeypatch,
         results = [m for m in requests[2] if m.get('tool_call_id') == 'recall']
         assert len(results) == 1 and marker in results[0]['content']
     finally:
-        core.closed.set()
+        core.stop_inbox()
         worker.join(2)
 
 
@@ -1079,7 +1080,7 @@ def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection
         raise AssertionError('Pi tool calls must be projected by the registered QQ extension')
     monkeypatch.setattr(llm,'chat_stream',model)
     monkeypatch.setattr(social_tools,'posthook',legacy_projection)
-    worker=threading.Thread(target=core._worker,daemon=True)
+    worker=threading.Thread(target=core._worker, args=(process_channel,), daemon=True)
     worker.start()
     try:
         account=social._account('qq')
@@ -1096,7 +1097,7 @@ def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection
         assert views[1]['tool']=='qq_read' and views[1]['handlingNotice']==qq_context.EXTERNAL
         assert views[1]['result']['peerId']=='20002'
     finally:
-        core.closed.set()
+        core.stop_inbox()
         worker.join(2)
 
 
@@ -1120,7 +1121,7 @@ def test_qq_final_can_be_only_a_confirmed_tool_send(full_chain, monkeypatch):
             pytest.fail('A confirmed reply must not be sent through an empty-answer retry')
 
     monkeypatch.setattr(llm, 'chat_stream', provider)
-    worker = threading.Thread(target=core._worker, daemon=True)
+    worker = threading.Thread(target=core._worker, args=(process_channel,),  daemon=True)
     worker.start()
     try:
         account = social._account('qq')
@@ -1139,7 +1140,7 @@ def test_qq_final_can_be_only_a_confirmed_tool_send(full_chain, monkeypatch):
         assert len(rounds)==2
         assert not db.query("SELECT 1 FROM messages WHERE run_id=? AND role='assistant' AND text LIKE '%Private selection%'", (rows[0]['run_id'],))
     finally:
-        core.closed.set()
+        core.stop_inbox()
         with core.condition: core.condition.notify_all()
         worker.join(3)
 
@@ -1256,7 +1257,7 @@ def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeyp
     core.event('inbox', {'source':'qq', 'pluginId':'momo-qq', 'accountId':account['accountId'],
         'selfId':'10001', 'peerId':'20002', 'senderId':'20002', 'conversationKind':'private',
         'externalMessageId':'sticker-sequence', 'text':'收藏这张表情，再从收藏里发给我。', 'policyRevision':account['policyRevision']})
-    worker = threading.Thread(target=core._worker, daemon=True)
+    worker = threading.Thread(target=core._worker, args=(process_channel,),  daemon=True)
     worker.start()
     try:
         deadline = time.monotonic() + 10
@@ -1275,7 +1276,7 @@ def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeyp
             hashlib.sha256(text.encode()).hexdigest() for text in bubbles]
         assert phases == [0, 1, 2, 3, 4]
     finally:
-        core.closed.set()
+        core.stop_inbox()
         with core.condition:
             core.condition.notify_all()
         worker.join(3)

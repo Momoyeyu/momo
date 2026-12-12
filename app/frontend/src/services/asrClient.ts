@@ -1,5 +1,5 @@
 import { runtime, desktop, type Runtime } from "./runtime";
-// 内置 SenseVoice WebSocket client; recognition and VAD run in the application backend.
+// SenseVoice uses the same event protocol over a native port or a browser socket.
 import { ServiceError } from "../lib/errors";
 
 export interface AsrEvents {
@@ -51,7 +51,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
 }
 
 class BuiltinAsr implements AsrEngine {
-  private ws: WebSocket | null = null;
+  private channel?: AudioChannel;
   private closing = false;
 
   constructor(
@@ -60,21 +60,16 @@ class BuiltinAsr implements AsrEngine {
   ) {}
 
   connect(): Promise<void> {
-    if (desktop()) return runtime().then(rt => this.connectRuntime(rt));
-    return this.connectRuntime({baseUrl: ""});
+    if (desktop()) return runtime().then((rt) => this.connectRuntime(rt));
+    return this.connectRuntime({ baseUrl: "" });
   }
 
   private connectRuntime(rt: Runtime): Promise<void> {
     this.closing = false;
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(rt.baseUrl ? `${rt.baseUrl.replace(/^http/, "ws")}/api/asr/stream` : this.url);
-      if (rt.token) ws.onopen = () => ws.send(JSON.stringify({type: "authenticate", token: rt.token}));
-      ws.binaryType = "arraybuffer";
-      this.ws = ws;
-      ws.onmessage = (ev: MessageEvent) => {
-        if (typeof ev.data !== "string") return;
-        const msg = parseBuiltinEvent(ev.data);
+      const onMessage = (text: string) => {
+        const msg = parseBuiltinEvent(text);
         if (!msg) return;
         if (this.closing && msg.type !== "finalized") return;
         switch (msg.type) {
@@ -93,7 +88,7 @@ class BuiltinAsr implements AsrEngine {
           case "finalized":
             // finalize 的应答：可以安全关闭
             try {
-              ws.close(1000);
+              channel.close();
             } catch {
               // 已关闭
             }
@@ -111,57 +106,77 @@ class BuiltinAsr implements AsrEngine {
             break;
         }
       };
-      ws.onerror = () => {
+      const onClose = (code: number) => {
+        if (this.channel === channel) this.channel = undefined;
         if (!settled) {
           settled = true;
-          reject(new ServiceError("asr", "unreachable"));
-        }
-      };
-      ws.onclose = (ev) => {
-        this.ws = null;
-        if (!settled) {
-          settled = true;
-          reject(new ServiceError("asr", "unreachable", ev.code));
+          reject(new ServiceError("asr", "unreachable", code));
         } else if (!this.closing) {
           // ready 后被动断开：交给上层收尾
-          this.events.onClose?.(ev.code);
+          this.events.onClose?.(code);
         }
       };
+      const channel: AudioChannel = rt.native
+        ? rt.native.microphone(onMessage, onClose)
+        : browserMicrophone(rt, this.url, onMessage, onClose);
+      this.channel = channel;
     });
   }
 
   send(pcm: Uint8Array): void {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN || this.closing) return;
-    const buf =
-      pcm.byteOffset === 0 && pcm.byteLength === pcm.buffer.byteLength
-        ? pcm.buffer
-        : pcm.slice().buffer;
-    ws.send(buf as ArrayBuffer);
+    if (!this.closing) this.channel?.send(pcm);
   }
 
   close(): void {
-    const ws = this.ws;
-    if (!ws || this.closing) return;
+    const channel = this.channel;
+    if (!channel || this.closing) return;
     this.closing = true;
+    // Allow the recognizer to flush VAD before releasing the channel.
     try {
-      if (ws.readyState === WebSocket.OPEN) {
-        // finalize：让服务端把 VAD 里的尾段吐出来再断开
-        ws.send(JSON.stringify({ type: "finalize" }));
-        setTimeout(() => {
-          try {
-            ws.close(1000);
-          } catch {
-            // 已关闭
-          }
-        }, 400);
-      } else {
-        ws.close(1000);
-      }
-    } catch {
-      // 忽略二次关闭
+      channel.finalize();
+    } finally {
+      setTimeout(() => channel.close(), 400);
     }
   }
+}
+
+interface AudioChannel {
+  send(bytes: Uint8Array): void;
+  finalize(): void;
+  close(): void;
+}
+
+function browserMicrophone(
+  rt: Runtime,
+  url: string,
+  message: (text: string) => void,
+  close: (code: number) => void,
+): AudioChannel {
+  const socket = new WebSocket(
+    rt.baseUrl ? rt.baseUrl.replace(/^http/, "ws") + "/api/asr/stream" : url,
+  );
+  if (rt.token)
+    socket.onopen = () =>
+      socket.send(JSON.stringify({ type: "authenticate", token: rt.token }));
+  socket.binaryType = "arraybuffer";
+  socket.onmessage = (event) => {
+    if (typeof event.data === "string") message(event.data);
+  };
+  socket.onclose = (event) => close(event.code);
+  return {
+    send(bytes) {
+      if (socket.readyState === WebSocket.OPEN)
+        socket.send(bytes as Uint8Array<ArrayBuffer>);
+    },
+    finalize() {
+      if (socket.readyState === WebSocket.OPEN)
+        socket.send(JSON.stringify({ type: "finalize" }));
+      else socket.close(1000);
+    },
+    close() {
+      socket.close(1000);
+    },
+  };
 }
 
 /** Only the application's built-in recognizer is used. */

@@ -1,4 +1,5 @@
 import {afterEach, expect, it, vi} from 'vitest';
+import type {ReplyFrame, RequestFrame, RuntimeInfo} from '../../../contracts/runtime';
 afterEach(() => {vi.unstubAllGlobals(); vi.resetModules();});
 it('routes desktop requests with header capability and preserves request headers', async () => {
   vi.stubGlobal('window', {momoDesktop: {getRuntime: async () => ({baseUrl: 'http://127.0.0.1:49152', token: 'private'})}});
@@ -37,4 +38,41 @@ it('allows explicit retry after startup failure without falling back to Web', as
   const {runtime} = await import('./runtime');
   await expect(runtime()).rejects.toThrow('Backend startup timed out');
   await expect(runtime()).resolves.toMatchObject({token:'private'});
+});
+
+it('does not begin a handshake for an already aborted request', async () => {
+  const getRuntime = vi.fn();
+  vi.stubGlobal('window', {momoDesktop: {getRuntime}});
+  const {runtimeFetch} = await import('./runtime');
+  await expect(runtimeFetch('/api/state', {signal: AbortSignal.abort()})).rejects.toMatchObject({name:'AbortError'});
+  expect(getRuntime).not.toHaveBeenCalled();
+});
+
+it('cancels one waiting caller immediately while sharing the native handshake with another', async () => {
+  let open!: (value: RuntimeInfo) => void;
+  let reply!: (frame: ReplyFrame) => void;
+  const getRuntime = vi.fn(() => new Promise<RuntimeInfo>(resolve => { open = resolve; }));
+  const postRuntime = vi.fn((frame: RequestFrame) => {
+    reply({type:'response', id:frame.id, status:204, end:true});
+  });
+  vi.stubGlobal('window', {momoDesktop: {
+    getRuntime, postRuntime,
+    onRuntimeReply(listener: typeof reply) { reply = listener; return () => {}; },
+  }});
+  const {runtimeFetch} = await import('./runtime');
+  const controller = new AbortController();
+  const cancelled = runtimeFetch('/api/state', {signal:controller.signal});
+  const second = runtimeFetch('/api/memories');
+  const timeout = new DOMException('Request deadline reached', 'TimeoutError');
+  controller.abort(timeout);
+  const observed = await Promise.race([
+    cancelled.catch(reason => reason), new Promise(resolve => setTimeout(resolve, 0)),
+  ]);
+  expect(postRuntime).not.toHaveBeenCalled();
+  open({transport:'message-port', instanceId:'test'});
+  expect((await second).status).toBe(204);
+  expect(observed).toBe(timeout);
+  expect(getRuntime).toHaveBeenCalledOnce();
+  expect(postRuntime).toHaveBeenCalledOnce();
+  expect(postRuntime.mock.calls[0][0]).toMatchObject({type:'request', id:1});
 });

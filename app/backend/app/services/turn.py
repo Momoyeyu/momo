@@ -9,10 +9,11 @@ from ..core import db, llm, mcp
 from ..core.reply_boundaries import continuation_text
 from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
-from . import checkpoint, compress, intro, memory, onboarding, pi_transport, prompt_projection, vision
+from . import checkpoint, intro, memory, onboarding, pi_transport, prompt_projection, vision
 from .capability import TOOLS, builtin_names, run_call
 from .reply_presentation import ReplyPresenter, clean_game_acknowledgement
-from .request_budget import CONTEXT_CAPACITY_ERRORS, RequestBudget, fit_pending_observation as _fit_pending_observation
+from .run_context import CoordinationError, current_run
+from .request_budget import CONTEXT_CAPACITY_ERRORS, RequestBudget
 
 MAX_ROUNDS = 5
 
@@ -20,7 +21,6 @@ MAX_ROUNDS = 5
 def _event_revoked(validate_event, *, refresh=False):
     if validate_event is None:
         return False
-    from .coordinator import CoordinationError
     try:
         validate_event(refresh=refresh)
     except (ValueError, CoordinationError):
@@ -83,8 +83,7 @@ def _run_turn(
     gen = checkpoint.generation() if expected_generation is None else expected_generation
     if checkpoint.generation() != gen or _event_revoked(validate_event,refresh=True):
         return
-    if source == "meeting":
-        onboarding.status()  # Only local input participates in first-meeting identity.
+    expects_name = source == "meeting" and onboarding.expects_name(allow_new=first_meeting)
     state = load_state()
     # Capture before building the prompt: a load/new session during assembly
     # must invalidate the whole turn, not authorize its old context in a new scene.
@@ -127,9 +126,11 @@ def _run_turn(
     try:
         if image_ids:
             vision.bind(active_run_id, image_ids, checkpoint.audience())
-        direction = onboarding.resolve(text, gen, at, allow_new=first_meeting) if source == "meeting" and observation is None else None
-        if direction:
-            messages.insert(-1, {"role": "system", "content": direction})
+        if expects_name and observation is None:
+            from .coordinator import runtime
+            direction = onboarding.resolve(text, gen, at, allow_new=first_meeting, reasoning_lock=runtime.reasoning_lock)
+            if direction:
+                messages.insert(-1, {"role": "system", "content": direction})
         game_event = observation is not None and observation.get("kind") == "minecraft"
         restricted = intro.restricted()
         local_chat = source == "meeting" and checkpoint.audience() == "owner" and not restricted
@@ -162,7 +163,7 @@ def _run_turn(
         checkpoint.discard_unanswered_turn(gen, at)
         yield _error(str(e))
     finally:
-        if source == "meeting":
+        if expects_name and observation is None:
             onboarding.settle_reply(at)
         # Also handles setup exceptions, empty/control-only responses and close.
         checkpoint.discard_unanswered_turn(gen, at)
@@ -197,9 +198,9 @@ def react(
     import logging
     import uuid
     from ..core import state as state_store
-    from . import capability, computer_tools, preferences_tools
+    from . import capability, computer_tools, preferences_tools, state as settings
     from .context_policy import fingerprint
-    from .coordinator import runtime, current_run
+    from .coordinator import runtime
     from .minecraft import minecraft
     from .native_control import native_control
     from .prefix_budget import foreground_scope
@@ -372,7 +373,8 @@ def react(
             raise llm.LlmError("Mismatched Pi extension binding")
         with (memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
-              preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append)):
+              preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append,
+                                           session=runtime, notify=settings.notify)):
             result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
         try:
             content = json.loads(result["content"])
@@ -405,12 +407,13 @@ def react(
     if cancelled(refresh=True):
         return
     try:
-        with pi_transport.session(start) as run:
+        wire = pi_transport.DialogueWire(start)
+        with pi_transport.session(wire.start) as run:
             for frame in run.packets(lambda: released or presenter.interrupted or cancelled()):
                 if frame["type"] == "request":
                     method, params, request_id = frame["method"], frame["params"], frame["id"]
                     if method == "prepare":
-                        run.send("result", id=request_id, result=prepare(params))
+                        run.send("result", id=request_id, result=wire.prepare(params, prepare))
                     elif method == "authorize_session_read":
                         allowed = (params.get("name") in admitted_session_reads and not ack_only and
                                    not observation_only and not intro.restricted() and

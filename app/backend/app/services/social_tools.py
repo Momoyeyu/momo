@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from . import mods
 from .social import social
-from .coordinator import runtime
+from .plugin_session import runtime
 from .qq_context import EXTERNAL
 
 S = {'type':'string'}
@@ -86,7 +86,7 @@ def _available_part(kind, version, local):
 
 def declarations(*, source='meeting'):
     from . import checkpoint
-    from .coordinator import current_run
+    from .run_context import current_run
     from ..core import db
 
     version = mods.integration_version('momo.qq')

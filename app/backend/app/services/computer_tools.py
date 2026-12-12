@@ -1,21 +1,18 @@
 """Local-owner tools and one-use pixel projection into the existing reasoning loop."""
 import base64
 import json
-import threading
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
-from .coordinator import runtime, current_run
-from . import checkpoint, vision
+from .coordinator import runtime
+from .run_context import current_run
+from . import checkpoint
+from . import observation, vision
+from .observation import _lock, _pending, capture_scope as capture_scope
 from ..core import state
 from ..core.plugin_host import HostError
 from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
 NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED'])
-_capture_edge = ContextVar('computer_capture_edge',default=1536)
-_pending = {}
-_lock = threading.RLock()
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
@@ -62,40 +59,11 @@ def retire_game_observations(messages):
 
 
 def require_local(*, allow_focus=False):
-    # interrupt_hold reserves attention for this local run; it only blocks phone work.
-    rid = current_run.get()
-    activity = runtime.activity or {}
-    if (not rid or not runtime.started or not runtime.valid_run(rid) or activity.get('runId') != rid
-            or activity.get('source') != 'meeting' or checkpoint.audience() != 'owner'
-            or (runtime.focus and not allow_focus) or runtime.restoring):
-        raise ValueError('Local active owner run required')
-    return rid
+    return observation.require_local(runtime, allow_focus=allow_focus)
 
 
 def stage(raw, validate):
-    rid = require_local()
-    validate()
-    data,w,h,_ = vision.normalize(raw,max_edge=_capture_edge.get())
-    token = object()
-    with _lock:
-        # Only one latest observation per run, never persistent image/history storage.
-        for key,value in list(_pending.items()):
-            if value[0] < time.monotonic(): _pending.pop(key,None)
-        if len(_pending) >= 8 and rid not in _pending: raise ValueError('Observation capacity')
-        _pending[rid] = (time.monotonic()+15,data,w,h,validate,token)
-    def expire():
-        with _lock:
-            if rid in _pending and _pending[rid][-1] is token: _pending.pop(rid,None)
-    timer = threading.Timer(15,expire); timer.daemon=True; timer.start()
-    return {"width":w,"height":h}
-
-
-@contextmanager
-def capture_scope(max_edge):
-    if max_edge not in (1536,1024,512):raise ValueError("Invalid observation resolution")
-    token=_capture_edge.set(max_edge)
-    try:yield
-    finally:_capture_edge.reset(token)
+    return observation.stage(require_local(), raw, validate)
 
 
 def capture_budget(call,max_edge=1536):
@@ -340,7 +308,7 @@ def execute(name,args):
             from .minecraft import minecraft
             from .minecraft import MinecraftError
             from pydantic import ValidationError
-            from ..api.minecraft import Action,TaskCommand
+            from ..models.minecraft import Action, TaskCommand
             if args.get('action') in {'play','chat','follow'} and 'args' in args:
                 nested=args['args'];allowed=set(Action.model_fields)-{'clientId','leaseId','generation','action'}
                 if not isinstance(nested,dict) or set(nested)-allowed or set(nested)&(set(args)-{'args'}):

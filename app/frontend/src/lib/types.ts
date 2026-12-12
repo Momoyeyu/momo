@@ -185,7 +185,7 @@ export interface ChatMessage {
 
 export type ChatStatus = "idle" | "listening" | "thinking" | "speaking";
 
-/** /api/state 持久化载荷（backend momo.yaml ↔ localStorage 缓存共用 schema）。
+/** 设置服务投影，编辑时只提交发生变化的字段。
  *  初始记忆（pin）与会话历史在 momo.db，不在此 schema。 */
 export interface PersistedState {
   settings: Settings;

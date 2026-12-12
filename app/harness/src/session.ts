@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Agent } from "../vendor/pi/packages/agent/src/agent.ts";
 import { SessionHooks } from "../vendor/pi/session-hooks.ts";
 import { SqliteSessionStore } from "./storage.ts";
@@ -47,6 +48,19 @@ function qqJournalMessage(message) {
   return {...message, content: text ? [{type:"text", text}] : []};
 }
 
+// The domain presenter already consumed local text deltas. It only needs
+// tool names for scheduling and a settled, public QQ reply at the end.
+function dialogueSummary(message, qq: boolean) {
+  const calls = message.content
+    .filter((part) => part.type === "toolCall")
+    .map(({ name }) => ({ type: "toolCall", name }));
+  return {
+    role: "assistant", stopReason: message.stopReason, usage: message.usage,
+    ...(message.errorMessage && { errorMessage: message.errorMessage }),
+    content: qq && !calls.length && message.stopReason === "stop" ? message.content : calls,
+  };
+}
+
 // Headless AgentSession assembly: keep upstream tool interception and Agent,
 // replace CLI resources, SessionManager persistence and compaction policies.
 export class AgentSession extends SessionHooks {
@@ -72,6 +86,7 @@ export class AgentSession extends SessionHooks {
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
   private readonly dialogueOnly: boolean;
+  private readonly dialogueWire: boolean;
   private readonly promptMessages = [];
   constructor(
     readonly params,
@@ -82,6 +97,7 @@ export class AgentSession extends SessionHooks {
   ) {
     super();
     this.dialogueOnly = params.eventMode === "dialogue" && !factories.length;
+    this.dialogueWire = this.dialogueOnly && params.dialogueWire === 2;
     this.schemas = params.tools ?? [];
     this.store = new SqliteSessionStore(params.dbPath, params.scope);
     this.manager = new SqliteSessionManager(this.store);
@@ -117,6 +133,7 @@ export class AgentSession extends SessionHooks {
         let compactBy: number | undefined;
         let canRecover = params.requestBudgetGuard === true;
         const round = this.round++;
+        let initialRequest = round === 0;
         let p;
         do {
           // The first model call can already contain completed exchanges. Negotiate
@@ -141,11 +158,25 @@ export class AgentSession extends SessionHooks {
             throw new Error("Bundled session tool collides with a domain declaration");
           }
           for (const offer of this.readOffers.values()) requested.push(offer.schema);
+          const rows = current.filter(m => m.role !== "system" || m.content).map(toWire);
+          const sameInput = this.dialogueWire && initialRequest && params.plainTextStart === true &&
+            !update.messages && isDeepStrictEqual(rows, params.messages);
+          initialRequest = false;
           p = await rpc("prepare", {
-            messages: current.filter(m => m.role !== "system" || m.content).map(toWire),
+            ...(this.dialogueWire && {dialogueWire: 2}),
+            ...(sameInput ? {initialMessages: true} : {messages: rows}),
             tools: requested, nativeReads: [...this.readOffers.keys()], round, canRecover,
             folded: projection.some(message => message.role === "compactionSummary"),
           });
+          if (this.dialogueWire && p?.initialMessages === true) {
+            if (!sameInput || p.messages !== undefined) throw new Error("Invalid initial message reference");
+            p = { ...p, messages: params.messages };
+          }
+          if (this.dialogueWire && p?.initialCatalog === true) {
+            if (p.tools !== undefined || p.bindings !== undefined || p.readOnlyTools !== undefined)
+              throw new Error("Invalid initial catalog reference");
+            p = { ...p, tools: params.tools };
+          }
           compactBy = p?.compactBy;
           if (compactBy !== undefined && (!canRecover || !Number.isSafeInteger(compactBy) || compactBy < 1)) {
             throw new Error("Invalid host compaction request");
@@ -332,11 +363,17 @@ export class AgentSession extends SessionHooks {
       }
       // The built-in dialogue hooks never query partial prompt history.
       // Publish all initial entries atomically before the first model call.
-      if (this.dialogueOnly && !this.round) this.promptMessages.push(journal);
-      else this.manager.appendMessage(journal);
+      if (this.dialogueOnly && !this.round) {
+        this.promptMessages.push(journal);
+        // Historical assistant rows go through Pi hooks and storage once.
+        // They are not new model outputs or foreground usage observations.
+        if (this.dialogueWire) return;
+      } else this.manager.appendMessage(journal);
       if (this.dialogueOnly && msg.role !== "assistant") return;
-      this.emit({ type: "message_end", message: durable(msg) });
+      const summary = this.dialogueWire ? dialogueSummary(journal, this.params.source === "qq") : durable(msg);
+      this.emit({ type: "message_end", message: summary });
     } else if (event.type === "message_update") {
+      if (this.dialogueWire && (this.params.source === "qq" || this.prepared?.callbackModel)) return;
       const { type, delta, contentIndex } = event.assistantMessageEvent;
       if (type === "text_delta")
         this.emit({ type: event.type, assistantMessageEvent: { type, delta, contentIndex } });

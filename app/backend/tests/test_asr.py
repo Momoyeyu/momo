@@ -183,3 +183,41 @@ def test_status_rejects_truncated_model_without_loading_or_hashing(tmp_path, mon
     monkeypatch.setattr(asr, "_ensure_onnxruntime_lib", lambda: pytest.fail("status must not load native runtimes"))
     assert not asr.ready()
     assert "sense-voice/model.int8.onnx" in asr.missing_models()
+
+
+def test_lazy_array_runtime_keeps_partial_pcm_and_decodes_completed_segments(stub_models, monkeypatch):
+    from types import SimpleNamespace
+
+    frames = []
+    segments = []
+
+    class Vad:
+        def accept_waveform(self, samples):
+            frames.append(samples.copy())
+            segments.append(SimpleNamespace(samples=samples))
+
+        def is_speech_detected(self):
+            return bool(segments)
+
+        def empty(self):
+            return not segments
+
+        @property
+        def front(self):
+            return segments[0]
+
+        def pop(self):
+            segments.pop(0)
+
+    monkeypatch.setattr(asr, "_vad", Vad)
+    session = asr.AsrSession("zh")
+    monkeypatch.setattr(session, "_transcribe", lambda samples: str(len(samples)))
+    try:
+        assert session.feed(b"\x00\x40" * 256) == []
+        assert session.feed(b"\x00\xc0" * 256) == [
+            {"type": "speech_started"},
+            {"type": "transcript", "text": "512"},
+        ]
+        assert list(frames[0]) == [0.5] * 256 + [-0.5] * 256
+    finally:
+        session.close()

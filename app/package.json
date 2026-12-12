@@ -5,21 +5,22 @@
   "author": "momoyeyu",
   "license": "MIT",
   "private": true,
-  "version": "0.3.4",
-  "main": ".desktop/main/index.js",
+  "version": "0.4.0",
+  "main": ".desktop/desktop/main/index.js",
   "packageManager": "pnpm@12.6.0",
   "scripts": {
     "dev": "pnpm build:shell && electron-forge start",
     "build:shell": "tsc -p desktop/tsconfig.json",
     "typecheck": "tsc -p desktop/tsconfig.json --noEmit",
-    "test:shell": "pnpm build:shell && node --test .desktop/test/*.test.js",
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "test:shell": "pnpm build:shell && node --test .desktop/desktop/test/*.test.js .desktop/core/test/*.test.js",
     "build:backend": "node scripts/python.mjs freeze-backend.py",
     "prepare:models": "node scripts/python.mjs prepare-models.py",
     "build": "pnpm build:shell && electron-forge make",
     "build:macos": "pnpm build",
     "test:native": "node desktop/test/native-smoke.mjs",
-    "format": "prettier --write desktop forge.config.cjs",
-    "format:check": "prettier --check desktop forge.config.cjs"
+    "format": "prettier --write desktop core contracts forge.config.cjs",
+    "format:check": "prettier --check desktop core contracts forge.config.cjs"
   },
   "devDependencies": {
     "@electron-forge/cli": "8.0.1",

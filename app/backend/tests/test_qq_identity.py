@@ -79,6 +79,7 @@ def test_quote_wake_requires_accepted_message_in_same_group():
 @pytest.mark.parametrize(("related", "change", "expected"), [
     (True, None, "queued"), (False, None, "observed"), (True, "revoke", "observed"),
     (True, "lease_expires", "observed"), (True, "full_inbox", "observed"),
+    (True, "lease_replaced", "observed"), (True, "generation", "observed"),
 ])
 def test_group_review_stays_silent_until_approved_and_current(monkeypatch, related, change, expected):
     from app.services import qq_group_relevance
@@ -113,6 +114,11 @@ def test_group_review_stays_silent_until_approved_and_current(monkeypatch, relat
             social.put("qq", {"permissions": {"groupProactiveReply": False}})
         elif change == "lease_expires":
             core.owner["expiresAt"] = time.monotonic() - 1
+        elif change == "lease_replaced":
+            core.owner["leaseId"] = "replacement"
+        elif change == "generation":
+            with db.tx() as conn:
+                conn.execute("UPDATE sessions SET generation=generation+1 WHERE id='live'")
         elif change == "full_inbox":
             with db.tx() as conn:
                 for i in range(127):
@@ -122,7 +128,7 @@ def test_group_review_stays_silent_until_approved_and_current(monkeypatch, relat
     finally:
         release.set()
         with core.condition:
-            assert core.condition.wait_for(lambda: core.group_review_thread is None, timeout=3)
+            assert core.condition.wait_for(lambda: not core.qq.reviews.busy, timeout=3)
     row = db.query("SELECT * FROM inbox WHERE raw_external_id='event-1'")[0]
     assert row["status"] == expected
     assert calls == ["event-1"]

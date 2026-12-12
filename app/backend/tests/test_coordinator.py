@@ -2,6 +2,7 @@ import threading
 import time
 from pathlib import Path
 import pytest
+from app.services.channel_processing import process_channel
 from app.core import db, state
 from app.core.instance_lock import InstanceLock
 from app.services.coordinator import Coordinator, CoordinationError
@@ -11,7 +12,7 @@ from app.services.coordinator import Coordinator, CoordinationError
 def core(monkeypatch):
     monkeypatch.setenv("MOMO_TEST_VIRTUAL", "1")
     instance = Coordinator()
-    instance.start()
+    instance.start(process_channel)
     instance.host.request(
         "plugins.configure",
         {"plugins": [{"id": "virtual", "type": "virtual", "enabled": True}]},
@@ -146,7 +147,7 @@ def test_late_external_receipt_is_fact_but_never_new_permission(core):
 def test_second_core_is_refused(core):
     other = Coordinator()
     with pytest.raises(RuntimeError, match="Another momo"):
-        other.start()
+        other.start(process_channel)
 
 
 def test_delayed_mcp_configuration_cannot_replace_newer_combined_state(monkeypatch):

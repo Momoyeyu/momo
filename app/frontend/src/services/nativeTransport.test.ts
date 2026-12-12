@@ -1,0 +1,121 @@
+import { expect, it, vi } from "vitest";
+import type { ReplyFrame, RequestFrame } from "../../../contracts/runtime";
+import { NativeTransport } from "./nativeTransport";
+
+function fixture() {
+  let reply!: (frame: ReplyFrame) => void;
+  const frames: RequestFrame[] = [];
+  const detach = vi.fn(),
+    disconnect = vi.fn();
+  const transport = new NativeTransport(
+    {
+      postRuntime: (data) => frames.push(data),
+      onRuntimeReply: (fn) => {
+        reply = fn;
+        return detach;
+      },
+    },
+    disconnect,
+  );
+  return { reply, frames, detach, disconnect, transport };
+}
+
+it("concurrent commands resolve by id and carry only approved metadata", async () => {
+  const { transport, frames, reply } = fixture();
+  const patch = transport.request("/api/state", {
+    method: "PATCH",
+    headers: {
+      "if-match": '"9"',
+      authorization: "forged",
+      "content-type": "application/json",
+    },
+    body: '{"lang":"zh"}',
+  });
+  const read = transport.request("/api/memories");
+  expect(frames[0]).toMatchObject({
+    command: "settings.apply",
+    ifMatch: '"9"',
+  });
+  expect(JSON.stringify(frames)).not.toContain("forged");
+  reply({
+    type: "response",
+    id: 2,
+    status: 200,
+    end: true,
+    body: new TextEncoder().encode("[]"),
+  });
+  reply({
+    type: "response",
+    id: 1,
+    status: 204,
+    end: true,
+    headers: { "x-momo-settings-revision": "10" },
+  });
+  expect(await (await read).json()).toEqual([]);
+  expect((await patch).headers.get("x-momo-settings-revision")).toBe("10");
+  await expect(transport.request("/api/not-published")).rejects.toThrow();
+});
+
+it("aborting an in-flight stream rejects the reader and releases the exchange exactly once", async () => {
+  const { transport, reply, frames } = fixture();
+  const controller = new AbortController();
+  const pending = transport.request("/api/chat", {
+    method: "POST",
+    signal: controller.signal,
+  });
+  reply({
+    type: "response",
+    id: 1,
+    status: 200,
+    end: false,
+    body: Uint8Array.of(97),
+  });
+  const reader = (await pending).body!.getReader();
+  expect((await reader.read()).value).toEqual(Uint8Array.of(97));
+  const next = reader.read();
+  controller.abort();
+  await expect(next).rejects.toMatchObject({ name: "AbortError" });
+  reply({ type: "response", id: 1, end: true });
+  expect(frames.filter((f) => f.type === "cancel")).toHaveLength(1);
+});
+
+it("a disconnected document fails requests, microphone and listener together", async () => {
+  const { transport, reply, detach, disconnect } = fixture();
+  const wait = transport.request("/api/state");
+  const close = vi.fn(),
+    speech = vi.fn();
+  const mic = transport.microphone(speech, close);
+  reply({ type: "speech", id: 2, text: "ready" });
+  mic.send(new Uint8Array([20, 40]));
+  mic.finalize();
+  reply({ type: "disconnected" });
+  await expect(wait).rejects.toThrow("disconnected");
+  expect(close).toHaveBeenCalledWith(1011);
+  expect(speech).toHaveBeenCalledWith("ready");
+  expect(detach).toHaveBeenCalledOnce();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("a large JSON body is sent lazily and reconstructs exact UTF-8 bytes", async () => {
+  const { transport, reply, frames } = fixture();
+  const body = JSON.stringify({ label: "你好".repeat(135000) });
+  const pending = transport.request("/api/state", { method: "PUT", body });
+  expect(frames).toHaveLength(1);
+  expect(frames[0]).toMatchObject({
+    command: "settings.replace",
+    upload: true,
+  });
+  const parts: Uint8Array[] = [];
+  for (let i = 0; i < 24; i++) {
+    reply({ type: "upload", id: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = frames.at(-1)!;
+    if (frame.type !== "body") throw Error("expected upload bytes");
+    expect(frame.body.byteLength).toBeLessThanOrEqual(262144);
+    parts.push(frame.body);
+    if (frame.end) break;
+  }
+  expect(Buffer.concat(parts).toString()).toBe(body);
+  reply({ type: "response", id: 1, status: 204, end: true });
+  expect((await pending).ok).toBe(true);
+});

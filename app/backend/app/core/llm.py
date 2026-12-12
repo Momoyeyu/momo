@@ -15,15 +15,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .model_error import LlmError
+
 if TYPE_CHECKING:
     from ..models import ChatMessage
 
 
 TIMEOUT = 60.0
-
-
-class LlmError(Exception):
-    """LLM 调用失败；str(e) 直接作为 SSE error 事件的 message。"""
 
 
 def _thinking_payload(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_reasoning: bool = False) -> None:

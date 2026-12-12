@@ -33,7 +33,7 @@ function Game() {
   return <App ready={ready} onPrepared={finishStartup} />;
 }
 
-// 先从 backend 恢复配置（momo.yaml 权威，含 key），失败也照常启动（localStorage 兜底）。
+// 先恢复应用配置。启动前只缓存语言与尚未确认的通用设置。
 // 随后从 backend 灌 live 会话转写（momo.db 权威：backlog/字幕重启后延续）。
 void runtime()
   .then(() => { startup.stage("restoring"); return bootPersist(); })

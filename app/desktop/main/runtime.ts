@@ -8,6 +8,7 @@ type Backend = {
 interface RuntimeOptions {
   createBackend(onFailure: () => void): Backend;
   active(): boolean;
+  loadWindow?(): Promise<void>;
   present(): Promise<void>;
   retry(error: unknown): Promise<boolean>;
   failed(isCurrent: () => boolean): void;
@@ -17,6 +18,7 @@ interface RuntimeOptions {
 export class DesktopRuntime {
   private backend?: Backend;
   private connection?: RuntimeConnection;
+  private readiness?: Promise<RuntimeConnection>;
   private stopping?: Promise<void>;
   private revision = 0;
 
@@ -30,10 +32,15 @@ export class DesktopRuntime {
     return Boolean(this.backend);
   }
 
-  connect(): Promise<RuntimeConnection> {
-    if (!this.options.active() || !this.connection || !this.backend)
-      return Promise.reject(new Error("Backend unavailable"));
-    return this.backend.start();
+  /** Static rendering may overlap startup, but no request can outrun the
+   * current process or acquire the port of a later retry. */
+  async connect(): Promise<RuntimeConnection> {
+    const pending = this.readiness;
+    if (!pending || !this.options.active()) throw Error("Backend unavailable");
+    const info = await pending;
+    if (this.readiness !== pending || !this.options.active())
+      throw Error("Backend unavailable");
+    return info;
   }
 
   async open(): Promise<void> {
@@ -54,12 +61,16 @@ export class DesktopRuntime {
           this.options.active();
         backend = this.options.createBackend(() => {
           if (!isCurrent()) return;
-          this.connection = undefined;
+          this.connection = this.readiness = undefined;
           this.options.failed(isCurrent);
         });
         this.backend = backend;
-        const connection = await backend.start();
-        if (!this.options.active() || attempt !== this.revision) return;
+        const ready = (this.readiness = backend.start());
+        const [connection] = await Promise.all([
+          ready,
+          this.options.loadWindow?.(),
+        ]);
+        if (!isCurrent() || ready !== this.readiness) return;
         this.connection = connection;
         await this.options.present();
         return;
@@ -81,7 +92,7 @@ export class DesktopRuntime {
 
   stop(): Promise<void> {
     ++this.revision;
-    this.connection = undefined;
+    this.connection = this.readiness = undefined;
     const backend = this.backend;
     if (!backend) return Promise.resolve();
     this.stopping ??= Promise.resolve()

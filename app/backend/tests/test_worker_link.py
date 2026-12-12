@@ -1,0 +1,171 @@
+"""The desktop bridge is private, bounded and independent of installed Node binaries."""
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+import json
+import threading
+
+import pytest
+
+from app.adapters.pipe import Pipe
+from app.core import worker_link
+from app.core.plugin_host import HostError, PluginHost
+from app.services import pi_transport
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    pi_transport.shutdown()
+    monkeypatch.setattr(PluginHost, "_start_stdio", lambda _: pytest.fail("Unexpected standalone host"))
+    monkeypatch.setattr(pi_transport._Connection, "_start_stdio",
+                        staticmethod(lambda: pytest.fail("Unexpected standalone Pi")))
+    frames = []
+    worker_link.install(frames.append)
+    yield frames
+    pi_transport.shutdown()
+    worker_link.shutdown()
+
+
+def _reply(frame, packet):
+    worker_link.receive({**frame, "op": "packet", "packet": packet})
+
+
+def test_no_desktop_bridge_leaves_standalone_launch_available():
+    assert worker_link.open_channel("plugin") is None
+    assert worker_link.open_channel("pi") is None
+
+
+def test_private_actors_cannot_cross_channels_or_deliver_after_close(desktop):
+    channel = worker_link.open_channel("pi")
+    opened = desktop[0]
+    _reply({**opened, "worker": "plugin"}, {"id": "forged"})
+    _reply({**opened, "channel": "other"}, {"id": "other"})
+    _reply(opened, {"id": "admitted"})
+    channel.close()
+    channel.close()
+    _reply(opened, {"id": "late"})
+    assert [packet["id"] for packet, _ in channel.packets()] == ["admitted"]
+    assert [frame["op"] for frame in desktop] == ["open", "close"]
+    with pytest.raises(ConnectionError):
+        channel.send({})
+
+
+@pytest.mark.parametrize("worker", ["pi", "plugin"])
+def test_limits_are_applied_to_the_serialized_packet_once(worker, monkeypatch):
+    data = BytesIO()
+    transport = Pipe(BytesIO(), data)
+    packet = {"text": "你好🎉"}
+    size = len(json.dumps(packet, separators=(",", ":"), ensure_ascii=False).encode())
+    monkeypatch.setitem(worker_link._REQUEST_LIMITS, worker, size)
+    worker_link.install(transport.send)
+    try:
+        channel = worker_link.open_channel(worker)
+        channel.send(packet)
+        written = data.tell()
+        with pytest.raises(ValueError, match="limit"):
+            channel.send({"text": packet["text"] + "."})
+        assert data.tell() == written
+    finally:
+        worker_link.shutdown()
+
+
+def test_pi_drop_aborts_once_and_unblocks_concurrent_mailboxes(desktop):
+    pi_transport.prewarm()
+    assert pi_transport._connection.process is None
+    with pi_transport.session({}) as first:
+        with pi_transport.session({}) as second:
+            assert first.conn is second.conn
+            _reply(desktop[0], {"type": "done", "runId": first.id})
+            assert list(first.packets(lambda: False)) == [{"type": "done", "runId": first.id}]
+        assert desktop[-1]["packet"] == {"type": "abort", "runId": second.id}
+    with pi_transport.session({}) as broken:
+        worker_link.shutdown()
+        with pytest.raises(pi_transport.HarnessDisconnected):
+            list(broken.packets(lambda: False))
+    assert sum(frame.get("packet", {}).get("type") == "abort" for frame in desktop) == 1
+
+
+def test_backpressure_retires_the_overflowing_endpoint_only(desktop, monkeypatch):
+    monkeypatch.setattr(worker_link, "_MAX_QUEUE_BYTES", 8)
+    other = worker_link.open_channel("plugin")
+    with pi_transport.session({}) as run:
+        _reply(desktop[1], {"type": "done", "runId": run.id})
+        with pytest.raises(pi_transport.HarnessDisconnected):
+            list(run.packets(lambda: False))
+        run.conn._reader.join(timeout=1)
+    assert desktop[-1]["op"] == "close" and desktop[-1]["channel"] == desktop[1]["channel"]
+    assert not other.closed
+
+
+class HostPeer:
+    """A synchronous transport sender; only the plugin reader may run callbacks."""
+    def __init__(self):
+        self.requests = []
+        self.events = []
+        self.waiting = threading.Event()
+        self.terminating = threading.Event()
+        self.shutdown_packet = None
+
+    def send(self, frame):
+        self.requests.append(frame)
+        if frame["op"] != "send":
+            return
+        packet = frame["packet"]
+        method = packet["method"]
+        if method == "wait":
+            self.waiting.set()
+        elif method == "shutdown":
+            self.shutdown_packet = frame
+            self.terminating.set()
+        else:
+            self.complete(frame, {"hostInstance": frame["channel"]} if method == "hello" else {})
+
+    @staticmethod
+    def complete(frame, result):
+        _reply(frame, {"v": 1, "id": frame["packet"]["id"], "ok": True, "result": result})
+
+
+@pytest.fixture
+def guest():
+    peer = HostPeer()
+    worker_link.install(peer.send)
+    host = PluginHost("probe-test", lambda *event: peer.events.append(event), lambda: 5, probe=True)
+    try:
+        host.start()
+        assert host.process is None and peer.requests[0].get("purpose") == "probe"
+        yield host, peer
+    finally:
+        worker_link.shutdown()
+        host.close()
+
+
+def test_plugin_death_resolves_waiters_and_pauses_attention_once(guest):
+    host, peer = guest
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(host.request, "wait")
+        assert peer.waiting.wait(timeout=1)
+        worker_link.receive({**peer.requests[0], "op": "closed"})
+        with pytest.raises(HostError, match="disconnected"):
+            pending.result(timeout=1)
+    host._reader_thread.join(timeout=1)
+    assert peer.events == [("host.paused", {"reason": "disconnected"})]
+    with pytest.raises(HostError, match="unavailable"):
+        host.request("status")
+    assert not host.pending
+
+
+def test_shutdown_is_exclusive_but_accepts_last_receipts(guest):
+    host, peer = guest
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        closing = [executor.submit(host.close) for _ in range(2)]
+        assert peer.terminating.wait(timeout=1)
+        with pytest.raises(HostError, match="unavailable"):
+            host.request("status")
+        receipt = {"status": "delivered"}
+        _reply(peer.shutdown_packet, {"v": 1, "event": "receipt", "data": receipt})
+        peer.complete(peer.shutdown_packet, {"stopped": True})
+        for task in closing:
+            task.result(timeout=1)
+    assert peer.events == [("receipt", receipt)]
+    assert sum(frame["op"] == "close" for frame in peer.requests) == 1
+    assert sum(frame.get("packet", {}).get("method") == "shutdown" for frame in peer.requests) == 1
+    assert not host.pending

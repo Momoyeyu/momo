@@ -1,10 +1,11 @@
 import { app, dialog, Menu, protocol, type BrowserWindow } from "electron";
 import path from "node:path";
-import { BackendProcess } from "./backend.ts";
+import { ApplicationProcess } from "./application-process.ts";
 import { createDialogTexts } from "./dialog-locale.ts";
 import { createPetRecovery } from "./pet-recovery.ts";
 import { registerProtocol } from "./protocol.ts";
 import { resourcePaths } from "./resources.ts";
+import { trustedFrame } from "./security.ts";
 import { DesktopRuntime } from "./runtime.ts";
 import { installTray } from "./tray.ts";
 import type { WindowModeController } from "./window-mode.ts";
@@ -42,8 +43,9 @@ function launch() {
   let quitting = false;
   let readyToQuit = false;
   const active = () => !quitting && !!mainWindow && !mainWindow.isDestroyed();
+  let core: ApplicationProcess | undefined;
   const textsFor = (locale: string) =>
-    createDialogTexts(locale, () => runtime?.current);
+    createDialogTexts(locale, () => core?.language);
   let getTexts = textsFor("en");
 
   app.on("second-instance", () => {
@@ -88,16 +90,18 @@ function launch() {
         active,
         createBackend(onFailure) {
           const resources = resourcePaths(root);
-          return new BackendProcess({
+          core = new ApplicationProcess({
+            root,
             command: resources.backend,
             dataDir: path.join(dataRoot, "data"),
             resourcesDir: resources.models,
             onFailure,
           });
+          return core;
         },
+        loadWindow: () => window.loadURL("momo://app/index.html"),
         async present() {
           await getTexts();
-          if (active()) await window.loadURL("momo://app/index.html");
         },
         async retry(error) {
           console.error(
@@ -134,13 +138,30 @@ function launch() {
         },
       });
       runtime = session;
-      const windowModes = configureWindow(window, () => session.connect());
+      const windowModes = configureWindow(window, async () => {
+        const application = core;
+        const contents = window.webContents;
+        const frame = contents.mainFrame;
+        const info = await session.connect();
+        if (
+          !application ||
+          core !== application ||
+          !active() ||
+          contents.isDestroyed() ||
+          !trustedFrame(
+            contents.id,
+            window.webContents.id,
+            frame.url,
+            frame === contents.mainFrame,
+          )
+        )
+          throw Error("Runtime unavailable");
+        application.connect(frame);
+        return info;
+      });
       modes = windowModes;
       app.once("will-quit", installTray(windowModes, getTexts));
-      registerProtocol(
-        path.join(app.getAppPath(), "frontend/dist"),
-        () => session.current?.baseUrl ?? "",
-      );
+      registerProtocol(path.join(app.getAppPath(), "frontend/dist"));
 
       const recoverPet = createPetRecovery({
         active,

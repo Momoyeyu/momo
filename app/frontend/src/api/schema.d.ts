@@ -686,6 +686,31 @@ export interface components {
              */
             reactions: boolean;
         };
+        /** SettingsPatch */
+        SettingsPatch: {
+            /** Avatarid */
+            avatarId?: string | null;
+            /** Avatars */
+            avatars?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Extensions */
+            extensions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** General */
+            general?: {
+                [key: string]: unknown;
+            } | null;
+            /** Llm */
+            llm?: {
+                [key: string]: unknown;
+            } | null;
+            /** Tts */
+            tts?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /** SpeechIn */
         SpeechIn: {
             /** Input */
@@ -884,8 +909,27 @@ export interface components {
             /** Source */
             source: string;
         };
+        /** Start */
+        app__api__native_control__Start: {
+            /** Clientid */
+            clientId: string;
+            /** Leaseid */
+            leaseId: string;
+            /** Ownerpid */
+            ownerPid: number;
+            /** Permissions */
+            permissions: ("observe" | "interact")[];
+            /**
+             * Plugin
+             * @default computer
+             * @enum {string}
+             */
+            plugin: "computer" | "browser";
+            /** Windowid */
+            windowId: number;
+        };
         /** Action */
-        app__api__minecraft__Action: {
+        app__models__minecraft__Action: {
             /**
              * Action
              * @enum {string}
@@ -967,25 +1011,6 @@ export interface components {
              * @default 0
              */
             yaw: number;
-        };
-        /** Start */
-        app__api__native_control__Start: {
-            /** Clientid */
-            clientId: string;
-            /** Leaseid */
-            leaseId: string;
-            /** Ownerpid */
-            ownerPid: number;
-            /** Permissions */
-            permissions: ("observe" | "interact")[];
-            /**
-             * Plugin
-             * @default computer
-             * @enum {string}
-             */
-            plugin: "computer" | "browser";
-            /** Windowid */
-            windowId: number;
         };
     };
     responses: never;

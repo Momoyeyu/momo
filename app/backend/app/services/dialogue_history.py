@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 from ..core import db
 from . import checkpoint, dialogue_input, intro, vision
-from .coordinator import current_run
+from .run_context import current_run
 from .social import social, SocialError
 
 MAX_LIMIT = 12
@@ -177,3 +177,13 @@ def check_image(image_id, media_scope):
                 raise ValueError("No visible source")
     except (ValueError, SocialError) as error:
         raise vision.VisionError("vision.unavailable") from error
+
+
+def read_image(args):
+    """Resolve a reference under the same authority as history_read."""
+    image_id = args.get("imageId")
+    scope = vision.attached_image_scope(image_id, checkpoint.audience())
+    check_image(image_id, scope)
+    if scope.get("source") == "qq" and not social._account("qq")["permissions"].get("history"):
+        raise vision.VisionError("vision.historyDenied")
+    return json.dumps({"imageId": image_id})

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DesktopRuntime } from "../main/runtime.ts";
 
-const connection = { baseUrl: "http://127.0.0.1:9180", token: "fixture" };
+const connection = {
+  transport: "message-port" as const,
+  instanceId: "fixture",
+};
 
 test("startup retries only after reaping the failed backend", async () => {
   const events: string[] = [];
@@ -62,7 +65,7 @@ test("an obsolete window load cannot stop a recovered backend", async () => {
       const id = ++attempts;
       return {
         async start() {
-          return { ...connection, token: String(id) };
+          return { ...connection, instanceId: String(id) };
         },
         async stop() {
           stops.push(id);
@@ -87,7 +90,7 @@ test("an obsolete window load cannot stop a recovered backend", async () => {
   rejectFirst(new Error("renderer lost"));
   await original;
   assert.deepEqual(stops, [1]);
-  assert.equal(runtime.current?.token, "2");
+  assert.equal(runtime.current?.instanceId, "2");
   await runtime.stop();
 });
 
@@ -120,7 +123,7 @@ test("late readiness or load failure cannot restore a connection while its proce
               launchBlocked();
               await firstStart;
             }
-            return { ...connection, token: String(id) };
+            return { ...connection, instanceId: String(id) };
           },
           async stop() {
             stops++;
@@ -155,7 +158,7 @@ test("late readiness or load failure cannot restore a connection while its proce
     await stopping;
     await recovered;
     assert.equal(
-      await runtime.connect().then((connection) => connection.token),
+      await runtime.connect().then((connection) => connection.instanceId),
       "2",
     );
     assert.equal(starts, 2);
@@ -191,4 +194,54 @@ test("a failure notification loses authority when its backend is replaced", asyn
   assert.equal(failedChecks.length, 1);
   assert.equal(runtime.current, connection);
   await runtime.stop();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test("static page may render first, but the document receives only its own ready connection", async () => {
+  const ready = deferred<typeof connection>();
+  const loaded = deferred<void>();
+  const runtime = new DesktopRuntime({
+    active: () => true,
+    createBackend: () => ({ start: () => ready.promise, stop: async () => {} }),
+    loadWindow: async () => loaded.resolve(),
+    present: async () => {},
+    retry: () => assert.fail(),
+    failed: () => assert.fail(),
+  });
+  const started = runtime.open();
+  await loaded.promise;
+  const connecting = runtime.connect();
+  assert.equal(runtime.current, undefined);
+  ready.resolve(connection);
+  assert.equal(await connecting, connection);
+  await started;
+  assert.equal(runtime.current, connection);
+  await runtime.stop();
+});
+
+test("a port request made before recovery cannot migrate to a replacement process", async () => {
+  const ready = deferred<typeof connection>();
+  const loaded = deferred<void>();
+  const runtime = new DesktopRuntime({
+    active: () => true,
+    createBackend: () => ({ start: () => ready.promise, stop: async () => {} }),
+    loadWindow: async () => loaded.resolve(),
+    present: async () => assert.fail(),
+    retry: () => assert.fail(),
+    failed: () => assert.fail(),
+  });
+  const started = runtime.open();
+  await loaded.promise;
+  const connecting = runtime.connect();
+  await runtime.stop();
+  ready.resolve(connection);
+  await assert.rejects(connecting, /Backend unavailable/);
+  await started;
 });

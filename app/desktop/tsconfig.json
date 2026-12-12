@@ -6,10 +6,10 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "rootDir": ".",
+    "rootDir": "..",
     "outDir": "../.desktop",
     "types": ["node"],
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "../core/**/*.ts"]
 }

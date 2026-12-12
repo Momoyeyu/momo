@@ -52,6 +52,8 @@ test("compiled preload exposes only named operations and removes its listeners",
   );
   runInNewContext(source, {
     exports: {},
+    setTimeout,
+    clearTimeout,
     require(name: string) {
       assert.equal(
         name,
@@ -66,7 +68,21 @@ test("compiled preload exposes only named operations and removes its listeners",
           },
         },
         ipcRenderer: {
-          invoke: async (...args: unknown[]) => void sent.push(args),
+          invoke: async (...args: unknown[]) => {
+            sent.push(args);
+            if (args[0] === DesktopChannel.GetRuntime) {
+              listeners.get(DesktopChannel.RuntimePort)!({
+                ports: [
+                  {
+                    start() {},
+                    addEventListener() {},
+                    postMessage() {},
+                  },
+                ],
+              });
+              return { transport: "message-port", instanceId: "current" };
+            }
+          },
           on: (channel: string, fn: (...args: unknown[]) => void) =>
             listeners.set(channel, fn),
           removeListener: (channel: string, fn: unknown) => {
@@ -80,6 +96,7 @@ test("compiled preload exposes only named operations and removes its listeners",
   assert.equal(Object.isFrozen(bridge), true);
   assert.equal("invoke" in bridge, false);
   await bridge.setWindowMode("pet");
+  assert.equal((await bridge.getRuntime()).instanceId, "current");
   await bridge.getRuntime();
   const nativeEvent = { sender: "internal" };
   const state = { mode: "pet", clickThrough: false, fullscreen: false };

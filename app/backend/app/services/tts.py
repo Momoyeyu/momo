@@ -24,12 +24,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import os
+import tempfile
 import wave
 from pathlib import Path
 
 import httpx
 
-from ..core.state import DATA_DIR, load, read_state, write_state
+from ..core import db, state
+from ..core.state import DATA_DIR, load
 from ..services.prompt import conversation_lang
 
 #: 服务端 wav 头解析失败时的兜底采样率（v2 系列默认 32k）
@@ -50,7 +53,7 @@ class TtsError(RuntimeError):
 
 
 def _cfg() -> dict:
-    return load()["settings"]["tts"]
+    return state.section("tts")
 
 
 def ref_path(cfg: dict | None = None) -> Path | None:
@@ -86,26 +89,37 @@ def save_ref(filename: str, data: bytes) -> dict:
         except wave.Error:
             pass  # 不是标准 PCM wav：交给上游处理
 
-    # 保留用户的原文件名（去掉目录部分，防路径穿越）；旧文件一律清掉——
-    # 参考音频是单槽语义，重复上传即覆盖
     name = Path(filename).name.strip() or f"{REF_STEM}{ext}"
+    with db._lock, state.configuration_lock:
+        _replace_reference(name, data)
+    return {"name": name, "size": len(data)}
+
+
+def _replace_reference(name: str, data: bytes) -> None:
+    """Keep the old reference available until the corresponding settings patch commits."""
     REF_DIR.mkdir(parents=True, exist_ok=True)
+    target = REF_DIR / name
+    with tempfile.TemporaryDirectory(dir=REF_DIR, prefix=".upload-") as temporary:
+        staged = Path(temporary) / "incoming"
+        prior = Path(temporary) / "prior"
+        staged.write_bytes(data)
+        if target.is_file() or target.is_symlink():
+            os.replace(target, prior)
+        try:
+            os.replace(staged, target)
+            state.patch_state({"tts": {**_cfg(), "voice": name}})
+        except BaseException:
+            if prior.exists() or prior.is_symlink():
+                os.replace(prior, target)
+            elif not staged.exists():
+                target.unlink(missing_ok=True)
+            raise
     for old in REF_DIR.iterdir():
-        if old.is_file() and old.name != name:
+        if old.name != name and old.is_file() and old.suffix.lower() in REF_EXTS:
             try:
                 old.unlink()
             except OSError:
                 pass
-    (REF_DIR / name).write_bytes(data)
-
-    raw = read_state() or {}
-    settings = dict(raw.get("settings") or {})
-    tts_cfg = dict(settings.get("tts") or {})
-    tts_cfg["voice"] = name
-    settings["tts"] = tts_cfg
-    raw["settings"] = settings
-    write_state(raw)
-    return {"name": name, "size": len(data)}
 
 
 def engine(cfg: dict) -> str:

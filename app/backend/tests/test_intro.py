@@ -1,7 +1,7 @@
 import json
 import pytest
 from app.core import db, state, llm
-from app.services import intro, onboarding, checkpoint
+from app.services import intro, onboarding, checkpoint, coordinator
 from app.services.coordinator import Coordinator, CoordinationError
 from conftest import add_turn
 
@@ -92,16 +92,16 @@ def test_name_memory_checkpoint_survives_unobserved_reply(monkeypatch):
 
 def test_finish_requires_settled_title_and_never_reasks(monkeypatch):
     ready(monkeypatch)
-    with pytest.raises(ValueError):intro.finish()
+    with pytest.raises(ValueError):intro.finish(coordinator.runtime)
     with db.tx() as c:
         c.execute("INSERT INTO memories(id,content,created_at,pinned) VALUES('saved-memory','name','now',1)")
         intro.name_saved(c,'saved-memory')
     intro.confirm_memory()
     from app.services.coordinator import runtime
     monkeypatch.setattr(runtime,'mode','meeting')
-    with pytest.raises(ValueError):intro.finish()
+    with pytest.raises(ValueError):intro.finish(coordinator.runtime)
     monkeypatch.setattr(runtime,'mode','dormant');monkeypatch.setattr(runtime,'owner',None)
-    intro.finish();assert intro.status()['phase']=='celebration'
+    intro.finish(coordinator.runtime);assert intro.status()['phase']=='celebration'
     intro.acknowledge();assert intro.status()['phase']=='completed'
 
 
@@ -130,7 +130,7 @@ def test_boot_rechecks_configuration_after_host_settlement(monkeypatch):
     def change_config():
         s=state.load();s['settings']['llm']['model']='changed-during-boot';state.write_state(s)
     monkeypatch.setattr(core,'_grant',change_config)
-    monkeypatch.setattr(core,'_schedule_qq_restore',lambda:None)
+    monkeypatch.setattr(core.qq,'schedule_restore',lambda:None)
     with pytest.raises(CoordinationError):core.enter('intro-race-owner')
     assert core.owner is None
 
@@ -148,7 +148,7 @@ def test_intro_transcript_stays_in_ledger_but_not_normal_context(monkeypatch):
     with db.tx() as c:
         c.execute("UPDATE sessions SET summary='Finish setup at title', summary_cursor=1 WHERE id='live'")
     version = checkpoint.summary_state()['version']
-    intro.finish();intro.acknowledge()
+    intro.finish(coordinator.runtime);intro.acknowledge()
     assert checkpoint.live_summary() == ''
     assert checkpoint.summary_state()['version'] > version
     assert checkpoint.context_messages() == []
@@ -185,7 +185,7 @@ def test_memory_tutorial_requires_real_pin_then_celebration_ack(monkeypatch):
     intro.confirm_memory();assert intro.status()['phase']=='return_title'
     from app.services.coordinator import runtime
     monkeypatch.setattr(runtime,'mode','dormant');monkeypatch.setattr(runtime,'owner',None)
-    intro.finish();assert intro.status()['phase']=='celebration'
+    intro.finish(coordinator.runtime);assert intro.status()['phase']=='celebration'
     assert not intro.can_boot()
     intro.initialize();assert intro.status()['phase']=='celebration'
     intro.acknowledge();assert intro.can_boot()

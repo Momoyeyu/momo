@@ -2018,6 +2018,92 @@
         "title": "Settings",
         "type": "object"
       },
+      "SettingsPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "avatarId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarid"
+          },
+          "avatars": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatars"
+          },
+          "extensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extensions"
+          },
+          "general": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "General"
+          },
+          "llm": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm"
+          },
+          "tts": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts"
+          }
+        },
+        "title": "SettingsPatch",
+        "type": "object"
+      },
       "SpeechIn": {
         "properties": {
           "input": {
@@ -2470,7 +2556,58 @@
         "title": "Start",
         "type": "object"
       },
-      "app__api__minecraft__Action": {
+      "app__api__native_control__Start": {
+        "properties": {
+          "clientId": {
+            "title": "Clientid",
+            "type": "string"
+          },
+          "leaseId": {
+            "title": "Leaseid",
+            "type": "string"
+          },
+          "ownerPid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ownerpid",
+            "type": "integer"
+          },
+          "permissions": {
+            "items": {
+              "enum": [
+                "observe",
+                "interact"
+              ],
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "plugin": {
+            "default": "computer",
+            "enum": [
+              "computer",
+              "browser"
+            ],
+            "title": "Plugin",
+            "type": "string"
+          },
+          "windowId": {
+            "exclusiveMinimum": 0.0,
+            "title": "Windowid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clientId",
+          "leaseId",
+          "windowId",
+          "ownerPid",
+          "permissions"
+        ],
+        "title": "Start",
+        "type": "object"
+      },
+      "app__models__minecraft__Action": {
         "properties": {
           "action": {
             "enum": [
@@ -2654,57 +2791,6 @@
           "action"
         ],
         "title": "Action",
-        "type": "object"
-      },
-      "app__api__native_control__Start": {
-        "properties": {
-          "clientId": {
-            "title": "Clientid",
-            "type": "string"
-          },
-          "leaseId": {
-            "title": "Leaseid",
-            "type": "string"
-          },
-          "ownerPid": {
-            "exclusiveMinimum": 0.0,
-            "title": "Ownerpid",
-            "type": "integer"
-          },
-          "permissions": {
-            "items": {
-              "enum": [
-                "observe",
-                "interact"
-              ],
-              "type": "string"
-            },
-            "title": "Permissions",
-            "type": "array"
-          },
-          "plugin": {
-            "default": "computer",
-            "enum": [
-              "computer",
-              "browser"
-            ],
-            "title": "Plugin",
-            "type": "string"
-          },
-          "windowId": {
-            "exclusiveMinimum": 0.0,
-            "title": "Windowid",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "clientId",
-          "leaseId",
-          "windowId",
-          "ownerPid",
-          "permissions"
-        ],
-        "title": "Start",
         "type": "object"
       }
     }
@@ -4811,7 +4897,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/app__api__minecraft__Action"
+                "$ref": "#/components/schemas/app__models__minecraft__Action"
               }
             }
           },
@@ -5399,6 +5485,17 @@
           }
         },
         "summary": "Phone Surface"
+      }
+    },
+    "/api/phone/events": {
+      "get": {
+        "operationId": "phone_changes_api_phone_events_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Phone Changes"
       }
     },
     "/api/phone/qq/friends/{peer}": {
@@ -6337,7 +6434,6 @@
     },
     "/api/state": {
       "get": {
-        "description": "完整 state JSON；无任何数据返回 {}。",
         "operationId": "get_state_api_state_get",
         "responses": {
           "200": {
@@ -6355,9 +6451,66 @@
         },
         "summary": "Get State"
       },
+      "patch": {
+        "operationId": "patch_state_api_state_patch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": true,
+            "schema": {
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch State"
+      },
       "put": {
-        "description": "整体替换 state。",
         "operationId": "put_state_api_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

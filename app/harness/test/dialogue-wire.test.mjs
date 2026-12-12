@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { AgentSession } from "../dist/cli.mjs";
+
+const tool = {
+  type: "function",
+  function: {
+    name: "observe",
+    description: "Read",
+    parameters: { type: "object", properties: { value: { type: "string" } } },
+  },
+};
+
+function start(source = "meeting") {
+  return {
+    eventMode: "dialogue", dialogueWire: 2, plainTextStart: true,
+    source, dbPath: ":memory:", scope: { audience: "owner", runId: "run", generation: 1 },
+    config: { model: "test", url: "http://fixture.invalid" },
+    messages: [{ role: "system", content: "initial" }, { role: "user", content: "hello" }],
+    tools: [tool], bindings: { observe: "momo.dialogue" }, readOnlyTools: ["observe"],
+    callbackModel: true,
+  };
+}
+
+test("QQ tool calls stay ordered and only settled public text reaches the presenter", async () => {
+  const params = start("qq");
+  params.messages.splice(1, 0,
+    { role: "user", content: "old input" },
+    { role: "assistant", content: "private historical reply" },
+  );
+  const events = [], calls = [], requests = [];
+  const rpc = async (method, packet, push) => {
+    if (method === "prepare") {
+      requests.push(packet);
+      if (!packet.round) return { initialMessages: true, initialCatalog: true, callbackModel: true };
+      // Withdraw the tool before the next model step.
+      return { messages: packet.messages, tools: [], bindings: {}, readOnlyTools: [], callbackModel: true };
+    }
+    if (method === "tool") {
+      calls.push(packet.call.id);
+      return { role: "tool", tool_call_id: packet.call.id, content: "read result" };
+    }
+    assert.equal(method, "model");
+    if (packet.round === 0) {
+      assert.deepEqual(packet.messages, params.messages);
+      assert.deepEqual(packet.tools, [tool]);
+    } else {
+      assert.deepEqual(packet.tools, []);
+    }
+    if (packet.round < 2) {
+      push({ type: "text", delta: "private commentary" });
+      push({ type: "tool_calls", calls: [{
+        id: "call-" + packet.round, type: "function",
+        function: { name: "observe", arguments: JSON.stringify({ value: "secret argument" }) },
+      }] });
+    } else {
+      push({ type: "text", delta: "<think>private" });
+      push({ type: "text", delta: " thought</think>Hi!" });
+    }
+    return { reasoning: { reasoning_content: "internal" }, usage: { prompt_tokens: 12 } };
+  };
+  const session = new AgentSession(params, rpc, event => events.push(event), new AbortController().signal);
+  assert.equal(await session.run(), "stop");
+  assert.deepEqual(calls, ["call-0"]);
+  assert.equal(requests[0].initialMessages, true);
+  assert.equal("messages" in requests[0], false);
+  assert.equal(requests[1].messages.at(-1).content, "read result");
+  assert.equal(requests[2].messages.at(-1).tool_call_id, "call-1");
+  assert.doesNotMatch(JSON.stringify(events), /private|secret argument|internal/);
+  assert.equal(events.some(event => event.type === "message_update"), false);
+  const summaries = events.filter(event => event.type === "message_end").map(event => event.message);
+  assert.equal(summaries.length, 3);
+  assert.deepEqual(summaries[0].content, [{ type: "toolCall", name: "observe" }]);
+  assert.deepEqual(summaries.at(-1).content, [{ type: "text", text: "Hi!" }]);
+  assert.equal(summaries.at(-1).usage.input, 12);
+});
+
+test("ordinary provider deltas remain live and a changed preflight replaces initial rows", async t => {
+  const params = { ...start(), callbackModel: false };
+  const events = [];
+  const rows = [{ role: "system", content: "clock" }, ...params.messages];
+  let body;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    body = JSON.parse(options.body);
+    const wire = ["First. ", "Next."].map((content, i) => "data: " + JSON.stringify({
+      id: "fixture", model: "test", object: "chat.completion.chunk", created: 1,
+      choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: i ? "stop" : null }],
+    }) + "\n\n").join("");
+    return new Response(wire + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+  });
+  const rpc = async (method, request) => {
+    assert.equal(method, "prepare");
+    assert.equal(request.initialMessages, true);
+    return { messages: rows, initialCatalog: true, callbackModel: false };
+  };
+  const session = new AgentSession(params, rpc, event => events.push(event), new AbortController().signal);
+  assert.equal(await session.run(), "stop");
+  assert.deepEqual(body.messages, rows);
+  assert.deepEqual(body.tools, [tool]);
+  assert.deepEqual(events.filter(event => event.type === "message_update")
+    .map(event => event.assistantMessageEvent.delta), ["First. ", "Next."]);
+  assert.deepEqual(events.find(event => event.type === "message_end").message.content, []);
+});
+
+test("custom hooks keep the original full projection protocol and receive every update", async () => {
+  const seen = [];
+  const factory = pi => {
+    pi.on("before_agent_start", () => ({ systemPrompt: "from hook" }));
+    pi.on("message_update", event => seen.push(event.assistantMessageEvent.type));
+  };
+  const rpc = async (method, packet, push) => {
+    if (method === "prepare") {
+      assert.equal(packet.dialogueWire, undefined);
+      assert.equal(packet.initialMessages, undefined);
+      assert.equal(packet.messages[0].content, "from hook");
+      return { ...packet, callbackModel: true };
+    }
+    push({ type: "text", delta: "visible" });
+    return {};
+  };
+  const session = new AgentSession(start(), rpc, () => {}, new AbortController().signal, [{ id: "fixture", factory }]);
+  assert.equal(await session.run(), "stop");
+  assert.ok(seen.includes("text_delta"));
+});
+
+test("interleaved sessions resolve initial references only against their own request", async () => {
+  const ready = Promise.withResolvers();
+  let prepared = 0;
+  async function execute(id) {
+    const params = start();
+    params.scope.runId = id;
+    params.messages[1].content = id;
+    params.tools = [{ ...tool, function: { ...tool.function, description: id } }];
+    const rpc = async (method, packet, push) => {
+      if (method === "prepare") {
+        assert.equal(packet.initialMessages, true);
+        if (++prepared === 2) ready.resolve();
+        await ready.promise;
+        return { initialMessages: true, initialCatalog: true, callbackModel: true };
+      }
+      assert.equal(packet.messages[1].content, id);
+      assert.equal(packet.tools[0].function.description, id);
+      push({ type: "text", delta: id });
+      return {};
+    };
+    return new AgentSession(params, rpc, () => {}, new AbortController().signal).run();
+  }
+  assert.deepEqual(await Promise.all([execute("private"), execute("group")]), ["stop", "stop"]);
+});

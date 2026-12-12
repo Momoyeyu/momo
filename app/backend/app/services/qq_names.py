@@ -8,7 +8,9 @@ import threading
 import time
 from collections import OrderedDict
 
-from .social import social
+from .social_accounts import accounts
+from . import mods, phone_events
+from .plugin_session import runtime
 from ..core import state
 from ..core.plugin_host import HostError
 from ..core.qq_install import _write_private
@@ -98,7 +100,7 @@ class NameCache:
         self.self_refresh = 0
 
     def _snapshot_path(self, account_id, identity, directory=None):
-        directory = social._path(directory).parent
+        directory = accounts._path(directory).parent
         key = hashlib.sha256(json.dumps([account_id, identity]).encode()).hexdigest()
         return directory / f"qq-names-{key}.json"
 
@@ -171,6 +173,7 @@ class NameCache:
             names[peer] = entry
             snapshot = {**saved, "accountId": account_id, "selfId": self_id, "names": dict(list(names.items())[-CACHE_SIZE:])}
             self._write_snapshot(self._snapshot_path(account_id, self_id, directory), snapshot)
+        phone_events.changed("conversation")
 
     @staticmethod
     def _scope(host, account):
@@ -186,9 +189,7 @@ class NameCache:
         return peers
 
     def _current(self, scope):
-        from .coordinator import runtime
-        from . import mods
-        saved = social._account("qq")
+        saved = accounts._account("qq")
         return (not saved.get("quarantined") and mods.integration_root("momo.qq")
                 and self._scope(runtime.host, saved) == scope)
 
@@ -214,6 +215,7 @@ class NameCache:
                     changed = self._store(result, scope[4], batch)
                 if changed:
                     self._persist(scope)
+                    phone_events.changed("conversation")
         finally:
             with self.lock:
                 if self.flight is flight:
@@ -256,7 +258,6 @@ class NameCache:
 
     def resolve(self, account, peers, *, settings=False, wait=False):
         """Polls return immediately. One-shot reads may wait for the shared native batch."""
-        from .coordinator import runtime
 
         empty = (None, {})
         identity = account.get("expectedSelfId")
@@ -274,7 +275,7 @@ class NameCache:
         ids = list(dict.fromkeys(peer for peer in peers if isinstance(peer, str) and _PEER.fullmatch(peer)
                                  and peer != identity))
         configured = self._settings_peers(account) if settings else set()
-        ids = [peer for peer in ids if (account.get("enabled") and social._scope_allowed(account, peer)) or peer in configured]
+        ids = [peer for peer in ids if (account.get("enabled") and accounts._scope_allowed(account, peer)) or peer in configured]
         online = actual == identity and account.get("status") == "connected"
         wait = wait or settings
         deadline = time.monotonic() + 8 if wait else 0
@@ -311,7 +312,6 @@ cache = NameCache()
 def label_history(messages, *, wait=False):
     """Historical attribution always comes from the original run's QQ inbox row."""
     from ..core import db
-    from . import mods
 
     qq_messages = [message for message in messages if message.get("source") == "qq" and message.get("runId")]
     if not qq_messages or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
@@ -325,13 +325,13 @@ def label_history(messages, *, wait=False):
         rows.update((row["run_id"], row) for row in db.query(
             "SELECT run_id,account_id,self_id,peer_id,sender_id,qq_metadata FROM inbox "
             f"WHERE source='qq' AND run_id IN ({marks}) ORDER BY seq", tuple(batch)))
-    account = social.get('qq') if rows and mods.integration_root("momo.qq") else None
+    account = accounts.get('qq') if rows and mods.integration_root("momo.qq") else None
     targets = []
     current_runs = set()
     for run, row in rows.items():
         if (account and account.get("enabled") and account.get("permissions") and account.get("expectedSelfId")
             and (row["account_id"], row["self_id"]) == (account["accountId"], account["expectedSelfId"])
-            and social._scope_allowed(account, row["peer_id"])):
+            and accounts._scope_allowed(account, row["peer_id"])):
             targets.extend((row["peer_id"], row["sender_id"]))
             current_runs.add(run)
     # The UI opens on recent messages; cap live directory work for a full transcript.

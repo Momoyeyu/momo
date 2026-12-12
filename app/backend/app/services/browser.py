@@ -2,6 +2,7 @@
 import threading
 from .coordinator import runtime
 from . import vision, browser_fetch
+from . import activity_lifecycle
 from ..core import state
 
 class BrowserError(ValueError): pass
@@ -34,15 +35,13 @@ class Browser:
         except ValueError as error: raise BrowserError(str(error)) from None
         run_id = None
         if client is None:
-            from .computer_tools import require_local
-            run_id = require_local()
+            from .observation import require_local
+            run_id = require_local(runtime)
         else: runtime.require_meeting(client,lease)
         if not runtime.started or runtime.mode != 'meeting' or runtime.focus or runtime.restoring or runtime.interrupt_hold:
             raise BrowserError('Browser attention unavailable')
-        from .computer import computer
-        from .minecraft import minecraft
         other_presentation = runtime.presentation and (client is not None or runtime.presentation.get('runId') != run_id)
-        if (runtime.active and client is not None) or other_presentation or computer.observing or minecraft.binding:
+        if (runtime.active and client is not None) or other_presentation or activity_lifecycle.occupied("computer", "minecraft"):
             raise BrowserError('Another activity owns attention')
         cfg = state.load()['settings']['llm']
         vision.require_enabled(cfg)
@@ -108,3 +107,7 @@ class Browser:
             return {**result,'generation':generation}
 
 browser = Browser()
+activity_lifecycle.register("browser", activity_lifecycle.Controller(
+    busy=lambda: bool(browser.permissions), stop=lambda reason: browser.stop(reason),
+    revoke=lambda reason: browser.stop(reason, notify=False),
+))

@@ -1,0 +1,60 @@
+"""A registered activity owns its state and its shutdown procedure.
+
+A controller that has never been constructed cannot hold an activity. Tests and
+the application use the same ordering when revoking overlapping permissions.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
+
+Activity = Literal["native", "computer", "minecraft", "browser"]
+
+
+@dataclass(frozen=True)
+class Controller:
+    busy: Callable[[], bool]
+    stop: Callable[[str], None]
+    revoke: Callable[[str], None] | None = None
+    reload: Callable[[], None] | None = None
+    scope: Callable[[], str] | None = None
+
+
+_controllers: dict[Activity, Controller] = {}
+
+
+def register(name: Activity, controller: Controller) -> None:
+    if name in _controllers:
+        raise ValueError(f"Duplicate activity registration: {name}")
+    _controllers[name] = controller
+
+
+def occupied(*names: Activity) -> bool:
+    return any(name in _controllers and _controllers[name].busy() for name in names)
+
+
+def disable(name: Activity) -> None:
+    native = _controllers.get("native")
+    if native and native.scope and native.scope() == name:
+        native.stop("disabled")
+    if controller := _controllers.get(name):
+        controller.stop("disabled")
+
+
+def stop_game(reason: str) -> None:
+    if occupied("minecraft"):
+        _controllers["minecraft"].stop(reason)
+
+
+def revoke(reason: str, *, native: bool) -> None:
+    for name in ("native", "computer", "minecraft", "browser"):
+        if name == "native" and not native:
+            continue
+        if controller := _controllers.get(name):
+            (controller.revoke or controller.stop)(reason)
+
+
+def reload_preferences() -> None:
+    for controller in _controllers.values():
+        if controller.reload:
+            controller.reload()
