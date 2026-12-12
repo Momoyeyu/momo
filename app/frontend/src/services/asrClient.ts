@@ -52,7 +52,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
 
 class BuiltinAsr implements AsrEngine {
   private channel?: AudioChannel;
-  private closing = false;
+  private attempt?: AbortController;
 
   constructor(
     private readonly events: AsrEvents,
@@ -60,24 +60,31 @@ class BuiltinAsr implements AsrEngine {
   ) {}
 
   connect(): Promise<void> {
-    if (desktop()) return runtime().then((rt) => this.connectRuntime(rt));
-    return this.connectRuntime({ baseUrl: "" });
+    this.close();
+    const attempt = new AbortController();
+    this.attempt = attempt;
+    const { signal } = attempt;
+    if (desktop())
+      return runtime(signal).then((rt) => this.connectRuntime(rt, signal));
+    return this.connectRuntime({ baseUrl: "" }, signal);
   }
 
-  private connectRuntime(rt: Runtime): Promise<void> {
-    this.closing = false;
+  private connectRuntime(rt: Runtime, signal: AbortSignal): Promise<void> {
+    // Stop may run after the shared handshake resolves but before this continuation.
+    signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
-      let settled = false;
+      let ready = false;
+      signal.addEventListener("abort", () => reject(signal.reason), {
+        once: true,
+      });
       const onMessage = (text: string) => {
         const msg = parseBuiltinEvent(text);
         if (!msg) return;
-        if (this.closing && msg.type !== "finalized") return;
+        if (signal.aborted && msg.type !== "finalized") return;
         switch (msg.type) {
           case "ready":
-            if (!settled) {
-              settled = true;
-              resolve();
-            }
+            ready = true;
+            resolve();
             break;
           case "speech_started":
             this.events.onSpeechStarted?.();
@@ -97,10 +104,8 @@ class BuiltinAsr implements AsrEngine {
             this.events.onError?.(
               new ServiceError("asr", "unreachable", 0, msg.message),
             );
-            if (!settled) {
-              settled = true;
+            if (!ready)
               reject(new ServiceError("asr", "unreachable", 0, msg.message));
-            }
             break;
           default:
             break;
@@ -108,29 +113,32 @@ class BuiltinAsr implements AsrEngine {
       };
       const onClose = (code: number) => {
         if (this.channel === channel) this.channel = undefined;
-        if (!settled) {
-          settled = true;
+        if (!ready) {
           reject(new ServiceError("asr", "unreachable", code));
-        } else if (!this.closing) {
+        } else if (!signal.aborted) {
           // ready 后被动断开：交给上层收尾
           this.events.onClose?.(code);
         }
       };
       const channel: AudioChannel = rt.native
         ? rt.native.microphone(onMessage, onClose)
-        : browserMicrophone(rt, this.url, onMessage, onClose);
+        : browserMicrophone(rt, this.url, onMessage, onClose, () => {
+            if (!ready) reject(new ServiceError("asr", "unreachable"));
+          });
       this.channel = channel;
     });
   }
 
   send(pcm: Uint8Array): void {
-    if (!this.closing) this.channel?.send(pcm);
+    this.channel?.send(pcm);
   }
 
   close(): void {
     const channel = this.channel;
-    if (!channel || this.closing) return;
-    this.closing = true;
+    this.channel = undefined;
+    this.attempt?.abort();
+    this.attempt = undefined;
+    if (!channel) return;
     // Allow the recognizer to flush VAD before releasing the channel.
     try {
       channel.finalize();
@@ -151,6 +159,7 @@ function browserMicrophone(
   url: string,
   message: (text: string) => void,
   close: (code: number) => void,
+  error: () => void,
 ): AudioChannel {
   const socket = new WebSocket(
     rt.baseUrl ? rt.baseUrl.replace(/^http/, "ws") + "/api/asr/stream" : url,
@@ -163,6 +172,7 @@ function browserMicrophone(
     if (typeof event.data === "string") message(event.data);
   };
   socket.onclose = (event) => close(event.code);
+  socket.onerror = error;
   return {
     send(bytes) {
       if (socket.readyState === WebSocket.OPEN)

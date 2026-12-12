@@ -76,3 +76,19 @@ it('cancels one waiting caller immediately while sharing the native handshake wi
   expect(postRuntime).toHaveBeenCalledOnce();
   expect(postRuntime.mock.calls[0][0]).toMatchObject({type:'request', id:1});
 });
+
+it('forgets the resolved native transport when its document channel disconnects', async () => {
+  let reply!: (frame: ReplyFrame) => void;
+  const getRuntime = vi.fn(async () => ({transport:'message-port', instanceId:'test'}));
+  vi.stubGlobal('window', {momoDesktop: {
+    getRuntime, postRuntime: vi.fn(),
+    onRuntimeReply(listener: typeof reply) { reply = listener; return () => {}; },
+  }});
+  const {runtime} = await import('./runtime');
+  const first = await runtime();
+  expect(await runtime()).toBe(first);
+  reply({type:'disconnected'});
+  const second = await runtime();
+  expect(second.native).not.toBe(first.native);
+  expect(getRuntime).toHaveBeenCalledTimes(2);
+});

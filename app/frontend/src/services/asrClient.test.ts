@@ -106,4 +106,10 @@ it("does not open a native microphone after stop while the runtime is still conn
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(postRuntime).not.toHaveBeenCalled();
   expect(observed).toMatchObject({name:"AbortError"});
+  // The cached transport also introduces a microtask gap before opening the channel.
+  const next = asr.connect();
+  asr.close();
+  await expect(next).rejects.toMatchObject({name:"AbortError"});
+  expect(postRuntime).not.toHaveBeenCalled();
+  expect(getRuntime).toHaveBeenCalledOnce();
 });

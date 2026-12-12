@@ -14,6 +14,7 @@ declare global {
     >;
   }
 }
+let connected: Runtime | undefined;
 let pending: Promise<Runtime> | undefined;
 export function desktop(): boolean {
   return typeof window !== "undefined" && "momoDesktop" in window;
@@ -37,7 +38,7 @@ async function resolveDesktopRuntime(): Promise<Runtime> {
           onRuntimeReply: bridge.onRuntimeReply,
         },
         () => {
-          pending = undefined;
+          connected = undefined;
         },
       ),
     };
@@ -60,19 +61,31 @@ async function resolveDesktopRuntime(): Promise<Runtime> {
     throw new Error("Invalid desktop runtime");
   return value;
 }
-export function runtime(): Promise<Runtime> {
+export function runtime(signal?: AbortSignal | null): Promise<Runtime> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   if (!desktop()) return Promise.resolve({ baseUrl: "" });
-  pending ??= resolveDesktopRuntime().catch((error) => {
-    pending = undefined;
-    throw error;
+  if (connected) return Promise.resolve(connected);
+  const connecting = (pending ??= resolveDesktopRuntime()
+    .then((value) => (connected = value))
+    .finally(() => {
+      pending = undefined;
+    }));
+  if (!signal) return connecting;
+
+  // The handshake belongs to the document. Each caller owns only its wait.
+  return new Promise<Runtime>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    connecting
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
   });
-  return pending;
 }
 export async function runtimeFetch(
   path: string,
   init?: RequestInit,
 ): Promise<Response> {
-  const rt = await runtime();
+  const rt = await runtime(init?.signal);
   if (!path.startsWith("/api/")) return fetch(path, init);
   if (rt.native) return rt.native.request(path, init);
   const headers = new Headers(init?.headers);
