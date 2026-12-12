@@ -1,27 +1,16 @@
 import { desktop } from "../services/runtime";
 import { SpeechMouth } from "./speechMouth";
 import { motionPlayback, type MotionPlaybackEntry, type PreviewPlayback } from "./previewPlayback";
-// pixi 舞台 + pixi-live2d-display（Cubism 4）模型加载。
-// pixi 锁 v7 = pixi-live2d-display@0.5.0-beta peer 范围；约定从全局读 PIXI。
-// Cubism Core 从官方 CDN 注入 <script>（可 VITE_MOMO_CUBISM_CORE_URL 覆盖）。
-// 参考 momo/app/web/src/live2d/stage.ts 但简化：安全区即全窗口，底边贴
-// 底部对话框区（CSS 变量 --dialog-zone-h）。
-
 import { ensureIdleGroup, parseExpression, reconcileResources, type ResourceCatalog, type RuntimeResource } from "./controlCatalog";
-import { ParameterMixer } from "./parameterMixer";
+import { clampModelParameters, ParameterMixer } from "./parameterMixer";
 import { PerformanceController } from "./performanceController";
 import type { PerformanceCue, PresentationSnapshot } from "./performanceTypes";
-import * as PIXI from "pixi.js";
+import { Application } from "pixi.js";
 // Native WebViews keep strict CSP; this installs Pixi's static shader synchronizers.
 import "@pixi/unsafe-eval";
 import { getAvatarId, getAvatars } from "../lib/store";
 import { getBlob } from "../lib/idb";
 import { makeAvatarSource, wireZipLoader } from "./avatarZip";
-
-// pixi-live2d-display 约定从全局读 PIXI（仅浏览器环境注入）。
-if (typeof window !== "undefined") {
-  (window as unknown as { PIXI: typeof PIXI }).PIXI = PIXI;
-}
 
 const DEFAULT_CORE_URL =
   "/live2d/live2dcubismcore.min.js";
@@ -96,7 +85,7 @@ interface ModelBounds {
 }
 
 export class Live2DStage {
-  private app: PIXI.Application | null = null;
+  private app: Application | null = null;
   private epoch = 0;
   private actualAvatarId = "builtin";
   private controller: PerformanceController | null = null;
@@ -133,8 +122,9 @@ export class Live2DStage {
       // 换 canvas（真实重挂载）：旧 app 销毁重建。
       this.dispose();
     }
-    this.app = new PIXI.Application({
+    this.app = new Application({
       view: canvas,
+      autoStart: false,
       resizeTo: window,
       backgroundAlpha: 0,
       antialias: true,
@@ -159,7 +149,12 @@ export class Live2DStage {
     this.chatInteractive = interactive;
     if (!this.app) return;
     const canvas = this.app.view as HTMLCanvasElement;
-    canvas.style.opacity = visible || this.previewHost ? "1" : "0";
+    const drawing = visible || this.previewHost !== null;
+    // The model clock shares this ticker, so an offscreen avatar does not
+    // advance its physics by the entire hidden interval on the next draw.
+    if (drawing) this.app.start();
+    else this.app.stop();
+    canvas.style.opacity = drawing ? "1" : "0";
     canvas.style.pointerEvents = visible && interactive && !this.previewHost ? "auto" : "none";
   }
   private attachViewport(host: HTMLElement): void {
@@ -248,7 +243,8 @@ export class Live2DStage {
     mod.config.sound = false;
     wireZipLoader(mod);
     const source = await makeSource(mod);
-    const model = await mod.Live2DModel.from(source, { idleMotionGroup: "MomoIdle" });
+    if (epoch !== this.epoch || !this.app) return;
+    const model = await mod.Live2DModel.from(source, { idleMotionGroup: "MomoIdle", ticker: this.app.ticker });
     if (epoch !== this.epoch || !this.app) { model.destroy(); return; }
     await this.configurePerformance(model, epoch, avatarId);
     if (epoch !== this.epoch || !this.app) { model.destroy(); return; }
@@ -365,7 +361,14 @@ export class Live2DStage {
     const requestIdle = state.shouldRequestIdleMotion;
     state.shouldRequestIdleMotion = () => !this.previewHost && requestIdle.call(state);
     const eyes = (internal.settings.getEyeBlinkParameters?.() ?? []).filter((id: string) => ids.has(id));
-    const eyeIds = eyes.length ? eyes : ["ParamEyeLOpen", "ParamEyeROpen"].filter((id) => ids.has(id));
+    const eyeIds: string[] = eyes.length ? eyes : ["ParamEyeLOpen", "ParamEyeROpen"].filter((id) => ids.has(id));
+    // An authored eye animation owns its parameters. Only blink the other eyes.
+    const eyesByMotion = new Map<string, string[]>();
+    for (const motion of motions) {
+      const freeEyes = eyeIds.filter(id => !motion.parameterIds.includes(id));
+      for (const alias of motion.aliases) eyesByMotion.set(alias, freeEyes);
+    }
+    const mouthId = ids.has("ParamMouthOpenY") ? "ParamMouthOpenY" : undefined;
     this.blinkAt = performance.now() + 3000;
     internal.on("beforeModelUpdate", () => {
       if (epoch !== this.epoch) return;
@@ -375,18 +378,13 @@ export class Live2DStage {
       if (elapsed >= 0 && elapsed <= 180) blink = Math.abs(elapsed - 90) / 90;
       else if (elapsed > 180) this.blinkAt = now + 2800 + Math.random() * 2500;
       const raw = this.previewHost && this.previewMode === "raw";
-      const motion = this.catalog?.motions.find(m => m.aliases.includes(`${state.currentGroup}/${state.currentIndex}`));
-      // Authored eye animation owns its parameters; procedural blinks only fill gaps.
-      const blinkEyes = raw ? [] : eyeIds.filter((id: string) => !motion?.parameterIds.includes(id));
-      const mouth = this.previewHost ? { value: 0, weight: 0 } : this.speechMouth.sample(now);
       if (!(raw && this.previewChannel === "motions")) {
-        mixer.apply(core, now, { eyes: blinkEyes, blink, mouthId: ids.has("ParamMouthOpenY") ? "ParamMouthOpenY" : undefined,
+        const blinkEyes = raw ? [] : eyesByMotion.get(`${state.currentGroup}/${state.currentIndex}`) ?? eyeIds;
+        const mouth = this.previewHost ? { value: 0, weight: 0 } : this.speechMouth.sample(now);
+        mixer.apply(core, now, { eyes: blinkEyes, blink, mouthId,
           mouth: mouth.value, mouthWeight: mouth.weight });
       }
-      for (let i = 0; i < params.count; i++) {
-        const value = core.getParameterValueById(params.ids[i]);
-        core.setParameterValueById(params.ids[i], Math.max(params.minimumValues[i], Math.min(params.maximumValues[i], value)));
-      }
+      clampModelParameters(params);
     });
   }
 

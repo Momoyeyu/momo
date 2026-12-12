@@ -1,11 +1,26 @@
 import type { ExpressionDefinition, ParameterCore } from "./performanceTypes";
 
+interface ModelParameters {
+  values: Float32Array;
+  minimumValues: Float32Array;
+  maximumValues: Float32Array;
+}
+
+/** Cubism stores all three arrays in model order. Looking each ID up again
+ * here would scan the entire ID list twice for every parameter, every frame. */
+export function clampModelParameters({ values, minimumValues, maximumValues }: ModelParameters): void {
+  for (let index = 0; index < values.length; index++) {
+    values[index] = Math.max(minimumValues[index], Math.min(maximumValues[index], values[index]));
+  }
+}
+
 /** Expression contributions are computed from the SDK's fresh frame, never accumulated. */
 export class ParameterMixer {
   private from: { definition: ExpressionDefinition; weight: number }[] = [];
   private target: { definition: ExpressionDefinition; weight: number }[] = [];
   private started = 0;
   private weights(now: number) {
+    if (now >= this.started + 250) return this.target;
     const t = Math.max(0, Math.min(1, (now - this.started) / 250));
     const eased = t * t * (3 - 2 * t);
     return [...this.from.map((x) => ({ ...x, weight: x.weight * (1 - eased) })),
@@ -13,7 +28,7 @@ export class ParameterMixer {
   }
   set(definition: ExpressionDefinition | null, intensity: number, now: number): void {
     this.from = this.weights(now);
-    this.target = definition ? [{ definition, weight: intensity }] : [];
+    this.target = definition && intensity > 0 ? [{ definition, weight: intensity }] : [];
     this.started = now;
   }
   clear(): void { this.from = []; this.target = []; }

@@ -15,10 +15,13 @@ import Button from '../ui/Button';
 import Hint from '../ui/Hint';
 import '../styles/onboarding.css';
 
+// This gate only cares about an idle transcript, never partial spoken text.
+const settledTranscript = () => getChatEngine().status === 'idle' ? transcriptVersion() : null;
+
 /** Small connection gate; the actual first meeting happens on the chat stage. */
 export default function FirstMeeting({connectionFailed = false}: {connectionFailed?: boolean}) {
   const t = useT();
-  const version = useSyncExternalStore(subscribeTranscript, transcriptVersion);
+  const version = useSyncExternalStore(subscribeTranscript, settledTranscript);
   const [status, setStatus] = useState<FirstMeetingStatus | null>(null);
   const [setup, setSetup] = useState(false);
   const [draft, setDraft] = useState({...getState().settings.llm});

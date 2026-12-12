@@ -9,12 +9,7 @@ import { ChatEngine } from "./chatEngine";
 
 export interface EngineHandlers {
   onStatus?: (s: ChatStatus) => void;
-  onUserMessage?: (m: ChatMessage) => void;
   onAssistantStart?: (id: string) => void;
-  /** 当前句上屏文本（整串替换语义）。 */
-  onDisplay?: (text: string) => void;
-  /** 一句话已落账并进入转写（流式期间 backlog 就能看到）。 */
-  onSentence?: (m: ChatMessage) => void;
   onAssistantDone?: (m: ChatMessage) => void;
   onError?: (e: Error) => void;
 }
@@ -61,22 +56,13 @@ export function getChatEngine(): ChatEngine {
         handlers.onStatus?.(s);
         bump();
       },
-      onUserMessage: (m) => {
-        handlers.onUserMessage?.(m);
-        bump();
-      },
+      onUserMessage: bump,
       onAssistantStart: (id) => {
         handlers.onAssistantStart?.(id);
         bump();
       },
-      onDisplay: (text) => {
-        handlers.onDisplay?.(text);
-        bump();
-      },
-      onSentence: (m) => {
-        handlers.onSentence?.(m);
-        bump();
-      },
+      onDisplay: bump,
+      onSentence: bump,
       onAssistantDone: (m) => {
         handlers.onAssistantDone?.(m);
         bump();

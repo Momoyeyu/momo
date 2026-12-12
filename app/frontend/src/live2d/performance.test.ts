@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { ParameterMixer } from "./parameterMixer";
+import { clampModelParameters, ParameterMixer } from "./parameterMixer";
 import { PerformanceController } from "./performanceController";
 
 const happy = { name: "happy", parameters: [
@@ -15,6 +15,15 @@ function core() {
 afterEach(() => vi.useRealTimers());
 
 describe("parameter composition", () => {
+  it("enforces each loaded parameter's own range on the values submitted to Cubism", () => {
+    const values = Float32Array.of(-100, 0.75, 1.5, 20);
+    clampModelParameters({
+      values,
+      minimumValues: Float32Array.of(-30, 0, 0, -90),
+      maximumValues: Float32Array.of(30, 1, 1, 90),
+    });
+    expect(Array.from(values)).toEqual([-30, 0.75, 1, 20]);
+  });
   it("releases old parameters and never accumulates additive values", () => {
     const mixer = new ParameterMixer(); const model = core();
     mixer.set(happy, 1, 0);

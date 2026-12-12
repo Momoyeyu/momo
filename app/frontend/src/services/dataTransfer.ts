@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import {loadArchive} from '../lib/archive';
 import {allBlobs, replaceBlobs} from '../lib/idb';
 import {apiFetch} from './http';
 const LIMIT = 512 * 1024 * 1024;
@@ -8,7 +8,7 @@ async function hash(data: Uint8Array<ArrayBuffer>): Promise<string> {
 }
 export async function exportData(): Promise<Blob> {
   const response = await apiFetch('/api/data/export');
-  const zip = await JSZip.loadAsync(await response.arrayBuffer());
+  const zip = await loadArchive(await response.arrayBuffer());
   const manifest: Manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
   for (const [id, blob] of Object.entries(await allBlobs())) {
     // Thumbnails are derived previews, while only original ZIPs are portable models.
@@ -26,7 +26,7 @@ export async function exportData(): Promise<Blob> {
 export async function importData(file: File): Promise<void> {
   if (file.size > LIMIT) throw new Error('Archive exceeds size limit');
   await apiFetch('/api/data/validate', {method: 'POST', body: file});
-  const zip = await JSZip.loadAsync(file);
+  const zip = await loadArchive(file);
   const metadata = zip.file('manifest.json');
   if (!metadata) throw new Error('Missing archive manifest');
   const manifest: Manifest = JSON.parse(await metadata.async('string'));

@@ -19,6 +19,26 @@ async function face(page: import('@playwright/test').Page): Promise<string | nul
   return (await presentation(page))?.expressionState.name ?? null;
 }
 
+test('the hidden avatar sleeps on title and resumes in chat', async ({ page }) => {
+  await page.goto('/#/title');
+  await expect.poll(() => presentation(page).then(snapshot => snapshot?.expressions.length)).toBe(4);
+  const sample = () => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(r => new URL(r.name).pathname === '/src/live2d/stage.ts')!;
+    const stage = (await import(entry.name)).getStage();
+    const model = stage.model;
+    let frames = 0;
+    const count = () => frames++;
+    model.internalModel.on('beforeModelUpdate', count);
+    const start = model.elapsedTime;
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    model.internalModel.off('beforeModelUpdate', count);
+    return {drawing: frames > 0, clock: model.elapsedTime > start};
+  });
+  expect(await sample()).toEqual({drawing: false, clock: false});
+  await bootChat(page);
+  expect(await sample()).toEqual({drawing: true, clock: true});
+});
+
 test('default model previews all four expressions inside its resource editor', async ({ page }) => {
   await page.goto('/#/settings');
   await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();

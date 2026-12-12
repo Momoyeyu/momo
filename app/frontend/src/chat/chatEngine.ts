@@ -725,7 +725,11 @@ export class ChatEngine {
         }
         if (this.turn !== turn) return; // 已被打断
         if (ev.t === "sentence") {
-          if(turn.screenGeneration!==undefined&&!turn.silentGame&&!turn.text&&ev.text.trim()){this.events.onAssistantStart(turn.id);this.setPhase("thinking");}
+          if (turn.screenGeneration !== undefined && !turn.silentGame && !turn.text && ev.text.trim()) {
+            this.lastDisplay = "";
+            this.events.onAssistantStart(turn.id);
+            this.setPhase("thinking");
+          }
           if(ev.text.trim()){turn.imageResult?.(true);turn.imageResult=undefined;}
           if (ev.generation != null) turn.generation = ev.generation;
           if(ev.presentationToken)turn.presentationToken=ev.presentationToken;

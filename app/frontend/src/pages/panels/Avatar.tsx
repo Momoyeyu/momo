@@ -10,7 +10,8 @@ import { reconcileResources } from "../../live2d/controlCatalog";
 // 加载失败回退内置模型，不阻断聊天。
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import JSZip from "jszip";
+import type JSZip from "jszip";
+import { loadArchive } from "../../lib/archive";
 import {
   AVATAR_BUILTIN,
   getAvatarId,
@@ -61,7 +62,7 @@ function thumbUrl(meta: AvatarMeta): Promise<string | null> {
       if (!b) {
         const zip = await getBlob(meta.id);
         if (!zip) return null;
-        const z = await JSZip.loadAsync(zip);
+        const z = await loadArchive(zip);
         const check = await checkManifest(z, meta.manifest);
         if ("error" in check || !check.texture) return null;
         const tex = z.file(check.texture);
@@ -164,7 +165,7 @@ export default function AvatarPanel() {
     void (async () => {
       const blob = await getBlob(a.id);
       if (!blob) return;
-      const zip = await JSZip.loadAsync(blob);
+      const zip = await loadArchive(blob);
       const check = await checkManifest(zip, a.manifest);
       if ("error" in check) return;
       update({
@@ -263,7 +264,7 @@ export default function AvatarPanel() {
     importing.current = true;
     setBusy(true);
     try {
-      const zip = await JSZip.loadAsync(file);
+      const zip = await loadArchive(file);
       const manifests = listManifests(zip);
       if (manifests.length === 0) {
         setError(t("avatar.errNoManifest"));

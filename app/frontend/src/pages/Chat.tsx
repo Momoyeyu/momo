@@ -17,7 +17,6 @@ import {
   detachEngine,
   getChatEngine,
   subscribeTranscript,
-  transcriptVersion,
 } from "../chat/engineInstance";
 import type { EngineHandlers } from "../chat/engineInstance";
 import { lastLocalAssistant } from "../chat/transcript";
@@ -44,6 +43,16 @@ const STATUS_LABEL_KEYS: Record<ChatStatus, string> = {
   speaking: "chat.speaking",
 };
 
+/** Only the caption changes on a typewriter tick. Keep the input, toolbar and
+ * phone outside this subscription, including when the transcript receives ACKs. */
+function Subtitle({streaming}: {streaming: boolean}) {
+  const engine = getChatEngine();
+  const text = useSyncExternalStore(subscribeTranscript, () =>
+    engine.display || (streaming ? "…" : lastLocalAssistant(engine.history)?.text ?? ""),
+  );
+  return text || <span className="muted">……</span>;
+}
+
 export default function Chat({active,attention,leaseId,onHome}: {active: boolean;attention:AttentionState;leaseId:string;onHome:()=>void}) {
   const t = useT();
   const desktopWindow=useDesktopWindow();
@@ -60,7 +69,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const [micOn, setMicOn] = useState(getChatEngine().listening);
   const muted=preferences.voiceMuted===true;
   const [streamActive, setStreamActive] = useState(false);
-  const [streamText, setStreamText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [modelError, setModelError] = useState(false);
   const [input, setInput] = useState("");
@@ -95,9 +103,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   }, [active]);
   const interactive = active && entered;
   const errTimer = useRef<number | null>(null);
-  // 引擎侧消息变化（含跨页产生的新消息）时刷新本页引用。
-  useSyncExternalStore(subscribeTranscript, transcriptVersion);
-
   useEffect(() => {
     const engine = getChatEngine();
     const showErr = (e: Error): void => {
@@ -123,11 +128,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
         setMicOn(engine.listening);
         if (s === "idle" || s === "listening") setStreamActive(false);
       },
-      onAssistantStart: () => {
-        setStreamActive(true);
-        setStreamText("");
-      },
-      onDisplay: (text) => setStreamText(text),
+      onAssistantStart: () => setStreamActive(true),
       // 回合结束字幕不清空：末句保持驻留（VN 惯例，完整回复在 backlog）。
       onAssistantDone: () => setStreamActive(false),
       onError: (e) => showErr(e),
@@ -137,7 +138,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     setStatus(engine.status);
     setMicOn(engine.listening);
     setStreamActive(engine.status !== "idle");
-    setStreamText(engine.display);
     return () => {
       detachEngine(h);
       if (errTimer.current !== null) window.clearTimeout(errTimer.current);
@@ -186,11 +186,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
 
   };
 
-  const lastAssistant = lastLocalAssistant(getChatEngine().history);
-  const subtitle = streamActive
-    ? streamText || "…"
-    // 转写已是句级：末条 assistant 就是最后一句，切句全在 backend
-    : streamText || (lastAssistant ? lastAssistant.text : "");
   const busy = status === "thinking" || status === "speaking";
   const phoneBusy=(attention.activity?.source==='qq'||attention.activity?.toolSource==='qq');
   const control=async(action:Parameters<typeof controlAttention>[0])=>{
@@ -212,7 +207,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           handle={<DialogHandle active={phoneOpen} onClick={()=>{updateGeneral({phonePresentation:"closed"});setPhoneClose(v=>v+1);}}/>}
           lang={resolveChatLang(getState().settings.general)}
           name={name}
-          text={subtitle || <span className="muted">……</span>}
+          text={<Subtitle streaming={streamActive}/>}
           typing={busy&&streamActive}
           // 状态并进对话框（铭牌右侧），不再是页面左上角的浮标
           status={

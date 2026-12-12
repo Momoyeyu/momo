@@ -6,7 +6,8 @@
 // ZipLoader 的 zipReader/getFilePaths/getFiles/readText 在库里是 stub，
 // 这里用 jszip 补齐（只在浏览器加载链路调用，不在模块顶层接线）。
 
-import JSZip from "jszip";
+import type JSZip from "jszip";
+import { loadArchive } from "../lib/archive";
 import type { AvatarMeta } from "../lib/types";
 
 /** zip 内 manifest（*.model3.json）清单。按路径排序保证稳定。 */
@@ -178,7 +179,7 @@ export async function checkManifest(
 export function wireZipLoader(mod: Record<string, any>): void {
   const zl = mod.ZipLoader;
   if (!zl || zl.__momoWired) return;
-  zl.zipReader = (data: Blob) => JSZip.loadAsync(data);
+  zl.zipReader = loadArchive;
   zl.getFilePaths = (reader: JSZip) =>
     Promise.resolve(
       Object.keys(reader.files).filter((p) => !reader.files[p].dir),
@@ -218,7 +219,7 @@ export async function makeAvatarSource(
   blob: Blob,
   meta: AvatarMeta,
 ): Promise<File[]> {
-  const zip = await JSZip.loadAsync(blob);
+  const zip = await loadArchive(blob);
   const text = await zip.file(meta.manifest)?.async("text");
   if (!text) throw new Error(`manifest missing in zip: ${meta.manifest}`);
   const json = JSON.parse(text);
