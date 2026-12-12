@@ -89,7 +89,7 @@ interface EngineInternals {
   turn: {
     sentences: { text: string; cues: import("../live2d/performanceTypes").PerformanceCue[] }[];
     disp: { idx: number; reveal: number };
-    timer: ReturnType<typeof setInterval>;
+    clock: {stop(): void};
   } | null;
 }
 
@@ -223,7 +223,7 @@ describe("打断落账一致性（seenText）", () => {
 
     const turn = internals(eng).turn;
     expect(turn).toBeTruthy();
-    clearInterval(turn!.timer); // 冻结逐字推进，手动摆出演播现场
+    turn!.clock.stop(); // 冻结逐字推进，手动摆出演播现场
     turn!.disp.idx = 1; // 第一句已播完，第二句在播
     turn!.disp.reveal = 2; // 第二句露出「第二」两字
 
@@ -290,6 +290,23 @@ describe("interrupt → send 顺序", () => {
 });
 
 describe("麦克风开关语义", () => {
+  it("ignores late recognizer callbacks when the microphone is reopened", async () => {
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const [old] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      eng.stopListening();
+      await eng.startListening();
+      old.onTranscript?.("A stale transcript");
+      old.onClose?.(1006);
+      await tick();
+      expect(eng.listening).toBe(true);
+      expect(chatMock).not.toHaveBeenCalled();
+    } finally {
+      eng.dispose();
+    }
+  });
+
   it("挂起时记住意向，回来恢复", async () => {
     const { eng } = makeEngine();
     await eng.startListening();
@@ -396,7 +413,7 @@ describe("解析层资源清单过滤", () => {
     eng.sendText("hi");
     await tick();
 
-    const turn = internals(eng).turn!;clearInterval(turn.timer);
+    const turn = internals(eng).turn!;turn.clock.stop();
     expect(eng.history).toEqual([]);
     turn.disp.reveal=4;internals(eng).displayTick(turn);
     expect(eng.history.map((m) => m.text)).toEqual(["hi", "第一句。"]);
@@ -432,7 +449,7 @@ describe('unanswered request failures', () => {
     const { eng } = makeEngine();
     eng.sendText('question');
     await tick();
-    const turn=internals(eng).turn!;clearInterval(turn.timer);turn.disp.reveal=13;internals(eng).displayTick(turn);
+    const turn=internals(eng).turn!;turn.clock.stop();turn.disp.reveal=13;internals(eng).displayTick(turn);
     expect(eng.history.map(m => m.text)).toEqual(['question', 'A real reply.']);
     eng.dispose();
   });
@@ -493,7 +510,7 @@ describe('scripted first meeting', () => {
     eng.beginFirstMeeting();
     await tick();
     expect(chatMock).toHaveBeenCalledTimes(1);
-    const turn=internals(eng).turn!;clearInterval(turn.timer);turn.disp.reveal=8;internals(eng).displayTick(turn);
+    const turn=internals(eng).turn!;turn.clock.stop();turn.disp.reveal=8;internals(eng).displayTick(turn);
     expect(eng.history.map(m => [m.role, m.text])).toEqual([['assistant', '我叫 momo。']]);
     expect(chatMock.mock.calls[0][3]).toBe(true);
     eng.dispose();
@@ -509,7 +526,7 @@ describe("durable displayed transcript", () => {
       await untilAborted(signal);
     });
     const {eng} = makeEngine();eng.sendText("你好");await tick();
-    const turn = internals(eng).turn!;clearInterval(turn.timer);
+    const turn = internals(eng).turn!;turn.clock.stop();
     expect(eng.history).toEqual([]);
     turn.disp.reveal=2;
     eng.interrupt();await tick();
@@ -526,7 +543,7 @@ it('pauses displayed text and ACK behind subpages, then resumes the same reply',
     await untilAborted(signal);
   });
   const {eng}=makeEngine();eng.sendText('hello');eng.setSceneActive(false);await tick();
-  const turn=internals(eng).turn!;clearInterval(turn.timer);
+  const turn=internals(eng).turn!;turn.clock.stop();
   for(let index=0;index<4;index++)internals(eng).displayTick(turn);
   expect(eng.history).toEqual([]);expect(acknowledgeDisplay).not.toHaveBeenCalled();
   eng.setSceneActive(true);internals(eng).displayTick(turn);await tick();
@@ -687,7 +704,7 @@ it('discards only the shown prefix when a game turn leaves Chat and returns mid-
  const {eng}=makeEngine();
  try{
   eng.sendGameDecision(9);await tick();
-  const turn=internals(eng).turn!;clearInterval(turn.timer);turn.disp.reveal=5;
+  const turn=internals(eng).turn!;turn.clock.stop();turn.disp.reveal=5;
   eng.setSceneActive(false);eng.setSceneActive(true);
   internals(eng).displayTick(turn);finish();await tick(10);
   expect(acknowledgePresentation).toHaveBeenCalledWith('game-partial','partial-token',7,'discarded','Seen.',owner);
@@ -723,7 +740,7 @@ it('retires queued game commentary when the server suppresses a revoked decision
  const {eng}=makeEngine();
  try{
   eng.sendGameDecision(9);await tick();
-  const turn=internals(eng).turn!;clearInterval(turn.timer);turn.disp.reveal=5;
+  const turn=internals(eng).turn!;turn.clock.stop();turn.disp.reveal=5;
   cancel();await tick(10);
   expect(acknowledgePresentation).toHaveBeenCalledWith('revoked-game','revoked-token',7,'discarded','Seen.',owner);
   expect(eng.status).toBe('idle');expect(interruptMock).not.toHaveBeenCalled();
