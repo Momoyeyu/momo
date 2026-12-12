@@ -15,7 +15,8 @@ for(const [name,id] of [['QQ','momo.qq'],['Minecraft','momo.minecraft']] as cons
  await toggle.click();
  await expect(toggle).toHaveAttribute('aria-checked','true',{timeout:60000});
  const settings=await openModSettings(page,name);
- await expect(settings.getByRole('heading',{name:name==='QQ'?'登录 QQ':'Minecraft 陪玩',exact:true})).toBeVisible();
+ await expect(settings.getByRole('heading',{name:name==='QQ'?'momo 的 QQ':'Minecraft 陪玩',exact:true})).toBeVisible();
+ if(name==='QQ') await expect(settings.getByRole('button',{name:'登录 QQ',exact:true})).toBeVisible();
  await settings.getByRole('button',{name:'返回',exact:true}).click();
  await expect(configure).toBeFocused();
  await toggle.click();
