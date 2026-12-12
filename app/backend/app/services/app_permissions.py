@@ -9,8 +9,8 @@ import tempfile
 import threading
 from typing import Literal
 
-from ..core import state
-from ..core.plugin_host import HostError
+from ..core import desktop_auth, state
+from ..contracts.errors import HostError
 
 
 SystemPermission = Literal['screen', 'input']
@@ -79,6 +79,11 @@ class DesktopPermissionError(ValueError):
 def web_preview():
     # The authenticated Vite proxy and Electron both use a local bearer token.
     return bool(os.environ.get('MOMO_WEB_ORIGIN')) and not getattr(sys, 'frozen', False)
+
+
+def trusted_renderer(origin: str | None, credential: str | None) -> bool:
+    """Only the app renderer may use a desktop capability, even with a valid proxy token."""
+    return origin == "momo://app" and desktop_auth.valid(credential)
 
 
 def native_desktop():

@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from ..services import tts, tts_sessions
 from ..services.prompt import conversation_lang
-from ..core.state import load
 
 router = APIRouter()
 
@@ -27,7 +26,7 @@ class SpeechIn(BaseModel):
 async def speech(body: SpeechIn) -> StreamingResponse:
     if not body.input.strip():
         raise HTTPException(status_code=400, detail="input 为空")
-    lang = body.lang or conversation_lang(load())
+    lang = body.lang or conversation_lang()
     try:
         sample_rate, chunks = await tts.synthesize(body.input, lang)
     except tts.TtsError as e:

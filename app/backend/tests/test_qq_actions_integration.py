@@ -154,7 +154,7 @@ def test_local_chat_interruption_hold_does_not_disable_its_own_authorized_qq_too
 @pytest.mark.parametrize('model_result', ['success', 'error', 'empty'])
 def test_group_inbox_uses_separate_audience_and_replies_through_real_worker(full_chain,monkeypatch,model_result):
     import threading
-    from app.core import llm
+    from app.services import llm
     core,trace=full_chain
     def model(_config,messages,**kwargs):
         content='\n'.join(str(m.get('content','')) for m in messages)
@@ -270,7 +270,7 @@ def test_current_image_crosses_cordis_and_native_with_optional_grants_off(full_c
 
 def test_grant_change_during_image_fetch_cannot_reach_model(full_chain,monkeypatch):
     import threading
-    from app.core import llm
+    from app.services import llm
     from app.services import vision
     core,_=full_chain
     called=[]
@@ -531,7 +531,7 @@ def test_group_reply_setting_gates_native_delivery(monkeypatch, request, tmp_pat
     import threading
     from fastapi.testclient import TestClient
     from app.main import app
-    from app.core import llm
+    from app.services import llm
     from app.services import phone, qq_group_relevance
 
     monkeypatch.setenv('QQ_FIXTURE_INCOMING', '1')
@@ -616,7 +616,7 @@ def test_title_owner_setting_saves_without_starting_qq_or_chat(title_qq_client):
 
 @pytest.mark.parametrize('title_qq_client', ['cached'], indirect=True)
 def test_booted_chat_uses_local_owner_setting_and_ignores_replayed_codes(title_qq_client, tmp_path, monkeypatch):
-    from app.core import llm
+    from app.services import llm
 
     client, _ = title_qq_client
     with db.tx() as conn:
@@ -873,7 +873,7 @@ def fetch_echoed_voice(core, peer):
 @pytest.mark.parametrize('group', [False, True], ids=['private','group'])
 def test_followup_retrieves_prior_qq_turn_only_via_tool(full_chain, monkeypatch, group):
     import threading
-    from app.core import llm
+    from app.services import llm
 
     core, _ = full_chain
     marker = 'Cobalt-Sparrow-73'
@@ -1060,7 +1060,7 @@ def test_single_forward_checks_both_conversations_and_preserves_source_type(full
 
 def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection(full_chain, monkeypatch):
     import threading
-    from app.core import llm
+    from app.services import llm
     from app.services import qq_context
 
     core, _ = full_chain
@@ -1103,7 +1103,7 @@ def test_actual_game_qq_tool_uses_registered_pi_factory_for_its_model_projection
 
 def test_qq_final_can_be_only_a_confirmed_tool_send(full_chain, monkeypatch):
     import threading
-    from app.core import llm
+    from app.services import llm
 
     core, trace = full_chain
     rounds = []
@@ -1149,7 +1149,8 @@ def test_received_qq_sticker_fits_real_tools_before_provider(full_chain, monkeyp
     """A 1254px sticker used to trip the 32k preflight despite successful download."""
     import io
     from PIL import Image, ImageDraw
-    from app.core import llm, state
+    from app.core import state
+    from app.services import llm
     from app.services import vision, turn, qq_context
     from app.services.context_policy import Budget, estimate_request
     from test_vision import configured
@@ -1206,7 +1207,7 @@ def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeyp
     """Replay the complete phone conversation with the native SDK and model isolated."""
     import hashlib
     import threading
-    from app.core import llm
+    from app.services import llm
     from app.core.reply_boundaries import MARKER
     from app.services import vision
 

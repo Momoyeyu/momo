@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.core import db, llm, state
+from app.core import db, state
+from app.services import llm
 from app.services import checkpoint, memory
 from app.core import embed
 

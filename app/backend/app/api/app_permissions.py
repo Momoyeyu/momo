@@ -3,11 +3,10 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..core.desktop_auth import valid
-from ..core.plugin_host import HostError
+from ..contracts.errors import HostError
 from ..services.app_permissions import (
     DesktopOperation, DesktopPermissionError, SystemPermission, denied_system_permissions,
-    missing_system_permissions, native_desktop, permissions, read_system_permissions,
+    missing_system_permissions, native_desktop, permissions, read_system_permissions, trusted_renderer,
 )
 from ..services.computer import computer
 from ..services.coordinator import runtime
@@ -36,7 +35,7 @@ class PermissionPrecheckResult(BaseModel):
 
 
 def require_desktop(request):
-    if not native_desktop() or request.headers.get('origin') != 'momo://app' or not valid(request.headers.get('x-momo-token')):
+    if not native_desktop() or not trusted_renderer(request.headers.get("origin"), request.headers.get("x-momo-token")):
         raise HTTPException(403, 'Local desktop required')
 
 

@@ -21,7 +21,7 @@ import math
 import uuid
 
 from ..core import worker_link
-from ..core.model_error import LlmError
+from ..contracts.errors import LlmError
 
 _MAX_FRAME = worker_link.PI_REQUEST_BYTES
 _EOF = object()

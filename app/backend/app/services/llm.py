@@ -10,21 +10,21 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Callable, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 import httpx
 
-from .model_error import LlmError
-
-if TYPE_CHECKING:
-    from ..models import ChatMessage
+from ..contracts.errors import LlmError
+from ..models import ChatMessage
+from . import pi_transport
+from .context_policy import Budget
 
 
 TIMEOUT = 60.0
 
 
-def _thinking_payload(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_reasoning: bool = False) -> None:
+def apply_thinking(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_reasoning: bool = False) -> None:
     """Apply the trusted DeepSeek protocol to a private request copy.
 
     Persisted dialogue lacks reasoning by design. Missing historical fields use
@@ -80,16 +80,14 @@ def chat_completion(
         payload["tools"] = tools
         payload["tool_choice"] = tool_choice
 
-    from ..services.context_policy import Budget
     payload['max_tokens'] = Budget.from_config(llm_cfg).output
-    _thinking_payload(llm_cfg, payload, skip_reasoning=skip_reasoning)
+    apply_thinking(llm_cfg, payload, skip_reasoning=skip_reasoning)
     if usage_out is not None:
         usage_out.clear()
     if reasoning_out is not None:
         reasoning_out.clear()
 
-    from ..services.pi_transport import complete
-    reply = complete(
+    reply = pi_transport.complete(
         {"url": url, "key": llm_cfg.get("key") or "", "model": payload["model"],
          "maxTokens": payload["max_tokens"]},
         payload, timeout if timeout is not None else TIMEOUT,
@@ -135,9 +133,8 @@ def chat_stream(
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
 
-    from ..services.context_policy import Budget
     payload['max_tokens'] = Budget.from_config(llm_cfg).output
-    _thinking_payload(llm_cfg, payload)
+    apply_thinking(llm_cfg, payload)
     if usage_out is not None:
         usage_out.clear()
     if reasoning_out is not None:

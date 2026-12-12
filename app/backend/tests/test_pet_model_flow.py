@@ -3,7 +3,7 @@ import base64
 import io
 
 from PIL import Image
-from app.core import llm
+from app.services import llm
 from app.services import coordinator, turn
 from test_pet_observation import pet
 

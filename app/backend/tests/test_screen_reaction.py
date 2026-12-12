@@ -2,7 +2,8 @@
 import time
 from unittest.mock import patch
 
-from app.core import db, llm
+from app.core import db
+from app.services import llm
 from app.services import checkpoint, turn
 from app.services.computer import Computer
 

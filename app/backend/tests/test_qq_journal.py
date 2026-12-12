@@ -1,7 +1,8 @@
 """QQ audience projection must also apply to the Pi working archive."""
 import json
 
-from app.core import db, llm
+from app.core import db
+from app.services import llm
 from app.services import archive, turn
 
 

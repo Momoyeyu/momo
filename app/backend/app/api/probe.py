@@ -4,7 +4,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from ..core.llm import LlmError, _thinking_payload
+from ..contracts.errors import LlmError
+from ..services.llm import apply_thinking
 
 router = APIRouter()
 class Probe(BaseModel):
@@ -37,7 +38,7 @@ async def llm_probe(cfg: Probe):
                 # /models alone can succeed while completions reject the model.
                 payload = {'model': cfg.model, 'messages': [{'role': 'user', 'content': 'Reply only OK.'}],
                            'stream': False}
-                _thinking_payload(cfg.model_dump(), payload)
+                apply_thinking(cfg.model_dump(), payload)
                 response = await client.post(cfg.url.rstrip('/') + '/v1/chat/completions', json=payload, headers=headers)
             else:
                 response = await client.get(url, headers=headers)

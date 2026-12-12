@@ -6,7 +6,7 @@ import json
 import pytest
 
 from app.services import compress
-from app.core import llm
+from app.services import llm
 from app.services import checkpoint, prompt, turn
 
 

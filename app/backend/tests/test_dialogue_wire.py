@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.core.model_error import LlmError
+from app.contracts.errors import LlmError
 from app.services.pi_transport import DialogueWire
 
 

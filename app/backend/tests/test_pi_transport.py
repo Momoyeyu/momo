@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app.core.llm import LlmError
+from app.contracts.errors import LlmError
 from app.services import pi_transport
 
 

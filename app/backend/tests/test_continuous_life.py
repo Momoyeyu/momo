@@ -3,7 +3,8 @@
 import sqlite3
 import pytest
 from fastapi.testclient import TestClient
-from app.core import db, llm, state
+from app.core import db, state
+from app.services import llm
 from app.main import app
 from app.services import checkpoint, compress, memory
 

@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from app.core import db, llm, state
+from app.core import db, state
+from app.services import llm
 from app.services import archive, checkpoint, memory, onboarding, turn
 
 

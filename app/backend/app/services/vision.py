@@ -20,7 +20,8 @@ from typing import NamedTuple
 
 import httpx
 from ..core import db, state
-from ..core.llm import LlmError, _thinking_payload
+from ..contracts.errors import LlmError
+from .llm import apply_thinking
 from . import phone_events
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -503,7 +504,7 @@ async def probe(cfg):
                'messages':[{'role':'user','content':[{'type':'text','text':'Read the six digits in this image. Reply only with those digits.'},
                {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()}}]}]}
     try:
-        _thinking_payload(cfg, payload)
+        apply_thinking(cfg, payload)
         async with httpx.AsyncClient(timeout=30,trust_env=False,follow_redirects=False) as client:
             response = await client.post(cfg['url'].rstrip('/')+'/v1/chat/completions',json=payload,
                        headers={'Authorization':'Bearer '+cfg['key']} if cfg.get('key') else {})

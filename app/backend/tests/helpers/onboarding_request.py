@@ -16,7 +16,8 @@ os.environ['MOMO_DATA_DIR'] = str(directory)
 for key in ('MOMO_DESKTOP_TOKEN','MOMO_DESKTOP_NONCE','MOMO_WEB_ORIGIN'):
     os.environ.pop(key,None)
 from app.services.channel_processing import process_channel
-from app.core import state, db, llm
+from app.core import state, db
+from app.services import llm
 from app.services import checkpoint
 from app.main import app
 from fastapi.testclient import TestClient

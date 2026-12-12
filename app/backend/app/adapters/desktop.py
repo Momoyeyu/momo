@@ -12,6 +12,8 @@ import os
 import threading
 from contextlib import suppress
 from .pipe import CHUNK_SIZE, Pipe
+from ..services.profile import running
+from ..services.coordinator import runtime
 from ..core import desktop_auth, runtime_link, worker_link
 
 
@@ -60,6 +62,7 @@ class Exchange:
             "raw_path": path.encode(),
             "root_path": "",
             "method": header.get("method", "GET"),
+            "momo.command": header.get("command"),
             "query_string": header.get("query", "").encode(),
             "headers": headers,
             "client": ("127.0.0.1", 0),
@@ -206,7 +209,7 @@ async def serve(application, pipe: Pipe, *, disconnected=None):
     worker_link.install(pipe.send)
     threading.Thread(target=read, name="momo-core-reader", daemon=True).start()
     try:
-        async with application.router.lifespan_context(application):
+        async with running(runtime):
             from ..services import phone_events
 
             pipe.send(

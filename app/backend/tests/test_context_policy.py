@@ -31,7 +31,7 @@ def test_latest_never_splits_runs_and_has_bounds():
 @pytest.mark.parametrize('hard', [False, True])
 def test_background_prefix_publish_preserves_new_suffix(monkeypatch, hard):
     from app.services import compress, checkpoint
-    from app.core import llm
+    from app.services import llm
     from conftest import add_turn
     for i in range(9):
         add_turn(f'question about shared day {i}', f'answer about shared day {i}', at=str(i))
@@ -50,7 +50,8 @@ def test_background_prefix_publish_preserves_new_suffix(monkeypatch, hard):
 @pytest.mark.parametrize('hard', [False, True])
 def test_configuration_change_discards_candidate(monkeypatch, hard):
     from app.services import compress, checkpoint
-    from app.core import llm, state
+    from app.core import state
+    from app.services import llm
     from conftest import add_turn
     for i in range(8): add_turn('q', 'a', at=str(i))
     def summary(*args, **kwargs):
@@ -65,7 +66,8 @@ def test_configuration_change_discards_candidate(monkeypatch, hard):
 
 def test_guard_rebuilds_after_emergency_compaction(monkeypatch):
     from app.services import compress, turn
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
     cfg = state.load()
@@ -108,7 +110,7 @@ def test_output_allowance_is_not_silently_lowered():
 
 def test_hard_guard_rebuilds_a_prefix_already_compacted_before_entry(monkeypatch):
     from app.services import compress,turn
-    from app.core import llm
+    from app.services import llm
     common={'role':'system','content':'Shared instructions'}
     messages=prompt_projection.ContextMessages([common,{'role':'system','content':'old summary '*1400}]);messages.base_count=2
     receipt={'role':'tool','tool_call_id':'actual-effect','content':'Verified action; keep it'}
@@ -126,7 +128,7 @@ def test_hard_guard_rebuilds_a_prefix_already_compacted_before_entry(monkeypatch
 
 def test_cancelled_hard_guard_does_not_rebuild_another_generation(monkeypatch):
     from app.services import compress,turn
-    from app.core import llm
+    from app.services import llm
     rebuilt=[]
     messages=prompt_projection.ContextMessages([{'role':'system','content':'old '*4000}]);messages.base_count=1
     messages.rebuild=lambda:rebuilt.append(True) or []
@@ -139,7 +141,8 @@ def test_cancelled_hard_guard_does_not_rebuild_another_generation(monkeypatch):
 def test_screenshot_reservation_triggers_real_guard_refresh_without_summarizing_pixels(monkeypatch):
     import math
     from app.services import compress, turn
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
     cfg = state.load()
@@ -173,7 +176,8 @@ def test_hard_guard_compacts_when_every_candidate_exceeds_soft_but_fits_safe(mon
     from app.services import compress, turn, checkpoint, computer_tools, vision
     from app.services.coordinator import current_run
     from test_computer_tools import pixels
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
     cfg=state.load()
@@ -235,7 +239,8 @@ def test_emergency_selection_keeps_soft_policy_and_additional_safe_reserve():
     assert policy.select(rows,budget,budget.safe-655,hard=True) is None
 
 def test_hard_capture_budget_replaces_old_summary_instead_of_counting_both(monkeypatch):
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, turn, checkpoint
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
@@ -267,7 +272,8 @@ def test_hard_capture_budget_replaces_old_summary_instead_of_counting_both(monke
 @pytest.mark.parametrize('recent_count',[1,8])
 @pytest.mark.parametrize('header_bytes',[3500,6500])
 def test_hard_capture_can_shorten_an_old_summary_without_folding_recent_messages(monkeypatch,recent_count,header_bytes):
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, turn, checkpoint
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
@@ -302,7 +308,8 @@ def test_hard_capture_can_shorten_an_old_summary_without_folding_recent_messages
 
 @pytest.mark.parametrize('invalid',['generation','summary_version','config','tool_call','oversize'])
 def test_summary_only_recompression_discards_invalid_candidates(monkeypatch,invalid):
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, checkpoint, turn
     cfg=state.load();cfg['settings']['llm'].update(contextWindow=16000,maxOutputTokens=2000)
     old='Previous shared experiences. '*230
@@ -328,7 +335,8 @@ def test_summary_only_recompression_discards_invalid_candidates(monkeypatch,inva
 
 @pytest.mark.parametrize('stale', [None, 'summary_only', 'complete_turn_fold'])
 def test_empty_summary_only_result_falls_back_only_for_unchanged_inputs(monkeypatch, stale):
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, checkpoint, turn
     from conftest import add_turn
 
@@ -388,7 +396,8 @@ def test_empty_summary_only_result_falls_back_only_for_unchanged_inputs(monkeypa
 
 
 def test_summary_only_recompression_keeps_the_contact_audience_separate(monkeypatch):
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, checkpoint, turn
     cfg=state.load();cfg['settings']['llm'].update(contextWindow=16000,maxOutputTokens=2000)
     with db.tx() as c:c.execute('UPDATE sessions SET summary=? WHERE id=?',('PRIVATE OWNER HISTORY',db.LIVE_ID))
@@ -413,7 +422,8 @@ def test_summary_only_recompression_keeps_the_contact_audience_separate(monkeypa
 @pytest.mark.parametrize('invalid', [None, 'unicode_bytes', 'generation', 'summary_version', 'source_changed', 'tool_call'])
 def test_cold_long_game_history_compacts_without_the_live_avatar_or_tools(monkeypatch, invalid):
     """Restart has no usage anchor; a 35% summary guess must not deadlock admission."""
-    from app.core import state, db, llm
+    from app.core import state, db
+    from app.services import llm
     from app.services import compress, turn, checkpoint
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread
@@ -475,7 +485,8 @@ def test_cold_long_game_history_compacts_without_the_live_avatar_or_tools(monkey
 @pytest.mark.parametrize('recovery', ['soft_cooldown', 'multiple_prefixes'])
 def test_hard_history_maintenance_continues_while_it_can_free_capacity(monkeypatch, recovery):
     import json
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from app.services import compress, checkpoint, turn
     from app.services.context_policy import Policy
     from conftest import add_turn
@@ -527,7 +538,8 @@ def test_hard_history_maintenance_continues_while_it_can_free_capacity(monkeypat
 
 
 def test_hard_failure_preserves_backoff_instead_of_retrying_each_guard(monkeypatch):
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from app.services import compress, turn
     from conftest import add_turn
     from tests.test_checkpoint import _InlineThread

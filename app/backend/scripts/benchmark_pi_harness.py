@@ -120,7 +120,7 @@ def main(directory):
                 yield packet
         pi_transport.Run.packets=capture
     else:
-        from app.core import llm
+        from app.services import llm
         original_stream = llm.chat_stream
         def observed_stream(*args,**kwargs):
             for piece in original_stream(*args,**kwargs):

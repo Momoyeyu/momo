@@ -120,7 +120,7 @@ def test_visual_content_is_never_part_of_the_reused_text_prefix():
 
 @pytest.mark.parametrize("source", ["meeting", "qq"])
 def test_foreground_uses_measured_system_tokens_without_caching_dialogue(monkeypatch, source):
-    from app.core import llm
+    from app.services import llm
     from app.services import turn, checkpoint
     from app.services.coordinator import Coordinator
     from app.services.prefix_budget import measured_prefixes

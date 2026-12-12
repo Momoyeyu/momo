@@ -9,10 +9,10 @@ from contextlib import nullcontext
 import json
 import time
 import uuid
-from ..core import db, llm
+from ..core import db
 from ..core.state import load, section
 from ..models import first_meeting as progress
-from . import checkpoint, intro
+from . import checkpoint, intro, llm
 from .prompt import conversation_lang
 
 ACTIVE = {"new", "asking", "clarifying"}

@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-from app.core import llm
+from app.services import llm
 
 
 from app.core import db

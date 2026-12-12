@@ -15,7 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.services.channel_processing import process_channel
-from app.core import db, llm, state
+from app.core import db, state
+from app.services import llm
 from app.services import checkpoint
 from app.services.coordinator import Coordinator, CoordinationError
 

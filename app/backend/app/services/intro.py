@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 
-from ..core import db, llm, state
+from ..core import db, state
+from . import llm
 from ..models import first_meeting
 from ..models.first_meeting import read_intro as _read, save_intro as _save
 

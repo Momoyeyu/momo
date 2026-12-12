@@ -4,7 +4,7 @@ import json
 from threading import Thread
 
 import pytest
-from app.core import llm
+from app.services import llm
 
 
 @pytest.fixture

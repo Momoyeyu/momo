@@ -11,7 +11,7 @@ def test_inbox_wakes_on_ingress_without_fixed_interval_queries(monkeypatch):
     session = Coordinator()
     session.schema()
     session.mode = "meeting"
-    session.owner = {"leaseId": "current", "clientId":"player", "expiresAt":time.monotonic() + 60}
+    session.owner = {"leaseId": "current", "clientId": "player", "expiresAt": time.monotonic() + 60}
     first_read = threading.Event()
     reads = []
     result = []
@@ -28,7 +28,7 @@ def test_inbox_wakes_on_ingress_without_fixed_interval_queries(monkeypatch):
     waiter.start()
     try:
         assert first_read.wait(2)
-        time.sleep(.18)
+        time.sleep(0.18)
         assert len(reads) == 1
         session.enqueue("virtual", "fixture", "message", "hi")
         waiter.join(2)
@@ -43,10 +43,13 @@ def test_inbox_wakes_on_ingress_without_fixed_interval_queries(monkeypatch):
 def test_turn_generation_failure_does_not_strand_attention(monkeypatch):
     import pytest
     from app.services import checkpoint
+
     session = Coordinator()
     with monkeypatch.context() as local:
+
         def unavailable():
             raise OSError("snapshot unavailable")
+
         local.setattr(checkpoint, "generation", unavailable)
         with pytest.raises(OSError):
             with session.run("failed"):

@@ -3,7 +3,8 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from app.core import llm, state
+from app.core import state
+from app.services import llm
 from app.services import checkpoint, turn
 
 

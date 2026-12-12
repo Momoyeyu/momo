@@ -160,7 +160,8 @@ def test_official_signature_and_independent_stop(integration, tmp_path):
 
 @pytest.mark.parametrize("interleaving", ["none", "policy_change", "disable_mod"])
 def test_signed_mod_settings_tool_runs_through_pi_and_updates_real_account(monkeypatch, interleaving):
-    from app.core import db, llm, state
+    from app.core import db, state
+    from app.services import llm
     from app.services import intro, mod_settings_tools
     from app.services.social import social
 

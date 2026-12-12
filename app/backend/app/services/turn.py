@@ -5,11 +5,11 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import Iterator
 
-from ..core import db, llm, mcp
+from ..core import db, mcp
 from ..core.reply_boundaries import continuation_text
 from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
-from . import checkpoint, intro, memory, onboarding, pi_transport, prompt_projection, vision
+from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, vision
 from .capability import TOOLS, builtin_names, run_call
 from .reply_presentation import ReplyPresenter, clean_game_acknowledgement
 from .run_context import CoordinationError, current_run

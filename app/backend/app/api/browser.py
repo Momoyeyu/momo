@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from ..services.browser import browser, BrowserError
 from ..services.coordinator import CoordinationError
 from ..services.vision import VisionError
-from ..core.plugin_host import HostError
+from ..contracts.errors import HostError
 from ..services.browser_fetch import FetchError
 router = APIRouter(prefix='/api/browser')
 def invoke(fn,*args):

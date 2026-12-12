@@ -2,7 +2,7 @@ import json
 from contextlib import contextmanager
 from app.services import compress, request_budget
 from app.services import capability,turn
-from app.core import llm
+from app.services import llm
 from app.services import computer_tools,vision
 from app.services.minecraft import MinecraftError
 import pytest

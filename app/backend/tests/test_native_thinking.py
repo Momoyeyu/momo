@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from app.core import llm, state
+from app.core import state
+from app.services import llm
 from app.services import checkpoint, turn, prompt_projection
 from test_llm_stream import _patch
 

@@ -258,7 +258,7 @@ def test_observation_preflight_capacity_failure_never_captures_or_claims_pixels(
     from app.services import computer_tools
     from app.services.native_control import native_control
     from app.services.coordinator import current_run
-    from app.core.llm import LlmError
+    from app.contracts.errors import LlmError
     configured()
     captures=[];requests=[]
     monkeypatch.setattr(computer_tools,'require_local',lambda:'denied-preflight')
@@ -497,7 +497,7 @@ def test_qq_swatches_measure_actual_image_without_inventing_semantic_labels():
 
 
 def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services.context_policy import Budget
     from conftest import add_turn
 

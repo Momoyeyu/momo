@@ -1,6 +1,6 @@
 import pytest
 
-from app.core import llm
+from app.services import llm
 from app.services import checkpoint, turn
 from app.services.coordinator import runtime
 

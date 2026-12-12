@@ -1,7 +1,8 @@
 """Exercise the real Pi/Python prepare handshake with an isolated provider."""
 import pytest
 
-from app.core import db, llm, state
+from app.core import db, state
+from app.services import llm
 from app.services import checkpoint, turn, prompt_projection
 from app.services.context_policy import Budget, estimate_request
 

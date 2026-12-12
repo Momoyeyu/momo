@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.api import chat, meeting, onboarding
-from app.core import db, llm, mcp, state
+from app.core import db, mcp, state
+from app.services import llm
 from app.services import capability, checkpoint, coordinator, intro, preferences_tools, turn, state as settings
 
 

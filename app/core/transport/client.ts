@@ -168,6 +168,7 @@ export class DocumentChannel {
             {
               type,
               id: workerId,
+              command: frame.command,
               ...route,
               upload: exchange.upload,
               "content-type": frame.contentType,

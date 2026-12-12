@@ -6,7 +6,7 @@ from ..services import mods, minecraft_attach
 from ..services.minecraft import minecraft, MinecraftError
 from ..services.coordinator import CoordinationError
 from ..services.vision import VisionError
-from ..core.plugin_host import HostError
+from ..contracts.errors import HostError
 
 router = APIRouter(prefix="/api/minecraft")
 

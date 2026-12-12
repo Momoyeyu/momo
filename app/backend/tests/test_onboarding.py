@@ -2,7 +2,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
-from app.core import db, state, llm
+from app.core import db, state
+from app.services import llm
 from app.services import onboarding, checkpoint, memory, prompt_projection
 from conftest import add_turn
 

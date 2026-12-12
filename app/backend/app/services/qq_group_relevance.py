@@ -4,8 +4,8 @@ import re
 import time
 import unicodedata
 
-from ..core import db, llm, state
-from . import checkpoint, qq_names
+from ..core import db, state
+from . import checkpoint, llm, qq_names
 from .qq_context import candidate
 from .social_accounts import accounts
 

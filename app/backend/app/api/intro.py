@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from ..services import coordinator, intro
-from ..core.llm import LlmError
+from ..contracts.errors import LlmError
 from .probe import Probe
 
 router=APIRouter()

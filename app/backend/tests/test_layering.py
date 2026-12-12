@@ -1,94 +1,120 @@
-"""分层依赖方向的机械检查。
-
-MVC 四层的价值全在「依赖单向」——一旦允许逆向 import，分层就只是目录名。
-这个测试把方向约束变成可执行的东西：
-
-    api → services → models → core
-
-规则是白名单：某层只允许 import 它下面的层。新增跨层依赖时，
-要么走正确的中间层，要么显式改这张表并说明理由。
-
-注意 core 是叶子层：它只会为类型注解需要上层形状，而注解在
-`from __future__ import annotations` 下不求值——故用 TYPE_CHECKING 引入，
-运行时依赖为空。
-"""
+"""Runtime dependency directions, including imports inside functions and handlers."""
 
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
+
+import pytest
 
 APP = Path(__file__).resolve().parent.parent / "app"
 
-#: 每层允许依赖的下层（同层/自身不算）。
-ALLOWED: dict[str, set[str]] = {
-    "core": set(),  # 支撑层：配置 / DB / 外部服务 / 工具
-    "models": {"core"},  # M：数据形状 + 数据访问
-    "services": {"core", "models"},  # 业务逻辑
-    "api": {"models", "services"},  # C：HTTP / SSE 端点
-    # app/ 根的 main.py 是组装点，可以引用任何层
-    "": {"api", "core", "models", "services"},
+# Shared wire and error contracts cannot depend on any implementation.
+# HTTP handlers use application services. Only startup composes every layer.
+ALLOWED = {
+    "contracts": set(),
+    "core": {"contracts"},
+    "models": {"contracts", "core"},
+    "services": {"contracts", "core", "models"},
+    "api": {"contracts", "models", "services"},
+    "adapters": {"contracts", "core", "services"},
+    "entry": {"contracts", "core", "models", "services", "api", "adapters"},
 }
 
-#: 顶层模块名也算一层（models 是包，但保留此集合以便将来放单文件层）。
-LAYERS = set(ALLOWED) - {""}
+
+def _layer(module: str) -> str:
+    parts = module.split(".")
+    if len(parts) == 1 or parts[1] in {"main", "__init__"}:
+        return "entry"
+    return parts[1]
 
 
-def _layer_of(path: Path) -> str:
-    parts = path.relative_to(APP).parts
-    if len(parts) == 1:
-        return path.stem if path.stem in LAYERS else ""
-    return parts[0] if parts[0] in LAYERS else ""
+def _typing_guard(node):
+    return (
+        isinstance(node, ast.Name) and node.id == "TYPE_CHECKING"
+        or isinstance(node, ast.Attribute) and node.attr == "TYPE_CHECKING"
+        and isinstance(node.value, ast.Name) and node.value.id in {"typing", "typing_extensions"}
+    )
 
 
-def _is_type_checking(test: ast.expr) -> bool:
-    return isinstance(test, ast.Name) and test.id == "TYPE_CHECKING"
-
-
-def _runtime_imports(tree: ast.Module) -> list[ast.ImportFrom]:
-    """模块里**运行时**生效的相对导入。
-
-    `if TYPE_CHECKING:` 分支整块跳过——那些 import 只服务类型注解，
-    在 `from __future__ import annotations` 下不求值，不构成运行时依赖。
-    """
-    found: list[ast.ImportFrom] = []
-    stack: list[ast.AST] = list(tree.body)
+def _runtime_dependencies(tree, package):
+    stack = list(tree.body)
     while stack:
         node = stack.pop()
-        if isinstance(node, ast.If) and _is_type_checking(node.test):
-            continue  # 整块剪掉
-        if isinstance(node, ast.ImportFrom):
-            found.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return found
-
-
-def _relative_deps(path: Path) -> list[tuple[int, str]]:
-    """该文件所有运行时相对导入落到的顶层层名。"""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    inside_layer = path.parent != APP and path.parent.name in LAYERS
-    base = [path.parent.name] if inside_layer else []
-    out: list[tuple[int, str]] = []
-    for node in _runtime_imports(tree):
-        if node.level == 0:
+        if isinstance(node, ast.If) and _typing_guard(node.test):
+            # The else branch really does run, even inside a lazy function.
+            stack.extend(node.orelse)
             continue
-        up = node.level - 1
-        target = (base[: len(base) - up] if up else base) + (
-            [node.module] if node.module else []
-        )
-        if target:
-            out.append((node.lineno, target[0]))
-    return out
+        if isinstance(node, ast.Import):
+            for name in node.names:
+                yield node.lineno, name.name
+        elif isinstance(node, ast.ImportFrom):
+            target = resolve_name("." * node.level + (node.module or ""), package)
+            if target == "app":
+                for name in node.names:
+                    yield node.lineno, f"app.{name.name}"
+            else:
+                yield node.lineno, target
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+            name = node.args[0].value
+            if isinstance(name, str) and ast.unparse(node.func) in {"__import__", "import_module", "importlib.import_module"}:
+                base = package
+                if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+                    base = node.args[1].value
+                yield node.lineno, resolve_name(name, base)
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _violations(path: Path, source: str):
+    relative = path.relative_to(APP)
+    layer = _layer("app." + ".".join(relative.with_suffix("").parts))
+    assert layer in ALLOWED, f"Unclassified layer: {relative}"
+    package = ".".join(("app", *relative.parent.parts))
+    for line, target in _runtime_dependencies(ast.parse(source, filename=str(path)), package):
+        if target != "app" and not target.startswith("app."):
+            continue
+        dependency = _layer(target)
+        if dependency != layer and dependency not in ALLOWED[layer]:
+            yield f"{relative}:{line}  {layer} → {target}"
 
 
 def test_layers_only_depend_downwards():
-    violations: list[str] = []
-    for path in sorted(APP.rglob("*.py")):
-        me = _layer_of(path)
-        for lineno, dep in _relative_deps(path):
-            if dep == me or dep not in ALLOWED:
-                continue
-            if dep not in ALLOWED[me]:
-                rel = path.relative_to(APP.parent)
-                violations.append(f"{rel}:{lineno}  {me or 'root'} → {dep}")
-    assert not violations, "分层依赖方向违规：\n  " + "\n  ".join(violations)
+    violations = [
+        violation
+        for path in sorted(APP.rglob("*.py"))
+        for violation in _violations(path, path.read_text(encoding="utf-8"))
+    ]
+    assert not violations, "Invalid runtime dependency:\n  " + "\n  ".join(violations)
+
+
+@pytest.mark.parametrize("statement", [
+    "from ...services.context_policy import Budget",
+    "from ...services import pi_transport",
+    "from ... import services as helpers",
+    "from app.services.pi_transport import complete",
+    "from app import services",
+    "import app.services.pi_transport as pi",
+    "import sys, app.services",
+    "importlib.import_module('app.services.pi_transport')",
+    "__import__('app.services.pi_transport')",
+])
+def test_nested_runtime_imports_cannot_skip_a_layer(statement):
+    path = APP / "core" / "nested" / "client.py"
+    assert len(list(_violations(path, f"def lazy():\n    {statement}"))) == 1
+
+
+def test_type_annotations_do_not_hide_runtime_fallbacks():
+    path = APP / "core" / "client.py"
+    source = """if typing.TYPE_CHECKING:
+    from ..models import ChatMessage
+else:
+    from ..services.llm import chat_completion
+"""
+    assert list(_violations(path, source)) == [f"{path.relative_to(APP)}:4  core → app.services.llm"]
+
+
+def test_contracts_are_leaves_and_handlers_cannot_reach_storage():
+    assert list(_violations(APP / "contracts" / "errors.py", "import app.core.db"))
+    assert list(_violations(APP / "api" / "preferences.py", "from ..core.state import load"))
+    assert not list(_violations(APP / "api" / "preferences.py", "from ..contracts.errors import HostError"))

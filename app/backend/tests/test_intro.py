@@ -1,6 +1,7 @@
 import json
 import pytest
-from app.core import db, state, llm
+from app.core import db, state
+from app.services import llm
 from app.services import intro, onboarding, checkpoint, coordinator
 from app.services.coordinator import Coordinator, CoordinationError
 from conftest import add_turn

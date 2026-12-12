@@ -18,7 +18,6 @@ from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from ..core.state import load
 from ..services import asr
 from ..services.prompt import conversation_lang
 
@@ -28,13 +27,13 @@ router = APIRouter()
 @router.get("/api/asr/status")
 def asr_status() -> dict[str, Any]:
     """内置引擎状态：ready=false 时 missing 列出缺失文件。"""
-    return asr.status(conversation_lang(load()))
+    return asr.status(conversation_lang())
 
 
 @router.websocket("/api/asr/stream")
 async def asr_stream(ws: WebSocket) -> None:
     await ws.accept()
-    lang = conversation_lang(load())
+    lang = conversation_lang()
     try:
         session = await asyncio.to_thread(asr.AsrSession, lang)
     except asr.AsrError as e:

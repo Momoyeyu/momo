@@ -5,8 +5,7 @@ from __future__ import annotations
 import copy
 from functools import partial
 
-from ..core import llm
-from . import compress, computer_tools, intro, vision
+from . import compress, computer_tools, intro, llm, vision
 from .context_policy import Budget, Policy, PrefixUpperBound, estimate, estimate_request
 from .prefix_budget import measured_prefixes
 from .prompt_projection import ContextMessages

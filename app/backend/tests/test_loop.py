@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import pytest
 
-from app.core import llm
+from app.services import llm
 from app.services import checkpoint, turn, prompt_projection
 
 

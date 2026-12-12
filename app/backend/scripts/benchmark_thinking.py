@@ -96,7 +96,8 @@ def main():
         sys.path.insert(0, str(BACKEND))
         import yaml
         from fastapi.testclient import TestClient
-        from app.core import db, llm, state
+        from app.core import db, state
+        from app.services import llm
         from app.main import app
         from app.services import capability, checkpoint, memory, turn
         active = json.loads((BACKEND / 'data/references/005-active-profile.json').read_text())

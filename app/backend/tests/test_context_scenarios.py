@@ -2,7 +2,7 @@
 import threading
 import pytest
 from conftest import add_turn
-from app.core import llm
+from app.services import llm
 from app.services import compress, checkpoint
 
 

@@ -86,7 +86,7 @@ def test_prompt_uses_only_runtime_catalog_not_stored_avatar():
 
 
 def test_control_only_round_is_not_written_as_empty_history(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services import turn, checkpoint
 
     def fake(*args, **kwargs):

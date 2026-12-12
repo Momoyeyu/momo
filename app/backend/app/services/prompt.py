@@ -21,6 +21,7 @@ from pathlib import Path
 
 from typing import Any
 
+from ..core.state import section
 from ..models import State
 
 _LANG_NAMES = {"zh": "中文", "en": "English", "ja": "日本語"}
@@ -76,12 +77,12 @@ _T: dict[str, Any] = {
 }
 
 
-def conversation_lang(state: State) -> str:
+def conversation_lang(state: State | None = None) -> str:
     """momo 对话语言：general.chatLang（auto/缺失 → 回落界面语言 lang）。
 
     对外接口——ASR 的语言参数、TTS 的合成语言都应走这里，保证三处口径一致。
     """
-    g = state["settings"]["general"]
+    g = state["settings"]["general"] if state is not None else section("general")
     raw = str(g["chatLang"] or "").lower()
     if not raw or raw == "auto":
         raw = str(g["lang"] or "zh").lower()

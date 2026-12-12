@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from app.core import llm
+from app.services import llm
 
 
 class _Resp:

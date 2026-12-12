@@ -15,6 +15,12 @@ def force_owned_group_exit():
         os.killpg(os.getpid(), signal.SIGKILL)
 
 
+def compatibility_api():
+    from app.api.application import routes
+
+    return routes(docs=False)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -33,7 +39,7 @@ def main():
 
     pipe = Pipe.stdio()
     from app.adapters.desktop import serve
-    from app.main import app
+    from app.adapters.queries import native_operations
 
     # Parent death must also reclaim blocked native threads. The fallback only
     # targets the dedicated group created by PythonWorker.
@@ -44,7 +50,7 @@ def main():
             force_owned_group_exit()
 
     try:
-        asyncio.run(serve(app, pipe, disconnected=disconnected))
+        asyncio.run(serve(native_operations(compatibility_api), pipe, disconnected=disconnected))
     finally:
         retired.set()
 

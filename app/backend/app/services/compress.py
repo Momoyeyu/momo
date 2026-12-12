@@ -12,9 +12,10 @@ import logging
 import copy
 import json
 import math
-from ..core import llm, db
+from ..core import db
 from ..core.state import load as load_state
 from ..core.db import LIVE_ID
+from . import llm
 from .context_policy import Budget, Policy, estimate, fingerprint, choose_latest
 
 _lock = Lock()

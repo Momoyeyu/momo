@@ -6,8 +6,7 @@ from ..services.computer import computer, ComputerError
 from ..services.app_permissions import DesktopPermissionError
 from ..services.vision import VisionError, MAX_BYTES
 from ..services.coordinator import CoordinationError, runtime
-from ..core.plugin_host import HostError
-from ..core.llm import LlmError
+from ..contracts.errors import HostError, LlmError
 from .app_permissions import require_desktop, system_permission_detail
 
 router = APIRouter(prefix='/api/computer')

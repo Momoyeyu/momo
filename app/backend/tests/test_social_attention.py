@@ -319,7 +319,8 @@ def test_old_restoration_token_cannot_boot_a_dormant_runtime():
 
 
 def test_isolated_summary_does_not_contaminate_owner_projection():
-    from app.core import state, llm
+    from app.core import state
+    from app.services import llm
     from app.services import compress
     gen = checkpoint.generation()
     with checkpoint.audience_scope("social:alice"):
@@ -383,7 +384,7 @@ def test_recovery_without_valid_owner_never_boots_momo():
 
 
 def test_summary_inference_does_not_hold_the_brain_lock(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services import compress, coordinator
     core = Coordinator()
     monkeypatch.setattr(coordinator, "runtime", core)
@@ -453,7 +454,7 @@ def test_history_replay_needs_its_own_attention_permit():
 
 
 def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
@@ -508,7 +509,7 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
 
 @pytest.mark.parametrize("owner", [False, True])
 def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypatch, owner):
-    from app.core import llm
+    from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
@@ -555,7 +556,7 @@ def test_worker_obtains_current_plugin_context_before_persona_inference(monkeypa
 
 @pytest.mark.parametrize("context", [None, {"source": "wechat"}])
 def test_unavailable_plugin_context_holds_input_without_inference_or_send(monkeypatch, context):
-    from app.core import llm
+    from app.services import llm
     from app.core.plugin_host import HostError
     from app.services.social import social
     core = Coordinator()
@@ -594,7 +595,7 @@ def test_unavailable_plugin_context_holds_input_without_inference_or_send(monkey
 
 @pytest.mark.parametrize("action", ["focus_on", "stop", "leave"])
 def test_delayed_plugin_context_cannot_start_inference_after_attention_revocation(monkeypatch, action):
-    from app.core import llm
+    from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
@@ -661,7 +662,7 @@ def test_delayed_plugin_context_cannot_start_inference_after_attention_revocatio
 
 @pytest.mark.parametrize("initial_owner", [False, True])
 def test_delayed_plugin_context_revalidates_owner_binding_before_private_history_or_inference(monkeypatch, initial_owner):
-    from app.core import llm
+    from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
@@ -718,7 +719,7 @@ def test_delayed_plugin_context_revalidates_owner_binding_before_private_history
 
 
 def test_turn_does_not_recapture_a_generation_revoked_after_context_validation(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     gen = checkpoint.generation()
     with db.tx() as connection:
         connection.execute("UPDATE sessions SET generation=generation+1 WHERE id='live'")
@@ -731,7 +732,7 @@ def test_turn_does_not_recapture_a_generation_revoked_after_context_validation(m
 
 
 def test_worker_uses_generation_captured_atomically_when_its_run_is_admitted(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
@@ -775,7 +776,7 @@ def test_worker_uses_generation_captured_atomically_when_its_run_is_admitted(mon
 
 
 def test_turn_rechecks_captured_generation_after_waiting_for_the_single_brain(monkeypatch):
-    from app.core import llm
+    from app.services import llm
     from app.services.coordinator import runtime
     gen = checkpoint.generation()
     inferred = []
@@ -850,7 +851,7 @@ def test_stale_mcp_reconcile_cannot_resurrect_configs_on_social_refresh(monkeypa
 
 @pytest.mark.parametrize("second", ["completed", "unknown", "failed", "policy_changed", "model_error", "marked", "malformed_marks"])
 def test_qq_worker_commits_only_confirmed_segments_and_never_dispatches_a_suffix(monkeypatch, second):
-    from app.core import llm
+    from app.services import llm
     from app.services import phone
     from app.services.social import social
 
