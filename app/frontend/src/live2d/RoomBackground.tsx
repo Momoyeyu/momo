@@ -1,7 +1,7 @@
 import {useEffect,useState,useSyncExternalStore} from 'react';
 import {roomPhase,roomImages,type RoomPhase} from './roomTime';
 import {activeResource,observeMods,subscribeMods} from '../services/mods';
-import {runtimeFetch} from '../services/runtime';
+import {readModAsset} from '../services/resourceClient';
 import {ambient} from '../audio/ambient';
 
 const backgroundUrl=()=>activeResource('background');
@@ -12,8 +12,7 @@ function ModBackground({url}:{url:string}){
    const controller=new AbortController();
    let objectUrl:string|undefined;
    async function load(path:string){
-     const response=await runtimeFetch(path,{signal:controller.signal});
-     if (!response.ok) return;
+     const response=await readModAsset(path,controller.signal);
      const blob=await response.blob();
      if (controller.signal.aborted) return;
      objectUrl=URL.createObjectURL(blob);

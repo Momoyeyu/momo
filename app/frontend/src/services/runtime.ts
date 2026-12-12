@@ -1,3 +1,4 @@
+import { webRequest, type Address } from "../../../contracts/commands";
 import type { DesktopWindowBridge } from "./desktopWindow";
 import { NativeTransport } from "./nativeTransport";
 import type { RuntimeBridge, RuntimeInfo } from "../../../contracts/runtime";
@@ -43,7 +44,10 @@ async function resolveDesktopRuntime(): Promise<Runtime> {
       ),
     };
   }
-  if (typeof location !== "undefined" && location.protocol === "momo:")
+  if (
+    !import.meta.env.DEV ||
+    (typeof location !== "undefined" && location.protocol === "momo:")
+  )
     throw Error("Invalid desktop runtime");
   const url = new URL(value.baseUrl);
   if (
@@ -82,13 +86,13 @@ export function runtime(signal?: AbortSignal | null): Promise<Runtime> {
   });
 }
 export async function runtimeFetch(
-  path: string,
+  target: Address,
   init?: RequestInit,
 ): Promise<Response> {
   const rt = await runtime(init?.signal);
-  if (!path.startsWith("/api/")) return fetch(path, init);
-  if (rt.native) return rt.native.request(path, init);
+  if (rt.native) return rt.native.request(target, init);
+  const { path, method } = webRequest(target);
   const headers = new Headers(init?.headers);
   if (rt.token) headers.set("x-momo-token", rt.token);
-  return fetch(`${rt.baseUrl}${path}`, { ...init, headers });
+  return fetch(`${rt.baseUrl}${path}`, { ...init, method, headers });
 }

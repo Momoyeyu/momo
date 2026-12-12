@@ -1,7 +1,5 @@
-// 拓展（MCP server）客户端：POST /api/extensions/probe 连通性探测。
-// backend 内部 connect + list_tools + close；永不抛错——失败只是灰点。
-
-import { apiJson, jsonInit } from "./http";
+import { command } from "../../../contracts/commands";
+import { apiJson, jsonBody } from "./http";
 import type { McpExtension } from "../lib/types";
 
 export interface ExtProbeResult {
@@ -17,8 +15,8 @@ export async function probeExtension(
 ): Promise<ExtProbeResult> {
   try {
     const r = await apiJson<Partial<ExtProbeResult>>(
-      "/api/extensions/probe",
-      jsonInit("POST", ext),
+      command("extensions.probe"),
+      jsonBody(ext),
     );
     return {
       ok: r?.ok === true,
@@ -26,6 +24,10 @@ export async function probeExtension(
       error: typeof r?.error === "string" ? r.error : undefined,
     };
   } catch (e) {
-    return { ok: false, tools: 0, error: e instanceof Error ? e.message : String(e) };
+    return {
+      ok: false,
+      tools: 0,
+      error: e instanceof Error ? e.message : String(e),
+    };
   }
 }

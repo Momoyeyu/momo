@@ -1,11 +1,6 @@
+import { command } from "../../../contracts/commands";
 import { runtimeFetch } from "./runtime";
-// TTS 客户端：统一走后端代理 `POST /api/tts/speech`（OpenAI 形状），
-// 后端再翻译成 GPT-SoVITS api_v2。这样前端不关心引擎差异，也不会有 CORS /
-// 混合内容问题；将来换引擎只改后端。
-//
-// 响应是裸 PCM（s16le mono），采样率放在 `X-Sample-Rate` 头里——
-// GPT-SoVITS 的采样率随模型版本变化（32k/48k），前端据此配置 AudioContext，
-// 写死 24k 会变调。
+// The service handles both voice engines. The client uses the returned PCM sample rate.
 import { ServiceError } from "../lib/errors";
 
 interface SpeakOptions {
@@ -17,8 +12,6 @@ interface SpeakOptions {
   /** 每个到达的 PCM 块。 */
   onChunk: (pcm: Uint8Array) => void;
 }
-
-const SPEECH_PATH = "/api/tts/speech";
 
 /** 缺省采样率：后端没给头时兜底（老版本后端 / 直连 OpenAI 兼容端点）。 */
 const DEFAULT_SR = 24000;
@@ -44,8 +37,7 @@ export async function streamSpeech(
 ): Promise<void> {
   let res: Response;
   try {
-    res = await runtimeFetch(SPEECH_PATH, {
-      method: "POST",
+    res = await runtimeFetch(command("speech.synthesize"), {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         input: text,
@@ -66,7 +58,12 @@ export async function streamSpeech(
     } catch {
       // 非 JSON 错误体：用 statusText
     }
-    throw new ServiceError("tts", "http", res.status, detail || res.statusText || undefined);
+    throw new ServiceError(
+      "tts",
+      "http",
+      res.status,
+      detail || res.statusText || undefined,
+    );
   }
 
   const sr = Number(res.headers.get("x-sample-rate"));
@@ -111,7 +108,7 @@ export async function uploadRefAudio(
   form.append("file", file, file.name);
   let res: Response;
   try {
-    res = await runtimeFetch("/api/tts/ref", { method: "POST", body: form });
+    res = await runtimeFetch(command("speech.reference"), { body: form });
   } catch {
     throw new ServiceError("tts", "unreachable");
   }

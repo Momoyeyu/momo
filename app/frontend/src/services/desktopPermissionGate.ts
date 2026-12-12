@@ -1,9 +1,18 @@
-import {apiJson, jsonInit} from './http';
-import {desktop} from './runtime';
+import { command } from "../../../contracts/commands";
+import { apiJson, jsonBody } from "./http";
+import { desktop } from "./runtime";
 
-export type SystemPermission = 'screen' | 'input';
-export type PermissionKind = SystemPermission | 'access';
-export type DesktopOperation = 'targets' | 'observe' | 'control';
+export type SystemPermission = "screen" | "input";
+export type DesktopAccessPolicy = {
+  available: boolean;
+  granted: boolean | null;
+  browserGranted?: boolean;
+  stopUnconfirmed?: boolean;
+};
+export type ApplicationScope = "computer" | "browser";
+export type SystemAccess = { screenPermission: boolean; inputPermission: boolean };
+export type PermissionKind = SystemPermission | "access";
+export type DesktopOperation = "targets" | "observe" | "control";
 export type PermissionRequest = {
   missing: PermissionKind[];
   operation: DesktopOperation;
@@ -14,12 +23,14 @@ export type PermissionRequest = {
 
 let pending: PermissionRequest | null = null;
 const listeners = new Set<() => void>();
-const notify = () => listeners.forEach(listener => listener());
+const notify = () => listeners.forEach((listener) => listener());
 
 export const permissionRequestSnapshot = () => pending;
 export function subscribePermissionRequest(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function openPermissionRequest(request: PermissionRequest) {
@@ -35,22 +46,49 @@ export function clearPermissionRequest(expected: PermissionRequest) {
   return true;
 }
 
-export async function checkDesktopPermissions(operation: DesktopOperation, signal?: AbortSignal, screenOnly = false): Promise<PermissionKind[]> {
+export function readSystemAccess(signal?: AbortSignal) {
+  return apiJson<SystemAccess>(command("computer.permissions"), { signal });
+}
+
+export function requestSystemAccess(kind: SystemPermission) {
+  return apiJson<SystemAccess>(command("computer.requestPermission", kind));
+}
+
+export function readAccessPolicy(signal?: AbortSignal) {
+  return apiJson<DesktopAccessPolicy>(command("computer.access"), { signal });
+}
+
+export function writeAccessPolicy(granted: boolean, plugin: ApplicationScope) {
+  const body = plugin === "computer" ? { granted } : { granted, plugin };
+  return apiJson<DesktopAccessPolicy>(command("computer.consent"), jsonBody(body));
+}
+
+function precheck(operation: DesktopOperation, signal?: AbortSignal) {
+  return apiJson<{ missing: SystemPermission[] }>(command("computer.precheck"), {
+    ...jsonBody({ operation }),
+    signal,
+  });
+}
+
+export async function checkDesktopPermissions(
+  operation: DesktopOperation,
+  signal?: AbortSignal,
+  screenOnly = false,
+): Promise<PermissionKind[]> {
   if (screenOnly) {
-    const result = await apiJson<{missing: SystemPermission[]}>('/api/computer/access/precheck', {
-      ...jsonInit('POST', {operation:'observe'}), signal,
-    });
-    if (!Array.isArray(result.missing) || result.missing.some(key => key !== 'screen')) throw new Error('Invalid screen permission status');
+    const result = await precheck("observe", signal);
+    if (!Array.isArray(result.missing) || result.missing.some((key) => key !== "screen"))
+      throw new Error("Invalid screen permission status");
     return result.missing;
   }
-  const [system, access] = await Promise.all([
-    apiJson<{missing: SystemPermission[]}>('/api/computer/access/precheck', {
-      ...jsonInit('POST', {operation}), signal,
-    }),
-    apiJson<{available: boolean; granted?: boolean | null}>('/api/computer/access', {signal}),
-  ]);
-  if (!Array.isArray(system.missing) || system.missing.some(key => key !== 'screen' && key !== 'input') || !access.available) throw new Error('Desktop permission status unavailable');
-  return [...(access.granted === true ? [] : ['access'] as const), ...system.missing];
+  const [system, access] = await Promise.all([precheck(operation, signal), readAccessPolicy(signal)]);
+  if (
+    !Array.isArray(system.missing) ||
+    system.missing.some((key) => key !== "screen" && key !== "input") ||
+    !access.available
+  )
+    throw new Error("Desktop permission status unavailable");
+  return [...(access.granted === true ? [] : (["access"] as const)), ...system.missing];
 }
 
 /** User-initiated operations only. Passive capture never opens a permission dialog. */
@@ -66,7 +104,7 @@ export async function withDesktopPermissions(
   }
   const defer = (missing: PermissionKind[]) => {
     if (signal?.aborted || !missing.length) return false;
-    openPermissionRequest({operation, missing, continueAction});
+    openPermissionRequest({ operation, missing, continueAction });
     return true;
   };
   const missing = await checkDesktopPermissions(operation, signal);

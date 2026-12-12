@@ -187,3 +187,32 @@ export function resolveAddress({ command, args, query }: Address) {
   if (index !== args.length) throw Error("Unexpected operation arguments");
   return { method, path, query };
 }
+
+type Route<C extends Command> = (typeof routes)[C];
+type ArgumentsFor<Path extends string> =
+  Path extends `${string}/:${string}/${infer Tail}`
+    ? [string, ...ArgumentsFor<`/${Tail}`>]
+    : Path extends `${string}/:${string}` | `${string}/*path`
+      ? [string]
+      : [];
+
+/** UI code names an operation. Only the standalone adapter formats an HTTP address. */
+export function command<C extends Command>(
+  name: C,
+  ...args: ArgumentsFor<Route<C>>
+): Address {
+  return { command: name, args, query: "" };
+}
+
+export function withQuery(
+  operation: Address,
+  params: URLSearchParams,
+): Address {
+  return { ...operation, query: params.toString() };
+}
+
+export function webRequest(target: Address) {
+  const { method, path, query } = resolveAddress(target);
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return { method, path: query ? encoded + "?" + query : encoded };
+}

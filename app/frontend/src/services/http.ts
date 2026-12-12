@@ -1,6 +1,5 @@
 import { runtimeFetch } from "./runtime";
-// backend REST 共享助手：JSON 收发 + 非 2xx 抛错（带 status）。
-// Desktop requests use the memory-only runtime capability adapter.
+import type { Address } from "../../../contracts/commands";
 
 class ApiError extends Error {
   constructor(
@@ -13,7 +12,7 @@ class ApiError extends Error {
 }
 
 export async function apiFetch(
-  path: string,
+  path: Address,
   init?: RequestInit,
 ): Promise<Response> {
   const res = await runtimeFetch(path, init);
@@ -26,15 +25,14 @@ export async function apiFetch(
 }
 
 export async function apiJson<T>(
-  path: string,
+  path: Address,
   init?: RequestInit,
 ): Promise<T> {
   return (await apiFetch(path, init)).json() as Promise<T>;
 }
 
-export function jsonInit(method: string, body: unknown): RequestInit {
+export function jsonBody(body: unknown): RequestInit {
   return {
-    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   };

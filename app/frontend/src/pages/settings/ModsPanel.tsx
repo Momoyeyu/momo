@@ -2,10 +2,11 @@ import {navigate} from '../../router';
 import {Cluster} from '@momoyeyu/momo-ui';
 import {useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
-import {apiJson,jsonInit} from '../../services/http';
-import {runtimeFetch} from '../../services/runtime';
 import {refreshActivities} from '../../services/extensionActivities';
-import {applyModChange,refreshMods,useMods,type InstalledMod} from '../../services/mods';
+import {
+  changeMod, officialMods, refreshMods, useMods,
+  type InstalledMod, type ModChange, type OfficialMod,
+} from '../../services/mods';
 import {retiredSocialRecords, type RetiredSocialRecord} from '../../services/socialClient';
 import Confirm from '../../ui/Confirm';
 import Pager from '../../ui/Pager';
@@ -20,7 +21,6 @@ import QQSettings from './QQSettings';
 import MinecraftCompanion from '../../features/minecraft/MinecraftCompanion';
 import RetiredSocialRecords from './RetiredSocialRecords';
 
-type OfficialMod = {id:string; name:string; version:string; compatible:boolean};
 type LibraryView = 'installed' | 'catalog';
 type Selection = {id:string; mode:'configure'|'details'|'remove'};
 
@@ -44,7 +44,7 @@ export default function ModsPanel(){
   const [selection,select]=useState<Selection|null>(null);
   const [page,setPage]=useState(0);
   const [query,setQuery]=useState('');
-  const [pending,setPending]=useState<string|null>(null), [error,setError]=useState('');
+  const [pending,setPending]=useState<ModChange|null>(null), [error,setError]=useState('');
   const busy=pending!==null;
   const working=useRef(false), code=(key:string)=>t('modManager.'+key);
   const item=selection ? mods.find(m=>m.id===selection.id) : undefined;
@@ -53,8 +53,8 @@ export default function ModsPanel(){
     if(!manager||view!=='catalog')return;
     const controller=new AbortController();
     setCatalogFailed(false);
-    void apiJson<{mods:OfficialMod[]}>('/api/mods/official',{signal:controller.signal}).then(result=>{
-      if(!controller.signal.aborted)setCatalog(result.mods);
+    void officialMods(controller.signal).then(result=>{
+      if(!controller.signal.aborted)setCatalog(result);
     }).catch(()=>{if(!controller.signal.aborted)setCatalogFailed(true);});
     return ()=>controller.abort();
   },[manager,view,catalogRetry]);
@@ -67,28 +67,17 @@ export default function ModsPanel(){
   function closeLibrary(){if(!working.current)setManager(false);}
   function open(next:Selection|null){if(!working.current){setError('');select(next);}}
   const closeSelection=()=>open(null);
-  async function run(url:string, init:RequestInit){
+  async function run(change: ModChange){
     if(working.current)return;
-    working.current=true;setPending(url);setError('');
+    working.current=true;setPending(change);setError('');
     try{
-      const response=await runtimeFetch(url,init);
-      if (!response.ok) {
-        const {detail}=await response.json().catch(()=>({}));
-        const reason=String(detail || '');
-        const key=/incompatible platform|incompatible momo api/i.test(reason)?'incompatible'
-          : /checksum|signature|digest/i.test(reason)?'integrity'
-          : /download failed/i.test(reason)?'download'
-          : response.status===413?'size':'actionError';
-        setError(key);
+      const failure = await changeMod(change);
+      if(failure){
+        setError(failure);
         await Promise.allSettled([refreshMods(),refreshActivities()]);
         return;
       }
-      if(init.method==='DELETE' && selection)applyModChange(selection.id,null);
-      else{
-        const record=await response.json() as InstalledMod;
-        applyModChange(record.id,record);
-        if(init.method==='POST')showView('installed');
-      }
+      if(change.action === 'install' || change.action === 'installOfficial')showView('installed');
       select(null);
       try{await refreshMods();}
       catch{setError('listError');return;}
@@ -101,7 +90,7 @@ export default function ModsPanel(){
       aria-busy={loading||undefined} onClick={onClick}>{loading?t('config.loading'):code(label)}</Button>;
   }
   function setEnabled(mod: InstalledMod, enabled: boolean) {
-    void run('/api/mods/'+mod.id, jsonInit('PATCH', {enabled}));
+    void run({action:'configure',id:mod.id,enabled});
   }
   const name=item?.name??'';
   const entries=view==='installed' ? mods : catalog?.filter(mod=>{
@@ -127,14 +116,12 @@ export default function ModsPanel(){
           {(['installed','catalog'] as const).map(section=><Button key={section}
             aria-pressed={view===section} disabled={busy} onClick={()=>showView(section)}>{code(section)}</Button>)}
         </div>
-        {view==='catalog'&&<>{button('import',()=>file.current?.click(),false,pending==='/api/mods')}
+        {view==='catalog'&&<>{button('import',()=>file.current?.click(),false,pending?.action==='install')}
           <input ref={file} type="file" hidden accept=".momomod" onChange={event=>{
             const picked=event.target.files?.[0];
             event.target.value='';
             if (!picked) return;
-            const data=new FormData();
-            data.append('file',picked);
-            void run('/api/mods',{method:'POST',body:data});
+            void run({action:'install',file:picked});
           }}/>
         </>}
       </div>
@@ -162,7 +149,8 @@ export default function ModsPanel(){
               tip={code('removeIcon')} danger disabled={busy} onClick={()=>open({id:mod.id,mode:'remove'})}/>
           </Cluster> : <>
             {!mod.compatible&&<span className="config-value">{code('platformUnavailable')}</span>}
-            {button(mods.some(owned=>owned.id===mod.id)?'update':'install',()=>void run('/api/mods/official/'+mod.id,{method:'POST'}),!mod.compatible,pending==='/api/mods/official/'+mod.id)}
+            {button(mods.some(owned=>owned.id===mod.id)?'update':'install',()=>void run({action:'installOfficial',id:mod.id}),
+              !mod.compatible,pending?.action==='installOfficial'&&pending.id===mod.id)}
           </>}
         </FieldRow>)}
       </div>
@@ -173,7 +161,7 @@ export default function ModsPanel(){
     {selection?.mode === 'remove' && <Confirm title={code('remove')} subject={name}
       message={code('removeHint')} error={error ? code(error) : undefined} danger busy={busy}
       confirmLabel={code('remove')} onCancel={closeSelection}
-      onConfirm={() => void run('/api/mods/' + selection.id, {method:'DELETE'})}/>}
+      onConfirm={() => void run({action:'remove',id:selection.id})}/>}
     {selection?.mode==='configure'&&item?.enabled&&(item.id==='momo.qq'
       ? <QQSettings onClose={closeSelection}/>
       : item.id==='momo.minecraft'&&<MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection} onGameplayStarted={()=>navigate('chat')}/>)}

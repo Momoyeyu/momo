@@ -1,4 +1,4 @@
-import {runtimeFetch} from '../services/runtime';
+import {readModAsset} from '../services/resourceClient';
 /** Environmental audio persists across routes. No inference or synthesis at runtime. */
 export type Sound = 'tap'|'confirm'|'cancel'|'on'|'off'|'phone-in'|'phone-out'|'boot'|'home'|'complete'|'notify';
 export type Music = 'title'|'connection'|'daily'|'night'|'uplift'|'comfort';
@@ -60,7 +60,7 @@ export class AmbientAudio {
   const modUrl=name==='daily' ? this.customDaily : null;
   const decode=async(url:string,mod=false)=>{
    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15000)]);
-   const response=await (mod ? runtimeFetch(url,{signal}) : fetch(url,{signal}));
+   const response=await (mod ? readModAsset(url,signal) : fetch(url,{signal}));
    if(!response.ok)throw Error('audio unavailable');
    const buffer=await ctx.decodeAudioData(await response.arrayBuffer());
    signal.throwIfAborted();

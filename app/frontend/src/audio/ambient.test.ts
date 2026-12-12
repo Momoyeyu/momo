@@ -77,17 +77,17 @@ it('uses the built-in daily track after custom audio fails to decode and accepts
  const a=new AmbientAudio();await a.unlock();await tick();
  const bad=new ArrayBuffer(1);
  vi.mocked(fetch).mockImplementation(async url=>({ok:true,
-  arrayBuffer:async()=>url==='/api/mods/bad'?bad:new ArrayBuffer(8)} as Response));
+  arrayBuffer:async()=>url==='/api/mods/demo/assets/bad.wav?v=old'?bad:new ArrayBuffer(8)} as Response));
  decode.mockImplementation(async bytes=>{
   if(bytes===bad)throw Error('invalid media');
   return {duration:6};
  });
- a.dailyTrack('/api/mods/bad');a.scene('daily');await tick();
+ a.dailyTrack('/api/mods/demo/assets/bad.wav?v=old');a.scene('daily');await tick();
  expect(fetch).toHaveBeenCalledWith('/audio/daily.wav',expect.anything());
  const fallback=sources.filter(s=>s.loop).at(-1)!;expect(fallback.buffer).toMatchObject({duration:6});
- a.dailyTrack('/api/mods/good');await tick();
+ a.dailyTrack('/api/mods/demo/assets/good.wav?v=new');await tick();
  expect(fallback.stop).toHaveBeenCalled();
- expect(fetch).toHaveBeenCalledWith('/api/mods/good',expect.anything());
+ expect(fetch).toHaveBeenCalledWith('/api/mods/demo/assets/good.wav?v=new',expect.anything());
  expect(sources.filter(s=>s.loop).at(-1)).not.toBe(fallback);
 });
 

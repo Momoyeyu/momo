@@ -1,3 +1,4 @@
+import {command} from "../../../contracts/commands";
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('./runtime',()=>({runtimeFetch:vi.fn()}));
 import {runtimeFetch} from './runtime';
@@ -41,7 +42,7 @@ describe('meeting lease client',()=>{
       notify({...phoneVersion, revision:5, kind:'activity'});
       await vi.advanceTimersByTimeAsync(50);
       expect(fetch).toHaveBeenCalledTimes(2);
-      expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/meeting');
+      expect(fetch.mock.calls.at(-1)?.[0]).toEqual(command('session.snapshot'));
       stop();
       expect(fetch.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
       finish(Response.json({focus:true}));
@@ -70,7 +71,7 @@ describe('meeting lease client',()=>{
     fetch.mockResolvedValue(new Response(null,{status:204}));
     await leaveMeeting();
     expect(meetingIdentity()).toBeUndefined();
-    expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/meeting/leave');
+    expect(fetch.mock.calls.at(-1)?.[0]).toEqual(command('session.leave'));
   });
   it('fails closed when heartbeat loses ownership',async()=>{
     fetch.mockResolvedValueOnce(Response.json({leaseId:'lease-1',epoch:4,expiresIn:30}));
@@ -147,7 +148,7 @@ it('waits for displayed text persistence before revoking the server lease',async
   expect(meetingIdentity()).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(1);
   persisted();await leaving;
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/meeting/leave');
+  expect(fetch.mock.calls.at(-1)?.[0]).toEqual(command('session.leave'));
 });
 
 it('releases an owned persisted lease after a subpage document reload',async()=>{
@@ -155,7 +156,7 @@ it('releases an owned persisted lease after a subpage document reload',async()=>
   vi.stubGlobal('sessionStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)});
   fetch.mockResolvedValue(new Response(null,{status:204}));
   await leaveMeeting();
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/meeting/leave');
+  expect(fetch.mock.calls.at(-1)?.[0]).toEqual(command('session.leave'));
   expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toEqual({clientId:'stored-client',leaseId:'stored-lease'});
   expect(values.has('momo.meeting-owner.v1')).toBe(false);
   vi.unstubAllGlobals();

@@ -1,3 +1,5 @@
+import {command} from '../../../contracts/commands';
+import {jsonBody} from './http';
 import {runtimeFetch} from './runtime';
 
 const STATES=['idle','preparing','connecting','qr_pending','awaiting_confirmation','verifying','connected','expired','cancelled','disconnected','identity_mismatch','stopping','stopped','error'] as const;
@@ -34,7 +36,12 @@ async function request(action?:QQRuntimeAction,signal?:AbortSignal):Promise<QQRu
   if(action!==undefined&&!ACTIONS.includes(action))throw new QQLoginError('INPUT');
   const deadline=new AbortController();const timer=setTimeout(()=>deadline.abort(),45000);
   try{
-    const response=await runtimeFetch(`/api/social/accounts/qq/runtime${action?`/${action}`:''}`,{signal:signal?AbortSignal.any([signal,deadline.signal]):deadline.signal,cache:'no-store',...(action?{method:'POST',headers:{'content-type':'application/json'},body:'{}'}:{})});
+    const operation=command(`social.${action ?? 'status'}`, 'qq');
+    const response=await runtimeFetch(operation, {
+      signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal,
+      cache: 'no-store',
+      ...(action ? jsonBody({}) : {}),
+    });
     if(response.status===401||response.status===403)throw new QQLoginError('LOCAL_AUTH_REQUIRED');
     if(!response.ok){
       let code:unknown;

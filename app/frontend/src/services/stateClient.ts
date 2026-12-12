@@ -1,10 +1,10 @@
+import { command } from "../../../contracts/commands";
 /** Credentials travel in an explicit settings request, never a notification. */
 import { runtimeFetch } from "./runtime";
-import { apiFetch, jsonInit } from "./http";
+import { apiFetch, jsonBody } from "./http";
 import type { SettingsPatch } from "../../../contracts/settings";
 import type { PersistedState } from "../lib/types";
 
-const STATE_API = "/api/state";
 const REVISION = "x-momo-settings-revision";
 
 export interface StateSnapshot {
@@ -22,13 +22,21 @@ function revisionOf(response: Response): number | null {
   return Number(header);
 }
 
-export async function fetchState(signal?: AbortSignal): Promise<StateSnapshot | null> {
+export async function fetchState(
+  signal?: AbortSignal,
+): Promise<StateSnapshot | null> {
   try {
-    const response = await apiFetch(STATE_API, { signal });
+    const response = await apiFetch(command("settings.read"), { signal });
     const state = await response.json();
-    if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+    if (!state || typeof state !== "object" || Array.isArray(state))
+      return null;
     const revision = revisionOf(response);
-    if (revision === null && typeof window !== "undefined" && window.momoDesktop?.onSettingsChanged) return null;
+    if (
+      revision === null &&
+      typeof window !== "undefined" &&
+      window.momoDesktop?.onSettingsChanged
+    )
+      return null;
     return { state, revision };
   } catch {
     return null;
@@ -36,12 +44,18 @@ export async function fetchState(signal?: AbortSignal): Promise<StateSnapshot | 
 }
 
 /** A conflict is retriable after refreshing the baseline. Never blind-retry a failed write. */
-export async function patchState(revision: number, patch: SettingsPatch, signal?: AbortSignal):
-  Promise<number | "conflict" | null> {
+export async function patchState(
+  revision: number,
+  patch: SettingsPatch,
+  signal?: AbortSignal,
+): Promise<number | "conflict" | null> {
   try {
-    const response = await runtimeFetch(STATE_API, {
-      ...jsonInit("PATCH", patch),
-      headers: { "content-type": "application/json", "if-match": '"' + revision + '"' },
+    const response = await runtimeFetch(command("settings.apply"), {
+      ...jsonBody(patch),
+      headers: {
+        "content-type": "application/json",
+        "if-match": '"' + revision + '"',
+      },
       signal,
     });
     if (response.status === 409) return "conflict";
@@ -52,9 +66,12 @@ export async function patchState(revision: number, patch: SettingsPatch, signal?
 }
 
 /** Compatibility with standalone servers that only support full replacements. */
-export async function putState(state: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
+export async function putState(
+  state: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<boolean> {
   try {
-    await apiFetch(STATE_API, { ...jsonInit("PUT", state), signal });
+    await apiFetch(command("settings.replace"), { ...jsonBody(state), signal });
     return true;
   } catch {
     return false;

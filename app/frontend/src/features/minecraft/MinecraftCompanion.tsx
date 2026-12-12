@@ -1,11 +1,13 @@
-import {minecraftSnapshot,subscribeMinecraft,readMinecraftStatus} from '../../services/minecraftClient';
+import {
+ attachMinecraft,controlMinecraftTask,installMinecraftCompanion,minecraftSnapshot,
+ readMinecraftSessions,readMinecraftStatus,stopMinecraft,subscribeMinecraft,type GameSession,
+} from '../../services/minecraftClient';
 import {minecraftFailureKey,minecraftTaskVisible,minecraftTaskStateKey} from '../../services/minecraftFailure';
 import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {getSettings,subscribe,updateGeneral} from '../../lib/store';
 import {useT} from '../../i18n';
-import {apiJson,jsonInit} from '../../services/http';
 import {useActivities} from '../../services/extensionActivities';
-import {meetingIdentity,meetingSnapshot,subscribeMeeting} from '../../services/meetingClient';
+import {meetingSnapshot,subscribeMeeting} from '../../services/meetingClient';
 import {desktopWindowAvailable} from '../../services/desktopWindow';
 import Button from '../../ui/Button';
 import DialogBackButton from '../../ui/DialogBackButton';
@@ -15,14 +17,13 @@ import Modal from '../../ui/Modal';
 import Select from '../../ui/Select';
 import Switch from '../../ui/Switch';
 
-type Session={id:string;pid:number;world:string;account:string;playerName:string;worldName?:string;ready:boolean};
 type CompanionProps =
  | {mode:'settings';onDismiss:()=>void;onGameplayStarted:()=>void;packageVersion:string}
  | {mode:'activity';onDismiss?:()=>void;onGameplayStarted?:never;packageVersion?:never};
 export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,packageVersion}:CompanionProps){
  const t=useT(),enabled=useActivities().minecraft,meeting=useSyncExternalStore(subscribeMeeting,meetingSnapshot);
  const [busy,setBusy]=useState(false),[error,setError]=useState(false),[active,setActive]=useState(false);
- const [sessions,setSessions]=useState<Session[]>([]),[selected,setSelected]=useState(''),[path,setPath]=useState('');
+ const [sessions,setSessions]=useState<GameSession[]>([]),[selected,setSelected]=useState(''),[path,setPath]=useState('');
  const [installOpen,setInstallOpen]=useState(false),[choosing,setChoosing]=useState(false);
  const [installState,setInstallState]=useState<'idle'|'working'|'failed'>('idle');
  const [installed,setInstalled]=useState(false);
@@ -38,7 +39,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
   try{
    const [status,list]=await Promise.all([
     readMinecraftStatus(force),
-    apiJson<{sessions:Session[]}>('/api/minecraft/sessions',{signal:controller.signal}),
+    readMinecraftSessions(controller.signal),
    ]);
    if(!mounted.current||controller.signal.aborted)return;
    setActive(Boolean(status.active));setSessions(list.sessions);
@@ -61,10 +62,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
  const current=active&&game?.sessionId?sessions.find(s=>s.id===game.sessionId):sessions.find(s=>s.id===selected);
  const start=async()=>{
   if(!current?.ready)return;
-  await apiJson('/api/minecraft/attach',jsonInit('POST',{
-   ...meetingIdentity(),sessionId:current.id,world:current.world,account:current.account,
-   permissions:['game.observe',...(gameplay?['game.chat','game.move','game.modify']:[])],
-  }));
+  await attachMinecraft(current,gameplay);
   if(!gameplay||!desktopWindowAvailable()||!mounted.current)return;
   await readMinecraftStatus(true);
   onDismiss?.();
@@ -90,7 +88,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
   if(installLock.current||!path.trim())return;
   installLock.current=true;setInstallState('working');
   try {
-   await apiJson('/api/minecraft/install',jsonInit('POST',{instancePath:path.trim()}));
+   await installMinecraftCompanion(path);
    if(mounted.current){setInstallOpen(false);setInstallState('idle');setInstalled(true);}
   } catch {if(mounted.current)setInstallState('failed');}
   finally {installLock.current=false;}
@@ -118,8 +116,8 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
    <FieldRow label={t('minecraft.play')}><Switch title={t('minecraft.play')} on={preferences.minecraftPlay===true} onChange={value=>updateGeneral({minecraftPlay:value})} disabled={busy||active}/></FieldRow></>}
    <div className="extension-detail-actions">
     {(!active||mode==='settings')&&<Button disabled={!enabled||busy||active||!current?.ready||meeting.state!=='active'} onClick={()=>void run(start)}>{t('minecraft.start')}</Button>}
-    {active&&game?.permissions?.includes('game.modify')&&<Button variant="ghost" disabled={busy} onClick={()=>void run(()=>apiJson('/api/minecraft/tasks',jsonInit('POST',{...meetingIdentity(),generation:game!.generation,action:game?.paused?'resume':'pause'})))}>{t(game?.paused?'minecraft.resumePlay':'minecraft.pausePlay')}</Button>}
-    {(active||mode==='settings')&&<Button variant="ghost" disabled={busy||!active} onClick={()=>void run(()=>apiJson('/api/minecraft/stop',jsonInit('POST',{})))}>{t('minecraft.stop')}</Button>}
+    {active&&game?.permissions?.includes('game.modify')&&<Button variant="ghost" disabled={busy} onClick={()=>void run(()=>controlMinecraftTask(game.generation,game.paused?'resume':'pause'))}>{t(game.paused?'minecraft.resumePlay':'minecraft.pausePlay')}</Button>}
+    {(active||mode==='settings')&&<Button variant="ghost" disabled={busy||!active} onClick={()=>void run(stopMinecraft)}>{t('minecraft.stop')}</Button>}
    </div>
   </section>
   {active&&game&&<section className="extension-detail-section game-progress" aria-live="polite">

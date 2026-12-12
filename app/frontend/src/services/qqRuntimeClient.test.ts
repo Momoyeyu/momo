@@ -1,6 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {observeQQRuntime,parseQQRuntime,QQLoginError,qqRuntimeAction,qqRuntimeStatus,visibleQQRuntime,type QQRuntimeState} from './qqRuntimeClient';
 import {runtimeFetch} from './runtime';
+import {webRequest} from '../../../contracts/commands';
 
 vi.mock('./runtime',()=>({runtimeFetch:vi.fn()}));
 const state=(status='idle'):QQRuntimeState=>({provider:'qq',status:status as QQRuntimeState['status'],running:false,connected:false,actualSelfId:null,attemptId:null,error:null,executorQuiescent:true,qr:null});
@@ -10,9 +11,19 @@ afterEach(()=>{vi.useRealTimers();vi.mocked(runtimeFetch).mockReset();});
 describe('managed QQ login boundary',()=>{
   it('uses fixed authenticated local routes and never accepts a runtime path or endpoint',async()=>{
     vi.mocked(runtimeFetch).mockImplementation(async()=>new Response(JSON.stringify(state())));
-    await qqRuntimeStatus();await qqRuntimeAction('begin');
-    expect(runtimeFetch).toHaveBeenNthCalledWith(1,'/api/social/accounts/qq/runtime',expect.objectContaining({cache:'no-store'}));
-    expect(runtimeFetch).toHaveBeenNthCalledWith(2,'/api/social/accounts/qq/runtime/begin',expect.objectContaining({method:'POST',body:'{}',cache:'no-store'}));
+    await qqRuntimeStatus();
+    const actions = ['begin','refresh','cancel','stop','forget'] as const;
+    for (const action of actions) await qqRuntimeAction(action);
+    const calls = vi.mocked(runtimeFetch).mock.calls.map(([operation, init]) => {
+      if (typeof operation === 'string') throw new Error('expected a named operation');
+      expect(init?.method).toBeUndefined();
+      expect(init?.cache).toBe('no-store');
+      return { ...webRequest(operation), body: init?.body };
+    });
+    expect(calls).toEqual([
+      {method:'GET',path:'/api/social/accounts/qq/runtime',body:undefined},
+      ...actions.map(action=>({method:'POST',path:'/api/social/accounts/qq/runtime/'+action,body:'{}'})),
+    ]);
   });
   it('rejects unrecognized runtime actions before issuing a request',async()=>{
     await expect(qqRuntimeAction('../connect' as never)).rejects.toMatchObject({code:'INPUT'});

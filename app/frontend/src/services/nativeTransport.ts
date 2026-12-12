@@ -1,4 +1,4 @@
-import { address } from "../../../contracts/commands.ts";
+import type { Address } from "../../../contracts/commands.ts";
 import type {
   ReplyFrame,
   RequestFrame,
@@ -41,10 +41,9 @@ export class NativeTransport {
     });
   }
 
-  async request(url: string, init: RequestInit = {}) {
+  async request(target: Address, init: RequestInit = {}) {
     const { signal, body } = init;
     signal?.throwIfAborted();
-    const target = address((init.method ?? "GET").toUpperCase(), url);
     const headers = new Headers(init.headers);
     const id = ++this.next;
     // Avoid allocating a Blob or stream for small JSON commands. Larger inputs are

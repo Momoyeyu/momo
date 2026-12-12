@@ -1,16 +1,18 @@
-import {meetingIdentity} from "./meetingClient";
+import { command } from "../../../contracts/commands";
+import { meetingIdentity } from "./meetingClient";
 import { runtimeFetch } from "./runtime";
-// backend chat 客户端：POST /api/chat {text} → SSE（text/event-stream）。
-// ReAct 循环、prompt 组装、切句、记忆工具调用全部在 backend；
-// 前端只消费**句事件**（sentence）并逐句上屏/朗读。
-//
+// Pi drives the turn. The renderer consumes the same public sentence stream
+// over a desktop port or the HTTP adapter and acknowledges what was displayed.
 // SSE 协议（每行 `data: <json>`）：
 //   {"t":"sentence","no","text","cues","at"}  一句话已落账（正文已剥离指令，
 //                                         cues 是该句要触发的表情/动作及句内偏移）
 //   {"t":"done"}                       回合结束
 //   {"t":"error","message":"…"}        回合失败（yield 给调用方映射成 Error）
 
-import { firstMeetingPending, acknowledgeMeetingGeneration } from "./onboardingClient";
+import {
+  firstMeetingPending,
+  acknowledgeMeetingGeneration,
+} from "./onboardingClient";
 import { ServiceError } from "../lib/errors";
 
 /**
@@ -19,28 +21,46 @@ import { ServiceError } from "../lib/errors";
  * 返回在回传完成（响应体收完）后兑现的 Promise——调用方可 await 它来
  * 给「打断 → 新回合」排序；失败静默（打断本身已本地生效，backend 幂等调和）。
  */
-export function interrupt(user: string, assistant: string, generation?: number, runId?: string, owner = meetingIdentity()): Promise<void> {
+export function interrupt(
+  user: string,
+  assistant: string,
+  generation?: number,
+  runId?: string,
+  owner = meetingIdentity(),
+): Promise<void> {
   try {
-    return runtimeFetch("/api/chat/interrupt", {
-      method: "POST",
+    return runtimeFetch(command("conversation.interrupt"), {
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...owner, user, assistant, ...(generation == null ? {} : {generation}), ...(runId ? {runId} : {}) }),
+      body: JSON.stringify({
+        ...owner,
+        user,
+        assistant,
+        ...(generation == null ? {} : { generation }),
+        ...(runId ? { runId } : {}),
+      }),
       keepalive: true,
       signal: AbortSignal.timeout(8000),
-    }).then(
-      (r) => r.arrayBuffer().then(() => {
-        if (r.ok && r.headers.has("x-momo-generation")) {
-          acknowledgeMeetingGeneration(Number(r.headers.get("x-momo-generation")));
-        }
-      }),
-    ).catch(() => undefined);
+    })
+      .then((r) =>
+        r.arrayBuffer().then(() => {
+          if (r.ok && r.headers.has("x-momo-generation")) {
+            acknowledgeMeetingGeneration(
+              Number(r.headers.get("x-momo-generation")),
+            );
+          }
+        }),
+      )
+      .catch(() => undefined);
   } catch {
     // 同步异常（如已 unload）忽略
     return Promise.resolve();
   }
 }
 
-import type { PerformanceCue, PresentationSnapshot } from "../live2d/performanceTypes";
+import type {
+  PerformanceCue,
+  PresentationSnapshot,
+} from "../live2d/performanceTypes";
 import type { SettingsReceipt } from "../lib/types";
 
 export interface SentenceIdentity {
@@ -49,38 +69,77 @@ export interface SentenceIdentity {
   seq?: number;
   userEventId?: string;
   userSeq?: number;
-  presentationToken?:string;
+  presentationToken?: string;
 }
-export function acknowledgeDisplay(runId: string, generation: number, text: string, owner = meetingIdentity()): Promise<void> {
-  return runtimeFetch('/api/life/ack', {
-    method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({...owner,runId,generation,text}),keepalive:true,signal:AbortSignal.timeout(5000),
-  }).then(response => {if (!response.ok) throw new ServiceError('llm','http',response.status);});
+export function acknowledgeDisplay(
+  runId: string,
+  generation: number,
+  text: string,
+  owner = meetingIdentity(),
+): Promise<void> {
+  return runtimeFetch(command("conversation.ack"), {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...owner, runId, generation, text }),
+    keepalive: true,
+    signal: AbortSignal.timeout(5000),
+  }).then((response) => {
+    if (!response.ok) throw new ServiceError("llm", "http", response.status);
+  });
 }
 
 export type ChatEvent =
-  | ({ t: "sentence"; no: number; generation?: number; text: string; cues: PerformanceCue[]; at: string } & SentenceIdentity)
-  | { t: "done";runId?:string;generation?:number;presentationToken?:string;suppressed?:boolean }
+  | ({
+      t: "sentence";
+      no: number;
+      generation?: number;
+      text: string;
+      cues: PerformanceCue[];
+      at: string;
+    } & SentenceIdentity)
+  | {
+      t: "done";
+      runId?: string;
+      generation?: number;
+      presentationToken?: string;
+      suppressed?: boolean;
+    }
   | { t: "error"; message: string }
   | SettingsReceipt;
 
 function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
-function parseSettingsReceipt(patch: unknown, extensionsChanged: unknown): SettingsReceipt {
+function parseSettingsReceipt(
+  patch: unknown,
+  extensionsChanged: unknown,
+): SettingsReceipt {
   const { general: rawGeneral, avatarId } = asObject(patch);
   const { lang, chatLang, ...audio } = asObject(rawGeneral);
   const general: NonNullable<SettingsReceipt["patch"]["general"]> = {};
   if (lang === "zh" || lang === "en" || lang === "ja") general.lang = lang;
-  if (chatLang === "zh" || chatLang === "en" || chatLang === "ja" || chatLang === "auto") general.chatLang = chatLang;
+  if (
+    chatLang === "zh" ||
+    chatLang === "en" ||
+    chatLang === "ja" ||
+    chatLang === "auto"
+  )
+    general.chatLang = chatLang;
   for (const key of ["voiceMuted", "musicMuted", "sfxMuted"] as const) {
     const value = audio[key];
     if (typeof value === "boolean") general[key] = value;
   }
   for (const key of ["voiceVolume", "musicVolume", "sfxVolume"] as const) {
     const value = audio[key];
-    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100) general[key] = value;
+    if (
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value <= 100
+    )
+      general[key] = value;
   }
   return {
     t: "settings_changed",
@@ -116,29 +175,47 @@ function parseEvent(data: string): ChatEvent | null {
       userSeq?: unknown;
       cues?: unknown;
       at?: unknown;
-      presentationToken?:unknown;
-      suppressed?:unknown;
+      presentationToken?: unknown;
+      suppressed?: unknown;
       patch?: unknown;
       extensionsChanged?: unknown;
     };
-    if (j.t === "settings_changed") return parseSettingsReceipt(j.patch, j.extensionsChanged);
+    if (j.t === "settings_changed")
+      return parseSettingsReceipt(j.patch, j.extensionsChanged);
     if (j.t === "sentence" && typeof j.text === "string") {
       return {
         t: "sentence",
-        ...(typeof j.runId === "string" ? {runId:j.runId} : {}),
-        ...(typeof j.eventId === "string" ? {eventId:j.eventId} : {}),
-        ...(typeof j.seq === "number" ? {seq:j.seq} : {}),
-        ...(typeof j.userEventId === "string" ? {userEventId:j.userEventId} : {}),
-        ...(typeof j.userSeq === "number" ? {userSeq:j.userSeq} : {}),
-        ...(typeof j.generation === "number" ? {generation: j.generation} : {}),
-        ...(typeof j.presentationToken==='string'?{presentationToken:j.presentationToken}:{}),
+        ...(typeof j.runId === "string" ? { runId: j.runId } : {}),
+        ...(typeof j.eventId === "string" ? { eventId: j.eventId } : {}),
+        ...(typeof j.seq === "number" ? { seq: j.seq } : {}),
+        ...(typeof j.userEventId === "string"
+          ? { userEventId: j.userEventId }
+          : {}),
+        ...(typeof j.userSeq === "number" ? { userSeq: j.userSeq } : {}),
+        ...(typeof j.generation === "number"
+          ? { generation: j.generation }
+          : {}),
+        ...(typeof j.presentationToken === "string"
+          ? { presentationToken: j.presentationToken }
+          : {}),
         no: typeof j.no === "number" ? j.no : 0,
         text: j.text,
         cues: Array.isArray(j.cues) ? (j.cues as PerformanceCue[]) : [],
         at: typeof j.at === "string" ? j.at : "",
       };
     }
-    if (j.t === "done") return { t: "done",...(j.suppressed===true?{suppressed:true}:{}),...(typeof j.runId==='string'?{runId:j.runId}:{}),...(typeof j.generation==='number'?{generation:j.generation}:{}),...(typeof j.presentationToken==='string'?{presentationToken:j.presentationToken}:{}) };
+    if (j.t === "done")
+      return {
+        t: "done",
+        ...(j.suppressed === true ? { suppressed: true } : {}),
+        ...(typeof j.runId === "string" ? { runId: j.runId } : {}),
+        ...(typeof j.generation === "number"
+          ? { generation: j.generation }
+          : {}),
+        ...(typeof j.presentationToken === "string"
+          ? { presentationToken: j.presentationToken }
+          : {}),
+      };
     if (j.t === "error") {
       return {
         t: "error",
@@ -163,14 +240,29 @@ export async function* chat(
   opening = false,
   messageId: string = crypto.randomUUID(),
   images: string[] = [],
-  screenGeneration?: number | {game:number},
+  screenGeneration?: number | { game: number },
 ): AsyncGenerator<ChatEvent> {
   let res: Response;
   try {
-    res = await runtimeFetch(typeof screenGeneration === "object" ? "/api/chat/minecraft-decision" : screenGeneration !== undefined ? "/api/chat/screen-reaction" : opening ? "/api/onboarding/opening" : "/api/chat", {
-      method: "POST",
+    const base = { messageId, presentation, ...meetingIdentity() };
+    let target;
+    let input;
+    if (screenGeneration !== undefined) {
+      const game = typeof screenGeneration === "object";
+      target = command(
+        game ? "conversation.gameDecision" : "conversation.screenReaction",
+      );
+      input = {
+        ...base,
+        generation: game ? screenGeneration.game : screenGeneration,
+      };
+    } else {
+      target = command(opening ? "onboarding.opening" : "conversation.send");
+      input = { ...base, text, images, firstMeeting: firstMeetingPending() };
+    }
+    res = await runtimeFetch(target, {
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(screenGeneration !== undefined ? {generation:typeof screenGeneration === "object" ? screenGeneration.game : screenGeneration,messageId,presentation,...meetingIdentity()} : { text, images, messageId, presentation, firstMeeting: firstMeetingPending(), ...meetingIdentity() }),
+      body: JSON.stringify(input),
       signal: signal ?? null,
     });
   } catch (e) {
@@ -179,8 +271,14 @@ export async function* chat(
   }
   if (!res.ok) {
     let detail: string | undefined;
-    try {const body=await res.json();if(typeof body.detail==='string'&&body.detail.startsWith('vision.'))detail=body.detail;}catch{/* No provider body is shown. */}
-    throw new ServiceError("llm", "http", res.status,detail);
+    try {
+      const body = await res.json();
+      if (typeof body.detail === "string" && body.detail.startsWith("vision."))
+        detail = body.detail;
+    } catch {
+      /* No provider body is shown. */
+    }
+    throw new ServiceError("llm", "http", res.status, detail);
   }
   if (!res.body) return;
 

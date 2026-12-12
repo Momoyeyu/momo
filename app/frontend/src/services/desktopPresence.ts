@@ -1,14 +1,16 @@
-import {apiFetch, apiJson, jsonInit} from './http';
-import {meetingIdentity, meetingSnapshot} from './meetingClient';
+import { command } from "../../../contracts/commands";
+import { readAccessPolicy } from "./desktopPermissionGate";
+import { apiFetch, jsonBody } from "./http";
+import { meetingIdentity, meetingSnapshot } from "./meetingClient";
 
-type Mode = 'chat' | 'pet';
+type Mode = "chat" | "pet";
 type Owner = NonNullable<ReturnType<typeof meetingIdentity>>;
-type Presence = Owner & {mode: Mode; observation: boolean};
-const revisionKey = 'momo.desktop-presence-revision';
+type Presence = Owner & { mode: Mode; observation: boolean };
+const revisionKey = "momo.desktop-presence-revision";
 let revision = 0;
 let available: boolean | undefined;
 // Until the shell confirms its window, enforce the narrower companion policy.
-let mode: Mode = 'pet';
+let mode: Mode = "pet";
 let observationLease: string | undefined;
 let last: Presence | undefined;
 let pending: Promise<void> | undefined;
@@ -17,26 +19,36 @@ let contactedOwner: Owner | undefined;
 function send(value: Presence) {
   // A reload may resume the same lease while the preceding pagehide is still in flight.
   let previous = 0;
-  try { previous = Number(sessionStorage.getItem(revisionKey)) || 0; } catch { /* No restored lease without storage. */ }
+  try {
+    previous = Number(sessionStorage.getItem(revisionKey)) || 0;
+  } catch {
+    /* No restored lease without storage. */
+  }
   revision = Math.max(Date.now() * 1000, previous + 1, revision + 1);
-  try { sessionStorage.setItem(revisionKey, String(revision)); } catch { /* Keep this document's counter. */ }
-  return apiFetch('/api/computer/desktop/presence', {
-    ...jsonInit('POST', {...value, revision}), keepalive: true,
+  try {
+    sessionStorage.setItem(revisionKey, String(revision));
+  } catch {
+    /* Keep this document's counter. */
+  }
+  return apiFetch(command("desktop.presence"), {
+    ...jsonBody({ ...value, revision }),
+    keepalive: true,
   }).then(() => {});
 }
 
 export function syncDesktopPresence(): Promise<void> {
   if (!available) return Promise.resolve();
   const owner = meetingIdentity();
-  if (!owner || owner.leaseId !== observationLease || meetingSnapshot().attention.focus) observationLease = undefined;
+  if (!owner || owner.leaseId !== observationLease || meetingSnapshot().attention.focus)
+    observationLease = undefined;
   if (!owner) return releaseDesktopPresence();
-  const value = {...owner, mode, observation: mode === 'pet' && owner.leaseId === observationLease};
+  const value = { ...owner, mode, observation: mode === "pet" && owner.leaseId === observationLease };
   if (last?.leaseId === value.leaseId && last.mode === mode && last.observation === value.observation) {
     return pending ?? Promise.resolve();
   }
   last = value;
   contactedOwner = owner;
-  const request = send(value).catch(error => {
+  const request = send(value).catch((error) => {
     if (last === value) last = undefined;
     throw error;
   });
@@ -51,7 +63,7 @@ export function releaseDesktopPresence(): Promise<void> {
   last = undefined;
   pending = undefined;
   if (!old) return Promise.resolve();
-  return send({...old, mode, observation: false});
+  return send({ ...old, mode, observation: false });
 }
 
 export function desktopObservationAvailable(value: boolean) {
@@ -61,20 +73,21 @@ export function desktopObservationAvailable(value: boolean) {
 
 export function nativeWindowModeChanged(value: Mode) {
   mode = value;
-  if (mode === 'chat') observationLease = undefined;
+  if (mode === "chat") observationLease = undefined;
   return syncDesktopPresence();
 }
 
 export async function preparePetTransition() {
-  mode = 'pet';
+  mode = "pet";
   observationLease = undefined;
   if (available === undefined) {
-    const status = await apiJson<{available: boolean}>('/api/computer/access');
+    const status = await readAccessPolicy();
     available = status.available === true;
   }
   await syncDesktopPresence();
 }
 
 export function allowObservationForCurrentPet(allowed: boolean) {
-  observationLease = allowed && !meetingSnapshot().attention.focus ? meetingIdentity()?.leaseId : undefined;
+  observationLease =
+    allowed && !meetingSnapshot().attention.focus ? meetingIdentity()?.leaseId : undefined;
 }

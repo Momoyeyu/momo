@@ -1,4 +1,5 @@
-import {apiJson,jsonInit} from './http';
+import {command} from '../../../contracts/commands';
+import {apiJson,jsonBody} from './http';
 import {createSocialPreferenceWriter,permissionPatch,type SocialPreferencePatch} from './socialPreferences';
 
 export type SocialProvider='qq';
@@ -34,18 +35,18 @@ export function accountDraft(account:SocialAccount):SocialDraft {
   return {enabled:account.enabled,expectedSelfId:account.expectedSelfId,permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),proactivePolicy:account.proactivePolicy?{...account.proactivePolicy,recipientIds:[...account.proactivePolicy.recipientIds]}:undefined,groupAllowlist:account.groupAllowlist?.map(peer=>({...peer}))};
 }
 export async function socialAccounts(signal?:AbortSignal):Promise<{accounts:SocialAccount[];providers:unknown[]}> {
-  const response=await apiJson<{accounts:SocialAccount[];providers:unknown[]}>('/api/social/accounts',{signal});
+  const response=await apiJson<{accounts:SocialAccount[];providers:unknown[]}>(command('social.accounts'),{signal});
   if(!Array.isArray(response?.accounts)||!Array.isArray(response.providers))throw new Error('Invalid social accounts response');
   return response;
 }
 export function saveSocialAccount(provider:SocialProvider,draft:Partial<SocialDraft>):Promise<SocialAccount> {
   const {enabled,expectedSelfId,permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}=draft;
   const body={enabled,expectedSelfId,permissions:permissionPatch(permissions),allowlistEnabled,allowlist,proactivePolicy,groupAllowlist};
-  return apiJson(`/api/social/accounts/${provider}`,jsonInit('PUT',body));
+  return apiJson(command('social.configure',provider),jsonBody(body));
 }
 export function saveSocialPreferences(provider:SocialProvider,patch:SocialPreferencePatch):Promise<SocialAccount> {
   const {permissions,allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}=patch;
-  return apiJson(`/api/social/accounts/${provider}`,jsonInit('PUT',{permissions:permissionPatch(permissions),allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}));
+  return apiJson(command('social.configure',provider),jsonBody({permissions:permissionPatch(permissions),allowlistEnabled,allowlist,proactivePolicy,groupAllowlist}));
 }
 // Each provider has one write order even when a modal or settings page unmounts.
 const preferenceWriters=new Map<SocialProvider,ReturnType<typeof createSocialPreferenceWriter<SocialAccount>>>();
@@ -61,43 +62,43 @@ export function socialPreferenceWriter(provider:SocialProvider){
   return writer;
 }
 export function connectSocialAccount(provider:SocialProvider,connect:boolean):Promise<SocialAccount> {
-  return apiJson(`/api/social/accounts/${provider}/${connect?'connect':'disconnect'}`,jsonInit('POST',{}));
+  return apiJson(command(connect?'social.connect':'social.disconnect',provider),jsonBody({}));
 }
 export function resumeSocialAccount(provider:SocialProvider):Promise<SocialAccount> {
-  return apiJson(`/api/social/accounts/${provider}/resume`,jsonInit('POST',{}));
+  return apiJson(command('social.resume',provider),jsonBody({}));
 }
 export async function socialRecords(provider:SocialProvider,signal?:AbortSignal):Promise<SocialRecord[]> {
-  const result=await apiJson<{records:SocialRecord[]}>(`/api/social/accounts/${provider}/records`,{signal});
+  const result=await apiJson<{records:SocialRecord[]}>(command('social.records',provider),{signal});
   return result.records;
 }
 export function reconcileSocialRecord(provider:SocialProvider,commandId:string,outcome:'completed'|'failed'|'closed_unknown'):Promise<unknown> {
-  return apiJson(`/api/social/accounts/${provider}/reconcile`,jsonInit('POST',{commandId,outcome}));
+  return apiJson(command('social.reconcile',provider),jsonBody({commandId,outcome}));
 }
 export function saveQQOwner(account:SocialAccount,peerId:string|null):Promise<SocialAccount> {
   const {accountId,expectedSelfId,policyRevision}=account;
-  return apiJson('/api/social/accounts/qq/owner',jsonInit('PUT',{peerId,accountId,expectedSelfId,policyRevision}));
+  return apiJson(command('social.owner','qq'),jsonBody({peerId,accountId,expectedSelfId,policyRevision}));
 }
 export async function retiredSocialRecords(signal?:AbortSignal):Promise<RetiredSocialRecord[]> {
-  const result=await apiJson<{records:RetiredSocialRecord[]}>('/api/social/accounts/retired/records',{signal});
+  const result=await apiJson<{records:RetiredSocialRecord[]}>(command('social.retired'),{signal});
   if(!Array.isArray(result?.records))throw new Error('Invalid retired operations response');
   return result.records;
 }
 export async function endRetiredSocialWait(commandId:string):Promise<RetiredSocialRecord[]> {
-  const result=await apiJson<{records:RetiredSocialRecord[]}>('/api/social/accounts/retired/end-wait',jsonInit('POST',{commandId,executorStopped:true}));
+  const result=await apiJson<{records:RetiredSocialRecord[]}>(command('social.endWait'),jsonBody({commandId,executorStopped:true}));
   if(!Array.isArray(result?.records))throw new Error('Invalid retired operations response');
   return result.records;
 }
 
 export interface QQMedia {mediaId:string;name:string;mime:string;size:number}
 export function qqMedia(signal?:AbortSignal):Promise<{items:QQMedia[]}>{
-  return apiJson('/api/social/accounts/qq/media',{signal});
+  return apiJson(command('qq.media'),{signal});
 }
 export function uploadQQMedia(file:File,signal?:AbortSignal):Promise<QQMedia>{
   const body=new FormData();body.append('file',file);
-  return apiJson('/api/social/accounts/qq/media',{method:'POST',body,signal});
+  return apiJson(command('qq.addMedia'),{body,signal});
 }
 export function removeQQMedia(mediaId:string,signal?:AbortSignal):Promise<unknown>{
-  return apiJson(`/api/social/accounts/qq/media/${encodeURIComponent(mediaId)}`,{method:'DELETE',signal});
+  return apiJson(command('qq.removeMedia',mediaId),{signal});
 }
 
 interface QQNames {
@@ -106,5 +107,5 @@ interface QQNames {
   conversations:Array<{peerId:string;nickname?:string;remark?:string;groupName?:string}>;
 }
 export function qqNames(selfId:string,peerIds:string[],signal:AbortSignal):Promise<QQNames>{
-  return apiJson('/api/social/accounts/qq/names',{...jsonInit('POST',{selfId,peerIds}),signal});
+  return apiJson(command('social.names','qq'),{...jsonBody({selfId,peerIds}),signal});
 }

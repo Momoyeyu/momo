@@ -1,104 +1,130 @@
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { webRequest, type Address } from "../../../contracts/commands";
 const mock = vi.hoisted(() => ({
-  post: vi.fn(async (_path:string, _init: RequestInit) => new Response()), owner: {clientId:'owner',leaseId:'visit'} as {clientId:string;leaseId:string} | undefined,
+  post: vi.fn(async (_target: Address, _init: RequestInit) => new Response()),
+  owner: { clientId: "owner", leaseId: "visit" } as { clientId: string; leaseId: string } | undefined,
   focus: false,
 }));
-vi.mock('./http', () => ({apiFetch: mock.post, jsonInit: (method:string, body:unknown) => ({method,body:JSON.stringify(body)})}));
-vi.mock('./meetingClient', () => ({meetingIdentity:()=>mock.owner, meetingSnapshot:()=>({attention:{focus:mock.focus}})}));
+vi.mock("./http", async (original) => ({
+  ...(await original<typeof import("./http")>()),
+  apiFetch: mock.post,
+}));
+vi.mock("./meetingClient", () => ({
+  meetingIdentity: () => mock.owner,
+  meetingSnapshot: () => ({ attention: { focus: mock.focus } }),
+}));
 
 beforeEach(() => {
   vi.resetModules();
   mock.post.mockClear();
-  mock.owner = {clientId:'owner',leaseId:'visit'};
+  mock.owner = { clientId: "owner", leaseId: "visit" };
   mock.focus = false;
-  const map = new Map<string,string>();
-  vi.stubGlobal('sessionStorage',{getItem:(k:string)=>map.get(k),setItem:(k:string,v:string)=>map.set(k,v)});
+  const map = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (k: string) => map.get(k),
+    setItem: (k: string, v: string) => map.set(k, v),
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
-const sent = () => vi.mocked(mock.post).mock.calls.map(call => JSON.parse(call[1].body as string));
+const sent = () => vi.mocked(mock.post).mock.calls.map((call) => JSON.parse(call[1].body as string));
 
-it('never captures or starts a turn and scopes explicit reading to this lease and pet visit', async () => {
-  const p = await import('./desktopPresence');
-  p.nativeWindowModeChanged('pet');
+it("never captures or starts a turn and scopes explicit reading to this lease and pet visit", async () => {
+  const p = await import("./desktopPresence");
+  p.nativeWindowModeChanged("pet");
   expect(mock.post).not.toHaveBeenCalled();
   p.desktopObservationAvailable(true);
   await p.syncDesktopPresence();
-  expect(sent().at(-1)).toMatchObject({leaseId:'visit',mode:'pet',observation:false});
+  expect(sent().at(-1)).toMatchObject({ leaseId: "visit", mode: "pet", observation: false });
   p.allowObservationForCurrentPet(true);
   await p.syncDesktopPresence();
   await p.syncDesktopPresence();
   expect(sent()).toHaveLength(2);
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:true});
-  mock.focus=true;
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: true });
+  mock.focus = true;
   await p.syncDesktopPresence();
-  mock.focus=false;
+  mock.focus = false;
   await p.syncDesktopPresence();
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false});
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
   p.allowObservationForCurrentPet(true);
   await p.syncDesktopPresence();
-  mock.owner=undefined;
+  mock.owner = undefined;
   await p.syncDesktopPresence();
-  expect(sent().at(-1)).toMatchObject({leaseId:'visit',mode:'pet',observation:false});
-  mock.owner={clientId:'owner',leaseId:'new-visit'};
+  expect(sent().at(-1)).toMatchObject({ leaseId: "visit", mode: "pet", observation: false });
+  mock.owner = { clientId: "owner", leaseId: "new-visit" };
   await p.syncDesktopPresence();
-  expect(sent().at(-1)).toMatchObject({leaseId:'new-visit',mode:'pet',observation:false});
-  expect(mock.post.mock.calls.every(call=>call[0]==='/api/computer/desktop/presence')).toBe(true);
+  expect(sent().at(-1)).toMatchObject({ leaseId: "new-visit", mode: "pet", observation: false });
+  for (const [target, init] of mock.post.mock.calls) {
+    expect(webRequest(target)).toEqual({ method: "POST", path: "/api/computer/desktop/presence" });
+    expect(init.keepalive).toBe(true);
+  }
 });
 
-it('orders reload after its pagehide revocation even if the wall clock moves backwards', async () => {
-  vi.spyOn(Date,'now').mockReturnValue(2000);
+it("orders reload after its pagehide revocation even if the wall clock moves backwards", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(2000);
   try {
-    const p=await import('./desktopPresence');
+    const p = await import("./desktopPresence");
     p.desktopObservationAvailable(true);
-    p.nativeWindowModeChanged('pet');
+    p.nativeWindowModeChanged("pet");
     p.allowObservationForCurrentPet(true);
     await p.syncDesktopPresence();
     await p.releaseDesktopPresence();
     const revoked = sent().at(-1).revision;
     vi.resetModules();
     vi.mocked(Date.now).mockReturnValue(1000);
-    const fresh=await import('./desktopPresence');
+    const fresh = await import("./desktopPresence");
     fresh.desktopObservationAvailable(true);
     await fresh.syncDesktopPresence();
-    expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false});
-    await fresh.nativeWindowModeChanged('chat');
-    expect(sent().at(-1)).toMatchObject({mode:'chat',observation:false});
+    expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
+    await fresh.nativeWindowModeChanged("chat");
+    expect(sent().at(-1)).toMatchObject({ mode: "chat", observation: false });
     expect(sent().at(-1).revision).toBeGreaterThan(revoked);
-  } finally {vi.restoreAllMocks();}
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
-it('closes access before switching either way and restores normal chat only after the shell confirms it', async () => {
-  const p = await import('./desktopPresence');
-  await p.nativeWindowModeChanged('chat');
+it("closes access before switching either way and restores normal chat only after the shell confirms it", async () => {
+  const p = await import("./desktopPresence");
+  await p.nativeWindowModeChanged("chat");
   p.desktopObservationAvailable(true);
   await p.syncDesktopPresence();
   let finishRequest!: () => void;
-  mock.post.mockImplementationOnce(() => new Promise(resolve => { finishRequest = () => resolve(new Response()); }));
+  mock.post.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishRequest = () => resolve(new Response());
+      }),
+  );
   let finishSwitch!: () => void;
   const bridge = {
-    setWindowMode: vi.fn((mode:'chat'|'pet') => new Promise(resolve => {
-      finishSwitch = () => resolve({mode,clickThrough:false});
-    })),
-    getWindowState: vi.fn(async () => { throw Error('Renderer lost'); }),
+    setWindowMode: vi.fn(
+      (mode: "chat" | "pet") =>
+        new Promise((resolve) => {
+          finishSwitch = () => resolve({ mode, clickThrough: false });
+        }),
+    ),
+    getWindowState: vi.fn(async () => {
+      throw Error("Renderer lost");
+    }),
   };
-  vi.stubGlobal('window', {momoDesktop:bridge});
-  const {setDesktopMode} = await import('./desktopWindow');
-  const entry = setDesktopMode('pet', true);
-  await vi.waitFor(() => expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false}));
+  vi.stubGlobal("window", { momoDesktop: bridge });
+  const { setDesktopMode } = await import("./desktopWindow");
+  const entry = setDesktopMode("pet", true);
+  await vi.waitFor(() => expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false }));
   expect(bridge.setWindowMode).not.toHaveBeenCalled();
   finishRequest();
-  await vi.waitFor(() => expect(bridge.setWindowMode).toHaveBeenCalledWith('pet'));
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false});
+  await vi.waitFor(() => expect(bridge.setWindowMode).toHaveBeenCalledWith("pet"));
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
   finishSwitch();
   await entry;
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:true});
-  const exit = setDesktopMode('chat');
-  await vi.waitFor(() => expect(bridge.setWindowMode).toHaveBeenCalledWith('chat'));
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false});
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: true });
+  const exit = setDesktopMode("chat");
+  await vi.waitFor(() => expect(bridge.setWindowMode).toHaveBeenCalledWith("chat"));
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
   finishSwitch();
   await exit;
-  expect(sent().at(-1)).toMatchObject({mode:'chat',observation:false});
-  bridge.setWindowMode.mockRejectedValueOnce(Error('Window lost'));
-  await expect(setDesktopMode('pet',true)).rejects.toThrow('Window lost');
-  expect(sent().at(-1)).toMatchObject({mode:'pet',observation:false});
+  expect(sent().at(-1)).toMatchObject({ mode: "chat", observation: false });
+  bridge.setWindowMode.mockRejectedValueOnce(Error("Window lost"));
+  await expect(setDesktopMode("pet", true)).rejects.toThrow("Window lost");
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
 });

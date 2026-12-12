@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { address, command } from "../contracts/commands.ts";
 import { start } from "../core/runtime.ts";
 import { NativeTransport } from "../frontend/src/services/nativeTransport.ts";
 
@@ -81,10 +82,13 @@ function attach() {
 async function verify() {
   const transport = attach();
   const request = async (name, init) => {
-    const response = await transport.request("/api/" + name, {
-      ...init,
-      signal,
-    });
+    const response = await transport.request(
+      address(init?.method ?? "GET", "/api/" + name),
+      {
+        ...init,
+        signal,
+      },
+    );
     assert.ok(response.ok, name + " returned " + response.status);
     return response;
   };
@@ -105,8 +109,7 @@ async function verify() {
   );
   const file = new FormData();
   file.set("file", new Blob([new Uint8Array(750_000)]), "invalid.zip");
-  const invalid = await transport.request("/api/mods", {
-    method: "POST",
+  const invalid = await transport.request(command("mods.install"), {
     body: file,
     signal,
   });

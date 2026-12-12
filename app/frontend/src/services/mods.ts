@@ -1,8 +1,18 @@
 import {useSyncExternalStore} from 'react';
-import {apiJson} from './http';
+import {command} from '../../../contracts/commands';
+import {apiJson,jsonBody} from './http';
+import {runtimeFetch} from './runtime';
 
 export type ModResource = {type:'background'|'bgm'; path:string; url:string};
 export type InstalledMod = {id:string; name:string; version:string; kind:'content'|'integration'; source:'official'|'local'; platforms:string[]; enabled:boolean; runtimeError?:string|null; resources:ModResource[]};
+export type OfficialMod = {id:string; name:string; version:string; compatible:boolean};
+export type ModChange =
+  | { action: 'install'; file: File }
+  | { action: 'installOfficial'; id: string }
+  | { action: 'configure'; id: string; enabled: boolean }
+  | { action: 'remove'; id: string };
+type ModFailure = 'incompatible' | 'integrity' | 'download' | 'size' | 'actionError';
+
 let records: InstalledMod[] = [];
 let revision = 0;
 const subscribers = new Set<()=>void>();
@@ -23,6 +33,47 @@ export function applyModChange(id:string, record:InstalledMod|null) {
   changes?.postMessage('changed');
 }
 
+export async function officialMods(signal: AbortSignal): Promise<OfficialMod[]> {
+  const result = await apiJson<{mods: OfficialMod[]}>(command('mods.catalog'), {signal});
+  if (!Array.isArray(result.mods)) throw Error('Invalid mod catalog');
+  return result.mods;
+}
+
+function submit(change: ModChange): Promise<Response> {
+  switch (change.action) {
+    case 'install': {
+      const body = new FormData();
+      body.append('file', change.file);
+      return runtimeFetch(command('mods.install'), {body});
+    }
+    case 'installOfficial':
+      return runtimeFetch(command('mods.installOfficial', change.id));
+    case 'configure':
+      return runtimeFetch(command('mods.configure', change.id), jsonBody({enabled: change.enabled}));
+    case 'remove':
+      return runtimeFetch(command('mods.remove', change.id));
+  }
+}
+
+export async function changeMod(change: ModChange): Promise<ModFailure | null> {
+  const response = await submit(change);
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    const reason = String(error?.detail || '');
+    if (/incompatible platform|incompatible momo api/i.test(reason)) return 'incompatible';
+    if (/checksum|signature|digest/i.test(reason)) return 'integrity';
+    if (/download failed/i.test(reason)) return 'download';
+    return response.status === 413 ? 'size' : 'actionError';
+  }
+  if (change.action === 'remove') {
+    applyModChange(change.id, null);
+  } else {
+    const record = await response.json() as InstalledMod;
+    applyModChange(record.id, record);
+  }
+  return null;
+}
+
 export function observeMods() {
   const refresh=()=>{void refreshMods().catch(()=>{});};
   if(typeof BroadcastChannel!=='undefined'){
@@ -36,7 +87,7 @@ export function observeMods() {
 
 export async function refreshMods() {
   const request = ++revision;
-  const response = await apiJson<{mods:InstalledMod[]}>('/api/mods');
+  const response = await apiJson<{mods:InstalledMod[]}>(command('mods.list'));
   if (!Array.isArray(response.mods)) throw Error('Invalid mod list');
   if (request !== revision) return;
   publish(response.mods);

@@ -1,27 +1,49 @@
-import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {apiJson} from '../../services/http';
-import {allowObservationForCurrentPet, desktopObservationAvailable, syncDesktopPresence} from '../../services/desktopPresence';
-import {recordDesktopConsent} from '../../services/computerClient';
-import {desktopAccessChanged, readDesktopAccess, setDesktopConsent} from './permissions';
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { webRequest, type Address } from "../../../../contracts/commands";
+import { apiJson } from "../../services/http";
+import {
+  allowObservationForCurrentPet,
+  desktopObservationAvailable,
+  syncDesktopPresence,
+} from "../../services/desktopPresence";
+import { recordDesktopConsent } from "../../services/computerClient";
+import {
+  desktopAccessChanged,
+  readDesktopAccess,
+  readSystemAccess,
+  requestSystemAccess,
+  setDesktopConsent,
+} from "./permissions";
+import { checkDesktopPermissions } from "../../services/desktopPermissionGate";
 
-vi.mock('../../services/http', () => ({
+vi.mock("../../services/http", async (original) => ({
+  ...(await original<typeof import("../../services/http")>()),
   apiJson: vi.fn(),
-  jsonInit: (method: string, body: unknown) => ({method, body: JSON.stringify(body)}),
 }));
-vi.mock('../../services/desktopPresence', () => ({
-  allowObservationForCurrentPet: vi.fn(), desktopObservationAvailable: vi.fn(), syncDesktopPresence: vi.fn(async () => {}),
+vi.mock("../../services/desktopPresence", () => ({
+  allowObservationForCurrentPet: vi.fn(),
+  desktopObservationAvailable: vi.fn(),
+  syncDesktopPresence: vi.fn(async () => {}),
 }));
-vi.mock('../../services/computerClient', () => ({readComputer: vi.fn(async () => {}), recordDesktopConsent: vi.fn()}));
-vi.mock('../../services/extensionActivities', () => ({refreshActivities: vi.fn(async () => {})}));
+vi.mock("../../services/computerClient", () => ({
+  readComputer: vi.fn(async () => {}),
+  recordDesktopConsent: vi.fn(),
+}));
+vi.mock("../../services/extensionActivities", () => ({ refreshActivities: vi.fn(async () => {}) }));
 
-beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal('window', new EventTarget()); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("window", new EventTarget());
+});
 afterEach(() => vi.unstubAllGlobals());
 
-it('discards a late desktop availability result after its caller leaves', async () => {
+it("discards a late desktop availability result after its caller leaves", async () => {
   let finish!: () => void;
-  vi.mocked(apiJson).mockReturnValue(new Promise(resolve => {
-    finish = () => resolve({available:true, granted:false});
-  }));
+  vi.mocked(apiJson).mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ available: true, granted: false });
+    }),
+  );
   const controller = new AbortController();
   const read = readDesktopAccess(controller.signal);
   controller.abort();
@@ -30,16 +52,18 @@ it('discards a late desktop availability result after its caller leaves', async 
   expect(desktopObservationAvailable).not.toHaveBeenCalled();
 });
 
-it.each(['computer', 'browser'] as const)('withdraws only the selected %s permission', async plugin => {
-  vi.mocked(apiJson).mockResolvedValue({available:true, granted:false});
+it.each(["computer", "browser"] as const)("withdraws only the selected %s permission", async (plugin) => {
+  vi.mocked(apiJson).mockResolvedValue({ available: true, granted: false });
   const changed = vi.fn();
   window.addEventListener(desktopAccessChanged, changed);
   await setDesktopConsent(false, plugin);
-  expect(apiJson).toHaveBeenCalledWith('/api/computer/access/consent', {
-    method:'PUT', body:JSON.stringify(plugin === 'computer' ? {granted:false} : {granted:false, plugin}),
-  });
+  const [target, init] = vi.mocked(apiJson).mock.calls[0];
+  expect(webRequest(target as Address)).toEqual({ method: "PUT", path: "/api/computer/access/consent" });
+  expect(JSON.parse(String(init?.body))).toEqual(
+    plugin === "computer" ? { granted: false } : { granted: false, plugin },
+  );
   expect(changed).toHaveBeenCalledTimes(1);
-  if (plugin === 'computer') {
+  if (plugin === "computer") {
     expect(recordDesktopConsent).toHaveBeenCalledWith(false);
     expect(allowObservationForCurrentPet).toHaveBeenCalledWith(false);
     expect(syncDesktopPresence).toHaveBeenCalledTimes(1);
@@ -48,4 +72,30 @@ it.each(['computer', 'browser'] as const)('withdraws only the selected %s permis
     expect(allowObservationForCurrentPet).not.toHaveBeenCalled();
     expect(syncDesktopPresence).not.toHaveBeenCalled();
   }
+});
+
+it("maps system inspection, OS prompts and consent prechecks to separate requests", async () => {
+  const request = vi.mocked(apiJson);
+  const { signal } = new AbortController();
+  request.mockResolvedValue({ screenPermission: true, inputPermission: false });
+  await readSystemAccess(signal);
+  await requestSystemAccess("screen");
+  await requestSystemAccess("input");
+  request.mockResolvedValueOnce({ missing: ["screen"] });
+  expect(await checkDesktopPermissions("control", signal, true)).toEqual(["screen"]);
+  request
+    .mockResolvedValueOnce({ missing: ["input"] })
+    .mockResolvedValueOnce({ available: true, granted: false });
+  expect(await checkDesktopPermissions("control", signal)).toEqual(["access", "input"]);
+  expect(request.mock.calls.map(([target]) => webRequest(target as Address))).toEqual([
+    { method: "GET", path: "/api/computer/access/system" },
+    { method: "POST", path: "/api/computer/access/system/screen" },
+    { method: "POST", path: "/api/computer/access/system/input" },
+    { method: "POST", path: "/api/computer/access/precheck" },
+    { method: "POST", path: "/api/computer/access/precheck" },
+    { method: "GET", path: "/api/computer/access" },
+  ]);
+  for (const index of [0, 3, 4, 5]) expect(request.mock.calls[index][1]?.signal).toBe(signal);
+  expect(request.mock.calls[3][1]?.body).toBe(JSON.stringify({ operation: "observe" }));
+  expect(request.mock.calls[4][1]?.body).toBe(JSON.stringify({ operation: "control" }));
 });
