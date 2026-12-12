@@ -8,84 +8,33 @@ async function launch(page: Page) {
   await expect(page.locator('.chat-page')).toBeVisible();
 }
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { IsolatedMeeting } from './helpers/meeting';
 
-const backend = resolve(process.cwd(), '../backend');
-type Result = {status:number;body:string;contentType:string;headers?:Record<string,string>};
-const workers = new Map<string, {child: ReturnType<typeof spawn>; queue:{accept:(r:Result)=>void;reject:(e:Error)=>void}[]}>();
-function call(directory: string, path: string, method = 'GET', body?: unknown, options = {}): Promise<Result> {
-  let worker = workers.get(directory);
-  if (!worker) {
-    const child = spawn(join(backend, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'), [join(backend, 'tests/helpers/onboarding_request.py')], {env:{...process.env, MOMO_DATA_DIR:directory, PYTHONIOENCODING:'utf-8', MOMO_ONBOARDING_BRIDGE:'1'}});
-    worker = {child, queue:[]}; workers.set(directory, worker);
-    const own = worker;
-    let buffer = '', err = '';
-    child.stdout!.on('data', b => {
-      buffer += b;
-      let nl: number;
-      while ((nl = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, nl); buffer = buffer.slice(nl + 1);
-        const pending = own.queue.shift();
-        try {pending?.accept(JSON.parse(line));} catch {pending?.reject(new Error('Invalid isolated bridge result'));}
-      }
-    });
-    child.stderr!.on('data', b => err += b);
-    child.on('close', code => {for (const p of own.queue.splice(0)) p.reject(new Error(err || `Bridge closed: ${code}`));});
-  }
-  const own = worker;
-  return new Promise((accept, reject) => {
-    own.queue.push({accept, reject});
-    own.child.stdin!.write(JSON.stringify({directory,path,method,body,...options})+'\n');
-  });
-}
-async function bridge(page: Page, directory: string, options = {}) {
-  await page.route('**/api/**', async route => {
-    const req = route.request(), url = new URL(req.url()), path = url.pathname;
-    if (path === '/api/probe/llm') return route.fulfill({json: {ok: true, detail: '1ms'}});
-    if (!['/api/onboarding', '/api/onboarding/opening', '/api/state', '/api/chat', '/api/chat/interrupt'].includes(path) && !path.startsWith('/api/checkpoints') && !path.startsWith('/api/memories') && !path.startsWith('/api/life') && !path.startsWith('/api/meeting')) return route.continue();
-    const result = await call(directory, path+url.search, req.method(), req.postData() ? req.postDataJSON() : undefined, options);
-    if (!page.isClosed()) await route.fulfill({status: result.status, headers: result.headers, contentType: result.contentType, body: result.body});
-  });
-}
-let directory = '';
-test.beforeEach(() => {directory = mkdtempSync(join(tmpdir(), 'momo-first-meeting-'));});
-test.afterEach(async ({page}) => {
-  // Stop browser timers before removing interception; no delayed config write
-  // may escape to the real backend during teardown.
-  await page.close();
-  const worker = workers.get(directory);
-  if (worker) {
-    const ended = new Promise<void>(resolve => worker.child.once('close', () => resolve()));
-    worker.child.stdin!.end();
-    await ended; workers.delete(directory);
-  }
-  rmSync(directory, {recursive:true,force:true});
-});
+let meeting: IsolatedMeeting;
+test.beforeEach(() => { meeting = new IsolatedMeeting(); });
+test.afterEach(async ({page}) => { await meeting.close(page); });
 
 test('first launch speaks first, remembers the name, and does not repeat after reload or meeting again', async ({page}) => {
-  await bridge(page, directory);
+  await meeting.attach(page);
   await launch(page);
   await expect(page).toHaveURL(/#\/chat$/);
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
-  let live = JSON.parse((await call(directory, '/api/checkpoints/live')).body);
+  let live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
   expect(live.messages.map((m: {role:string}) => m.role)).toEqual(['assistant', 'assistant']);
   await waitForChatReady(page);
   await page.locator('.input-row input').fill('叫我小星');
   await page.locator('.input-row input').press('Enter');
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('completed');
-  const memories = JSON.parse((await call(directory, '/api/memories')).body);
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('completed');
+  const memories = JSON.parse((await meeting.call('/api/memories')).body);
   expect(JSON.stringify(memories)).toContain('小星');
   expect(await page.evaluate(()=>sessionStorage.getItem('momo.meeting-owner.v1'))).not.toBeNull();
   await page.reload();
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
   expect(await page.evaluate(()=>sessionStorage.getItem('momo.meeting-owner.v1'))).not.toBeNull();
-  live = JSON.parse((await call(directory, '/api/checkpoints/live')).body);
+  live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
   expect(live.messages.filter((m: {text:string}) => m.text.includes('我叫 momo'))).toHaveLength(1);
-  const legacyReset = await call(directory, '/api/checkpoints/live/new', 'POST');
+  const legacyReset = await meeting.call('/api/checkpoints/live/new', 'POST');
   expect(legacyReset.status).toBe(410);
   await page.goto('/');
   await expect(page).not.toHaveURL(/#\/chat$/);
@@ -94,19 +43,19 @@ test('first launch speaks first, remembers the name, and does not repeat after r
 });
 
 test('refusal ends the first meeting without inventing a memory', async ({page}) => {
-  await bridge(page, directory);
+  await meeting.attach(page);
   await launch(page);
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
   await waitForChatReady(page);
   await page.locator('.input-row input').fill('暂时不想说，聊聊游戏吧');
   await page.locator('.input-row input').press('Enter');
   await expect(page.locator('.subtitle')).toHaveText('没关系，我们先聊聊吧。');
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('skipped');
-  expect(JSON.stringify(JSON.parse((await call(directory, '/api/memories')).body))).not.toContain('玩家希望');
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('skipped');
+  expect(JSON.stringify(JSON.parse((await meeting.call('/api/memories')).body))).not.toContain('玩家希望');
 });
 
 test('refresh resumes the current question and model failure can be retried', async ({page}) => {
-  await bridge(page, directory);
+  await meeting.attach(page);
   await launch(page);
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
   await page.reload();
@@ -115,8 +64,8 @@ test('refresh resumes the current question and model failure can be retried', as
   await page.locator('.input-row input').fill('模拟失败');
   await page.locator('.input-row input').press('Enter');
   await expect(page.locator('.chat-error')).toBeVisible();
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('asking');
-  const live = JSON.parse((await call(directory, '/api/checkpoints/live')).body);
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('asking');
+  const live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
   expect(live.messages.some((m:{text:string}) => m.text === '模拟失败')).toBe(false);
   await waitForChatReady(page);
   await page.locator('.input-row input').fill('叫我小星');
@@ -125,7 +74,7 @@ test('refresh resumes the current question and model failure can be retried', as
 });
 
 test('unconfigured player sees a small connection gate and can continue', async ({page}) => {
-  await bridge(page, directory, {configured: false});
+  await meeting.attach(page, {configured: false});
   await launch(page);
   const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
   await expect(dialog).toBeVisible();
@@ -148,7 +97,7 @@ test('unconfigured player sees a small connection gate and can continue', async 
 });
 
 test('a rejected model leaves setup and its draft intact without saving or starting the meeting', async ({page}) => {
-  await bridge(page, directory, {configured: false});
+  await meeting.attach(page, {configured: false});
   await page.route('**/api/probe/llm', route => route.fulfill({json: {ok: false, detail: 'HTTP 400'}}));
   await launch(page);
   const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
@@ -158,8 +107,8 @@ test('a rejected model leaves setup and its draft intact without saving or start
   await expect(dialog.getByRole('alert')).toContainText('HTTP 400');
   await expect(dialog.getByRole('alert')).toContainText('大小写');
   await expect(dialog.locator('#first-meeting-model')).toHaveValue('Deepseek-chat');
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).configured).toBe(false);
-  expect(JSON.parse((await call(directory, '/api/checkpoints/live')).body).messages).toHaveLength(0);
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).configured).toBe(false);
+  expect(JSON.parse((await meeting.call('/api/checkpoints/live')).body).messages).toHaveLength(0);
   await page.route('**/api/probe/llm', route => route.fulfill({json: {ok: true, detail: '1ms'}}));
   await dialog.locator('#first-meeting-model').fill('deepseek-chat');
   await dialog.getByRole('button', {name:'开始相遇'}).click();
@@ -168,7 +117,7 @@ test('a rejected model leaves setup and its draft intact without saving or start
 });
 
 test('leaving setup during health checking cannot save an obsolete draft', async ({page}) => {
-  await bridge(page, directory, {configured:false});
+  await meeting.attach(page, {configured:false});
   let release!:()=>void;
   const held = new Promise<void>(resolve=>{release=resolve;});
   await page.route('**/api/probe/llm', async route => {
@@ -186,21 +135,21 @@ test('leaving setup during health checking cannot save an obsolete draft', async
   release();
   await expect(page.locator('.title-screen')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.first-meeting-setup')).toHaveCount(0);
-  expect(JSON.parse((await call(directory,'/api/onboarding')).body).configured).toBe(false);
-  expect(JSON.parse((await call(directory,'/api/checkpoints/live')).body).messages).toHaveLength(0);
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).configured).toBe(false);
+  expect(JSON.parse((await meeting.call('/api/checkpoints/live')).body).messages).toHaveLength(0);
 });
 
 test('existing player is not redirected into a first meeting', async ({page}) => {
-  await bridge(page, directory, {legacy:true});
+  await meeting.attach(page, {legacy:true});
   await page.goto('/');
   await expect(page).not.toHaveURL(/#\/chat$/);
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('legacy');
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('legacy');
 });
 
 test('real LLM first meeting forms a real editable memory', async ({page}) => {
   test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
   test.setTimeout(120_000);
-  await bridge(page, directory, {real: true});
+  await meeting.attach(page, {real: true});
   await launch(page);
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
   await waitForChatReady(page);
@@ -209,10 +158,10 @@ test('real LLM first meeting forms a real editable memory', async ({page}) => {
   await page.locator('.input-row input').press('Enter');
   const body = await (await response).text();
   expect(body).not.toContain('"t": "error"');
-  await expect.poll(async () => JSON.parse((await call(directory, '/api/onboarding', 'GET', undefined, {real:true})).body).stage, {timeout:90_000}).toBe('completed');
+  await expect.poll(async () => JSON.parse((await meeting.call('/api/onboarding', 'GET', undefined, {real:true})).body).stage, {timeout:90_000}).toBe('completed');
   await expect.poll(async () => (await page.locator('.subtitle').innerText()).includes('小星'), {timeout:60_000}).toBe(true);
   await expect(page.getByRole('button', {name:'发送', exact:true})).toBeVisible({timeout:60_000});
-  const memories = JSON.parse((await call(directory, '/api/memories', 'GET', undefined, {real:true})).body);
+  const memories = JSON.parse((await meeting.call('/api/memories', 'GET', undefined, {real:true})).body);
   expect(JSON.stringify(memories)).toContain('玩家希望被称为');
   expect(JSON.stringify(memories)).toContain('小星');
   await page.screenshot({path:'/tmp/momo-005-first-meeting.png'});
@@ -220,7 +169,7 @@ test('real LLM first meeting forms a real editable memory', async ({page}) => {
 
 
 test('typing before the model loads resolves the name without a late scripted intro', async ({page}) => {
-  await bridge(page, directory);
+  await meeting.attach(page);
   let releaseModel!:()=>void;
   const modelGate=new Promise<void>(resolve=>{releaseModel=resolve;});
   await page.route('**/live2d/hiyori/Hiyori.model3.json', async route => {
@@ -232,9 +181,9 @@ test('typing before the model loads resolves the name without a late scripted in
   await page.locator('.input-row input').press('Enter');
   releaseModel();
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
-  const live = JSON.parse((await call(directory, '/api/checkpoints/live')).body);
+  const live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
   expect(live.messages.some((m:{text:string}) => m.text.includes('我叫 momo'))).toBe(false);
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('completed');
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('completed');
 });
 
 test('blocked autoplay falls back to subtitles and finishes the opening', async ({page}) => {
@@ -248,17 +197,17 @@ test('blocked autoplay falls back to subtitles and finishes the opening', async 
       override resume() { return new Promise<void>(() => {}); }
     };
   });
-  await bridge(page, directory, {tts:true});
+  await meeting.attach(page, {tts:true});
   await page.route('**/api/tts/speech', route => route.fulfill({status:200, headers:{'x-sample-rate':'24000'}, contentType:'application/octet-stream', body:Buffer.alloc(4800, 20)}));
   await launch(page);
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
   await expect(page.getByRole('button', {name:'终止', exact:true})).not.toBeVisible();
-  expect(JSON.parse((await call(directory, '/api/onboarding')).body).stage).toBe('asking');
+  expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('asking');
 });
 
 
 test('brand-new installation can save its very first model configuration', async ({page}) => {
-  await bridge(page, directory, {pristine:true});
+  await meeting.attach(page, {pristine:true});
   await launch(page);
   const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
   await expect(dialog).toBeVisible();
@@ -270,23 +219,23 @@ test('brand-new installation can save its very first model configuration', async
 });
 
 test('refresh continues an opening from its acknowledged prefix without repeating or losing words',async({page})=>{
-  await bridge(page,directory);
-  const state=JSON.parse((await call(directory,'/api/state')).body);
+  await meeting.attach(page);
+  const state=JSON.parse((await meeting.call('/api/state')).body);
   state.settings.general.textSpeed=0;
-  await call(directory,'/api/state','PUT',state);
+  await meeting.call('/api/state','PUT',state);
   let openings=0;
   page.on('request',request=>{if(new URL(request.url()).pathname==='/api/onboarding/opening')openings++;});
   await launch(page);
-  await expect.poll(async()=>JSON.parse((await call(directory,'/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('').length).toBeGreaterThan(0);
+  await expect.poll(async()=>JSON.parse((await meeting.call('/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('').length).toBeGreaterThan(0);
   await page.evaluate(()=>{
     Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'});
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  const partial=JSON.parse((await call(directory,'/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('');
+  const partial=JSON.parse((await meeting.call('/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('');
   expect(partial.length).toBeLessThan('啊，你来了。……我叫 momo。我该怎么称呼你呀？'.length);
   await page.reload();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？',{timeout:20000});
-  await expect.poll(async()=>JSON.parse((await call(directory,'/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('')).toBe('啊，你来了。……我叫 momo。我该怎么称呼你呀？');
+  await expect.poll(async()=>JSON.parse((await meeting.call('/api/life/live')).body).messages.map((message:{text:string})=>message.text).join('')).toBe('啊，你来了。……我叫 momo。我该怎么称呼你呀？');
   expect(openings).toBe(2);
   await page.reload();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？',{timeout:20000});

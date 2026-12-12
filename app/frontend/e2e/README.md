@@ -2,7 +2,7 @@
 
 Playwright 验证 Web 的 React 界面。必须指定隔离实例的 `MOMO_E2E_BASE_URL`；禁止连接玩家正在使用的实例。用例会修改配置与连续记录，不能依靠事后删除几条记录保证安全。
 
-先按 [Web 开发说明](../../README.md#本机开发) 准备固定 Core 和离线模型，默认位置为 `frontend/public/live2d/` 与 `resources/models/`。从本仓库根目录准备测试依赖：
+先按 [开发说明](../../README.md) 准备固定 Core 和离线模型，默认位置为 `frontend/public/live2d/` 与 `resources/models/`。从仓库的 `app/` 目录准备测试依赖。
 
 ```sh
 uv sync --project backend --frozen
@@ -26,6 +26,8 @@ node scripts/browser-e2e.mjs
 
 在全新的临时资料中验证首次模型连接失败时，运行 `MOMO_RUNTIME_SMOKE=1 node scripts/browser-e2e.mjs --fresh-profile --spec e2e/21-runtime-meeting.spec.ts`。
 
-当前整个 v3 阶段只推进 Web。最终同步与桌面验收等维护者明确要求后再做，不属于本轮浏览器回归。
+真实表演用例从标题页启动。每条测试提示都使用独立的临时资料，同一次见面的消息、心跳和展示回执共享一个协调器。使用 `MOMO_REAL_CASES` 指定逗号分隔的场景 ID 可以只复测部分场景。完整验收要移除此过滤条件。模型选择错误会集中报告并使整项测试失败，传输失败或渲染器拒绝动作时立即停止。只在专用隔离实例上运行，使用专用测试配置并关闭跟踪，避免把供应商凭据写进测试记录。
+
+桌面安装包另行运行 `pnpm test:native`，核对签名、独立资料和退出后的进程回收。
 
 `21-runtime-meeting.spec.ts` 需要额外设置 `MOMO_RUNTIME_SMOKE=1`，直接使用真实 Python 协调器，不由页面拦截模拟见面接口。分别准备未配置的新资料和已有合成对话的资料，覆盖错误 API 拦截、多窗口独占、设置 / 历史刷新续接。默认的合成套件通过不能替代这组运行时检查。
