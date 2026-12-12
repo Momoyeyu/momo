@@ -144,16 +144,17 @@ export class ActiveCompaction {
   async prepare({hostPreflight = false, compactBy}: {hostPreflight?: boolean; compactBy?: number} = {}): Promise<{messages?: Message[]}> {
     const {manager,store,windowTokens,reserveTokens,onMetric} = this.options;
     if (this.abort.signal.aborted) throw new Error("Context preparation cancelled");
-    store.assertCurrent();
     let hard = Math.floor(windowTokens*.92) - reserveTokens;
     const soft = Math.max(1, hard-Math.ceil(windowTokens*.22));
     const metric: CompactMetric = {waitedMs:0,tokens:0,hard:false,rejected:false,offloaded:0,published:false};
     const measure = () => cost(manager.buildSessionContext().messages) + (this.options.overheadTokens?.() ?? 0);
-    let entries = manager.buildContextEntries();
     try {
-      if (compactBy !== undefined) hard = measure() - compactBy;
-      metric.published = this.publish(entries);
       metric.tokens = measure();
+      if (compactBy !== undefined) hard = metric.tokens - compactBy;
+      if (this.candidate && this.publish(manager.buildContextEntries())) {
+        metric.published = true;
+        metric.tokens = measure();
+      }
       const emergency = !hostPreflight || compactBy !== undefined;
       if (emergency && metric.tokens > hard) {
         metric.hard = true;
@@ -171,13 +172,27 @@ export class ActiveCompaction {
             const reference = manager.resultReference(sourceEntry);
             if (reference === undefined) return [];
             const saved = cost(toWire(messages[0]).content) - cost(reference);
-            return saved > 0 ? [{id:sourceEntry.id, saved}] : [];
+            if (saved <= 0) return [];
+            // A context edit changes only the projected message's content.
+            // Charge that exact delta while selecting the smallest prefix of
+            // the ranked candidates, then measure the committed projection once.
+            const content = messages[0].content;
+            const plainText = content.length === 1 && content[0].type === "text" && Object.keys(content[0]).length === 2;
+            const reduction = plainText ? saved : cost(content) - cost([{type: "text", text: reference}]);
+            return [{id:sourceEntry.id, saved, reduction}];
           })
           .sort((a,b) => b.saved - a.saved);
+        const changes: string[] = [];
+        let remaining = metric.tokens;
         for (const row of candidates) {
-          manager.offloadResult(row.id);
-          metric.offloaded++;
-          if ((metric.tokens = measure()) <= hard) break;
+          changes.push(row.id);
+          remaining -= row.reduction;
+          if (remaining <= hard) break;
+        }
+        if (changes.length) {
+          manager.offloadResults(changes);
+          metric.offloaded = changes.length;
+          metric.tokens = measure();
         }
         if (requestedPage && metric.tokens > hard) {
           const wireText = toWire(requestedPage.messages[0]).content;
@@ -188,8 +203,8 @@ export class ActiveCompaction {
           }
         }
       }
-      entries = manager.buildContextEntries();
-      if (metric.tokens > soft || (compactBy !== undefined && metric.tokens > hard)) this.start(entries,metric.tokens);
+      if (metric.tokens > soft || (compactBy !== undefined && metric.tokens > hard))
+        this.start(manager.buildContextEntries(),metric.tokens);
       // After any real shrink, let the exact host projection recheck before
       // spending even a bounded wait on a different background candidate.
       const remeasureAtHost = hostPreflight && (metric.offloaded > 0 || metric.published);

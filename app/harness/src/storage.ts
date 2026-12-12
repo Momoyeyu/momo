@@ -181,17 +181,24 @@ export class SqliteSessionStore {
     });
   }
 
-  append(entry: StoredEntry) {
+  append(value: StoredEntry | StoredEntry[]) {
+    const entries = Array.isArray(value) ? value : [value];
+    if (!entries.length) return;
     this.transaction(true, () => {
       this.assertCurrent();
       const {runId} = this.scope;
-      this.query("INSERT INTO pi_harness_entries(run_id,entry_id,parent_id,body) VALUES(?,?,?,?)")
-        .run(runId,entry.id,entry.parentId,JSON.stringify(durableValue(entry)));
-      const changes = this.query("UPDATE pi_harness_sessions SET leaf_id=?,revision=revision+1 WHERE run_id=? AND leaf_id IS ?")
-        .run(entry.id, runId, entry.parentId).changes;
+      const insert = this.query("INSERT INTO pi_harness_entries(run_id,entry_id,parent_id,body) VALUES(?,?,?,?)");
+      let parentId = entries[0].parentId;
+      for (const entry of entries) {
+        if (entry.parentId !== parentId) throw new Error("Pi session parent changed");
+        insert.run(runId, entry.id, parentId, JSON.stringify(durableValue(entry)));
+        parentId = entry.id;
+      }
+      const changes = this.query("UPDATE pi_harness_sessions SET leaf_id=?,revision=revision+? WHERE run_id=? AND leaf_id IS ?")
+        .run(parentId, entries.length, runId, entries[0].parentId).changes;
       if (!changes) throw new Error("Pi session parent changed");
     });
-    this.revision++;
+    this.revision += entries.length;
   }
 
   moveLeaf(previous: string | null, next: string | null) {

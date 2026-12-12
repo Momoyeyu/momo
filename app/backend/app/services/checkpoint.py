@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from typing import Any
 from ..core import db
 from ..models import StoredMessage, CheckpointDetail, CheckpointMeta
+from . import message_display
 
 LIVE_ID = db.LIVE_ID
 PREVIEW_LEN = 40
@@ -43,6 +44,7 @@ def audience():
     return _audience.get()
 
 
+@db.once_per_connection
 def _ensure_scope():
     # May be called from onboarding's existing write transaction. Schema DDL
     # neither starts another transaction nor commits the caller's atomic work.
@@ -88,52 +90,18 @@ def live_summary() -> str:
 
 
 def context_message(row):
-    message = _message(row)
-    if row['source'] == 'qq' and row['role'] == 'user':
-        speech = []
-        for clip_id in message.get('voices', []):
-            clip = db.query('SELECT transcript FROM dialogue_voice WHERE id=?', (clip_id,))
-            if clip and clip[0]['transcript']:
-                speech.append(clip[0]['transcript'])
-        message['text'] = '\n'.join([row['text'], *speech])
-    return message
+    return message_display.project([row], for_model=True)[0]
 
 
 def _message(r: sqlite3.Row) -> StoredMessage:
-    import json
-    channel = {}
-    if r['source'] == 'qq' and r['external_message_id']:
-        try:
-            parts = json.loads(r['external_message_id'])
-            if isinstance(parts, list) and len(parts) >= 2 and all(isinstance(v,str) for v in parts[:2]):
-                channel = {'accountId':parts[0], 'peerId':parts[1]}
-        except (TypeError, ValueError):
-            pass
-    from . import dialogue_input, message_display
-    media = dialogue_input.media_for_run(r["run_id"]) if r["role"] == "user" else {}
-    return {
-        **media,
-        "role": r["role"],
-        "text": message_display.for_run(r["run_id"],r["text"]) if r["source"]=="qq" and r["role"]=="user" else r["display_text"] if r["display_text"] is not None else r["text"],
-        "at": r["at"],
-        "seq": int(r["seq"]),
-        "eventId": r["event_id"],
-        "runId": r["run_id"],
-        "source": r["source"],
-        "externalMessageId": r["external_message_id"],
-        **channel,
-    }
+    return message_display.project([r])[0]
 
 
 def live_messages() -> list[StoredMessage]:
     from .qq_names import label_history
-    messages = [
-        _message(r)
-        for r in db.query(
-            "SELECT * FROM messages WHERE session_id=? AND visible=1 ORDER BY seq",
-            (LIVE_ID,),
-        )
-    ]
+    messages = message_display.project(db.query(
+        "SELECT * FROM messages WHERE session_id=? AND visible=1 ORDER BY seq", (LIVE_ID,)
+    ))
     label_history(messages)
     return messages
 
@@ -148,7 +116,7 @@ def history_page(before_seq: int | None = None, limit: int = 100, *, wait_for_na
     more = len(rows) > limit
     selected = list(reversed(rows[:limit]))
     from .qq_names import label_history
-    messages = [_message(row) for row in selected]
+    messages = message_display.project(selected)
     label_history(messages, wait=wait_for_names)
     return {
         "messages": messages,
@@ -201,7 +169,7 @@ def context_messages(limit: int = 40, max_chars: int = 24000) -> list[StoredMess
             r["run_id"] == first for r in rows[: len(rows) - len(selected)]
         ):
             selected = [r for r in selected if r["run_id"] != first]
-    return [_message(r) for r in selected]
+    return message_display.project(selected)
 
 
 def _next_seq(c: sqlite3.Connection, sid: str) -> int:
@@ -550,13 +518,12 @@ def interrupt_turn(user: str, assistant: str, *, run_id: str | None = None) -> N
 
 
 def _messages_of(c, sid):
-    return [
-        _message(r)
-        for r in c.execute(
+    with db._lock:
+        rows = c.execute(
             "SELECT * FROM messages WHERE session_id=? AND visible=1 ORDER BY seq",
             (sid,),
-        )
-    ]
+        ).fetchall()
+    return message_display.project(rows)
 
 
 def _entry(c, r) -> CheckpointDetail:

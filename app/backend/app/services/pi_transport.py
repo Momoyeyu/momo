@@ -176,6 +176,18 @@ def _connect():
         return _connection
 
 
+def prewarm():
+    """Start the private worker during Chat entry, without opening a model session."""
+    try:
+        # Popen returns before Node loads Pi. The first turn uses this same
+        # connection and can send immediately, even if loading is in progress.
+        _connect()
+    except LlmError:
+        # A missing worker may recover before the first foreground request.
+        # Only that request should report a service failure to the player.
+        pass
+
+
 class Run:
     def __init__(self, conn, run_id, dest):
         self.conn = conn
@@ -203,12 +215,12 @@ class Run:
 
 
 @contextmanager
-def session(params):
+def _run():
+    """Own a unique mailbox for either a foreground turn or a completion."""
     conn = _connect()
     run_id = uuid.uuid4().hex
     run = Run(conn, run_id, conn.open(run_id))
     try:
-        run.send('start', id=run_id, params=params)
         yield run
     finally:
         try:
@@ -219,19 +231,24 @@ def session(params):
         finally:
             conn.forget(run_id)
 
+
+@contextmanager
+def session(params):
+    with _run() as run:
+        run.send('start', id=run.id, params={**params, 'eventMode': 'dialogue'})
+        yield run
+
+
 def complete(config, payload, timeout, *, return_reasoning=False):
     """One provider request, no agent run, persistent entries or tool executor."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise LlmError('llm timeout')
     deadline = time.monotonic() + timeout
-    conn = _connect()
-    run_id = uuid.uuid4().hex
-    run = Run(conn, run_id, conn.open(run_id))
-    try:
+    with _run() as run:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise LlmError('llm timeout')
-        run.send('complete', id=run_id, params={
+        run.send('complete', id=run.id, params={
             'config':config, 'payload':payload, 'timeoutMs':remaining * 1000,
             'returnReasoning':return_reasoning,
         })
@@ -249,11 +266,3 @@ def complete(config, payload, timeout, *, return_reasoning=False):
                 return frame['result']
             raise LlmError('Unexpected provider response')
         raise LlmError('llm timeout')
-    finally:
-        try:
-            if not run.finished:
-                run.send('abort')
-        except LlmError:
-            pass
-        finally:
-            conn.forget(run_id)

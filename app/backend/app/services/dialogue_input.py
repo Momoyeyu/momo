@@ -52,6 +52,7 @@ def transcribe(raw, lang):
         session.close()
 
 
+@db.once_per_connection
 def voice_schema():
     with db._lock:
         db.conn().execute("""CREATE TABLE IF NOT EXISTS dialogue_voice(
@@ -74,17 +75,24 @@ def store_voice(row, element_id, pcm):
                      (secrets.token_hex(16), row['run_id'], element_id, row['audience'], json.dumps(scope), pcm))
 
 
-def media_for_run(run_id):
+def media_for_runs(run_ids):
+    """Attach only media visible under the current account policy."""
+    if not run_ids:
+        return {}
     voice_schema()
-    images = vision.for_run(run_id)
-    voices = []
-    for clip in db.query('SELECT id, scope, audience FROM dialogue_voice WHERE run_id=? ORDER BY rowid', (run_id,)):
+    media = {key: {"images": images} for key, images in vision.for_runs(run_ids).items()}
+    clips = db.query("""
+        SELECT run_id, id, scope, audience FROM dialogue_voice
+        WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+    """, (json.dumps(run_ids),))
+    for clip in clips:
         try:
             vision.check_media_scope(json.loads(clip['scope']), clip['audience'])
-            voices.append(clip['id'])
         except vision.VisionError:
             continue
-    return {**({'images': images} if images else {}), **({'voices': voices} if voices else {})}
+        item = media.setdefault(clip["run_id"], {})
+        item.setdefault("voices", []).append(clip["id"])
+    return media
 
 
 def voice_wav(clip_id):

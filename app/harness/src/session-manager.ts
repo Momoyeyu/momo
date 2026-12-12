@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getCurrentSystemMessage } from "../vendor/pi/packages/ai/src/utils/transcript.ts";
-import { buildSessionProjection } from "../vendor/pi/projection.ts";
-import { buildContextEntries } from "./pi-session.ts";
+import { buildContextEntries, buildSessionProjection } from "../vendor/pi/projection.ts";
 import { SqliteSessionStore, type StoredEntry, type StoredHeader } from "./storage.ts";
 
 // Offsets remain UTF-16 indices for existing callers. Each page ends at a full
@@ -42,7 +41,7 @@ export class SqliteSessionManager {
   getEntries() { this.store.assertCurrent(); return structuredClone(this.entries); }
   getEntry(id: string) { this.store.assertCurrent(); return structuredClone(this.byId.get(id)); }
 
-  getBranch(fromId?: string): StoredEntry[] {
+  private branchEntries(fromId?: string): StoredEntry[] {
     this.store.assertCurrent();
     const path: StoredEntry[] = [];
     let id = fromId ?? this.leafId;
@@ -52,8 +51,10 @@ export class SqliteSessionManager {
       path.push(entry);
       id = entry.parentId;
     }
-    return structuredClone(path.reverse());
+    return path.reverse();
   }
+
+  getBranch(fromId?: string) { return structuredClone(this.branchEntries(fromId)); }
 
   buildContextEntries(): StoredEntry[] {
     this.store.assertCurrent();
@@ -77,22 +78,35 @@ export class SqliteSessionManager {
     return {messages, thinkingLevel, model};
   }
 
-  private append(type: string, fields: Record<string,unknown>) {
-    const entry = {type, id:randomUUID(), parentId:this.leafId, timestamp:new Date().toISOString(), ...structuredClone(fields)};
-    this.store.append(entry);
-    this.entries.push(entry);
-    this.byId.set(entry.id,entry);
-    this.leafId = entry.id;
-    return entry.id;
+  private append(type: string, records: Record<string, unknown>[]) {
+    let parentId = this.leafId;
+    const entries: StoredEntry[] = [];
+    for (const fields of records) {
+      const entry = {type, id:randomUUID(), parentId, timestamp:new Date().toISOString(), ...structuredClone(fields)};
+      entries.push(entry);
+      parentId = entry.id;
+    }
+    this.store.append(entries);
+    for (const entry of entries) {
+      this.entries.push(entry);
+      this.byId.set(entry.id,entry);
+    }
+    this.leafId = parentId;
+    return parentId;
   }
 
   appendMessage(message: any) {
-    if (message.role === "compactionSummary" || message.role === "branchSummary") throw new Error("Use a summary entry");
-    return this.append("message", {message});
+    return this.appendMessages([message]);
+  }
+
+  appendMessages(messages: any[]) {
+    if (messages.some(({role}) => role === "compactionSummary" || role === "branchSummary"))
+      throw new Error("Use a summary entry");
+    return this.append("message", messages.map(message => ({message})));
   }
 
   appendCompaction(summary: string, firstKeptEntryId: string, tokensBefore: number, details?: unknown, fromHook?: boolean, usage?: unknown) {
-    const branch = this.getBranch();
+    const branch = this.branchEntries();
     const cut = branch.findIndex(entry => entry.id === firstKeptEntryId);
     if (cut < 0) throw new Error("Unknown compact boundary");
     // A summary can stand in for completed tool steps, but the live instruction
@@ -101,14 +115,14 @@ export class SqliteSessionManager {
     const userEntryId = user >= 0 && user < cut ? branch[user].id : undefined;
     const current = getCurrentSystemMessage(this.buildSessionContext().messages);
     const systemMessage = current && {...current, timestamp:Date.now()};
-    return this.append("compaction", {summary, firstKeptEntryId, tokensBefore, details, fromHook, usage, ...(userEntryId && {userEntryId}), ...(systemMessage && {systemMessage})});
+    return this.append("compaction", [{summary, firstKeptEntryId, tokensBefore, details, fromHook, usage, ...(userEntryId && {userEntryId}), ...(systemMessage && {systemMessage})}]);
   }
 
   private originalPage(entry: StoredEntry) {
     if (entry.message.toolName !== "harness_result_read" || entry.message.isError) return;
     // Pair the read with its own call on this branch. Neither external text
     // nor a page of a page supplies the original handle or receipt.
-    const messages = this.getBranch(entry.parentId).reverse();
+    const messages = this.branchEntries(entry.parentId).reverse();
     const call = messages.flatMap(row => row.message?.role === "assistant" ? row.message.content : [])
       .find(part => part.type === "toolCall" && part.name === "harness_result_read" && part.id === entry.message.toolCallId);
     const source = this.byId.get(call?.arguments?.entryId);
@@ -138,13 +152,24 @@ export class SqliteSessionManager {
   }
 
   offloadResult(id: string) {
-    const reference = this.resultReference(this.getEntry(id));
-    if (reference === undefined) throw new Error("Unknown original result page");
-    return this.replaceResult(id, reference);
+    return this.offloadResults([id]);
   }
 
-  private replaceResult(id: string, text: string) {
-    return this.append("context_edit", {targetId:id, replacement:{content:[{type:"text",text}]}});
+  offloadResults(ids: string[]) {
+    this.store.assertCurrent();
+    return this.replaceResults(ids.map(id => {
+      const entry = this.byId.get(id);
+      if (!entry) throw new Error("Unknown tool result");
+      const text = this.resultReference(entry);
+      if (text === undefined) throw new Error("Unknown original result page");
+      return {id, text};
+    }));
+  }
+
+  private replaceResults(changes: {id: string; text: string}[]) {
+    return this.append("context_edit", changes.map(({id, text}) => ({
+      targetId: id, replacement: {content: [{type: "text", text}]},
+    })));
   }
 
   fitResultPage(entry: StoredEntry, visibleText: string, availableBytes: number) {
@@ -172,19 +197,20 @@ export class SqliteSessionManager {
     }
     const text = excerpt(low);
     if (wireBytes(text) >= wireBytes(visibleText)) return false;
-    this.replaceResult(entry.id, text);
+    this.replaceResults([{id: entry.id, text}]);
     return true;
   }
 
   readResult(id: string, offset = 0, limit = 2000) {
-    const entry = this.getEntry(id);
-    if (!entry || entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName === "harness_result_read" ||
-        !this.getBranch().some(node => node.id === id)) throw new Error("Unknown tool result in this run");
+    const entry = this.branchEntries().find(node => node.id === id);
+    if (!entry || entry.type !== "message" || entry.message.role !== "toolResult" || entry.message.toolName === "harness_result_read")
+      throw new Error("Unknown tool result in this run");
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 4000) {
       throw new Error("Invalid tool result page");
     }
     const text = entry.message.content.map((part: any) => part.type === "text" ? part.text : "[Image content]").join("\n");
-    return {...entry.message.momoResultContext, ...textPage(text, offset, limit)};
+    // Only export this page and a detached copy of its trusted provenance.
+    return {...structuredClone(entry.message.momoResultContext), ...textPage(text, offset, limit)};
   }
 
   branch(id: string) {

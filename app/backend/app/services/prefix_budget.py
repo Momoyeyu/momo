@@ -80,7 +80,10 @@ class MeasuredPrefixes:
         key, now = self._key(cfg, tools, scope), self.clock()
         with self.lock:
             rows = tuple(self.records.get(key, []))
+        if not rows:
+            return False
         bound, best = estimate_request(messages, tools), None
+        suffix_sizes = {}
         for at, previous, tokens in rows:
             if now - at > self.ttl:
                 continue
@@ -91,7 +94,9 @@ class MeasuredPrefixes:
                 count += 1
             if not count:
                 continue
-            candidate = tokens + estimate(messages[count:])
+            if count not in suffix_sizes:
+                suffix_sizes[count] = estimate(messages[count:])
+            candidate = tokens + suffix_sizes[count]
             if candidate < bound:
                 bound, best = candidate, (count, tokens)
         if best is None:

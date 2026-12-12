@@ -71,6 +71,8 @@ export class AgentSession extends SessionHooks {
   private _turnIndex = 0;
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
+  private readonly dialogueOnly: boolean;
+  private readonly promptMessages = [];
   constructor(
     readonly params,
     readonly rpc,
@@ -79,6 +81,7 @@ export class AgentSession extends SessionHooks {
     readonly factories = [],
   ) {
     super();
+    this.dialogueOnly = params.eventMode === "dialogue" && !factories.length;
     this.schemas = params.tools ?? [];
     this.store = new SqliteSessionStore(params.dbPath, params.scope);
     this.manager = new SqliteSessionManager(this.store);
@@ -94,6 +97,10 @@ export class AgentSession extends SessionHooks {
       },
       prepareNextTurnWithContext: (_turn, signal) => signal?.throwIfAborted(),
       prepareRequest: async ({ context }) => {
+        if (this.promptMessages.length) {
+          this.manager.appendMessages(this.promptMessages);
+          this.promptMessages.length = 0;
+        }
         this.store.assertCurrent();
         this.nativeDefinitions.clear();
         for (const ext of this._extensionRunner.extensions) {
@@ -126,7 +133,9 @@ export class AgentSession extends SessionHooks {
           const current = this._extensionRunner.hasHandlers("context")
             ? await this._extensionRunner.emitContext(projection)
             : projection;
-          const requested = [...this.schemas, ...this.nativeDefinitions.values()];
+          // The dialogue host already owns the domain catalog. Only native
+          // read offers can add tools to its request-scoped projection.
+          const requested = this.dialogueOnly ? [] : [...this.schemas, ...this.nativeDefinitions.values()];
           this.readOffers = offerSessionReads({ hasOffloadedResult: this.reader });
           if (this.schemas.some(item => this.readOffers.has(item.function.name))) {
             throw new Error("Bundled session tool collides with a domain declaration");
@@ -221,6 +230,7 @@ export class AgentSession extends SessionHooks {
     );
     for (const { id, factory } of this.factories) this._extensionRunner.attach(id, factory);
     this.refreshTools(this.schemas, params.bindings, params.readOnlyTools);
+    this.agent.state.tools = this._extensionRunner.getTools();
     this._installAgentToolHooks();
     this.agent.subscribe((event) => this.consume(event));
   }
@@ -303,7 +313,6 @@ export class AgentSession extends SessionHooks {
       this.loadedDomains.push(this._extensionRunner.extensions.at(-1));
     }
     this._extensionRunner.loadoutKey = key;
-    this.agent.state.tools = this._extensionRunner.getTools();
   }
   async consume(event) {
     if (this.stopped) return;
@@ -321,12 +330,20 @@ export class AgentSession extends SessionHooks {
         if (context?.tool === msg.toolName) journal = {...journal, momoResultContext:context};
         this.resultContexts.delete(msg.toolCallId);
       }
-      this.manager.appendMessage(journal);
+      // The built-in dialogue hooks never query partial prompt history.
+      // Publish all initial entries atomically before the first model call.
+      if (this.dialogueOnly && !this.round) this.promptMessages.push(journal);
+      else this.manager.appendMessage(journal);
+      if (this.dialogueOnly && msg.role !== "assistant") return;
       this.emit({ type: "message_end", message: durable(msg) });
     } else if (event.type === "message_update") {
       const { type, delta, contentIndex } = event.assistantMessageEvent;
       if (type === "text_delta")
         this.emit({ type: event.type, assistantMessageEvent: { type, delta, contentIndex } });
+    } else if (this.dialogueOnly) {
+      // Pi extensions have already seen the full event. The Python broker
+      // consumes assistant events, compaction metrics and callbacks only.
+      return;
     } else if (event.type === "agent_end" || event.type === "turn_end" || event.type === "message_start") {
       this.emit({ type: event.type, ...(event.message && { role: event.message.role }) });
     } else this.emit(event);

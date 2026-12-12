@@ -22,6 +22,45 @@ def test_empty_phone_and_account_isolation(monkeypatch):
     assert phone.snapshot()['pending']==1 # viewing does not consume backlog
 
 
+def test_phone_and_transcript_batch_reads_preserve_mixed_replies(monkeypatch):
+    import json
+    from app.services import checkpoint
+
+    monkeypatch.setattr(phone.social, "get", lambda _: {
+        "accountId": "test", "expectedSelfId": "10001", "enabled": True,
+    })
+    runtime.schema()
+    with db.tx() as conn:
+        for index in range(50):
+            peer = str(20000 + index)
+            rid = f"run-{index}"
+            at = f"{index:03d}"
+            conn.execute("""
+                INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,self_id,qq_metadata)
+                VALUES(?,'qq','test',?,'hello','completed',?,?,?,'10001','{"nickname":"Player"}')
+            """, (rid, rid, rid, at, peer))
+            for role, text in [("user", "hello"), ("assistant", "first"), ("assistant", "second")]:
+                checkpoint._insert(conn, role, text, at, rid, source="qq", visible=True)
+            if index % 2:
+                for part in [1, 0]:
+                    command = f"{rid}-{part}"
+                    payload = {"accountId": "test", "selfId": "10001", "peerId": peer,
+                               "segment": {"id": command, "presented": True, "index": part, "text": f"part {part}"}}
+                    conn.execute("INSERT INTO outbox VALUES(?,?,1,'delivered',?,NULL,?)",
+                                 (command, rid, json.dumps(payload), at))
+    requests = []
+    db.conn().set_trace_callback(requests.append)
+    try:
+        view = phone.snapshot("20049")
+        page = checkpoint.history_page(limit=150)
+    finally:
+        db.conn().set_trace_callback(None)
+    assert len(page["messages"]) == 150
+    assert [m["text"] for m in view["messages"]] == ["hello", "part 0", "part 1"]
+    assert [c["preview"] for c in view["conversations"][:2]] == ["part 1", "firstsecond"]
+    assert len(requests) < 40  # Independent of the number of conversations and user messages.
+
+
 def test_phone_does_not_show_unacknowledged_reply(monkeypatch):
     from app.services import checkpoint
     runtime.schema()

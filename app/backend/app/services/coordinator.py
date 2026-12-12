@@ -127,7 +127,8 @@ class Coordinator:
         self.closed.set()
         with self.condition:
             self.group_reviews.clear()
-            group_review = self.group_review_thread
+            workers = (self.group_review_thread, self.qq_restore_thread,
+                       self.qq_recovery_thread, self.worker_thread)
             self.qq_restore_pending = None
             self.qq_restore_owner = None
             self.qq_recovery_owner = None
@@ -139,16 +140,9 @@ class Coordinator:
             self.condition.notify_all()
         if self.host:
             self.host.close()
-        if group_review and group_review is not threading.current_thread():
-            group_review.join(timeout=STOP_SECONDS)
-        restore_thread = self.qq_restore_thread
-        if restore_thread and restore_thread is not threading.current_thread():
-            restore_thread.join(timeout=STOP_SECONDS)
-        recovery_thread = self.qq_recovery_thread
-        if recovery_thread and recovery_thread is not threading.current_thread():
-            recovery_thread.join(timeout=STOP_SECONDS)
-        if self.worker_thread and self.worker_thread is not threading.current_thread():
-            self.worker_thread.join(timeout=STOP_SECONDS)
+        for worker in workers:
+            if worker and worker is not threading.current_thread():
+                worker.join(timeout=STOP_SECONDS)
         with self.condition:
             self.condition.wait_for(lambda: self.active is None, timeout=STOP_SECONDS)
         if self.lock:

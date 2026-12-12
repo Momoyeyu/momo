@@ -89,6 +89,7 @@ class VisionError(ValueError):
     pass
 
 
+@db.once_per_connection
 def schema():
     with db._lock:
         c = db.conn()
@@ -201,11 +202,14 @@ def store(raw, *, audience='owner', scope=None):
     return {'id':image_id, 'mime':'image/jpeg', 'width':width, 'height':height, 'animated':animated}
 
 
-def _row(image_id, audience=None):
+def _row(image_id, audience=None, *, pixels=False):
     if not isinstance(image_id, str) or not re.fullmatch('[a-f0-9]{32}', image_id):
         raise VisionError('vision.unavailable')
     schema()
-    rows = db.query('SELECT * FROM vision_images WHERE id=?', (image_id,))
+    columns = "id, audience, scope, mime, width, height, animated"
+    if pixels:
+        columns += ", data"
+    rows = db.query(f'SELECT {columns} FROM vision_images WHERE id=?', (image_id,))
     if not rows or audience is not None and rows[0]['audience'] != audience:
         raise VisionError('vision.unavailable')
     row = dict(rows[0])
@@ -232,7 +236,7 @@ def metadata(image_id, audience=None):
 
 
 def body(image_id):
-    row = _row(image_id)
+    row = _row(image_id, pixels=True)
     return row['data'], row['mime']
 
 
@@ -265,13 +269,31 @@ def bind(run_id, ids, audience):
             c.execute('INSERT OR IGNORE INTO run_images VALUES(?,?)', (run_id, image_id))
 
 
-def for_run(run_id):
+def for_runs(run_ids):
+    """Read metadata in input order. History and phone lists never load image bytes."""
+    if not run_ids:
+        return {}
     schema()
-    result = []
-    for row in db.query('SELECT image_id FROM run_images WHERE run_id=? ORDER BY rowid', (run_id,)):
-        try: result.append(metadata(row['image_id']))
-        except VisionError: result.append({"id":row["image_id"],"mime":"image/jpeg","width":1,"height":1,"unavailable":True})
+    rows = db.query("""
+        SELECT r.run_id, r.image_id, v.id, v.mime, v.width, v.height, v.animated, v.scope, v.audience
+        FROM run_images r LEFT JOIN vision_images v ON v.id = r.image_id
+        WHERE r.run_id IN (SELECT value FROM json_each(?)) ORDER BY r.rowid
+    """, (json.dumps(run_ids),))
+    result = {}
+    for row in rows:
+        try:
+            if not row["id"] or not re.fullmatch("[a-f0-9]{32}", row["id"]):
+                raise VisionError("vision.unavailable")
+            check_media_scope(json.loads(row["scope"]), row["audience"])
+            image = {key: row[key] for key in ("id", "mime", "width", "height", "animated")}
+        except VisionError:
+            image = {"id": row["image_id"], "mime": "image/jpeg", "width": 1, "height": 1, "unavailable": True}
+        result.setdefault(row["run_id"], []).append(image)
     return result
+
+
+def for_run(run_id):
+    return for_runs([run_id]).get(run_id, [])
 
 
 def parts(text, ids, *, audience, cfg, compact=False):
@@ -386,9 +408,13 @@ def fit_history(messages, cfg, tools=None, *, extra_messages=()):
 
 
 def materialize(messages, cfg, audience):
-    output = copy.deepcopy(messages)
-    for message in output:
-        if not isinstance(message.get('content'), list): continue
+    # Only media parts change on the wire. Keep budgeting attributes, tool
+    # history and rebuild callbacks out of the materialized copy.
+    output = list(messages)
+    for index, original in enumerate(messages):
+        if not isinstance(original.get('content'), list):
+            continue
+        message = output[index] = copy.deepcopy(original)
         parts = message['content']
         message['content'] = []
         for part in parts:
@@ -418,7 +444,7 @@ def materialize(messages, cfg, audience):
                 pixels, mime, from_qq, animated = preview.pixels, 'image/jpeg', True, preview.animated
             else:
                 if not ref.startswith('momo-image:'): raise VisionError('vision.unavailable')
-                row = _row(ref.removeprefix('momo-image:'), audience)
+                row = _row(ref.removeprefix('momo-image:'), audience, pixels=True)
                 pixels, mime = row['data'], row['mime']
                 from_qq, animated = json.loads(row['scope']).get('source') == 'qq', row['animated']
             edge = part.pop('vision_max_edge', None)

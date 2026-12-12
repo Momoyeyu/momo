@@ -172,6 +172,16 @@ def test_settings_disable_blocks_stale_tools_and_stale_turn_snapshot_cannot_reen
     assert not any(name == "receipt" for name, _ in events)
 
 
+def test_empty_catalog_avoids_host_roundtrips_until_configuration_changes(live_hub, monkeypatch):
+    facade, runtime, _ = live_hub
+    assert facade.configure([])
+    with monkeypatch.context() as context:
+        context.setattr(runtime.host, "request", lambda *_args, **_kw: pytest.fail("unnecessary host request"))
+        assert not facade.open([], BUILTIN).decls
+    assert facade.configure([extension()])
+    assert facade.open([], BUILTIN).has("echo_echo")
+
+
 @pytest.mark.parametrize(
     "change",
     [

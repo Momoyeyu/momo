@@ -55,6 +55,34 @@ test("replaced files, generation changes and overlapping session writers fail cl
   assert.throws(()=>fresh.getEntries());
 });
 
+test("a failed batch cannot publish half a prompt or advance the in-memory leaf", t => {
+  const {open, db} = setup(t);
+  const manager = open();
+  const first = manager.appendMessage({role: "system", content: "initial"});
+  db.exec(`CREATE TRIGGER reject_second BEFORE INSERT ON pi_harness_entries
+           WHEN json_extract(NEW.body, '$.message.content') = 'bad'
+           BEGIN SELECT RAISE(ABORT, 'write failed'); END;`);
+  assert.throws(() => manager.appendMessages([
+    {role: "system", content: "new instructions"}, {role: "user", content: "bad"},
+  ]), /write failed/);
+  assert.equal(manager.getLeafId(), first);
+  assert.equal(open().getEntries().length, 1);
+  const next = manager.appendMessages([{role: "system", content: "changed"}, {role: "user", content: "ok"}]);
+  const restored = open();
+  assert.equal(restored.getLeafId(), next);
+  assert.deepEqual(restored.getBranch().map(row => row.message.content), ["initial", "changed", "ok"]);
+});
+
+test("reading a compacted receipt exposes no mutable reference to its original", t => {
+  const manager = setup(t).open();
+  const receipt = {deliveryStatus: "provider_accepted"};
+  const id = manager.appendMessage({...result("r", 4096), momoResultContext: {receipt}});
+  manager.offloadResult(id);
+  const first = manager.readResult(id, 0, 1);
+  first.receipt.deliveryStatus = "changed";
+  assert.deepEqual(manager.readResult(id, 1, 1).receipt, receipt);
+});
+
 test("soft compact never awaits the summarizer; atomically retains appended suffix, pairing and SQLite history",async t=>{
   const m=setup(t).open();
   m.appendMessage({role:"system",content:"momo"});

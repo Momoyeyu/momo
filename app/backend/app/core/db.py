@@ -19,7 +19,8 @@ import threading
 import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
-from typing import Iterator
+from functools import wraps
+from typing import Callable, Iterator
 
 from . import state
 
@@ -106,6 +107,25 @@ def reset() -> None:
             except Exception:
                 pass
             _conn = None
+
+
+def once_per_connection(initialize: Callable[[], None]):
+    """Run lazy schema setup again after profile replacement or a failed initialization."""
+    initialized = None
+
+    @wraps(initialize)
+    def ensure():
+        nonlocal initialized
+        with _lock:
+            connection = conn()
+            if connection is initialized:
+                return
+            initialize()
+            # DDL in an outer transaction may still roll back.
+            if not connection.in_transaction:
+                initialized = connection
+
+    return ensure
 
 
 @contextmanager

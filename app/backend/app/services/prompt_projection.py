@@ -5,7 +5,7 @@ from __future__ import annotations
 from ..core import db
 from ..core.reply_boundaries import INSTRUCTION as REPLY_BOUNDARY_INSTRUCTION
 from ..models import ChatMessage, State, StoredMessage
-from . import checkpoint, intro, memory, vision
+from . import checkpoint, intro, memory, message_display, vision
 from .prompt import build_system_prompt
 from .turn_context import build_turn_context
 
@@ -86,17 +86,15 @@ def build_messages(
             rows = checkpoint.context_rows(limit=None) if history_rows is None else history_rows
         if summary:
             messages.append({"role": "system", "content": SUMMARY_PREFIX + summary})
-        history = []
+        history = message_display.project(rows, for_model=True)
         qq_account = None
-        for row in rows:
-            item = checkpoint.context_message(row)
+        for item in history:
             if item['role'] == 'user' and item.get('source') == 'qq':
                 from .qq_context import model_input
                 if qq_account is None:
                     from .social import social
                     qq_account = social._account('qq')
                 item['text'] = model_input(item.get('runId'), item['text'], account=qq_account)
-            history.append(item)
         return messages + merge_assistant(history)
     if presentation and presentation["expressions"]:
         import json

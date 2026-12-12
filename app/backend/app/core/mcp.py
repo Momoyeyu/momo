@@ -263,7 +263,7 @@ class McpHub:
         self._desired = {}
         self._configured_once = False
         self._revision = 0
-        self._host_id = None
+        self._empty_host = None
         self.current = ExtTools()
 
     def bind(self, coordinator):
@@ -303,13 +303,17 @@ class McpHub:
             revision = self._revision
             self._configured_once = True
             host = _runtime().host
-            self._host_id = host
+            self._empty_host = None
             configs = self._configs_locked()
         if host:
             # Dispatch immediately: Node withdraws disabled gates before waiting
             # for its serialized connection lifecycle queue.
             try:
-                _runtime().configure_host_plugins(configs, tolerate_errors=True, revision=revision)
+                result = _runtime().configure_host_plugins(configs, tolerate_errors=True, revision=revision)
+                with self._lock:
+                    stale = isinstance(result, dict) and result.get("stale")
+                    if not configs and revision == self._revision and not stale:
+                        self._empty_host = host
                 return True
             except Exception:
                 return False
@@ -343,7 +347,11 @@ class McpHub:
                 self._desired = self._activate(extensions)
                 self._configured_once = True
                 self._revision += 1
-            self._host_id = host
+            # An acknowledged empty catalog has no dynamic tools to rediscover.
+            # A failed withdrawal or replacement host must still reconcile.
+            if self._empty_host is host and not self._desired:
+                self.current = ExtTools()
+                return self.current
         catalog = self._reconcile()
         tools, taken = ExtTools(), set(reserved)
         with self._lock:
@@ -408,7 +416,7 @@ class McpHub:
             self.current = ExtTools()
             self._desired = {}
             self._configured_once = False
-            self._host_id = None
+            self._empty_host = None
 
 
 @contextlib.contextmanager

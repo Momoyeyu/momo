@@ -25,9 +25,13 @@ for line in sys.stdin:
     monkeypatch.setenv('MOMO_HARNESS_ENTRY', str(entry))
     pi_transport.shutdown()
     try:
+        pi_transport.prewarm()
+        worker = pi_transport._connection
+        assert worker._queues == {}
+        pi_transport.prewarm()
         with pi_transport.session({}) as a, pi_transport.session({}) as b:
             frames = [next(r.packets(lambda: False)) for r in (b, a)]
-            assert frames[0]['pid'] == frames[1]['pid']
+            assert frames[0]['pid'] == frames[1]['pid'] == worker.process.pid
             assert [f['runId'] for f in frames] == [b.id, a.id]
             assert [f['secret'] for f in frames] == [None, None]
             for r in (a,b):
@@ -35,6 +39,31 @@ for line in sys.stdin:
                 assert [f['type'] for f in r.packets(lambda: False)] == ['done']
     finally:
         pi_transport.shutdown()
+    assert worker.process.poll() is not None
+
+
+def test_boot_only_prewarms_an_admitted_meeting(monkeypatch):
+    from app.api import meeting
+    from app.services.coordinator import CoordinationError
+    from fastapi import HTTPException
+
+    def enter(client, lease, *, restore):
+        if client != 'allowed-client':
+            raise CoordinationError('Rejected')
+        return {'leaseId': 'boot'}
+
+    attempts = []
+    def no_worker():
+        attempts.append(True)
+        raise LlmError('unavailable')
+
+    monkeypatch.setattr(meeting.runtime, 'enter', enter)
+    monkeypatch.setattr(pi_transport, '_connect', no_worker)
+    with pytest.raises(HTTPException):
+        meeting.enter(meeting.LeaseIn(clientId='rejected-client'))
+    assert not attempts
+    assert meeting.enter(meeting.LeaseIn(clientId='allowed-client')) == {'leaseId': 'boot'}
+    assert len(attempts) == 1
 
 
 def test_crashed_transport_never_replays_a_run(monkeypatch,tmp_path):

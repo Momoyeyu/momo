@@ -148,7 +148,7 @@ def guard_request(cfg, messages, tools, *, cancelled, extra_messages=()):
 
 
 def _summary_messages(state, seg, request, snapshot):
-    from . import checkpoint, prompt_projection
+    from . import message_display, prompt_projection
     expected = str(snapshot['summary']).strip()
     summaries = [m['content'] for m in (request or []) if m.get('role') == 'system' and m.get('content','').startswith(prompt_projection.SUMMARY_PREFIX)]
     if request is None or summaries != ([prompt_projection.SUMMARY_PREFIX + expected] if expected else []):
@@ -156,15 +156,14 @@ def _summary_messages(state, seg, request, snapshot):
     # Same system/header and tools as the actual foreground prefix. Only retain
     # matching source rows; no recalled content or late plugin facts from another turn.
     first = next((i for i, m in enumerate(request) if m['role'] != 'system'), len(request))
-    return [dict(m) for m in request[:first]] + prompt_projection.merge_assistant([checkpoint.context_message(r) for r in seg])
+    return [dict(m) for m in request[:first]] + prompt_projection.merge_assistant(message_display.project(seg, for_model=True))
 
 
 def _bounded_summary_messages(state, seg, snapshot, target):
     """Maintenance input is frozen conversation data, never live actor authority."""
-    from . import checkpoint, vision
+    from . import checkpoint, message_display, vision
     conversation = []
-    for row in seg:
-        item = checkpoint.context_message(row)
+    for item in message_display.project(seg, for_model=True):
         ids = [image['id'] for image in item.get('images', [])]
         text = vision.parts(item['text'], ids, audience=checkpoint.audience(),
                             cfg=state['settings']['llm'], compact=True) if ids else item['text']

@@ -10,6 +10,10 @@ import uuid
 
 from ..core import db
 
+PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt")
+# The predicate must match the partial index, including the order of its constants.
+PENDING_SQL = f"status IN {PENDING_STATUSES}"
+
 
 @dataclass(frozen=True)
 class AppliedReceipt:
@@ -18,6 +22,7 @@ class AppliedReceipt:
     payload: dict
 
 
+@db.once_per_connection
 def ensure_schema() -> None:
     with db.tx() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS inbox (
@@ -49,7 +54,14 @@ def ensure_schema() -> None:
         c.execute("CREATE INDEX IF NOT EXISTS outbox_run ON outbox(run_id)")
         c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
             ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
-        c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_run ON inbox(run_id) WHERE source='qq'")
+        c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_retry ON inbox(source,retry_of) WHERE source='qq' AND retry_of!=''")
+        c.execute("""CREATE INDEX IF NOT EXISTS qq_inbox_lookup
+            ON inbox(source,run_id,account_id,self_id,peer_id) WHERE source='qq'""")
+        c.execute("CREATE INDEX IF NOT EXISTS visible_replies ON messages(seq DESC,run_id) WHERE role='assistant' AND visible=1")
+        c.execute(f"CREATE INDEX IF NOT EXISTS pending_inbox ON inbox(account_id,self_id,peer_id,seq) WHERE {PENDING_SQL}")
+        c.execute("CREATE INDEX IF NOT EXISTS queued_inbox ON inbox(seq) WHERE status='queued'")
+        c.execute("CREATE INDEX IF NOT EXISTS recent_outbox ON outbox(at DESC)")
+        c.execute("CREATE INDEX IF NOT EXISTS delivered_outbox ON outbox(at DESC) WHERE status IN ('completed','delivered')")
         c.execute("""CREATE INDEX IF NOT EXISTS qq_group_sent_scope ON outbox(
             json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),json_extract(payload,'$.peerId'),at DESC
         ) WHERE status IN ('completed','delivered')""")
@@ -81,9 +93,9 @@ def retire_after_restore() -> None:
 
 
 def _inbox_has_room(conn: sqlite3.Connection, text: str) -> bool:
-    count, size = conn.execute("""
+    count, size = conn.execute(f"""
         SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox
-        WHERE status IN ('queued','processing','held_inactive','held_focus','held_paused','held_interrupt')
+        WHERE {PENDING_SQL}
     """).fetchone()
     return count < 128 and size + len(text.encode("utf-8")) <= 2097152
 

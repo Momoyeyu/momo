@@ -103,6 +103,24 @@ test("scoped registered tool executes through Pi and results enter the next requ
   assert.deepEqual(r.requests[1].messages.at(-1), { role: "tool", tool_call_id: "a", content: "confirmed" });
   assert.equal(r.events.filter((e) => e.type === "turn_start").length, 2);
 });
+
+test("dialogue mode keeps Pi's paired results while sending only consumed events", async t => {
+  const r = await run(t, "test", {
+    start: { eventMode: "dialogue" },
+    prepare({messages, tools}) {
+      assert.deepEqual(tools, []); // The host already supplied its own catalog.
+      return { messages, tools: [tool], callbackModel: true };
+    },
+    chunks: [
+      {parts: [{type: "tool_calls", calls: [makeCall("read")] }]},
+      {parts: [{type: "text", delta: "Done."}]},
+    ],
+  });
+  assert.deepEqual(r.calls, [makeCall("read")]);
+  assert.equal(r.requests[1].messages.at(-1).content, "confirmed");
+  assert.deepEqual(r.events.filter(event => event.type !== "compaction_metric").map(event => event.type),
+    ["message_end", "message_update", "message_end"]);
+});
 test("Pi prevents execution after truncated output, unknown tools, or invalid schemas", {
   timeout: 5000,
 }, async (t) => {

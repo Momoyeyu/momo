@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from ..services.coordinator import runtime, CoordinationError
-from ..services import checkpoint, memory, tts_sessions
+from ..services import checkpoint, memory, pi_transport, tts_sessions
 
 router = APIRouter()
 
@@ -25,6 +25,7 @@ def require(client, lease):
 def enter(body: LeaseIn):
     try:
         result = runtime.enter(body.clientId, body.leaseId, restore=body.restore)
+        pi_transport.prewarm()
         tts_sessions.sessions.wake()
         return result
     except CoordinationError as error:

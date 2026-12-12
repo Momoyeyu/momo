@@ -99,6 +99,32 @@ def test_read_state_non_mapping_returns_none():
     assert store.get_state() == {}
 
 
+def test_state_snapshot_isolated_and_tracks_external_replacements(monkeypatch):
+    store.write_state({"settings": {"general": {"lang": "en"}}, "avatars": []})
+    parse = yaml.safe_load
+    calls = []
+
+    def count_parse(text):
+        calls.append(1)
+        return parse(text)
+
+    monkeypatch.setattr(yaml, "safe_load", count_parse)
+    store.load()["settings"]["general"]["lang"] = "fr"
+    store.get_state()["avatars"].clear()
+    store.read_state()["avatars"].append({"id": "draft"})
+    assert store.get_state()["settings"]["general"]["lang"] == "en"
+    assert store.load()["avatars"][0]["id"] == "builtin"
+    assert store.read_state()["avatars"] == []
+    assert len(calls) == 1
+    replacement = store.STATE_PATH.with_suffix(".tmp")
+    replacement.write_text(store.STATE_PATH.read_text().replace("lang: en", "lang: ja"))
+    replacement.replace(store.STATE_PATH)
+    assert store.load()["settings"]["general"]["lang"] == "ja"
+    store.STATE_PATH.unlink()
+    assert store.get_state() == {}
+    assert store.load()["settings"]["general"]["lang"] == "zh"
+
+
 def test_fresh_install_ships_no_initial_memories():
     """回归保护：新装不带任何初始记忆，全部由用户自己添加。
 

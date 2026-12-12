@@ -9,6 +9,7 @@ import copy
 import os
 import tempfile
 import threading
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -70,16 +71,13 @@ DEFAULT_STATE: dict[str, Any] = {
 }
 
 
-def _merge(defaults: Any, value: Any) -> Any:
-    """深合并：value 优先，defaults 补缺；None 视为缺失。"""
-    if isinstance(defaults, dict) and isinstance(value, dict):
-        merged = copy.deepcopy(value)
-        for k, dv in defaults.items():
-            merged[k] = _merge(dv, value.get(k))
-        return merged
-    if value is None:
-        return copy.deepcopy(defaults)
-    return value
+def _fill_defaults(target: dict, defaults: dict) -> None:
+    for key, default in defaults.items():
+        value = target.get(key)
+        if value is None:
+            target[key] = copy.deepcopy(default)
+        elif isinstance(default, dict) and isinstance(value, dict):
+            _fill_defaults(value, default)
 
 
 def _retire_remote_services(state: dict[str, Any]) -> dict[str, Any]:
@@ -99,7 +97,8 @@ def normalize_state(state: dict[str, Any] | None) -> State:
     （services/turn、services/compress、memory、services/prompt）直接下标访问即可，
     不需要 `(state.get("settings") or {}).get(...) or {}` 那层防御。
     """
-    merged = _merge(DEFAULT_STATE, _retire_remote_services(state or {}))
+    merged = _retire_remote_services(state or {})
+    _fill_defaults(merged, DEFAULT_STATE)
     settings = merged.get("settings")
     if not isinstance(settings, dict):
         settings = merged["settings"] = copy.deepcopy(DEFAULT_STATE["settings"])
@@ -117,21 +116,32 @@ def normalize_state(state: dict[str, Any] | None) -> State:
     return merged
 
 
-def load() -> State:
-    """读取 + 归一化，进程内消费配置的统一入口。
+@lru_cache(maxsize=1)
+def _parse_snapshot(contents: str):
+    """Cache only the last document. Reads still observe edits and atomic restores immediately."""
+    raw = yaml.safe_load(contents)
+    if isinstance(raw, dict):
+        return raw, normalize_state(raw)
+    return None, None
 
-    返回值字段必然齐全（见 normalize_state），因此 service 层直接下标访问即可。
-    """
-    return normalize_state(read_state())
+
+def _snapshot():
+    try:
+        return _parse_snapshot(STATE_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError, OverflowError):
+        return None, None
+
+
+def load() -> State:
+    """Return an independent, mutable copy for this request."""
+    _, normalized = _snapshot()
+    return copy.deepcopy(normalized if normalized is not None else DEFAULT_STATE)
 
 
 def read_state() -> dict[str, Any] | None:
     """读原始 state；文件不存在或 YAML 损坏返回 None。"""
-    try:
-        data = yaml.safe_load(STATE_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
+    raw, _ = _snapshot()
+    return copy.deepcopy(raw)
 
 
 def write_state(state: dict[str, Any]) -> None:
@@ -147,6 +157,7 @@ def write_state(state: dict[str, Any]) -> None:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, STATE_PATH)
+            _parse_snapshot.cache_clear()
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -166,7 +177,5 @@ def retire_legacy_services() -> bool:
 
 def get_state() -> dict[str, Any]:
     """GET /api/state 用：无文件返回 {}，否则返回归一化后的完整 state。"""
-    raw = read_state()
-    if raw is None:
-        return {}
-    return normalize_state(raw)
+    _, normalized = _snapshot()
+    return copy.deepcopy(normalized) if normalized is not None else {}
