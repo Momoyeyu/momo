@@ -2,6 +2,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const run = require("node:util").promisify(execFile);
 const { copyFile } = require("node:fs/promises");
+const { packageIgnore } = require("./desktop/packaging/runtime-files.cjs");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
   normalizeResourceLinks,
@@ -78,22 +79,7 @@ module.exports = {
         "momo uses your microphone when you start voice input.",
       LSMinimumSystemVersion: "14.0",
     },
-    ignore: (file) => {
-      // The renderer loads the lossless clips from afterCopy. Standalone OST
-      // mixes and the listening page are used only by the web distribution.
-      if (
-        /^\/frontend\/dist\/audio\/(listen\.html|[^/]+-ost\.mp3|[^/]+\.wav)$/.test(
-          file,
-        )
-      )
-        return true;
-      return (
-        file !== "" &&
-        !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|\/(contracts|core(?!\/test(?:\/|$)))(\/|$))|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
-          file,
-        )
-      );
-    },
+    ignore: packageIgnore(__dirname),
   },
   makers: [
     { name: "@electron-forge/maker-zip", platforms: ["darwin"] },
