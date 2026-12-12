@@ -70,13 +70,12 @@ export async function streamSpeech(
   }
 
   const sr = Number(res.headers.get("x-sample-rate"));
-  opts.onSampleRate?.(Number.isFinite(sr) && sr > 0 ? sr : DEFAULT_SR);
-  if (!res.body) return;
-
-  const reader = res.body.getReader();
+  const reader = res.body?.getReader();
   // chunk 边界任意：s16le 需偶数字节对齐，留 1 字节残余与下一块拼接。
   let leftover: Uint8Array | null = null;
   try {
+    opts.onSampleRate?.(Number.isFinite(sr) && sr > 0 ? sr : DEFAULT_SR);
+    if (!reader) return;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -96,6 +95,10 @@ export async function streamSpeech(
   } catch (err) {
     if (isAbort(err, opts.signal)) return;
     throw err;
+  } finally {
+    // A playback callback can fail before the PCM producer sends its final frame.
+    void reader?.cancel().catch(() => {});
+    reader?.releaseLock();
   }
   // 流尾单字节残余按协议丢弃。
 }

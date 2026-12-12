@@ -17,7 +17,11 @@ export async function apiFetch(
   init?: RequestInit,
 ): Promise<Response> {
   const res = await runtimeFetch(path, init);
-  if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+  if (!res.ok) {
+    // Discard the unread response, including native producers awaiting more credit.
+    void res.body?.cancel().catch(() => {});
+    throw new ApiError(res.status, `HTTP ${res.status}`);
+  }
   return res;
 }
 

@@ -24,6 +24,22 @@ afterEach(() => {
 });
 
 describe("streamSpeech", () => {
+  it.each(["onSampleRate", "onChunk"] as const)("releases PCM when %s fails", async callback => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(Uint8Array.of(1, 2)); },
+      cancel,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+    const failure = new Error("Playback failed");
+    await expect(streamSpeech("hi", {
+      lang: LANG,
+      onChunk() {},
+      [callback]() { throw failure; },
+    })).rejects.toBe(failure);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
   it("把采样率头交给调用方（早于第一个 chunk）", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => streamResponse([new Uint8Array([1, 2])], 48000)));
     const order: string[] = [];

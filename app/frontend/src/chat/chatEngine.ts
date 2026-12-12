@@ -504,6 +504,9 @@ export class ChatEngine {
       void turn.receipts.record(turn, disp.reveal >= item.length);
       if (shown && this.phase === "thinking") this.setPhase("speaking");
     }
+    // Keep first-audio priority, but do not play a prefetched line in the
+    // preceding subtitle's pause. Control-only units still advance in order.
+    if (disp.emitted || !item.length) speech.advance(disp.idx);
     if (item.cueIdx < item.cues.length) {
       const due = dueCues(item.cues, item.cueIdx, disp.reveal, item.length);
       item.cueIdx = due.next;
@@ -522,7 +525,6 @@ export class ChatEngine {
 
     const pause = item.length ? sentencePauseMs(sentenceSpeed) : 0;
     advanceSubtitle(disp, now + pause);
-    speech.advance(disp.idx);
     if (disp.idx < turn.sentences.length) clock.schedule(pause);
     this.maybeFinish(turn);
   }

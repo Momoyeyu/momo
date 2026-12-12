@@ -57,6 +57,7 @@ vi.mock("../live2d/stage", () => ({
 }));
 
 import { MicStreamer } from "../audio/capture";
+import { TtsPlayer } from "../audio/player";
 import { createAsr } from "../services/asrClient";
 import { chat, interrupt, acknowledgeDisplay } from "../services/chatClient";
 import { acknowledgePresentation, meetingIdentity } from "../services/meetingClient";
@@ -661,6 +662,50 @@ it("plays the same turn's reply in the new language after unmuting voice", async
   } finally {
     eng.dispose();
     update({ settings });
+  }
+});
+
+it.each([
+  {speed: 0, pause: 2000, hidden: 800},
+  {speed: 100, pause: 120, hidden: 0}, // 100ms rounded to the next 40ms display frame.
+])("holds prefetched speech through a $pause ms subtitle pause", async ({speed, pause, hidden}) => {
+  const {streamSpeech} = await import("../services/ttsClient");
+  const settings = getSettings();
+  vi.useFakeTimers();
+  update({settings: {...settings, tts: {...settings.tts, voice: "reference"},
+    general: {...settings.general, textSpeed: 100, sentenceSpeed: speed, voiceMuted: false}}});
+  const push = vi.spyOn(TtsPlayer.prototype, "push");
+  chatMock.mockImplementationOnce(async function* () {
+    yield {t:"sentence", no:0, text:"First", cues:[], at:"t"};
+    yield {t:"sentence", no:1, text:"Second", cues:[], at:"t"};
+    yield {t:"done"};
+  });
+  const speech = vi.mocked(streamSpeech);
+  speech.mockImplementationOnce(async (_, callbacks) => callbacks.onChunk(Uint8Array.of(1,0)));
+  speech.mockImplementationOnce(async (_, callbacks) => callbacks.onChunk(Uint8Array.of(2,0)));
+  const {eng} = makeEngine();
+  try {
+    eng.sendText("Go");
+    await vi.advanceTimersByTimeAsync(40);
+    expect(eng.display).toBe("First");
+    expect(speech).toHaveBeenCalledTimes(2);
+    expect(push.mock.calls).toEqual([[Uint8Array.of(1,0)]]);
+    if (hidden) {
+      eng.setSceneActive(false);
+      await vi.advanceTimersByTimeAsync(hidden);
+      eng.setSceneActive(true);
+    }
+    await vi.advanceTimersByTimeAsync(pause - 1);
+    expect(eng.display).toBe("First");
+    expect(push).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(eng.display).toBe("Second");
+    expect(push.mock.calls).toEqual([[Uint8Array.of(1,0)], [Uint8Array.of(2,0)]]);
+  } finally {
+    eng.dispose();
+    vi.useRealTimers();
+    push.mockRestore();
+    update({settings});
   }
 });
 

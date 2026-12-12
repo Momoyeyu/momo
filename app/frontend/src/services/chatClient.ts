@@ -213,6 +213,10 @@ export async function* chat(
   } catch (e) {
     if (isAbortError(e) || signal?.aborted) return;
     throw e;
+  } finally {
+    // A consumer may return or throw between yields without aborting its turn.
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
   // 流尾残余半行补一刀
   if (buf.trim()) {

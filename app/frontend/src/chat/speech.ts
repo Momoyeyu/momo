@@ -102,6 +102,7 @@ export class SpeechQueue {
   }
 
   advance(index: number) {
+    if (index === this.current) return;
     this.retire(this.current);
     this.current = index;
     this.flush();

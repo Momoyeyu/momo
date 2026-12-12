@@ -57,6 +57,22 @@ async function failureOf(signal?: AbortSignal): Promise<unknown> {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("chat 的 SSE 消费", () => {
+  it("cancels the unread stream when its consumer stops after one event", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(frame(sentence(0, "First"))));
+      },
+      cancel,
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+    for await (const event of chat("hi")) {
+      expect(event).toMatchObject({t: "sentence", text: "First"});
+      break;
+    }
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
   it("decodes committed settings before the following sentence and exposes only allowed fields", async () => {
     const reply = sentence(0, "Music is on.");
     expect(await drain(sse([

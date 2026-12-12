@@ -14,6 +14,7 @@ const MOUTH_GAIN = 3;
 interface WorkletOutMsg {
   type?: string;
   rms?: number;
+  sequence: number;
 }
 
 export class TtsPlayer {
@@ -30,6 +31,8 @@ export class TtsPlayer {
   private initPromise: Promise<void> | null = null;
   /** worklet 就绪前积压的 Float32 chunk。 */
   private pending: Float32Array[] = [];
+  private pushed = 0;
+  private clearedThrough = 0;
   private mouth = 0;
   private _playing = false;
   private volume = 1;
@@ -59,9 +62,10 @@ export class TtsPlayer {
    */
   push(pcm: Uint8Array): void {
     const samples = s16leToFloat32(pcm);
+    if (!samples.length) return;
     this.ensure();
     if (this.node) {
-      this.node.port.postMessage({ type: "push", samples }, [samples.buffer]);
+      this.postSamples(this.node, samples);
     } else {
       this.pending.push(samples);
     }
@@ -79,6 +83,7 @@ export class TtsPlayer {
   /** barge-in / stop：清空播放缓冲并立即静音，口型复位。 */
   stop(): void {
     this.pending = [];
+    this.clearedThrough = this.pushed;
     this.node?.port.postMessage({ type: "clear" });
     ambient.speech(this,false);
     this._playing = false;
@@ -94,7 +99,11 @@ export class TtsPlayer {
   /** 释放 AudioContext（页面卸载）。 */
   dispose(): void {
     this.stop();
-    this.node?.disconnect();
+    if (this.node) {
+      this.node.port.onmessage = null;
+      this.node.port.close();
+      this.node.disconnect();
+    }
     this.node = null;
     this.gain?.disconnect();
     this.gain = null;
@@ -108,12 +117,14 @@ export class TtsPlayer {
   /** lazy init + 每次 push 尝试 resume（首次 push 通常发生在用户手势回调里）。 */
   private ensure(): void {
     if (!this.initPromise) {
-      this.initPromise = this.init().catch(() => {
+      const loading: Promise<void> = this.init().catch(() => {
+        if (this.initPromise !== loading) return;
         // 加载失败（如 worklet 404）：重置允许下次 push 重试，ctx 复用。
         this.initPromise = null;
         this.stop();
         this.onUnavailable?.();
       });
+      this.initPromise = loading;
     }
     if (this.ctx && this.ctx.state !== "closed") {
       void this.ctx.resume().catch(() => {});
@@ -133,7 +144,9 @@ export class TtsPlayer {
       return;
     }
     const node = new AudioWorkletNode(ctx, "pcm-player");
-    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg>) => this.onWorkletMsg(ev.data);
+    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg>) => {
+      if (this.node === node) this.onWorkletMsg(ev.data);
+    };
     node.port.postMessage({type:"pause",paused:this.paused});
     const gain = ctx.createGain();
     gain.gain.value = this.volume;
@@ -144,22 +157,25 @@ export class TtsPlayer {
     // 补推就绪前积压的 chunk（保持顺序）。
     const queued = this.pending;
     this.pending = [];
-    for (const samples of queued) {
-      node.port.postMessage({ type: "push", samples }, [samples.buffer]);
-    }
+    for (const samples of queued) this.postSamples(node, samples);
+  }
+
+  private postSamples(node: AudioWorkletNode, samples: Float32Array) {
+    node.port.postMessage({ type: "push", sequence: ++this.pushed, samples }, [samples.buffer]);
   }
 
   private onWorkletMsg(msg: WorkletOutMsg): void {
-    if (!msg) return;
+    if (!msg || !this._playing || msg.sequence <= this.clearedThrough) return;
     if (msg.type === "rms" && !this.paused) {
       ambient.speech(this,(msg.rms??0)>.001 && this.volume>0);
       const target = Math.min(1, (msg.rms ?? 0) * MOUTH_GAIN);
       const k = target > this.mouth ? MOUTH_ATTACK : MOUTH_RELEASE;
       this.mouth += (target - this.mouth) * k;
       this.onMouthOpen?.(this.mouth);
-    } else if (msg.type === "drain") {
+    } else if (msg.type === "drain" && msg.sequence === this.pushed) {
+      // The device may have drained while another push was already in transit.
       ambient.speech(this,false);
-    this._playing = false;
+      this._playing = false;
       this.mouth = 0;
       this.onMouthOpen?.(0);
       this.onDrain?.();
