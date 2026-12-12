@@ -1,6 +1,6 @@
 # momo harness
 
-The desktop and Web hosts use this headless Node service for foreground model turns. It requires Node 22.19 or later. From this directory run `npm ci --ignore-scripts`, `npm run build` and `npm test`. The deployable entry is `dist/cli.mjs`; include its adjacent license directory.
+Electron loads the headless Pi endpoint in its application utility process. The standalone Web server launches the same endpoint with Node 22.19 or later. From this directory run `npm ci --ignore-scripts`, `npm run build` and `npm test`. The deployable entry is `dist/cli.mjs`; include its adjacent license directory.
 
 ## Upstream boundary
 
@@ -12,9 +12,11 @@ The vendored Pi revision is [1f6f319bb28992a40b99c147fffb23b65a23129d](https://g
 
 ## Private transport
 
-Each process may handle multiple run IDs. NDJSON `complete`, `start`, `abort`, `request`, `chunk`, `result`, `event`, `fatal` and `done` frames travel over private stdin/stdout. The host prepares the current message projection, materializes authorized images for a single request and dispatches domain actions on the original request thread. A scoped invocation is checked again at the effect boundary. Interrupted or disconnected runs do not reissue commands. Foreground text, open tool results and presentation acknowledgements retain distinct lifetimes. The deterministic model callback used in tests is selected by the host; production uses pi-ai.
+Each endpoint may handle multiple run IDs. The application utility calls `createPiEndpoint` in process. The Web CLI maps the same `complete`, `start`, `abort`, `request`, `chunk`, `result`, `event`, `fatal` and `done` frames to NDJSON over private stdin/stdout. The host prepares the current message projection, materializes authorized images for a single request and dispatches domain actions on the original request thread. A scoped invocation is checked again at the effect boundary. Interrupted or disconnected runs do not reissue commands. Foreground text, open tool results and presentation acknowledgements retain distinct lifetimes. The deterministic model callback used in tests is selected by the host; production uses pi-ai.
 
-For an active dossier of session entries SQLite stores the run, branch, generation and audience. `history_read` and memory tools remain the cross-run recovery surface. The rendered ordinary response never automatically reads all old dialogue.
+Dialogue protocol v2 can reference the initial message projection and tool catalog within one run when they are identical. Each preparation still checks scope, generation, budget and media. The event consumer ignores replayed assistant history for usage accounting.
+
+SQLite stores the run, branch, generation and audience. `history_read` and memory tools remain the cross-run recovery surface. The rendered ordinary response never automatically reads all old dialogue.
 
 
 The noninteractive `complete` operation uses the same pinned pi-ai provider as the foreground transport. The QQ relevance classifier, onboarding probe, player naming and archive summary request a single reply. The adapter preserves their non-stream JSON HTTP contract and deadlines. Returning proposed tool calls to a probe does not dispatch them. The active-run compactor separately requests a model summary without tool permissions.

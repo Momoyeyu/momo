@@ -1,6 +1,18 @@
 # momo desktop
 
-Electron lifecycle shell in `desktop/`; one shared React frontend, Python coordinator, and Cordis plugin host promoted from the Web repository. Source revision and file hashes: `migration/web-source.json`.
+momo runs in Electron. Its React renderer, Pi agent and plugin host use a shared set of named operations. The desktop runtime starts no local HTTP listener. You can also run the renderer against the standalone Web development server with a separate profile.
 
-Build and isolated native smoke: [desktop migration](../../docs/development/migration.md).
-macOS arm64 candidate first. Windows and Linux are not yet validated for this shell. No signing/notarization claim.
+[Runtime diagram](../docs/development/module-refactor.md) · [Build and verification](../docs/development/migration.md) · [Configuration](../docs/development/configuration.md) · [Data migration](../docs/usage/data.md)
+
+| Directory | Responsibilities |
+| --- | --- |
+| `desktop/` | Electron main, sandboxed preloads, window controls, OS permissions and packaging |
+| `contracts/` | Public command names, transport frames and private domain protocols |
+| `core/` | Application utility process, Pi and plugin routing, session tickets, settings and profile reads |
+| `frontend/` | React scenes, display receipts, Live2D, sound and input |
+| `harness/` | Headless Pi agent, extensions, context compaction and SQLite execution history |
+| `plugin-host/` | Isolated MCP and signed mod execution |
+| `backend/` | Python worker, domain services, local inference, media and the Web adapter |
+| `scripts/` | Reproducible resource staging, builds, tests and signing |
+
+The source import manifest in `migration/web-source.json` records historical provenance. All current builds use this repository. macOS arm64 is the primary verification platform.
