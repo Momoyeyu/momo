@@ -157,7 +157,7 @@ def test_desktop_session_sleeps_until_configuration_or_renewal(monkeypatch):
             calls.append(request.method)
             return httpx.Response(204)
 
-        monkeypatch.setattr(tts_sessions.runtime_link, "connected", lambda: True)
+        monkeypatch.setattr(tts_sessions.runtime_link, "managed", lambda: True)
         monkeypatch.setattr(tts_sessions, "_CHECK_SECONDS", .005)
         monkeypatch.setattr(tts_sessions, "_RENEW_SECONDS", .1)
         manager = tts_sessions.VoiceSessions(target)

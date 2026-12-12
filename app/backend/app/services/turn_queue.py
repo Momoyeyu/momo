@@ -99,4 +99,4 @@ class WebQueue:
 
 
 def open_queue(session: str) -> TurnQueue:
-    return ApplicationQueue(session) if runtime_link.connected() else WebQueue()
+    return ApplicationQueue(session) if runtime_link.managed() else WebQueue()

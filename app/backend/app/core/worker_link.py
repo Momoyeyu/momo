@@ -13,6 +13,8 @@ import threading
 from typing import Literal
 import uuid
 
+from . import runtime_link
+
 Worker = Literal["pi", "plugin"]
 PI_REQUEST_BYTES = 48 * 1024 * 1024
 _REQUEST_LIMITS = {"pi": PI_REQUEST_BYTES, "plugin": 20 * 1024 * 1024}
@@ -110,6 +112,8 @@ def open_channel(worker: Worker, *, probe: bool = False) -> Channel | None:
     """Only the standalone HTTP adapter needs to launch separate Node processes."""
     with _lock:
         if _send is None:
+            if runtime_link.managed():
+                raise ConnectionError("Desktop worker transport unavailable")
             return None
         channel = Channel(worker, _send)
         _channels[channel.id] = channel

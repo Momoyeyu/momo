@@ -11,18 +11,21 @@ _lock = threading.Lock()
 _ids = count(1)
 _send: Callable[[dict], None] | None = None
 _pending: dict[int, Future] = {}
+_native_process = False
 
 
-def install(send: Callable[[dict], None]) -> None:
-    global _send
+def install(send: Callable[[dict], None], *, native=False) -> None:
+    global _send, _native_process
     with _lock:
-        if _send is not None:
+        if managed():
             raise RuntimeError("Core link already installed")
         _send = send
+        _native_process = native
 
 
-def connected() -> bool:
-    return _send is not None
+def managed() -> bool:
+    """A lost desktop pipe cannot grant permission to use standalone storage."""
+    return _native_process or _send is not None
 
 
 def publish(topic: str, payload: dict) -> None:

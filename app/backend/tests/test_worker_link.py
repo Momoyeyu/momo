@@ -169,3 +169,23 @@ def test_shutdown_is_exclusive_but_accepts_last_receipts(guest):
     assert sum(frame["op"] == "close" for frame in peer.requests) == 1
     assert sum(frame.get("packet", {}).get("method") == "shutdown" for frame in peer.requests) == 1
     assert not host.pending
+
+
+def test_desktop_parent_loss_never_falls_back_to_yaml_or_extra_node(monkeypatch):
+    from app.core import runtime_link, state
+    monkeypatch.setattr(runtime_link, "_native_process", False)
+    monkeypatch.setattr(state, "_committed", None)
+    state.STATE_PATH.write_text("legacy: intact", encoding="utf8")
+    runtime_link.install(lambda _: None, native=True)
+    worker_link.install(lambda _: None)
+    worker_link.shutdown()
+    runtime_link.shutdown()
+    assert runtime_link.managed()
+    with pytest.raises((OSError, RuntimeError)):
+        state.write_state({"draft": "interrupted"})
+    assert state.STATE_PATH.read_text(encoding="utf8") == "legacy: intact"
+    for kind in ("pi", "plugin"):
+        with pytest.raises(ConnectionError):
+            worker_link.open_channel(kind)
+    with pytest.raises(RuntimeError):
+        runtime_link.install(lambda _: None)

@@ -202,7 +202,7 @@ async def serve(application, pipe: Pipe, *, disconnected=None):
             if disconnected:
                 disconnected()
 
-    runtime_link.install(pipe.send)
+    runtime_link.install(pipe.send, native=True)
     worker_link.install(pipe.send)
     threading.Thread(target=read, name="momo-core-reader", daemon=True).start()
     try:

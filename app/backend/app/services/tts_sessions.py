@@ -100,7 +100,7 @@ class VoiceSessions:
     async def _run(self, stack: AsyncExitStack, transport, wake: asyncio.Event, stopping: asyncio.Event) -> None:
         # The installed app receives settings commits directly. A standalone
         # server also needs to notice hand edits to its YAML and lost leases.
-        native = runtime_link.connected()
+        native = runtime_link.managed()
         client = None
         target = None
         session_id = ""

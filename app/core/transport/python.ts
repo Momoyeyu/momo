@@ -18,6 +18,7 @@ export class PythonWorker {
   private pending?: Promise<void>;
   private stopping?: Promise<void>;
   private exited?: Promise<void>;
+  private cancelStartup?: () => void;
   private ready = false;
   private failed = false;
 
@@ -31,14 +32,24 @@ export class PythonWorker {
   }
 
   start(): Promise<void> {
+    if (this.stopping) return Promise.reject(Error("Backend is stopping"));
     if (this.failed)
       return Promise.reject(
         Error("Backend stopped; restart momo to reconnect."),
       );
-    this.pending ??= this.launch().catch(async (error) => {
-      await this.stop();
-      throw error;
-    });
+    if (!this.pending) {
+      let startup: Promise<void>;
+      try {
+        startup = this.launch();
+      } catch {
+        return Promise.reject(Error("Backend could not start"));
+      }
+      const owner = this.child;
+      this.pending = startup.catch(async (error) => {
+        if (this.child === owner) await this.stop();
+        throw error;
+      });
+    }
     return this.pending;
   }
 
@@ -76,7 +87,9 @@ export class PythonWorker {
       },
     ));
     this.exited = new Promise((resolve) => {
-      child.once("error", () => resolve());
+      child.once("error", () => {
+        if (!child.pid) resolve(); // Spawn failed; no exit event will follow.
+      });
       child.once("exit", () => resolve());
     });
     let diagnostic = "";
@@ -84,23 +97,36 @@ export class PythonWorker {
       diagnostic = (diagnostic + chunk).slice(-8192);
     });
     return new Promise((resolve, reject) => {
+      let retired = false;
       const timer = setTimeout(
-        () => reject(Error("Backend startup timed out")),
+        () => fail("Backend startup timed out"),
         this.options.startupTimeoutMs ?? 55000,
       );
       const fail = (reason: string) => {
+        if (retired || this.child !== child) return;
+        retired = true;
         clearTimeout(timer);
+        this.cancelStartup = undefined;
         if (!this.ready) reject(Error(reason));
         else if (!this.failed && !this.stopping) {
           this.failed = true;
+          void this.stop().catch(() =>
+            console.error("Backend shutdown failed"),
+          );
           this.options.onFailure?.();
-          void this.stop();
         }
       };
+      this.cancelStartup = () => {
+        clearTimeout(timer);
+        this.cancelStartup = undefined;
+        reject(Error("Backend startup cancelled"));
+      };
       const decoder = new FrameDecoder((value, bytes) => {
+        if (retired || this.child !== child) return;
         if (!value || typeof value !== "object" || !("type" in value))
           throw Error("Malformed worker frame");
         if (value.type !== "ready") return this.receive(value, bytes);
+        if (this.stopping) return;
         if (
           this.ready ||
           !("nonce" in value) ||
@@ -111,16 +137,23 @@ export class PythonWorker {
           throw Error("Invalid worker identity");
         this.receive(value, bytes);
         clearTimeout(timer);
+        this.cancelStartup = undefined;
         this.ready = true;
         resolve();
       });
       child.stdout.on("data", (block) => {
+        if (retired || this.child !== child) return;
         try {
           decoder.push(block);
         } catch {
           fail("Backend frame validation failed");
         }
       });
+      child.stdout.on("error", () => fail("Backend pipe closed"));
+      child.stdout.once("end", () => {
+        if (this.ready && !this.stopping) fail("Backend pipe closed");
+      });
+      child.stderr.on("error", () => fail("Backend diagnostic pipe closed"));
       child.stdin.on("error", () => fail("Backend pipe closed"));
       child.once("error", () => fail("Backend could not start"));
       child.once("exit", () => {
@@ -137,7 +170,9 @@ export class PythonWorker {
   }
 
   stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
     if (!this.child) return Promise.resolve();
+    this.cancelStartup?.();
     this.stopping ??= Promise.resolve()
       .then(() => this.reap())
       .finally(() => {
@@ -148,16 +183,25 @@ export class PythonWorker {
 
   private async reap() {
     const child = this.child!;
+    const alive = () =>
+      this.child === child &&
+      child.exitCode === null &&
+      child.signalCode === null;
     const force = () => {
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null)
-        return;
+      if (!child.pid || !alive()) return;
       if (process.platform === "win32") {
         const kill = spawn(
           "taskkill.exe",
           ["/PID", String(child.pid), "/T", "/F"],
           { windowsHide: true, stdio: "ignore" },
         );
-        kill.on("error", () => child.kill());
+        const fallback = () => {
+          if (alive()) child.kill();
+        };
+        kill.once("error", fallback);
+        kill.once("exit", (code) => {
+          if (code !== 0) fallback();
+        });
       } else {
         try {
           process.kill(-child.pid, "SIGKILL");
@@ -169,7 +213,13 @@ export class PythonWorker {
     const timer = setTimeout(force, this.options.shutdownTimeoutMs ?? 9000);
     try {
       // Keep stdin usable until host/agent shutdown callbacks have completed.
-      if (child.stdin.writable) this.send({ type: "stop" });
+      try {
+        if (child.stdin.writable) this.send({ type: "stop" });
+        else force();
+      } catch {
+        // A synchronous pipe failure is not evidence that the process exited.
+        force();
+      }
       await this.exited;
     } finally {
       clearTimeout(timer);

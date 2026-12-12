@@ -197,14 +197,14 @@ def _core_snapshot():
 
 def _snapshot():
     with configuration_lock:
-        if runtime_link.connected():
+        if runtime_link.managed():
             return _core_snapshot()[1:]
         return _yaml_snapshot()
 
 
 def revision() -> int:
     with configuration_lock:
-        if runtime_link.connected():
+        if runtime_link.managed():
             return _core_snapshot()[0]
         # A user can edit a standalone web profile with an ordinary text editor.
         try:
@@ -219,13 +219,13 @@ def close_settings() -> None:
     global _committed
     with configuration_lock:
         _committed = None
-        if runtime_link.connected():
+        if runtime_link.managed():
             runtime_link.call("settings.close", {})
 
 
 def begin_restore() -> bool:
     """Hold the published desktop projection and close the memory reader before a swap."""
-    if not runtime_link.connected():
+    if not runtime_link.managed():
         return False
     with configuration_lock:
         _core_snapshot()
@@ -286,7 +286,7 @@ def write_state(state: dict[str, Any]) -> None:
     """Replace the document through the active storage adapter."""
     with configuration_lock:
         clean = _retire_remote_services(state)
-        if runtime_link.connected():
+        if runtime_link.managed():
             _commit("settings.commit", state=clean)
             return
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -308,7 +308,7 @@ def write_state(state: dict[str, Any]) -> None:
 def patch_state(changes: dict[str, Any]) -> int:
     """Apply an admitted editor or Pi change without replacing unrelated sections."""
     with configuration_lock:
-        if runtime_link.connected():
+        if runtime_link.managed():
             return _commit("settings.patch", patch=changes)
         current = load()
         for name, value in changes.items():
@@ -327,7 +327,7 @@ def patch_state(changes: dict[str, Any]) -> int:
 def export_yaml() -> bytes:
     """Project the current committed document into the original portable format."""
     with configuration_lock:
-        if not runtime_link.connected() and STATE_PATH.exists():
+        if not runtime_link.managed() and STATE_PATH.exists():
             return STATE_PATH.read_bytes()
         raw = read_state()
         return yaml.safe_dump(raw if raw is not None else DEFAULT_STATE, allow_unicode=True).encode("utf-8")

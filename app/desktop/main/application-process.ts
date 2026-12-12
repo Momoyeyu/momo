@@ -22,12 +22,14 @@ export class ApplicationProcess {
   private starting?: Promise<RuntimeConnection>;
   private stopping?: Promise<void>;
   private finished?: Promise<void>;
+  private cancelStartup?: () => void;
   private ready = false;
   language?: string;
 
   constructor(private readonly options: Options) {}
 
   start() {
+    if (this.stopping) return Promise.reject(Error("Application stopped"));
     return (this.starting ??= this.launch());
   }
 
@@ -38,17 +40,26 @@ export class ApplicationProcess {
         ([name]) => !/^(ELECTRON_|MOMO_|NODE_|PYTHON)/.test(name),
       ),
     );
-    const core = (this.core = utilityProcess.fork(
-      path.join(__dirname, "../../core/entry.js"),
-      [],
-      {
-        serviceName: "momo Application",
-        stdio: "ignore",
-        env,
-      },
-    ));
+    let core: Electron.UtilityProcess;
+    try {
+      core = utilityProcess.fork(
+        path.join(__dirname, "../../core/entry.js"),
+        [],
+        {
+          serviceName: "momo Application",
+          stdio: "ignore",
+          env,
+        },
+      );
+    } catch {
+      throw Error("Could not launch application processes");
+    }
+    this.core = core;
     this.finished = new Promise((resolve) =>
-      core.once("exit", () => resolve()),
+      core.once("exit", () => {
+        this.core = undefined;
+        resolve();
+      }),
     );
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -57,22 +68,33 @@ export class ApplicationProcess {
       );
       const fail = (reason: string) => {
         clearTimeout(timer);
-        if (!this.ready) reject(Error(reason));
-        else if (!this.stopping) {
-          this.ready = false;
-          this.options.onFailure();
-        }
+        this.cancelStartup = undefined;
+        const running = this.ready;
+        this.ready = false;
+        if (!running) reject(Error(reason));
+        if (this.stopping) return;
+        // Revoke the live sibling immediately. A failure dialog may remain
+        // open indefinitely and must never keep the old document operational.
+        void this.stop().catch(() =>
+          console.error("Application shutdown failed"),
+        );
+        if (running) this.options.onFailure();
       };
+      this.cancelStartup = () => fail("Application startup cancelled");
       core.once("exit", () => fail("Application runtime stopped"));
       core.on("message", (message) => {
+        if (this.stopping || this.core !== core) return;
         if (message?.type === "locale") {
           this.language = message.lang;
-        } else if (
-          !this.stopping &&
-          message?.type === "ready" &&
-          typeof message.instanceId === "string"
-        ) {
+        } else if (message?.type === "ready") {
+          if (
+            this.ready ||
+            typeof message.instanceId !== "string" ||
+            !message.instanceId
+          )
+            return fail("Invalid application readiness");
           clearTimeout(timer);
+          this.cancelStartup = undefined;
           this.ready = true;
           resolve({
             transport: "message-port",
@@ -111,23 +133,29 @@ export class ApplicationProcess {
     }
   }
 
+  private async stopCore(core: Electron.UtilityProcess) {
+    const timer = setTimeout(() => core.kill(), 12000);
+    try {
+      try {
+        core.postMessage({ type: "stop" });
+      } catch {
+        core.kill();
+      }
+      await this.finished;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   stop() {
     return (this.stopping ??= Promise.resolve().then(async () => {
-      const core = this.core;
-      if (!core) return;
+      this.cancelStartup?.();
       this.ready = false;
-      const timer = setTimeout(() => core.kill(), 12000);
       try {
-        try {
-          core.postMessage({ type: "stop" });
-        } catch {
-          if (core.pid) core.kill();
-        }
-        await this.finished;
+        if (this.core) await this.stopCore(this.core);
       } finally {
-        clearTimeout(timer);
         await this.plugins?.stop();
-        this.core = undefined;
+        this.plugins = undefined;
       }
     }));
   }
