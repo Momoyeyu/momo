@@ -1,32 +1,59 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { phase } from './chapter-motion.mjs'
+import NightSky from './NightSky.vue'
 import { sampleEcho } from './echo-motion.mjs'
-const props = defineProps<{ progress: number, enhanced: boolean }>()
+const props = defineProps<{ progress: number; enhanced: boolean }>()
 const emit = defineEmits<{ unavailable: [] }>()
 const canvas = ref<HTMLCanvasElement>()
 const available = ref(false)
 let context: CanvasRenderingContext2D | null = null
 let observer: ResizeObserver | undefined
-let width = 0, height = 0
+let width = 0,
+  height = 0
 function draw() {
   if (!context || !canvas.value || document.hidden) return
   const frame = sampleEcho(props.enhanced ? props.progress : 1, width, height)
-  context.clearRect(0,0,width,height)
-  context.font = '8px ui-monospace, monospace'
-  context.textAlign = 'center'
-  // A barely visible continuous fibre gives the glyphs a material to inhabit.
-  let previous: typeof frame.glyphs[number] | undefined
-  for (const glyph of frame.glyphs) {
-    if (previous && !glyph.start) {
-      context.globalAlpha = Math.min(glyph.opacity, previous.opacity)*.28
-      context.strokeStyle = glyph.gold ? '#e7be77' : '#f3ecdf'
-      context.lineWidth = .65
-      context.beginPath(); context.moveTo(previous.x,previous.y); context.lineTo(glyph.x,glyph.y); context.stroke()
+  context.clearRect(0, 0, width, height)
+  // A continuous thread for each row, then the individual letters above it.
+  // Batch the paths instead of issuing a stroke for every pair of glyphs.
+  const palette = ['#d5c0f1', '#ffce89']
+  const rows = frame.glyphs.reduce(
+    (groups, glyph) => {
+      if (glyph.start) groups.push([])
+      groups[groups.length - 1].push(glyph)
+      return groups
+    },
+    [] as (typeof frame.glyphs)[],
+  )
+  for (const row of rows) {
+    const line = row.filter((glyph) => glyph.opacity > 0.01)
+    if (line.length < 2) continue
+    const gold = line[0].gold
+    const peak = line[Math.floor(line.length / 2)]
+    context.globalAlpha = Math.min(0.62, peak.opacity * 0.75)
+    context.strokeStyle = palette[Number(gold)]
+    context.lineWidth = 0.95
+    context.beginPath()
+    context.moveTo(line[0].x, line[0].y)
+    for (const point of line) context.lineTo(point.x, point.y)
+    context.stroke()
+    // The incoming and outgoing light run in opposite directions.
+    const front = gold ? 1 - frame.reply : frame.input
+    const point = row[Math.round(front * (row.length - 1))]
+    const pulse = Math.sin(front * Math.PI)
+    if (pulse > 0.01) {
+      context.globalAlpha = pulse * 0.9
+      context.fillStyle = palette[Number(gold)]
+      context.beginPath()
+      context.arc(point.x, point.y, 2.7, 0, 2 * Math.PI)
+      context.fill()
     }
-    previous = glyph
-    context.globalAlpha = glyph.opacity
-    context.fillStyle = glyph.gold ? '#e7be77' : '#f3ecdf'
+  }
+  for (const glyph of frame.glyphs) {
+    if (glyph.opacity < 0.01) continue
+    context.globalAlpha = Math.min(1, glyph.opacity * 1.22)
+    context.fillStyle = palette[Number(glyph.gold)]
     context.font = `${glyph.size}px ui-monospace, monospace`
     context.fillText(glyph.char, glyph.x, glyph.y)
   }
@@ -36,27 +63,92 @@ function draw() {
 function measure() {
   if (!canvas.value || !context) return
   const box = canvas.value.getBoundingClientRect()
-  width = box.width; height = box.height
+  width = box.width
+  height = box.height
   const dpr = Math.min(devicePixelRatio || 1, 1.5)
-  canvas.value.width = Math.round(width*dpr); canvas.value.height = Math.round(height*dpr)
-  context.setTransform(dpr,0,0,dpr,0,0)
+  canvas.value.width = Math.round(width * dpr)
+  canvas.value.height = Math.round(height * dpr)
+  context.setTransform(dpr, 0, 0, dpr, 0, 0)
   draw()
 }
 onMounted(() => {
-  try { context = canvas.value?.getContext('2d') ?? null } catch { context = null }
+  try {
+    context = canvas.value?.getContext('2d') ?? null
+  } catch {
+    context = null
+  }
   available.value = !!context
-  if (!context) { emit('unavailable'); return }
+  if (!context) {
+    emit('unavailable')
+    return
+  }
   observer = new ResizeObserver(measure)
   observer.observe(canvas.value!)
   document.addEventListener('visibilitychange', draw)
   measure()
 })
 watch(() => [props.progress, props.enhanced], draw)
-onBeforeUnmount(() => { observer?.disconnect(); document.removeEventListener('visibilitychange', draw); context = null })
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  document.removeEventListener('visibilitychange', draw)
+  context = null
+})
 </script>
 <template>
-  <div class="echo-scene" :class="{'echo-static': !enhanced || !available}" :style="{'--echo-question': enhanced && available ? phase(progress,.70,.8) : 1}">
+  <div
+    class="echo-scene"
+    :class="{ 'echo-static': !enhanced || !available }"
+    :style="{ '--echo-question': enhanced && available ? phase(progress, 0.7, 0.8) : 1 }"
+  >
+    <div class="echo-orbits" aria-hidden="true" :style="{ '--resonance': phase(progress, 0.15, 0.78) }">
+      <NightSky />
+      <i v-for="ring in 3" :key="ring" :style="{ '--ring': ring }"></i>
+    </div>
     <canvas ref="canvas" class="echo-canvas" aria-hidden="true"></canvas>
     <p class="echo-question">Can you feel my heart<span>?</span></p>
   </div>
 </template>
+
+<style scoped>
+.echo-orbits {
+  position: absolute;
+  inset: 0 0 40px;
+  z-index: -1;
+  pointer-events: none;
+  overflow: clip;
+}
+.echo-orbits .night-sky {
+  opacity: 0.48;
+  transform: translateX(calc((0.5 - var(--resonance)) * 7%));
+}
+.echo-orbits i {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border: 1px solid #ecc5882e;
+  height: calc(38% + var(--ring) * 14%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(calc(0.85 + 0.15 * var(--resonance)));
+}
+.echo-orbits i:nth-of-type(2) {
+  border-style: dashed;
+  border-color: #ecd5fc35;
+  transform: translate(-50%, -50%) rotate(calc(var(--resonance) * 60deg));
+}
+.echo-orbits i:nth-of-type(3) {
+  border-color: #ecc58816;
+}
+.echo-orbits i:nth-of-type(2)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--accent);
+  box-shadow: 0 0 14px #ffe1bd;
+}
+</style>

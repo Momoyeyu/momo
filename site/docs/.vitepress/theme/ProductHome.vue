@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { Button as UiButton, Cluster, Container, Grid, Link as UiLink } from '@momoyeyu/momo-ui/vue'
+import { Button as UiButton, Cluster, Container, Link as UiLink } from '@momoyeyu/momo-ui/vue'
 import { useData, withBase } from 'vitepress'
+import MeetingSky from './MeetingSky.vue'
 import ProductChapters from './ProductChapters.vue'
+import ProductClosing from './ProductClosing.vue'
 import ProductSoundtrack from './ProductSoundtrack.vue'
 import { copy, localePath } from './product-copy.mjs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { helpLinks, latestReleaseUrl } from './product-content.mjs'
+import { helpLinks } from './product-content.mjs'
 import { clamp, meetingFrame } from './meeting-motion.mjs'
 import { createMeetingPixels } from './meeting-pixels.mjs'
 import { createScrollFollow } from './scroll-follow.mjs'
@@ -137,7 +139,7 @@ let playbackAttempt = 0
 let observer: IntersectionObserver | undefined
 let motion: MediaQueryList | undefined
 let connection: (EventTarget & { saveData?: boolean }) | undefined
-let pointerStart: { x: number; y: number; id: number } | undefined
+let pointerStart: { x: number; y: number; id: number; width: number } | undefined
 
 function position(index: number) {
   return index === active.value ? 'active' : (index - active.value + 3) % 3 === 1 ? 'next' : 'previous'
@@ -153,19 +155,31 @@ function keyboard(event: KeyboardEvent) {
 }
 function pointerDown(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || (event.target as HTMLElement).closest('a,button')) return
-  pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId }
+  pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId, width: deck.value!.clientWidth }
   dragging.value = true
   deck.value?.setPointerCapture(event.pointerId)
+}
+// Limit the preview to the edge of the stack. A swipe never moves the
+// scroll-driven transform that assembles the first photograph.
+function pointerMove(event: PointerEvent) {
+  if (!pointerStart || event.pointerId !== pointerStart.id || motion?.matches) return
+  const dx = event.clientX - pointerStart.x
+  const dy = event.clientY - pointerStart.y
+  const pull = Math.abs(dx) > Math.abs(dy) ? Math.tanh(dx / pointerStart.width * 3) : 0
+  deck.value?.style.setProperty('--pull', pull.toFixed(3))
 }
 function pointerUp(event: PointerEvent) {
   if (!pointerStart || pointerStart.id !== event.pointerId) return
   const x = event.clientX - pointerStart.x
   const y = event.clientY - pointerStart.y
-  pointerStart = undefined
-  dragging.value = false
+  cancelPointer()
   if (Math.abs(x) > 45 && Math.abs(x) > Math.abs(y) * 1.25) select(active.value + (x < 0 ? 1 : -1))
 }
-function cancelPointer() { pointerStart = undefined; dragging.value = false }
+function cancelPointer() {
+  pointerStart = undefined
+  dragging.value = false
+  deck.value?.style.removeProperty('--pull')
+}
 async function syncPlayback() {
   const attempt = ++playbackAttempt
   const element = video.value
@@ -256,11 +270,12 @@ onBeforeUnmount(() => {
       <div class="meeting-presence" aria-hidden="true">
         <img ref="presenceFigure" class="presence-figure" :src="withBase('/brand/momo-presence-v2.webp')" alt="" decoding="async">
       </div>
+      <MeetingSky />
       <canvas ref="pixelCanvas" class="meeting-pixels" data-testid="meeting-pixels" aria-hidden="true"></canvas>
       <div class="intro" :aria-hidden="animated && sceneProgress > .16 ? true : undefined" :inert="animated && sceneProgress > .16" @focusin="ensureIntroFocus"><div class="intro-flourish" aria-hidden="true"><span></span>✧<span></span></div><h1 id="intro-title"><template v-for="(line, index) in t.hero" :key="line">{{ line }}<br v-if="index === 0"></template></h1><p><template v-for="(line, index) in t.intro" :key="line">{{ line }}<br v-if="index < 2"></template></p><UiButton variant="bare" class="button primary" href="#start">{{ t.meet }}<span aria-hidden="true">✦</span></UiButton><a class="scene-skip" href="#moments" data-testid="skip-meeting" @click="jumpToConversation">{{ sceneCopy.skip }}<span aria-hidden="true">↓</span></a><p class="intro-note"><template v-for="(line, index) in t.note" :key="line">{{ line }}<br v-if="index === 0"></template></p></div>
       <div class="conversation-chapter" :aria-hidden="!animated || sceneProgress < .75 ? true : undefined" :inert="!animated || sceneProgress < .75" @focusin="ensureConversationFocus"><h2>{{ sceneCopy.title }}</h2><p>{{ sceneCopy.body }}</p><UiLink class="text-link" href="#start">{{ t.meet }}</UiLink></div>
       <div class="keepsakes" @focusin="ensureConversationFocus">
-        <div ref="deck" :class="{ 'is-dragging': dragging }" class="moment-deck" data-testid="moment-deck" role="region" :aria-roledescription="t.carouselRole" :aria-label="t.carousel" aria-describedby="deck-instructions" tabindex="0" @keydown="keyboard" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="cancelPointer" @lostpointercapture="cancelPointer">
+        <div ref="deck" :class="{ 'is-dragging': dragging }" class="moment-deck" data-testid="moment-deck" role="region" :aria-roledescription="t.carouselRole" :aria-label="t.carousel" aria-describedby="deck-instructions" tabindex="0" @keydown="keyboard" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="cancelPointer" @lostpointercapture="cancelPointer">
           <article class="keepsake-card room-card" data-testid="moment-card" :data-position="position(0)" :aria-hidden="active !== 0" :inert="active !== 0" :aria-label="themes[0]"><div class="photo-mount"><video ref="video" data-testid="hero-video" :poster="withBase('/media/first-meeting.png')" preload="none" muted loop playsinline :aria-label="t.video" @play="playing = true" @pause="playing = false" @error="wantsPlayback = false; playing = false"></video><span class="photo-corner top-left" aria-hidden="true"></span><span class="photo-corner bottom-right" aria-hidden="true"></span><UiButton variant="bare" class="video-toggle" data-testid="video-toggle" type="button" :aria-label="playing ? t.pause : t.play" @click="toggleVideo"><span aria-hidden="true">{{ playing ? 'Ⅱ' : '▷' }}</span>{{ playing ? t.paused : t.play }}</UiButton></div><div class="photo-caption"><span>{{ t.caption }}</span><span class="caption-star" aria-hidden="true">✧</span></div></article>
           <article class="keepsake-card memory-card" data-testid="moment-card" :data-position="position(1)" :aria-hidden="active !== 1" :inert="active !== 1" :aria-label="themes[1]"><div class="binding" aria-hidden="true"></div><div class="paper-content"><span class="paper-motif" aria-hidden="true">✧</span><p class="handwritten-note">{{ t.memoryCard[0] }}<br>{{ t.memoryCard[1] }}</p><div class="memory-lines"><span v-for="label in t.memoryLabels" :key="label">{{ label }}</span></div><p class="paper-description">{{ t.memoryDescription[0] }}<br>{{ t.memoryDescription[1] }}</p><UiLink class="text-link" :href="helpHref('data')">{{ t.memoryLink }}</UiLink></div><span class="paper-stamp" aria-hidden="true">momo<br>✧</span></article>
           <article class="keepsake-card choices-card" data-testid="moment-card" :data-position="position(2)" :aria-hidden="active !== 2" :inert="active !== 2" :aria-label="themes[2]"><div class="choice-orbit" aria-hidden="true">✦</div><div class="paper-content"><span class="paper-motif" aria-hidden="true">✧</span><p class="handwritten-note">{{ t.choicesCard[0] }}<br>{{ t.choicesCard[1] }}</p><ul class="choice-list"><li v-for="choice in t.choices" :key="choice[0]"><span>{{ choice[0] }}</span>{{ choice[1] }}</li></ul><UiLink class="text-link" :href="helpHref('start')">{{ t.choicesLink }}</UiLink></div><span class="paper-stamp" aria-hidden="true">{{ t.stamp[0] }}<br>{{ t.stamp[1] }}</span></article>
@@ -274,9 +289,7 @@ onBeforeUnmount(() => {
     </div>
     <ProductChapters :locale="locale" />
     <ProductSoundtrack :locale="locale" />
-    <section class="horizon-section" aria-labelledby="horizon-title"><h2 id="horizon-title">{{ t.horizon.title }}</h2><Grid class="horizon-columns" :columns="2"><article class="today"><h3><span aria-hidden="true">✦</span>{{ t.horizon.now }}</h3><ul><li v-for="item in t.horizon.nowItems" :key="item">{{ item }}</li></ul></article><article class="tomorrow"><h3>{{ t.horizon.vision }}</h3><p>{{ t.horizon.visionBody }}</p><p class="fine-note">{{ t.horizon.boundary }}</p></article></Grid></section>
-    <section id="faq" class="faq-section product-section" aria-labelledby="faq-title"><div class="section-heading"><span class="section-flower" aria-hidden="true">✧</span><h2 id="faq-title">{{ t.faqTitle }}</h2></div><div class="faq-list"><details v-for="item in t.faqs" :key="item[0]"><summary>{{ item[0] }}<span aria-hidden="true">＋</span></summary><p>{{ item[1] }}</p></details></div></section>
-    <section id="start" class="start" aria-labelledby="start-title"><span class="start-corner" aria-hidden="true">✧</span><div><h2 id="start-title">{{ t.startTitle[0] }}<br>{{ t.startTitle[1] }}</h2><p>{{ t.startBody[0] }}<br>{{ t.startBody[1] }}</p></div><Grid class="start-actions"><UiButton variant="primary" :href="latestReleaseUrl">{{ t.releases }}</UiButton><UiButton variant="outline" :href="helpHref('start')">{{ t.guide }}</UiButton><p class="release-note">{{ t.releaseNote[0] }}<br>{{ t.releaseNote[1] }}</p></Grid></section>
+    <ProductClosing :locale="locale" />
   </Container>
   <footer class="site-footer"><div><a class="wordmark" :href="withBase(localePath(locale))" :aria-label="t.home"><img class="brand-mark" :src="withBase('/brand/momo-mark.svg')" alt=""><img class="brand-wordmark" :src="withBase('/brand/momo-wordmark.svg')" alt="momo"></a><p>{{ t.tagline }}</p></div><Cluster class="footer-links" align="start"><a :href="helpHref('start')">{{ t.nav[3] }}</a><a href="#soundtrack">{{ t.soundtrack.label }}</a><a href="https://github.com/Momoyeyu/momo">{{ t.source }}</a><UiLink variant="bare" href="https://momoyeyu.github.io/momo-ui/" target="_self">momo-ui</UiLink><UiButton variant="bare" type="button" :aria-expanded="creditsOpen" aria-controls="credits" @click="creditsOpen = !creditsOpen">{{ t.credits }}</UiButton></Cluster><div v-if="creditsOpen" id="credits" class="credits"><p>{{ t.creditsBody }}</p><p><a :href="withBase('/media/hiyori-license.md')">{{ t.modelLicense }}</a> · <a :href="withBase('/media/hiyori-notice.txt')">{{ t.modelSource }}</a> · <a :href="withBase('/media/asset-notice.txt')">{{ t.assetSource }}</a> · <a :href="withBase('/brand/octicons-license.txt')">GitHub {{ t.license }}</a></p><p>{{ t.fonts }}</p><p><a :href="withBase('/fonts/notosanssc-OFL.txt')">Noto Sans SC {{ t.license }}</a> · <a :href="withBase('/fonts/notosansjp-OFL.txt')">Noto Sans JP {{ t.license }}</a> · <a :href="withBase('/fonts/nunito-OFL.txt')">Nunito {{ t.license }}</a></p></div><p class="copyright">© momo · {{ t.copyright }}</p></footer>
 </template>
