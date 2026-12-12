@@ -5,6 +5,7 @@ const { copyFile } = require("node:fs/promises");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
   normalizeResourceLinks,
+  pruneHostSources,
   resourceNames,
 } = require("./desktop/packaging/resources.cjs");
 const { FusesPlugin } = require("@electron-forge/plugin-fuses");
@@ -26,6 +27,15 @@ module.exports = {
     extraResource: resourceNames.map((name) =>
       path.join(__dirname, "resources", name),
     ),
+    afterCopy: [
+      async ({ buildPath }) => {
+        await run(process.execPath, [
+          path.join(__dirname, "scripts/python.mjs"),
+          "package-audio.py",
+          buildPath,
+        ]);
+      },
+    ],
     afterCopyExtraResources: [
       async ({ buildPath, platform, arch }) => {
         const resources = path.join(
@@ -36,6 +46,7 @@ module.exports = {
           path.join(__dirname, "resources"),
           resources,
         );
+        await pruneHostSources(resources);
         if (platform === "darwin") {
           await run("/usr/bin/clang", [
             "-arch",
@@ -69,11 +80,22 @@ module.exports = {
         "momo uses your microphone when you start voice input.",
       LSMinimumSystemVersion: "14.0",
     },
-    ignore: (file) =>
-      file !== "" &&
-      !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
-        file,
-      ),
+    ignore: (file) => {
+      // The renderer loads the lossless clips from afterCopy. Standalone OST
+      // mixes and the listening page are used only by the web distribution.
+      if (
+        /^\/frontend\/dist\/audio\/(listen\.html|[^/]+-ost\.mp3|[^/]+\.wav)$/.test(
+          file,
+        )
+      )
+        return true;
+      return (
+        file !== "" &&
+        !/^\/(package\.json|migration($|\/web-source\.json$)|\.desktop($|\/(main|preload)(\/|$)|\/contracts\.js$)|desktop($|\/assets($|\/icon\.png$)|\/permission-guide($|\/index\.html$))|frontend($|\/dist(\/|$)))/.test(
+          file,
+        )
+      );
+    },
   },
   makers: [
     { name: "@electron-forge/maker-zip", platforms: ["darwin"] },

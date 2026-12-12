@@ -10,6 +10,26 @@ const resourceNames = [
   "helpers",
 ];
 
+/** Only remove development artifacts from the packaged copy of the Node host. */
+async function pruneHostSources(resources) {
+  const dependencies = path.join(resources, "plugin-host/node_modules");
+  const sources = path.join(dependencies, "zod/src") + path.sep;
+  const entries = await fs.readdir(dependencies, {
+    recursive: true,
+    withFileTypes: true,
+  });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    if (
+      /\.(map|d\.[cm]?ts)$/.test(entry.name) ||
+      (file.startsWith(sources) && entry.name.endsWith(".ts"))
+    ) {
+      await fs.unlink(file);
+    }
+  }
+}
+
 async function normalizeResourceLinks(sourceRoot, destinationRoot) {
   sourceRoot = path.resolve(sourceRoot);
   destinationRoot = await fs.realpath(destinationRoot);
@@ -44,4 +64,5 @@ async function normalizeResourceLinks(sourceRoot, destinationRoot) {
   }
 }
 exports.resourceNames = resourceNames;
+exports.pruneHostSources = pruneHostSources;
 exports.normalizeResourceLinks = normalizeResourceLinks;

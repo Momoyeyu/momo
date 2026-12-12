@@ -173,9 +173,34 @@ async function quit() {
     }),
   );
 }
+
+async function verifyPackagedAudio(page) {
+  const decoded = await page.evaluate(async () => {
+    const manifest = await (await fetch("/audio/manifest.json")).json();
+    const clips = [
+      ...Object.values(manifest.music),
+      ...Object.values(manifest.sfx),
+    ];
+    const context = new OfflineAudioContext(2, 1, clips[0].sampleRate);
+    for (const clip of clips) {
+      const response = await fetch("/audio/" + clip.file);
+      if (!response.ok) throw Error("Missing packaged clip: " + clip.file);
+      const audio = await context.decodeAudioData(await response.arrayBuffer());
+      if (audio.sampleRate !== clip.sampleRate || audio.length !== clip.frames)
+        throw Error(
+          "Packaged sample rate or frame count changed: " + clip.file,
+        );
+    }
+    return clips.length;
+  });
+  assert.ok(decoded > 0);
+  console.log("PASS packaged Web Audio clips:", decoded);
+}
+
 try {
   await launch();
   assert.equal((await api("/api/health")).status, 200);
+  await verifyPackagedAudio(page);
   assert.equal((await fetch(runtime.baseUrl + "/api/health")).status, 403);
   assert.equal(
     (

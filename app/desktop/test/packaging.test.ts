@@ -13,7 +13,32 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 const {
   normalizeResourceLinks,
+  pruneHostSources,
 } = require("../../desktop/packaging/resources.cjs");
+
+test("packaged host drops SDK source maps and types while preserving runtime and licenses", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "momo-host-"));
+  const modules = path.join(root, "plugin-host/node_modules");
+  const keep = ["zod/index.js", "zod/src/LICENSE", "other/src/index.ts"];
+  const drop = ["zod/src/index.ts", "zod/index.d.cts", "other/index.js.map"];
+  try {
+    for (const name of [...keep, ...drop]) {
+      const file = path.join(modules, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, name);
+    }
+    await pruneHostSources(root);
+    for (const name of keep)
+      assert.equal(await readFile(path.join(modules, name), "utf8"), name);
+    for (const name of drop)
+      await assert.rejects(readFile(path.join(modules, name)), {
+        code: "ENOENT",
+      });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("packaged libraries remain readable after the build inputs are removed", async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "momo-links-"));
   const source = path.join(temp, "source"),
