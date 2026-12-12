@@ -127,6 +127,88 @@ afterEach(() => {
   vi.mocked(meetingIdentity).mockReturnValue(undefined);
 });
 
+describe("initial player reply frame", () => {
+  let settings: ReturnType<typeof getSettings>;
+  let draw: FrameRequestCallback;
+  beforeEach(() => {
+    settings = getSettings();
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", vi.fn((frame: FrameRequestCallback) => {
+      draw = frame;
+      return 10;
+    }));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    chatMock.mockImplementation(async function* () {
+      yield {t:"sentence", no:0, text:"🌙好呀。", cues:[], at:"t", runId:"frame", generation:11, eventId:"s1"};
+      yield {t:"sentence", no:1, text:"第二句。", cues:[], at:"t", runId:"frame", generation:11, eventId:"s2"};
+      yield {t:"done"};
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    update({settings});
+  });
+
+  it.each([0, 50, 100])("publishes once on the first visible frame, then paces from it at speed %i", async textSpeed => {
+    update({settings:{...settings, general:{...settings.general, textSpeed}}});
+    const {eng} = makeEngine();
+    try {
+      eng.sendText("问候");
+      await vi.advanceTimersByTimeAsync(15);
+      expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
+      expect(eng.history).toEqual([]);
+      draw(performance.now());
+      const first = textSpeed === 100 ? "🌙好呀。" : "🌙";
+      expect(eng.display).toBe(first);
+      expect(eng.history.map(entry => entry.text)).toEqual(["问候", first]);
+      expect(acknowledgeDisplay).toHaveBeenCalledWith("frame", 11, first);
+      await vi.advanceTimersByTimeAsync(39);
+      expect(eng.display).toBe(first);
+      expect(acknowledgeDisplay).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(eng.display).toBe(textSpeed === 50 ? "🌙好呀" : first);
+    } finally {
+      eng.dispose();
+    }
+  });
+
+  it("does not reveal or acknowledge a frame after the scene pauses", async () => {
+    const {eng} = makeEngine();
+    try {
+      eng.sendText("问候");
+      await vi.advanceTimersByTimeAsync(2);
+      eng.setSceneActive(false);
+      draw(performance.now());
+      await vi.advanceTimersByTimeAsync(120);
+      expect(eng.history).toEqual([]);
+      expect(acknowledgeDisplay).not.toHaveBeenCalled();
+      eng.setSceneActive(true);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(eng.history.at(-1)?.text).toContain("🌙");
+    } finally {
+      eng.dispose();
+    }
+  });
+
+  it("cancels a queued frame before an interrupted turn can publish", async () => {
+    const {eng} = makeEngine();
+    try {
+      eng.sendText("问候");
+      await vi.advanceTimersByTimeAsync(1);
+      eng.interrupt();
+      expect(cancelAnimationFrame).toHaveBeenCalledWith(10);
+      draw(performance.now());
+      await vi.advanceTimersByTimeAsync(100);
+      expect(eng.history).toEqual([]);
+      expect(acknowledgeDisplay).not.toHaveBeenCalled();
+      expect(interruptMock).toHaveBeenCalledWith("问候", "", 11, "frame", undefined);
+    } finally {
+      eng.dispose();
+    }
+  });
+});
+
 describe("打断落账一致性（seenText）", () => {
   it("打断时本地落账与回传都是用户实际看到的文本", async () => {
     chatMock.mockImplementation(async function* () {

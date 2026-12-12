@@ -61,6 +61,8 @@ interface TtsItem {
 interface SentItem {
   message: ChatMessage | null;
   text: string;
+  start: number;
+  offsets: number[];
   tts: TtsItem | null;
   /** 本句附着的表情/动作指令，按到达顺序。 */
   cues: PerformanceCue[];
@@ -124,8 +126,9 @@ interface Turn {
   pushIndex: number;
   inflight: number;
   disp: DisplayState;
-  /** 本轮已 push 进转写的句子条数（打断时按「实际看到」重建尾部用）。 */
-  pushed: number;
+  /** Index of the last sentence with a visible transcript entry. */
+  publishedThrough: number;
+  firstFrame?: number;
   /** 播放 tick（setInterval id；构造期占位 0）。 */
   timer: ReturnType<typeof setInterval> | number;
 }
@@ -139,6 +142,17 @@ interface Replay {
 
 const INTERRUPT_DEBOUNCE_MS = 300;
 const DISPLAY_TICK_MS = 40;
+
+// ACT offsets and pacing count code points. JS slicing uses UTF-16 positions.
+function characterOffsets(text: string): number[] {
+  const offsets = [0];
+  for (const character of text) offsets.push(offsets[offsets.length - 1] + character.length);
+  return offsets;
+}
+
+function visibleLength(item: SentItem, reveal: number): number {
+  return item.offsets[Math.floor(reveal)] ?? item.text.length;
+}
 
 function toError(e: unknown): Error {
   return e instanceof Error ? e : new Error(String(e));
@@ -431,7 +445,7 @@ export class ChatEngine {
       pushIndex: 0,
       inflight: 0,
       disp: { idx: 0, reveal: 0, doneAt: 0, pausedUntil: 0, emitted: "" },
-      pushed: 0,
+      publishedThrough: -1,
       timer: 0,
     };
     this.turn = turn;
@@ -654,15 +668,8 @@ export class ChatEngine {
 
   /** 用户实际看到的文本：已播完句全文 + 当前展示位的已显露字符。 */
   private seenText(turn: Turn): string {
-    const parts = turn.sentences
-      .slice(0, Math.min(turn.disp.idx, turn.sentences.length))
-      .map((s) => s.text);
     const active = turn.sentences[turn.disp.idx];
-    const cur = active ? active.text : "";
-    const units = Array.from(cur);
-    const n = Math.min(units.length, Math.floor(turn.disp.reveal));
-    if (n > 0) parts.push(units.slice(0, n).join(""));
-    return parts.join("");
+    return active ? turn.text.slice(0, active.start + visibleLength(active, turn.disp.reveal)) : turn.text;
   }
 
   /**
@@ -678,6 +685,7 @@ export class ChatEngine {
     turn.finished = true;
     turn.imageResult?.(false);turn.imageResult=undefined;
     turn.abort.abort();
+    if (turn.firstFrame !== undefined) cancelAnimationFrame(turn.firstFrame);
     clearInterval(turn.timer);
     turn.inflight = 0;
     this.safe(() => this.player.stop());
@@ -741,7 +749,6 @@ export class ChatEngine {
               if (ev.userSeq != null) turn.userMessage.seq=ev.userSeq;
             }
           }
-          turn.text += ev.text;
           this.pushSentence(turn, ev.text, ev.cues, ev);
           if(this.presentationPaused)this.applyPresentationVisibility();
         } else if(ev.t==='done') {
@@ -792,7 +799,11 @@ export class ChatEngine {
     identity: SentenceIdentity = {},
   ): void {
     if (turn.finished) return;
-    const item: SentItem = { text: sentence, tts: null, cues, cueIdx: 0, message:null };
+    const item: SentItem = {
+      text: sentence, start: turn.text.length, offsets: characterOffsets(sentence),
+      tts: null, cues, cueIdx: 0, message: null,
+    };
+    turn.text += sentence;
     turn.sentences.push(item);
     if (!sentence) return; // Ordered control-only units never enter history or speech.
     item.message = {
@@ -802,6 +813,17 @@ export class ChatEngine {
       runId: turn.runId ?? turn.id,source:"meeting",
       role:"assistant",text:"",at:new Date().toISOString(),
     };
+    if (turn.userMessage && turn.sentences.length === 1 && !this.presentationPaused && typeof requestAnimationFrame === "function") {
+      // Align the first visible prefix to paint. Start the regular cadence from
+      // that frame so a timer already due cannot reveal another prefix early.
+      clearInterval(turn.timer);
+      turn.firstFrame = requestAnimationFrame(() => {
+        turn.firstFrame = undefined;
+        if (this.turn !== turn || turn.finished) return;
+        turn.timer = setInterval(() => this.displayTick(turn), DISPLAY_TICK_MS);
+        this.displayTick(turn, true);
+      });
+    }
     if (turn.silentGame || this.voiceMuted || turn.audioAbort.signal.aborted) return;
     const cfg = getSettings();
     // Voice is optional; missing configuration is a valid text-only mode.
@@ -877,7 +899,7 @@ export class ChatEngine {
   }
 
   /** 播放 tick：逐字上屏 → 判切句 → 供 TTS 块 → 判收尾。 */
-  private displayTick(turn: Turn): void {
+  private displayTick(turn: Turn, firstFrame = false): void {
     if(turn.silentGame){this.maybeFinish(turn);return;}
     if(this.presentationPaused)return;
     if (this.turn !== turn || turn.finished) return;
@@ -895,20 +917,18 @@ export class ChatEngine {
       this.maybeFinish(turn);
       return;
     }
-    const fullText = active.text;
-
     // 逐字上屏：受文字速度封顶，不超过已产出长度。
-    const units = Array.from(fullText);
-    const target = units.length;
+    const target = active.offsets.length - 1;
     if (turn.disp.reveal < target) {
       const rate = charsPerSec(g.textSpeed);
       turn.disp.reveal =
         rate === Infinity
           ? target
           : Math.min(target, turn.disp.reveal + rate * (DISPLAY_TICK_MS / 1000));
+      if (firstFrame) turn.disp.reveal = Math.max(1, turn.disp.reveal);
       if (turn.disp.reveal >= target) turn.disp.doneAt = now;
     }
-    const shown = units.slice(0, Math.floor(turn.disp.reveal)).join("");
+    const shown = active.text.slice(0, visibleLength(active, turn.disp.reveal));
     if (shown !== turn.disp.emitted) {
       turn.disp.emitted = shown;
       this.lastDisplay = shown;
@@ -959,18 +979,21 @@ export class ChatEngine {
   private publishSeen(turn: Turn): void {
     const seen = this.seenText(turn);
     if (!seen) return;
-    if (turn.userMessage && !this.history.some(message => message.id === turn.userMessageId)) {
+    if (turn.publishedThrough < 0 && turn.userMessage && !this.history.some(message => message.id === turn.userMessageId)) {
       turn.userMessage.runId=turn.runId ?? turn.id;turn.userMessage.source="meeting";
       this.history.push(turn.userMessage);this.events.onUserMessage(turn.userMessage);
     }
-    for (let index=0;index<=turn.disp.idx && index<turn.sentences.length;index++) {
-      const item=turn.sentences[index]!;
-      const message=item.message;
+    // Earlier sentences are immutable. An interrupt can arrive midway through
+    // the active one, before a display callback has published its prefix.
+    for (let index = Math.max(0, turn.publishedThrough); index <= turn.disp.idx && index < turn.sentences.length; index++) {
+      const item = turn.sentences[index];
+      const message = item.message;
       if (!message) continue;
-      const text=index<turn.disp.idx ? item.text : Array.from(item.text).slice(0,Math.floor(turn.disp.reveal)).join("");
-      if (!text || message.text===text) continue;
-      message.text=text;
-      if (!this.history.some(existing => existing.id===message.id)) {this.history.push(message);turn.pushed++;}
+      const text = index < turn.disp.idx ? item.text : item.text.slice(0, visibleLength(item, turn.disp.reveal));
+      if (!text || message.text === text) continue;
+      if (!message.text && !this.history.some(existing => existing.id === message.id)) this.history.push(message);
+      message.text = text;
+      turn.publishedThrough = index;
       this.events.onSentence(message);
     }
   }
