@@ -32,7 +32,7 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Missing loopback listener');
     Object.assign(settings.llm, {url: 'http://127.0.0.1:' + address.port, key: '', model: 'synthetic'});
-    Object.assign(settings.general, {lang: 'zh', voiceInput: false, textSpeed: 100, sentenceSpeed: 55});
+    Object.assign(settings.general, {lang: 'zh', voiceInput: false, phonePresentation: 'closed', textSpeed: 100, sentenceSpeed: 55});
     Object.assign(settings.tts, {engine: 'gpt-sovits', url: 'http://127.0.0.1:' + address.port, voice: 'fixture.wav'});
     await writeState(request, config);
     await page.setViewportSize({width: 1440, height: 900});
@@ -66,8 +66,13 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
       expect((await permit).postDataJSON().eventId).toEqual(entry.eventId);
       await expect.poll(() => speech).toEqual([entry.text]);
     }
+    // Startup debounces a settings write. Finish it before the fixture restores
+    // the previous profile, or the closed loopback provider could leak to the next test.
+    const reloadedState = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/state' && response.request().method() === 'PUT');
     await page.reload();
     await expect(entries.locator('.bl-text')).toHaveText(fixture.sentences);
+    expect((await reloadedState).ok()).toBe(true);
   } finally {
     await writeState(request, previous);
     provider.closeAllConnections();

@@ -49,7 +49,7 @@ test("a local chat changes the saved audio and both language preferences", async
     if (!address || typeof address === "string") throw new Error("Test model has no port");
     const state = structuredClone(previous) as unknown as PersistedState;
     state.settings.llm = { ...state.settings.llm, url: `http://127.0.0.1:${address.port}` };
-    Object.assign(state.settings.general, { lang: "zh", chatLang: "auto", musicMuted: true, voiceMuted: true });
+    Object.assign(state.settings.general, { lang: "zh", chatLang: "auto", phonePresentation: "closed", musicMuted: true, voiceMuted: true });
     await writeState(request, state as unknown as Record<string, unknown>);
     await page.addInitScript(() => {
       const start = AudioBufferSourceNode.prototype.start;
