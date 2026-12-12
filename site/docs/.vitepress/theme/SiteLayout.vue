@@ -43,7 +43,14 @@ async function navigate(href: string, scrollPosition?: number) {
     bypass = true
     await router.go(href)
     await nextTick()
-    if (scrollPosition !== undefined && id === navigation) window.scrollTo({ top: scrollPosition, behavior: 'instant' as ScrollBehavior })
+    if (scrollPosition === undefined || !mounted || id !== navigation) return
+    const restore = () => window.scrollTo({ top: scrollPosition, behavior: 'instant' as ScrollBehavior })
+    restore()
+    // VitePress queues a hash jump on the next frame. Restore the exact
+    // reading offset after it, provided this history entry is still current.
+    if (location.hash) requestAnimationFrame(() => {
+      if (mounted && id === navigation && location.href === href) restore()
+    })
   }
   if (target !== currentTab && document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const current = transition = document.startViewTransition(update)

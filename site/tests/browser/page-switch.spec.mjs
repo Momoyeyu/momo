@@ -118,3 +118,33 @@ test('reduced motion: initial routes, locale changes and the cursor avoid unsoli
   expect(await page.evaluate(() => window.tabSlides)).toEqual([])
   expect(await page.getByTestId('nav-indicator').evaluate(el => getComputedStyle(el).transitionDuration)).toBe('0s')
 })
+
+test('desktop: returning to an anchored chapter keeps the precise reading offset', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto('./')
+  await page.evaluate(() => document.fonts.ready)
+  const link = page.locator('#memory .text-link')
+  await expect(link).toBeVisible()
+  // Choose a position distinct from the chapter anchor so two different
+  // scrolling implementations cannot pass by coincidentally landing together.
+  await expect(page.getByTestId('nav-indicator')).toHaveAttribute('data-ready', 'true')
+  const reading = await page.evaluate(() => {
+    // Record the chapter in the URL without starting an initial smooth scroll.
+    // The back navigation still runs the real router's hash positioning.
+    history.replaceState(history.state, '', '#memory')
+    const anchor = document.querySelector('#memory')
+    const top = scrollY + anchor.getBoundingClientRect().top
+    window.scrollTo({ top: top + 120, behavior: 'instant' })
+    const y = scrollY
+    return { y, top }
+  })
+  expect(Math.abs(reading.y - reading.top - 120)).toBeLessThan(1)
+  await link.click()
+  await expect(page).toHaveURL(/help\/data$/)
+  await settled(page)
+  await page.goBack()
+  await expect(page).toHaveURL(/#memory$/)
+  await settled(page)
+  expect(await page.evaluate(() => history.state.scrollPosition)).toBe(reading.y)
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(reading.y)
+})
