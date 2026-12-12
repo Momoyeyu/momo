@@ -15,14 +15,31 @@ async function hash(data: Uint8Array<ArrayBuffer>): Promise<string> {
   ).join("");
 }
 export async function exportData(): Promise<Blob> {
+  const originals = Object.entries(await allBlobs()).filter(
+    ([id]) => !id.endsWith(":thumb"),
+  );
   const response = await apiFetch(command("archive.export"));
+  // With only the built-in avatar the backend ZIP is already complete. No
+  // JavaScript copies of the database, manifest or audio are needed.
+  if (
+    !originals.length &&
+    response.headers.get("content-type") === "application/zip"
+  ) {
+    const file = await response.blob();
+    const length = response.headers.get("content-length");
+    if (
+      !file.size ||
+      file.size > LIMIT ||
+      (length !== null && file.size !== Number(length))
+    )
+      throw Error("Invalid backup length");
+    return file;
+  }
   const zip = await loadArchive(await response.arrayBuffer());
   const manifest: Manifest = JSON.parse(
     await zip.file("manifest.json")!.async("string"),
   );
-  for (const [id, blob] of Object.entries(await allBlobs())) {
-    // Thumbnails are derived previews, while only original ZIPs are portable models.
-    if (id.endsWith(":thumb")) continue;
+  for (const [id, blob] of originals) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id))
       throw new Error("Invalid model identifier");
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -30,14 +47,29 @@ export async function exportData(): Promise<Blob> {
     zip.file(name, bytes, { createFolders: false });
     manifest.files[name] = { size: bytes.length, sha256: await hash(bytes) };
   }
-  if (Object.values(manifest.files).reduce((n, f) => n + f.size, 0) > LIMIT)
+  const manifestJson = JSON.stringify(manifest);
+  const size = Object.values(manifest.files).reduce(
+    (sum, entry) => sum + entry.size,
+    0,
+  );
+  if (
+    Object.keys(manifest.files).length >= 2048 ||
+    size + new TextEncoder().encode(manifestJson).length > LIMIT
+  )
     throw new Error("Archive exceeds size limit");
-  zip.file("manifest.json", JSON.stringify(manifest));
-  return zip.generateAsync({ type: "blob", compression: "DEFLATE" });
+  zip.file("manifest.json", manifestJson);
+  const output = await zip.generateAsync({
+    type: "blob",
+    compression: "DEFLATE",
+  });
+  if (output.size > LIMIT) throw new Error("Archive exceeds size limit");
+  return output;
 }
-export async function importData(file: File): Promise<void> {
-  if (file.size > LIMIT) throw new Error("Archive exceeds size limit");
-  await apiFetch(command("archive.validate"), { body: file });
+
+type VerifiedEntry = { name: string; size: number; sha256: string };
+
+async function extractModels(file: File, verified?: VerifiedEntry[]) {
+  if (verified?.length === 0) return {};
   const zip = await loadArchive(file);
   const metadata = zip.file("manifest.json");
   if (!metadata) throw new Error("Missing archive manifest");
@@ -53,7 +85,17 @@ export async function importData(file: File): Promise<void> {
     Object.values(manifest.files).reduce((n, f) => n + f.size, 0) > LIMIT
   )
     throw new Error("Unsupported archive");
-  const models: Record<string, Blob> = {};
+  const models: Record<string, Blob> = Object.create(null);
+  const checked =
+    verified && new Map(verified.map((item) => [item.name, item]));
+  if (
+    verified &&
+    checked &&
+    (checked.size !== verified.length ||
+      checked.size !==
+        names.filter((name) => name.startsWith("avatars/")).length)
+  )
+    throw Error("Invalid avatar inventory");
   for (const name of names) {
     const expected = manifest.files[name];
     if (
@@ -66,18 +108,37 @@ export async function importData(file: File): Promise<void> {
       expected.size > LIMIT
     )
       throw new Error("Invalid archive path");
-    const bytes = new Uint8Array(await zip.file(name)!.async("uint8array"));
+    const avatar = name.startsWith("avatars/");
+    if (checked) {
+      if (!avatar) continue; // Already hashed in the worker and checked again during the swap.
+      const entry = checked.get(name);
+      if (entry?.sha256 !== expected.sha256 || entry?.size !== expected.size)
+        throw Error("Mismatched avatar inventory");
+    }
+    const bytes = await zip.file(name)!.async("uint8array");
     if (
       bytes.length !== expected.size ||
-      (await hash(bytes)) !== expected.sha256
+      (await hash(bytes as Uint8Array<ArrayBuffer>)) !== expected.sha256
     )
       throw new Error("Archive integrity check failed");
-    if (name.startsWith("avatars/")) {
+    if (avatar) {
       const match = /^avatars\/([a-zA-Z0-9_-]{1,128})\.zip$/.exec(name);
       if (!match) throw new Error("Invalid model identifier");
-      models[match[1]] = new Blob([bytes]);
+      models[match[1]] = new Blob([bytes as Uint8Array<ArrayBuffer>]);
     }
   }
+  return models;
+}
+
+export async function importData(file: File): Promise<void> {
+  if (file.size > LIMIT) throw new Error("Archive exceeds size limit");
+  const response = await apiFetch(command("archive.validate"), { body: file });
+  const { verifiedAvatars } = (await response.json()) as {
+    verifiedAvatars?: VerifiedEntry[];
+  };
+  if (verifiedAvatars !== undefined && !Array.isArray(verifiedAvatars))
+    throw Error("Invalid avatar inventory");
+  const models = await extractModels(file, verifiedAvatars);
   // IDB commits first; backend stages and rolls back independently on failure.
   const previous = await allBlobs();
   await replaceBlobs(models);

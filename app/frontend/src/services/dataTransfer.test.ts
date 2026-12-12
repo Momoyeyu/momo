@@ -91,3 +91,74 @@ it("does not open or change browser model storage after server validation reject
   expect(allBlobs).not.toHaveBeenCalled();
   expect(replaceBlobs).not.toHaveBeenCalled();
 });
+
+it("passes a complete built-in-only ZIP through without decoding or re-encoding it", async () => {
+  const backup = await fixture();
+  vi.mocked(allBlobs).mockResolvedValue({
+    "stale:thumb": new Blob(["generated"]),
+  });
+  const incoming = new Response(backup, {
+    headers: {
+      "content-type": "application/zip",
+      "content-length": String(backup.size),
+    },
+  });
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(incoming)
+    .mockResolvedValueOnce(Response.json({ ok: true, verifiedAvatars: [] }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  const read = vi.spyOn(JSZip, "loadAsync");
+  try {
+    const result = await exportData();
+    expect(await result.arrayBuffer()).toEqual(await backup.arrayBuffer());
+    await importData(new File([result], "builtin.zip"));
+    expect(read).not.toHaveBeenCalled();
+    expect(replaceBlobs).toHaveBeenCalledWith({});
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("rejects an incomplete backend stream instead of offering a truncated backup", async () => {
+  vi.mocked(allBlobs).mockResolvedValue({});
+  vi.mocked(apiFetch).mockResolvedValue(
+    new Response("abc", {
+      headers: { "content-type": "application/zip", "content-length": "456" },
+    }),
+  );
+  await expect(exportData()).rejects.toThrow("Invalid backup length");
+});
+
+it("checks avatar hashes against the worker inventory before any browser write", async () => {
+  vi.mocked(allBlobs).mockResolvedValue({ custom: new Blob(["fixture"]) });
+  vi.mocked(apiFetch).mockResolvedValueOnce(new Response(await fixture()));
+  const backup = await exportData();
+  const original = new File([backup], "avatar.zip");
+  const name = "avatars/custom.zip";
+  vi.mocked(apiFetch).mockResolvedValueOnce(
+    Response.json({
+      ok: true,
+      verifiedAvatars: [{ name, size: 7, sha256: "altered" }],
+    }),
+  );
+  await expect(importData(original)).rejects.toThrow(
+    "Mismatched avatar inventory",
+  );
+  expect(replaceBlobs).not.toHaveBeenCalled();
+  const archive = await JSZip.loadAsync(await backup.arrayBuffer());
+  const manifest = JSON.parse(
+    await archive.file("manifest.json")!.async("string"),
+  );
+  vi.mocked(apiFetch)
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        verifiedAvatars: [{ name, ...manifest.files[name] }],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  await importData(original);
+  expect(await vi.mocked(replaceBlobs).mock.calls[0][0].custom.text()).toBe(
+    "fixture",
+  );
+});

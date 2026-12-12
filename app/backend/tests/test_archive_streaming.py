@@ -72,7 +72,14 @@ def test_cross_runtime_routes_stream_the_original_zip_format_without_buffering_e
     for route in ("/api/data/validate", "/api/data/import"):
         assert client.post(route, content=corrupted).status_code == 400
         assert state.read_state() == {"keep": True}
-    assert client.post("/api/data/validate", content=incoming).status_code == 200
+    verified = client.post("/api/data/validate", content=incoming)
+    assert verified.status_code == 200
+    avatar = b"browser-owned" * 50_000
+    assert verified.json() == {"ok": True, "verifiedAvatars": [
+        {"name": "avatars/test.zip", "size": len(avatar), "sha256": archive.digest(avatar)}
+    ]}
+    without_models = client.post("/api/data/validate", content=response.content)
+    assert without_models.json() == {"ok": True, "verifiedAvatars": []}
     assert state.read_state() == {"keep": True}
     assert client.post("/api/data/import", content=incoming).status_code == 200
     assert state.section("general")["lang"] == "ja"

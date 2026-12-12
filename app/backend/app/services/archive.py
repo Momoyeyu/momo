@@ -167,7 +167,8 @@ def _read_archive(raw: bytes | BinaryIO, *, stage: Path | None = None, collect=F
     source.seek(0)
     files = {}
     with zipfile.ZipFile(source) as archive:
-        for name, expected in _inventory(archive).items():
+        records = _inventory(archive)
+        for name, expected in records.items():
             info = archive.getinfo(name)
             if not isinstance(expected, dict) or info.file_size != expected.get("size"):
                 raise ValueError("Archive integrity check failed")
@@ -177,7 +178,7 @@ def _read_archive(raw: bytes | BinaryIO, *, stage: Path | None = None, collect=F
                     raise ValueError("Archive integrity check failed")
                 if collect:
                     files[name] = target.getvalue()
-    return files
+    return files if collect else records
 
 
 def validate(raw):
@@ -185,8 +186,11 @@ def validate(raw):
     return _read_archive(raw, collect=True)
 
 
-def verify_file(source: BinaryIO) -> None:
-    _read_archive(source)
+def verify_file(source: BinaryIO) -> list[dict]:
+    """Return only the verified records the IndexedDB owner needs to extract."""
+    records = _read_archive(source)
+    return [{"name": name, "size": item["size"], "sha256": item["sha256"]}
+            for name, item in records.items() if name.startswith("avatars/")]
 
 
 def _withdraw_extensions():

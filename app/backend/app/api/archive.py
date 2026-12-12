@@ -90,11 +90,13 @@ async def _upload(request: Request, operation):
             return operation(stream)
 
         try:
-            await _run_io(process)
+            result = await _run_io(process)
         except HTTPException:
             raise
         except Exception:
             raise HTTPException(400, "Invalid or incompatible data archive") from None
+    if result is not None:
+        return {"ok": True, "verifiedAvatars": result}
     return {"ok": True}
 
 
