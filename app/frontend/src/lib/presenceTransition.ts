@@ -2,7 +2,7 @@
 export const ENTRY_MS = 1300;
 export const PRESENCE_URL = '/brand/momo-presence-v2.webp';
 // Shared with Title so the first particle frame exactly follows the portrait.
-export const TITLE_PRESENCE = {left:.44,top:.08,width:.62};
+export const TITLE_PRESENCE = {left:.448,top:.054,width:.524};
 export const INKS = ['#e7be77', '#f3ecdf', '#615569'];
 export const GLYPHS = ['0', '1', '╱', '─', '·', '╲', '+', '░'];
 export type InkCell = {id:number; u:number; v:number; ink:number; seed:number; targetU:number; targetV:number};

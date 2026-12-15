@@ -33,9 +33,10 @@ test('desktop startup asks once, waits for system access, and saves the user dec
   const enable = guide.getByRole('button', {name:'启用桌面访问'});
   await expect(enable).toBeDisabled();
   expect(requests).toEqual([]);
-  await guide.getByRole('button', {name:'去授权'}).first().click();
+  await guide.getByRole('button', {name:'屏幕录制 去授权', exact:true}).click();
   await expect(enable).toBeDisabled();
-  await guide.getByRole('button', {name:'去授权'}).click();
+  await expect(guide.getByRole('button', {name:'屏幕录制 去授权', exact:true})).toHaveCount(0);
+  await guide.getByRole('button', {name:'辅助功能 去授权', exact:true}).click();
   await expect(enable).toBeEnabled();
   await enable.click();
   await expect(guide).toHaveCount(0);

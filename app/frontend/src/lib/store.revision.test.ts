@@ -187,3 +187,27 @@ it("does not replace the logged-in model until the first-meeting save succeeds",
   expect(patchState).toHaveBeenLastCalledWith(1, { llm: candidate }, signal);
   expect(Array.from(storage.values()).join("")).not.toContain("secret");
 });
+
+it("registers portrait IDs once and preserves a newer selection when registration races with an import", async () => {
+  const legacy = snapshot(11);
+  const live = legacy.state.avatars[2];
+  live.resources = { expressions: [], motions: [] };
+  legacy.state.avatars = [live];
+  legacy.state.avatarId = "builtin";
+  const concurrent = structuredClone(legacy);
+  concurrent.revision = 12;
+  concurrent.state.avatars.push({...live,id:"av_manual",name:"Mine",fileName:"model.zip",builtin:false});
+  concurrent.state.avatarId = "av_manual";
+  const {store} = await editor();
+  vi.mocked(fetchState).mockResolvedValueOnce(legacy).mockResolvedValueOnce(concurrent);
+  vi.mocked(patchState).mockResolvedValueOnce("conflict").mockResolvedValueOnce(13);
+  await store.bootPersist();
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenCalledTimes(2);
+  expect(patchState).toHaveBeenNthCalledWith(1,11,{avatarId:"momo-k1",avatars:expect.any(Array)});
+  const patch = vi.mocked(patchState).mock.calls[1][1];
+  expect(Object.keys(patch)).toEqual(["avatars"]);
+  expect(patch.avatars!.slice(-2)).toEqual(concurrent.state.avatars);
+  expect(store.getAvatarId()).toBe("av_manual");
+  expect(store.getAvatars().map(a=>a.id)).toEqual(["momo-k1","momo-k2","builtin","av_manual"]);
+});

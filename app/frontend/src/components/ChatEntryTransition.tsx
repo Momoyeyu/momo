@@ -2,6 +2,7 @@ import {useEffect,useRef} from 'react';
 import {ENTRY_MS,PRESENCE_URL,INKS,GLYPHS,ease,inkCells,inkFrame,presenceRect} from '../lib/presenceTransition';
 import '../styles/presence-entry.css';
 import {gridReveal} from '../lib/gridReveal';
+import rooftops from '../art/rooftops.webp';
 
 /** Only the decoration owns a clock; the real room and avatar stay underneath. */
 export default function ChatEntryTransition({onComplete}:{onComplete:()=>void}) {
@@ -24,6 +25,7 @@ export default function ChatEntryTransition({onComplete}:{onComplete:()=>void}) 
     if(!context||document.hidden||reduced.matches)finish();
     else {
       const figure=new Image();figure.src=PRESENCE_URL;
+      const sky=new Image();sky.src=rooftops;
       void figure.decode().then(()=>{
         if(stopped)return;
         const sample=document.createElement('canvas');sample.width=80;sample.height=120;
@@ -38,7 +40,7 @@ export default function ChatEntryTransition({onComplete}:{onComplete:()=>void}) 
         if(!letters){finish();return;}
         letters.font='12px monospace';letters.textAlign='center';letters.textBaseline='middle';
         INKS.forEach((ink,row)=>{letters.fillStyle=ink;GLYPHS.forEach((glyph,col)=>letters.fillText(glyph,col*14+7,row*18+9));});
-        const background=getComputedStyle(canvas).getPropertyValue('--bg').trim()||'#18151f';
+        const background=getComputedStyle(canvas).getPropertyValue('--ink-stage').trim()||'#211b2b';
         let width=0,height=0,ratio=1;
         const resize=()=>{
           if(stopped)return;
@@ -55,6 +57,10 @@ export default function ChatEntryTransition({onComplete}:{onComplete:()=>void}) 
           const p=Math.max(0,Math.min(1,(now-start)/ENTRY_MS));
           context.setTransform(ratio,0,0,ratio,0,0);context.clearRect(0,0,width,height);
           context.globalAlpha=1-ease(.85,1,p);context.fillStyle=background;context.fillRect(0,0,width,height);
+          if (p<.33 && sky.complete && sky.naturalWidth) {
+            context.globalAlpha=1-ease(.015,.33,p);
+            context.drawImage(sky,0,0,width,height);
+          }
           context.globalAlpha=1;
           // A diagonal print front opens holes onto the actual live room.
           const columns=64,rows=36,bw=width/columns,bh=height/rows;
@@ -64,12 +70,12 @@ export default function ChatEntryTransition({onComplete}:{onComplete:()=>void}) 
             if(reveal)context.clearRect(col*bw,row*bh,bw*reveal+1/ratio,bh*reveal+1/ratio);
           }
           const source=presenceRect(width,height);
-          context.globalAlpha=.2*(1-ease(.07,.3,p));
+          context.globalAlpha=1-ease(.05,.29,p);
           if(context.globalAlpha>0)context.drawImage(figure,source.left,source.top,source.width,source.height);
           for(const cell of cells){
             const frame=inkFrame(cell,p,width,height);
             if(frame.alpha<.01||frame.x<-20||frame.x>width+20||frame.y<-20||frame.y>height+20)continue;
-            context.globalAlpha=frame.alpha*(cell.ink===2?.2:.55);
+            context.globalAlpha=frame.alpha*(cell.ink===2?.42:.86);
             context.drawImage(atlas,(cell.id%GLYPHS.length)*14,cell.ink*18,14,18,frame.x-4,frame.y-5,8,10);
           }
           context.globalAlpha=1;

@@ -172,13 +172,16 @@ test('typing before the model loads resolves the name without a late scripted in
   await meeting.attach(page);
   let releaseModel!:()=>void;
   const modelGate=new Promise<void>(resolve=>{releaseModel=resolve;});
-  await page.route('**/live2d/hiyori/Hiyori.model3.json', async route => {
+  let requested=false;
+  await page.route('**/portraits/k1/listen.webp', async route => {
+    requested=true;
     await modelGate;await route.continue();
   });
   await launch(page);
   await waitForChatReady(page);
   await page.locator('.input-row input').fill('叫我小星');
   await page.locator('.input-row input').press('Enter');
+  expect(requested).toBe(true);
   releaseModel();
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
   const live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);

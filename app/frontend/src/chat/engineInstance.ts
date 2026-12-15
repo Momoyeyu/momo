@@ -1,4 +1,4 @@
-// ChatEngine 应用级单例：与 Live2DStage 同生命周期。
+// ChatEngine 应用级单例：与 AvatarStage 同生命周期。
 // Chat 页挂载时 attach 自己的事件回调，卸载时 detach；
 // 引擎本体跨页面存活——离开 chat 页（如打开 backlog）回合仍在推进，
 // 已落账历史随时可通过 engine.history 读取。

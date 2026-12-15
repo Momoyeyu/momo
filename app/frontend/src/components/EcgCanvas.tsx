@@ -15,7 +15,7 @@ import { drawGrid } from "../lib/grid";
 type SceneKind = "ecg" | "rings" | "ghost";
 type BeatKind = "normal" | "pvc";
 
-const BG = "#16121a"; // var(--bg)
+const BG = "#000"; // Zero light when composited over the rooftops in screen mode.
 const CORE = "#fdf3d8"; // 迹线白热核心
 const GLOW = "234,182,84"; // var(--accent) 的 RGB，磷光晕
 const ECHO = "176,164,143"; // var(--text-dim)，重影去饱和
@@ -145,7 +145,7 @@ export default function EcgCanvas() {
     let ringsShown = 0; // rings 场景已搏次数
 
     const resize = (): void => {
-      const dpr = Math.min(devicePixelRatio || 1, 2);
+      const dpr = Math.min(devicePixelRatio || 1, 1.5);
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       canvas.width = Math.max(1, Math.round(w * dpr));

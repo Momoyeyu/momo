@@ -1,3 +1,4 @@
+import { DEFAULT_AVATAR } from "../portraits/cast";
 import type { SettingsPatch } from "../../../contracts/settings";
 import type { GeneralConfig, McpExtension, PersistedState } from "./types";
 
@@ -84,6 +85,6 @@ export function rebase(
   return {
     settings: unchanged ? settings : next,
     avatars,
-    avatarId: avatars.some(avatar => avatar.id === avatarId) ? avatarId : "builtin",
+    avatarId: avatars.some(avatar => avatar.id === avatarId) ? avatarId : DEFAULT_AVATAR,
   };
 }

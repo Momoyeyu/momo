@@ -1,10 +1,11 @@
 /** Renderer projection of committed settings plus the player's uncommitted edits. */
 import type { AvatarMeta, GeneralConfig, LlmConfig, PersistedState, Settings, SettingsReceipt } from "./types";
-import { defaults, DEFAULT_SETTINGS, normalize, SPEAKER_NAME } from "./settingsSchema";
+import { avatarRegistration, defaults, DEFAULT_SETTINGS, normalize, SPEAKER_NAME } from "./settingsSchema";
+import type { SettingsPatch } from "../../../contracts/settings";
 import { changesSince, rebase } from "./settingsDraft";
 import { fetchState, patchState, putState, type StateSnapshot } from "../services/stateClient";
 
-export { AVATAR_BUILTIN, SPEAKER_NAME } from "./settingsSchema";
+export { SPEAKER_NAME } from "./settingsSchema";
 export type { PersistedState };
 
 const STORAGE_KEY = "momo-web.v1";
@@ -37,6 +38,7 @@ function startupState(): PersistedState {
 
 let state = startupState();
 let importingLegacy = false;
+let installedAvatars: SettingsPatch = {};
 let committed = state;
 let revision: number | null = null;
 let latestEvent = -1;
@@ -82,6 +84,7 @@ function accept(snapshot: StateSnapshot) {
   const raw = settingsTurnDone && revision === null
     ? { ...snapshot.state, avatars: committed.avatars }
     : snapshot.state;
+  installedAvatars = revision === null ? {} : avatarRegistration(raw);
   project(normalize(raw));
   needsRefresh = false;
 }
@@ -99,6 +102,7 @@ async function refresh(signal?: AbortSignal): Promise<boolean> {
 /** A local acknowledgment only clears the values that were actually submitted. */
 function acknowledge(snapshot: PersistedState) {
   committed = snapshot;
+  installedAvatars = {};
   if (importingLegacy) {
     importingLegacy = false;
     cacheLocale(state.settings.general.lang);
@@ -116,7 +120,9 @@ async function saveSnapshot(): Promise<boolean> {
     if (revision === null) {
       if (!await putState({ ...passthrough, ...snapshot })) return false;
     } else {
-      const patch = changesSince(committed, snapshot);
+      // Computed from the most recent raw revision. A conflict must re-evaluate
+      // the default and any concurrent import before retrying registration.
+      const patch = { ...installedAvatars, ...changesSince(committed, snapshot) };
       if (Object.keys(patch).length) {
         const result = await patchState(revision, patch);
         if (result === null) {
@@ -176,13 +182,11 @@ export async function bootPersist(): Promise<void> {
   if (importingLegacy) committed = defaults();
   accept(snapshot);
   // Retain only the startup locale. Model keys and MCP headers belong to the core.
-  if (importingLegacy) {
+  if (!importingLegacy) cacheLocale(state.settings.general.lang);
+  if (importingLegacy || installedAvatars.avatars) {
     saveInFlight = saveSnapshot();
     await saveInFlight;
-  } else {
-    cacheLocale(state.settings.general.lang);
-    if (Object.keys(pending).length || revision === null) remoteSave();
-  }
+  } else if (Object.keys(pending).length || revision === null) remoteSave();
   refreshEvents();
 }
 

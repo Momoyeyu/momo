@@ -113,12 +113,16 @@ export default function Settings() {
     <header className="config-header">
       <DialogBackButton page onClick={() => navigate(back)}/>
       <h1>{t('settings.title')}</h1>
+      <div className="config-bookmarks" aria-hidden="true">
+        {chapters.map(id => <i key={id} data-current={active === id || undefined}/>)}
+      </div>
     </header>
     <div className="config-layout">
       <nav className="config-index" aria-label={t('settings.title')}>{chapters.map(id => <Button key={id} data-intro={'tab-' + id}
         aria-controls={'config-' + id} aria-current={active === id ? 'location' : undefined} className={active === id ? 'active' : ''} onClick={() => jump(id)}>{t('config.' + id)}</Button>)}</nav>
       <div className="config-scroll" ref={scroll} onScroll={track}>
-        {chapters.map(id => <section key={id} data-chapter={id} id={'config-' + id} aria-labelledby={'heading-' + id}>
+        {chapters.map(id => <section key={id} data-chapter={id} data-current={active === id || undefined}
+          id={'config-' + id} aria-labelledby={'heading-' + id}>
           <h2 id={'heading-' + id}>{t('config.' + id)}</h2><Surface className="config-card">{content[id]}</Surface>
         </section>)}
       </div>

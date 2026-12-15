@@ -24,7 +24,7 @@ async function fixture(page: Page, waitForState: Promise<void> = Promise.resolve
   });
 }
 
-for (const asset of ['/stage/stage-room.jpg', '/live2d/hiyori/Hiyori.model3.json']) {
+for (const asset of ['/stage/stage-room.jpg', '/portraits/k1/listen.webp']) {
 test(`title crossfades independently of ${asset}, then settings guidance is available`, async ({page}, info) => {
   await fixture(page, Promise.resolve(), 'zh', true);
   let releaseRoom!:()=>void;
@@ -64,7 +64,7 @@ test(`title crossfades independently of ${asset}, then settings guidance is avai
 
 test('unavailable first-launch artwork falls back without trapping the configuration', async ({page}) => {
   await fixture(page, Promise.resolve(), 'zh', true);
-  await page.route('**/live2d/hiyori/Hiyori.model3.json', route=>route.abort());
+  await page.route('**/portraits/k1/listen.webp', route=>route.abort());
   await page.route('**/stage/stage-room.jpg', route=>route.abort());
   await page.goto('/');
   await expect(page.locator('#startup')).toHaveCount(0);
@@ -77,9 +77,11 @@ test('a stalled model has a bounded startup wait', async ({page}) => {
   await fixture(page, Promise.resolve(), 'zh', true);
   let release!:()=>void;
   const stalled = new Promise<void>(resolve=>{release=resolve;});
-  await page.route('**/live2d/hiyori/Hiyori.model3.json', async route=>{await stalled;await route.abort();});
+  let requested=false;
+  await page.route('**/portraits/k1/listen.webp', async route=>{requested=true;await stalled;await route.abort();});
   try {
     await page.goto('/', {waitUntil:'domcontentloaded'});
+    await expect.poll(()=>requested).toBe(true);
     await expect(page.locator('#startup')).toHaveCount(0, {timeout:6000});
     await expect(page.locator('.title-screen')).toBeVisible();
     await page.locator('[data-intro=settings]').click();

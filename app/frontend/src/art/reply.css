@@ -1,0 +1,142 @@
+/* All surfaces continue to use the player's dialogue opacity. The paper
+   edge marks are inset, so the drawer and the pet retain their hit areas. */
+:root {
+  --sky-edge: rgba(244,223,200,.39);
+  --sky-shadow: rgba(11,7,19,.34);
+  --dialog-ink: 31,24,38;
+}
+.chat-page .dialog-box, .dialog-preview .dialog-box {
+  isolation:isolate;
+  border-color:var(--sky-edge);
+  border-radius:6px;
+  box-shadow:3px 4px var(--sky-shadow);
+  background-color:rgba(var(--dialog-ink),var(--dialog-alpha,.66));
+}
+.chat-page .dialog-box::before,.dialog-preview .dialog-box::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  border-radius:inherit;
+  background:var(--sky-grain);
+  opacity:calc(var(--dialog-alpha,.66)*.82);
+  mix-blend-mode:soft-light;
+  z-index:-1;
+}
+.dialog-box::after {
+  content:"";position:absolute;inset:7px auto 7px 5px;width:7px;
+  pointer-events:none;
+  color:var(--ink-paper);
+  background:var(--ink-holes) left center / 7px 10px repeat-y;
+  opacity:.46;
+}
+.dialog-box .nameplate {
+  position:relative;isolation:isolate;
+  padding:0 9px;
+  color:var(--ink-base);
+  letter-spacing:.04em;
+  border-radius:0;
+}
+.dialog-box .nameplate::before {
+  content:"";inset:0;position:absolute;opacity:1;
+  z-index:-1; margin:0;
+  background:var(--sky-grain),var(--ink-yellow);
+  background-blend-mode:multiply;
+  clip-path:var(--ink-tab-clip);
+}
+.dialog-box .nameplate::after {content:none}
+.dialog-box .terminal-input-prompt {color:var(--ink-mint)}
+.dialog-box .terminal-output-prompt {color:var(--ink-yellow);opacity:1}
+.dialog-box .terminal-output-text {text-shadow:0 1px 4px var(--ink-carbon)}
+.dialog-box .input-row {position:relative; border-top:1px dashed var(--sky-edge)}
+.dialog-box .input-row::before {
+  content:"";position:absolute;left:0;right:0;height:2px;top:-2px;pointer-events:none;
+  background:linear-gradient(to right,var(--sky-player),var(--sky-frost) 48%,transparent);
+  transform:scaleX(.06);transform-origin:left;opacity:.6;
+  transition:transform .42s var(--print-ease),opacity .26s;
+}
+.dialog-box .input-row:focus-within::before {opacity:1;transform:scaleX(.65)}
+.dialog-box .input-row input {caret-color:var(--ink-mint)}
+.dialog-box .input-row input::placeholder {color:var(--text-dim)}
+.dialog-box .input-row .send-btn:not(:disabled,.is-stopping) {
+  color:var(--ink-base);
+  border-color:transparent;
+  background:var(--sky-grain),var(--ink-mint);
+}
+.chat-page .chat-toolbar {
+  background:var(--sky-grain),var(--sky-veil);
+  background-blend-mode:soft-light;
+  border-color:var(--sky-edge);
+  border-radius:var(--r-sm);
+  box-shadow:3px 4px var(--sky-shadow);
+}
+.chat-toolbar .tb {color:var(--ink-paper)}
+.chat-toolbar .tb svg {transition:transform .25s var(--print-ease)}
+.chat-toolbar .tb:is(:hover,:focus-visible):enabled svg {transform:scale(1.12)}
+.chat-toolbar .tb:is(:hover,:focus-visible,.is-active):enabled {
+  background:var(--sky-grain),var(--ink-yellow);
+  background-blend-mode:multiply;
+  border-radius:var(--r-xs);
+  color:var(--ink-base);
+}
+.chat-toolbar .tb::before {
+  content:"";position:absolute;top:22%;bottom:22%;right:-8px;width:5px;
+  background:var(--ink-yellow);
+  clip-path:polygon(0 0,100% 10%,80% 100%,0 88%);
+  transform:scaleY(0);transition:transform .25s var(--print-ease);
+}
+.chat-toolbar .tb:is(:hover,:focus-visible,.is-active):enabled::before {transform:scaleY(1)}
+.chat-page .chat-status:is(.status-thinking,.status-listening) .dot {background:var(--ink-mint)}
+.chat-page .chat-status {color:var(--ink-paper)}
+.reply-light {
+  display:flex;align-items:center;width:min(17%,142px);height:19px;
+  margin-left:auto;pointer-events:none;color:var(--sky-reply);
+}
+.reply-light svg {width:100%;height:100%;overflow:visible}
+.reply-light[data-beat=idle] {opacity:.85}
+.reply-light:is([data-beat=thinking],[data-beat=listening],[data-beat=phone]) {color:var(--sky-player)}
+.chat-page:is([inert],.has-phone,.pet-dialog-collapsed) .reply-light,
+.desktop-pet .reply-light,.desktop-pet .dialog-box::after {display:none}
+@media(prefers-reduced-motion:no-preference){
+  .chat-page[data-channel=thinking] .input-row::before {animation:reply-call 1s var(--print-ease) both}
+  .chat-page[data-channel=speaking] .input-row::before {animation:reply-return 1.2s var(--print-ease) both}
+  .reply-light[data-beat=thinking] .reply-mark {animation:mark-out 1.2s var(--print-ease) both}
+  .reply-light[data-beat=speaking] .reply-mark {animation:mark-home 1.2s var(--print-ease) both}
+  .reply-light[data-beat=listening] .reply-curl {animation:listen-pulse 1.6s ease-in-out infinite both}
+  .reply-light[data-beat=phone] .reply-fold {animation:mark-out .94s var(--print-ease) both}
+}
+@keyframes mark-out {from{transform:translateX(-135px);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes mark-home {from{transform:translateX(135px);opacity:0}to{transform:translateX(0);opacity:1}}
+@keyframes listen-pulse {0%,100%{stroke-dashoffset:5;opacity:.45}50%{stroke-dashoffset:-5;opacity:1}}
+@keyframes reply-call {0%{transform:scaleX(.09)}60%{transform:scaleX(1)}100%{transform:scaleX(.2)}}
+@keyframes reply-return {
+  from{background:var(--sky-reply);transform-origin:right;transform:scaleX(.03);opacity:1}
+  70%{transform-origin:right;transform:scaleX(1);opacity:.88}
+  to{background:linear-gradient(90deg,var(--sky-reply),transparent);transform-origin:left;transform:scaleX(.4);opacity:.67}
+}
+@media(prefers-reduced-motion:reduce){
+ .chat-toolbar .tb::before,.chat-toolbar .tb svg,.dialog-box .input-row::before {transition:none}
+ .chat-toolbar .tb:is(:hover,:focus-visible):enabled svg{transform:none}
+ .chat-page .chat-status .dot,.chat-page .phone-status-icon {animation:none}
+}
+
+/* A short desktop window has enough room beside a full figure. Keeping the
+   dialog below would shrink both shoes and the face into a 100px thumbnail. */
+@container (max-height: 620px) {
+  html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .dialog-zone {
+    justify-content: flex-end;
+    padding-inline: 31cqw 82px;
+  }
+  html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .dialog-box {
+    width: 100%;
+    min-width: 0;
+    padding: 12px 17px;
+  }
+  html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .dialog-box .subtitle {
+    max-height: 31cqh;
+    overflow-y: auto;
+  }
+  .app-stage[data-phone-present=true] .live2d-home:has([data-renderer=portrait][data-shot=full]) {
+    translate: 9% 0;
+  }
+}

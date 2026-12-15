@@ -18,7 +18,7 @@ interface WorkletOutMsg {
 }
 
 export class TtsPlayer {
-  /** 嘴型输出（0..1），接到 Live2DStage.setMouthOpen。 */
+  /** 嘴型输出（0..1），接到 AvatarStage.setMouthOpen。 */
   onMouthOpen: ((value: number) => void) | null = null;
   /** 播放队列播空（一句话/一轮播完）。 */
   onDrain: (() => void) | null = null;

@@ -1,10 +1,17 @@
-# stage assets
+# The room by the window
 
-- `stage-room.jpg`：AI 生成后人工裁剪压缩（1536×988，~224KB），项目自用舞台背景。
-  如需替换，保持同名或同步更新 `src/live2d/StageCanvas.tsx` 中的背景资源引用。
+These four 1672 × 941 plates were developed for momo from the earlier room design using ImageGen. They use the same camera, lamp positions and paper textures. The original artwork is part of the project. The characters, dialogue, signals, lighting effects and controls are separate layers. No online generation runs in the game.
 
-## Time-of-day variants (2026-11-05)
+| Local hour | Plate |
+| --- | --- |
+| 05:00–09:59 | `room-morning.webp` |
+| 10:00–16:59 | `stage-room.jpg` |
+| 17:00–19:59 | `room-evening.webp` |
+| 20:00–04:59 | `room-night.webp` |
 
-`room-morning.webp`, `room-evening.webp`, `room-night.webp`: generated edits of the original `stage-room.jpg` using imagegen; preserve the same room/camera, vary light and sky. Compressed WebP assets total about 284 KiB. Daytime uses the original image. No online asset generation at runtime.
+- `src/live2d/roomTime.ts` selects by the computer's local clock. The phone may show another zone.
+- `RoomBackground` checks on focus, visibility return and each minute. It decodes before the 1.4 s crossfade. A failed decode keeps the current plate. Reduced motion uses a cut.
+- The four paper lights share image-space coordinates with `src/art/RoomAir.tsx`. User-installed backgrounds do not use these marks. Dialogue content is never painted on the background.
+- The night rooftops in `src/art/rooftops.webp` belong to both title screens. Keep the artwork inside this repository. Check all four periods and the entry transition when replacing images.
 
-Local computer time: morning 05:00–09:59, day 10:00–16:59, evening 17:00–19:59, night 20:00–04:59. These are art-direction intervals, not astronomical sunrise predictions. Decode before a 1.4-second opacity transition; reduced motion removes fading. Persistent stage, no character reload or navigation triggered. Check every minute and on focus/visibility return; failed decode keeps the previous background. Moving between locations is deferred.
+The earlier room is preserved in Git history. No unrelated visual reference material, account information or private voice data belongs in this directory.

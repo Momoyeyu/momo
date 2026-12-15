@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './fixtures';
+import {normalize} from '../src/lib/settingsSchema';
 import { presentation } from './helpers/runtime';
 import {bootChat,waitForChatReady} from './helpers';
 
@@ -6,12 +7,12 @@ async function runtime(page: Page, action: string): Promise<any> {
   return page.evaluate(async (action) => {
     const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/live2d/stage.ts')!;
     const stage = (await import(entry.name)).getStage();
-    const core = stage.model.internalModel.coreModel;
+    const core = stage.actor.model.internalModel.coreModel;
     // Cubism restores its saved base after model.update(). Sample the values
     // actually submitted for rendering, after momo's composition hook.
     if (!stage.__assertFrame) {
       stage.__assertFrame = {cheek:0,mouth:0,arm:0};
-      stage.model.internalModel.on('beforeModelUpdate', () => {
+      stage.actor.model.internalModel.on('beforeModelUpdate', () => {
         stage.__assertFrame = {cheek:core.getParameterValueById('ParamCheek'),mouth:core.getParameterValueById('ParamMouthOpenY'),arm:core.getParameterValueById('ParamArmLA')};
       });
     }
@@ -19,19 +20,21 @@ async function runtime(page: Page, action: string): Promise<any> {
     if (action === 'release') stage.setMouthOpen(0, false);
     if (action === 'mouth-motion') { stage.setPreviewMode('composed'); stage.previewMotion('motions/Hiyori_m02.motion3.json'); }
     return { ...stage.__assertFrame,
-      mouthWeight: stage.speechMouth.sample(performance.now()).weight };
+      mouthWeight: stage.speech.sample(performance.now()).weight };
   }, action);
 }
 
 test.beforeEach(async ({page,request}) => {
   const state = await (await request.get('/api/state')).json();
-  state.avatarId = 'builtin'; state.settings.general = {...state.settings.general,lang:'zh',voiceInput:false};
-  const builtin = state.avatars.find((a: {builtin?:boolean})=>a.builtin);
+  state.avatarId = 'builtin';
+  // Explicitly opt into the legacy rig, including on an untouched old profile.
+  state.avatars = normalize(state).avatars; state.settings.general = {...state.settings.general,lang:'zh',voiceInput:false};
+  const builtin = state.avatars.find((a: {id:string})=>a.id==='builtin');
   builtin.resources = {expressions:[],motions:[{name:'Idle/4',desc:'我保留的动作说明',label:'自定义合掌',context:'我的使用语境',enabled:false}]};
   await page.route('**/api/state',r=>r.fulfill({json:state}));
   await page.goto('/#/settings'); await page.locator('.config-index').getByRole('button',{name:'定制',exact:true}).click();
   await page.getByRole('button',{name:'管理形象'}).click();
-  await page.locator('.avatar-row').first().click();
+  await page.locator('[data-appearance="builtin"] .avatar-row').click();
   await expect(page.locator('[data-resource-id="happy"] .resource-play')).toBeEnabled();
 });
 
@@ -82,6 +85,8 @@ test('configured real TTS drives mouth opening and releases the channel after dr
   test.skip(process.env.MOMO_REAL_TTS_E2E !== '1', 'Opt in: uses the configured real speech service.');
   test.setTimeout(120_000);
   const state=await(await request.get('/api/state')).json();
+  state.avatars = normalize(state).avatars;
+  state.avatarId = 'builtin';
   test.skip(!state.settings.tts.url || !state.settings.tts.voice, 'No speech service/voice configured.');
   state.settings.general={...state.settings.general,lang:'zh',chatLang:'zh',voiceInput:false,textSpeed:70,sentenceSpeed:100,voiceVolume:100};
   await page.route('**/api/state',r=>r.fulfill({json:state}));
@@ -91,8 +96,8 @@ test('configured real TTS drives mouth opening and releases the channel after dr
   await page.evaluate(async()=>{
     const entry=performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname==='/src/live2d/stage.ts')!;
     const stage=(await import(entry.name)).getStage(); (window as any).__audioPeak=0;
-    stage.model.internalModel.on('beforeModelUpdate',()=>{
-      if(stage.speechMouth.sample(performance.now()).weight===1) (window as any).__audioPeak=Math.max((window as any).__audioPeak,stage.model.internalModel.coreModel.getParameterValueById('ParamMouthOpenY'));
+    stage.actor.model.internalModel.on('beforeModelUpdate',()=>{
+      if(stage.speech.sample(performance.now()).weight===1) (window as any).__audioPeak=Math.max((window as any).__audioPeak,stage.actor.model.internalModel.coreModel.getParameterValueById('ParamMouthOpenY'));
     });
   });
   await waitForChatReady(page);

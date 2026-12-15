@@ -3,6 +3,7 @@ import { bootChat, waitForChatReady } from './helpers';
 import { IsolatedMeeting } from './helpers/meeting';
 import { readFileSync, writeFileSync } from 'node:fs';
 const cases: {id:string; prompt:string; faces:string[]; avoidJoy:boolean; guided?:boolean}[] = JSON.parse(readFileSync(new URL('./fixtures/performance-prompts.json', import.meta.url), 'utf8'));
+import {normalize} from '../src/lib/settingsSchema';
 import { presentation } from './helpers/runtime';
 
 test('real provider chooses calibrated controls and the stage executes them', async ({ context }, testInfo) => {
@@ -20,6 +21,8 @@ test('real provider chooses calibrated controls and the stage executes them', as
       const profile = {real: true, legacy: true};
       await meeting.attach(page, profile);
       const state = JSON.parse((await meeting.call('/api/state', 'GET', undefined, profile)).body);
+      state.avatars = normalize(state).avatars;
+      state.avatarId = 'builtin';
       Object.assign(state.settings.general, {lang: 'zh', chatLang: 'zh', voiceInput: false, textSpeed: 70, sentenceSpeed: 100});
       expect((await meeting.call('/api/state', 'PUT', state)).status).toBe(204);
       await bootChat(page);
@@ -30,9 +33,9 @@ test('real provider chooses calibrated controls and the stage executes them', as
         const stage = (await import(entry.name)).getStage();
         const frames: any[] = []; (window as any).__performanceFrames = frames;
         let last = 0;
-        stage.model.internalModel.on('beforeModelUpdate', () => {
+        stage.actor.model.internalModel.on('beforeModelUpdate', () => {
           if (performance.now() - last < 100) return; last = performance.now();
-          const core = stage.model.internalModel.coreModel;
+          const core = stage.actor.model.internalModel.coreModel;
           frames.push({ name:stage.getPresentation()?.expressionState.name,
             values:['ParamEyeLSmile','ParamBrowLY','ParamCheek'].map(id=>core.getParameterValueById(id)) });
         });

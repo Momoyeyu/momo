@@ -1,3 +1,4 @@
+import {useScene} from '../portraits/useScene';
 import ProactiveResponseToggle from '../components/ProactiveResponseToggle';
 import DesktopPetControls from '../components/DesktopPetControls';
 import {useDesktopWindow} from '../services/desktopWindow';
@@ -32,6 +33,7 @@ import PhoneSurface from "../phone/PhoneSurface";
 import FirstMeeting from "../components/FirstMeeting";
 import DialogBox from "../components/DialogBox";
 import "../styles/chat.css";
+import ReplyLight from "../art/ReplyLight";
 import {controlAttention,type AttentionState} from '../services/meetingClient';
 import {warmCapture} from '../effects/captureStage';
 import TerminalPrompt from '../ui/TerminalPrompt';
@@ -102,6 +104,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     return () => { cancelled = true; };
   }, [active]);
   const interactive = active && entered;
+  useScene('listening', interactive && status === 'listening');
+  useScene('welcome', interactive && (intro.data?.phase === 'naming' || intro.data?.phase === 'celebration'));
   const errTimer = useRef<number | null>(null);
   useEffect(() => {
     const engine = getChatEngine();
@@ -196,7 +200,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   };
 
   return (
-    <div className={`chat-page${phoneOpen?' has-phone':''}${desktopWindow.mode==='pet'&&petCollapsed?' pet-dialog-collapsed':''}`} inert={!interactive}>
+    <div data-channel={showStatus ? (phoneBusy ? "phone" : status) : undefined} className={`chat-page${phoneOpen?' has-phone':''}${desktopWindow.mode==='pet'&&petCollapsed?' pet-dialog-collapsed':''}`} inert={!interactive}>
       {interactive && <FirstMeeting connectionFailed={modelError} />}
       {error && <div className="chat-error">{error}</div>}
 
@@ -210,14 +214,15 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           text={<Subtitle streaming={streamActive}/>}
           typing={busy&&streamActive}
           // 状态并进对话框（铭牌右侧），不再是页面左上角的浮标
-          status={
-            phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.qq')}</div> : showStatus ? (
+          status={<>
+            {phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.qq')}</div> : showStatus ? (
               <div className={`chat-status status-${status}`}>
                 <span className="dot" />
                 {t(STATUS_LABEL_KEYS[status])}
               </div>
-            ) : undefined
-          }
+            ) : undefined}
+            {showStatus && <ReplyLight status={phoneBusy ? "phone" : status}/>}
+          </>}
         >
           {drafts.items.length>0&&<div className="image-drafts" aria-label={t('vision.draft')}>
             {drafts.items.map(item=><div key={item.key} className={`image-draft${item.error?' has-error':''}`}>

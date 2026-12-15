@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import {normalize} from '../src/lib/settingsSchema';
 import { presentation } from './helpers/runtime';
 import {bootChat,waitForChatReady} from './helpers';
 
@@ -7,6 +8,8 @@ import {bootChat,waitForChatReady} from './helpers';
 test.beforeEach(async ({ page, request }) => {
   const state = await (await request.get('/api/state')).json();
   state.avatarId = 'builtin';
+  // Explicitly opt into the legacy rig, including on an untouched old profile.
+  state.avatars = normalize(state).avatars;
   state.settings.general = { ...state.settings.general, lang: "zh", voiceInput: false, textSpeed: 25, sentenceSpeed: 100 };
   state.settings.llm = { url: 'http://preview.test', model: 'preview', key: '' };
   state.settings.tts = { url: '', key: '', voice: '', prompt: '' };
@@ -25,7 +28,7 @@ test('the hidden avatar sleeps on title and resumes in chat', async ({ page }) =
   const sample = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(r => new URL(r.name).pathname === '/src/live2d/stage.ts')!;
     const stage = (await import(entry.name)).getStage();
-    const model = stage.model;
+    const model = stage.actor.model;
     let frames = 0;
     const count = () => frames++;
     model.internalModel.on('beforeModelUpdate', count);
@@ -39,11 +42,11 @@ test('the hidden avatar sleeps on title and resumes in chat', async ({ page }) =
   expect(await sample()).toEqual({drawing: true, clock: true});
 });
 
-test('default model previews all four expressions inside its resource editor', async ({ page }) => {
+test('Hiyori previews all four expressions inside its resource editor', async ({ page }) => {
   await page.goto('/#/settings');
   await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
-  await page.locator('.avatar-row').first().click();
+  await page.locator('[data-appearance="builtin"] .avatar-row').click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
   for (const name of ['happy', 'curious', 'surprised', 'shy']) {
     const button = dialog.locator(`[data-resource-id="${name}"] .resource-play`);
@@ -93,6 +96,8 @@ test('queued cues follow visible text, while transcript stays plain', async ({ p
 test('short audio does not rush the remaining text or its late cue', async ({ page, request }) => {
   const state = await (await request.get('/api/state')).json();
   state.avatarId = 'builtin';
+  // Explicitly opt into the legacy rig, including on an untouched old profile.
+  state.avatars = normalize(state).avatars;
   state.settings.general = { ...state.settings.general, lang: 'zh', voiceInput: false, textSpeed: 0, sentenceSpeed: 100 };
   state.settings.llm = { url: 'http://preview.test', model: 'preview', key: '' };
   state.settings.tts = { url: 'http://tts.test', voice: 'reference.wav', prompt: '', key: '' };

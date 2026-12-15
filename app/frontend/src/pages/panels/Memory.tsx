@@ -137,7 +137,7 @@ export default function MemoryPanel() {
 
   /** 非编辑态卡片可点开详情弹窗（操作钮 stopPropagation 不触发）。 */
   const memCard = (m: Memory) => (
-    <div key={m.id} data-intro-memory={m.id===intro.data?.memoryId?"name":undefined}><EditableItem
+    <div key={m.id} className="memory-leaf" data-pinned={m.pinned} data-intro-memory={m.id===intro.data?.memoryId?"name":undefined}><EditableItem
       key={m.id}
       editing={editingId === m.id}
       onOpen={() => setDetail(m)}
@@ -151,7 +151,7 @@ export default function MemoryPanel() {
           data-intro={m.id===intro.data?.memoryId?"name-pin":undefined}
           aria-pressed={m.pinned}
           className={`mem-pinicon${m.pinned ? " on" : ""}`}
-onClick={(e) => {
+          onClick={(e) => {
             e.stopPropagation();
             void togglePin(m);
           }}

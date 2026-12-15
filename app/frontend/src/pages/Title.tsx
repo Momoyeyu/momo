@@ -3,10 +3,10 @@ import {useTitleBoot} from '../features/meeting/useTitleBoot';
 import {navigate} from "../router";
 import {useT} from "../i18n";
 import TerminalTagline from "../components/TerminalTagline";
+import Nocturne from "../art/Nocturne";
 import EcgCanvas from "../components/EcgCanvas";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
-import {PRESENCE_URL,TITLE_PRESENCE} from "../lib/presenceTransition";
 import "../styles/title.css";
 
 export default function Title({active}: {active:boolean}) {
@@ -20,7 +20,6 @@ export default function Title({active}: {active:boolean}) {
   return (
     <div data-intro="celebration" className="title-screen">
       <EcgCanvas />
-      <img className="title-presence" src={PRESENCE_URL} style={{left:`${TITLE_PRESENCE.left*100}%`,top:`${TITLE_PRESENCE.top*100}%`,width:`${TITLE_PRESENCE.width*100}%`}} width="1024" height="1536" alt="" aria-hidden="true" decoding="async" draggable={false} />
       <header className="title-brand">
         <h1 className="title-logo" aria-label="momo"><img className="title-brand-mark" src="/brand/momo-mark.svg" alt="" draggable={false} /><img className="title-brand-wordmark" src="/brand/momo-wordmark.svg" alt="momo" draggable={false} /></h1>
         <div className="title-rule" />
@@ -49,6 +48,7 @@ export default function Title({active}: {active:boolean}) {
           </Button>;
         })}
       </nav>
+      <Nocturne active={active && !starting} />
       <span className="title-boot-status" role="status">{starting ? t("meeting.entering") : ""}</span>
       {error && <p className="title-boot-error" role="alert">{t(error)}</p>}
     </div>

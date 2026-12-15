@@ -1,0 +1,71 @@
+import {test, expect} from './fixtures';
+import {bootChat,openApp,readState} from './helpers';
+
+test('the local echo is replayable and never starts a session',async({page},info)=>{
+  const requests:string[]=[];
+  await page.setViewportSize({width:1280,height:800});
+  await openApp(page,'title');
+  await page.evaluate(()=>document.fonts.ready);
+  const layer=page.locator('.nocturne');
+  const seed=page.locator('.heartlight');
+  await expect(seed).toBeEnabled();
+  await expect.poll(()=>page.locator('.sky-portrait').evaluate((e:HTMLImageElement)=>e.naturalWidth)).toBe(1024);
+  await page.waitForTimeout(1200);
+  await page.screenshot({path:info.outputPath('title.png')});
+  page.on('request',req=>{if(req.method()!=='GET')requests.push(req.url())});
+  await seed.click();
+  await expect(layer).toHaveAttribute('data-signal','answer');
+  await page.waitForTimeout(2580);
+  await page.screenshot({path:info.outputPath('heart.png')});
+  await expect(seed).toHaveAttribute('aria-pressed','false',{timeout:8000});
+  await seed.press('Enter');
+  await expect(seed).toHaveAttribute('aria-pressed','true');
+  await seed.press('Space');
+  await expect(seed).toHaveAttribute('aria-pressed','false');
+  expect(requests).toEqual([]);
+  await expect(page.locator('.title-menu .menu-item')).toHaveCount(2);
+});
+test('rooftop scene remains usable with static artwork',async({page},info)=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.setViewportSize({width:960,height:600});
+  await openApp(page,'title');
+  await page.locator('.heartlight').click();
+  await expect(page.locator('.nocturne')).toHaveAttribute('data-signal','answer');
+  const samples=page.locator('.sky-lights');
+  const frame=await samples.evaluate((c:HTMLCanvasElement)=>c.toDataURL());
+  await page.waitForTimeout(180);
+  expect(await samples.evaluate((c:HTMLCanvasElement)=>c.toDataURL())).toBe(frame);
+  await page.locator('.title-menu .menu-item').last().click();
+  await expect(page.locator('.settings-page')).toBeVisible();
+  await expect(page.locator('.title-screen')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('settings.png')});
+});
+test('gameplay, log and local clock all use the actual room',async({page,request},info)=>{
+  const state=await readState(request);
+  const {general}=state.settings as {general:Record<string,unknown>};
+  Object.assign(general,{lang:'zh',phonePresentation:'closed',showStatus:true});
+  await page.route('**/api/state',route=>route.fulfill({json:state}));
+  await page.route('**/api/phone?**',route=>route.fulfill({json:{
+    apps:[],accountKey:'',pending:0,conversations:[],messages:[],operations:[],hasMore:false,nextBefore:null,activity:null,
+  }}));
+  await page.setViewportSize({width:1280,height:800});
+  await bootChat(page);
+  await page.waitForTimeout(650);
+  await page.screenshot({path:info.outputPath('chat.png')});
+  await page.locator('.phone-toggle').click();
+  await expect(page.locator('.phone-app:visible')).toHaveCount(2);
+  await page.waitForTimeout(510);
+  await page.screenshot({path:info.outputPath('launcher.png')});
+  await page.locator('.phone-app').filter({hasText:'时钟'}).click();
+  const dial=page.locator('.phone-dial-trigger');
+  await dial.press('Enter');
+  await expect(page.locator('.phone-dial-echo')).toBeAttached();
+  await page.waitForTimeout(720);
+  await page.screenshot({path:info.outputPath('clock.png')});
+  await expect(page.locator('.phone-dial-echo')).toHaveCount(0);
+  await page.locator('.phone-close').click();
+  await page.locator('.chat-toolbar [aria-label="记录"]').click();
+  await expect(page.locator('.backlog-page')).toBeVisible();
+  await page.waitForTimeout(900);
+  await page.screenshot({path:info.outputPath('log.png')});
+});

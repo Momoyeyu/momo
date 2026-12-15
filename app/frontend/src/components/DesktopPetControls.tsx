@@ -1,3 +1,4 @@
+import {useScene} from '../portraits/useScene';
 import {createPortal} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useT} from '../i18n';
@@ -13,6 +14,7 @@ type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void
 export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic}:Props){
  const t=useT(),state=useDesktopWindow(),enabled=useActivities();
  const gameGeneration=useMinecraftControlGeneration(),playing=enabled.minecraft&&gameGeneration!==null;
+ useScene('game',playing && state.mode==='pet');
  const [host,setHost]=useState<HTMLElement|null>(null);
  useLayoutEffect(()=>setHost(document.getElementById('desktop-controls-host')),[]);
  const dragging=useRef(false);

@@ -182,6 +182,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="soul-impression" aria-hidden="true">
           <NightSky />
+          <figure class="momo-character-proof">
+            <img :src="withBase('/media/momo-k1-signed.svg')" alt="momo K1，右下角有 Momoyeyu 签名" loading="lazy" />
+          </figure>
           <div class="ink-register">
             <img
               v-for="n in 3"

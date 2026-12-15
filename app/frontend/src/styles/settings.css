@@ -87,10 +87,12 @@
   margin-top: 4px;
 }
 
-/* --- Live2D 模型管理：与 MCP 面板同构的卡片列表 --- */
+/* Character library */
 
 /* 卡片正文：缩略图 + 名称/文件名两行（.list-content 自带的单行截断不适用此行）。 */
 .avatar-row {
+  flex: 1;
+  text-align: start;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -147,10 +149,21 @@
 }
 
 /* 当前使用的模型：卡片描边点亮 */
-.avatar-current {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-soft), 0 2px 14px var(--accent-glow);
+.avatar-library { display: grid; gap: 16px; }
+.avatar-library .list-body { min-height: 0; gap: 8px; }
+.avatar-library .list-item { margin: 0; border-radius: var(--r-sm); }
+.avatar-library .avatar-row:focus-visible { outline: 2px solid var(--ink-mint); outline-offset: 3px; }
+.avatar-library .avatar-current {
+  border-color: var(--ink-yellow);
+  background: linear-gradient(95deg, rgba(255,190,113,.08),transparent), var(--sky-grain), var(--ink-stage);
+  background-blend-mode: normal,soft-light;
+  box-shadow: inset 3px 0 var(--ink-yellow);
 }
+.avatar-library .avatar-title .badge { font-size: 11px; font-weight: 400; color: var(--text-dim); }
+.avatar-library .avatar-title .badge-active { color: var(--ink-yellow); }
+.avatar-library .avatar-thumb { background: var(--sky-grain),#65525a; background-blend-mode: soft-light; }
+.avatar-library .avatar-thumb[src*="/portraits/"] { background-color: var(--ink-paper); }
+.avatar-library .avatar-thumb[src*="/portraits/k2/"] { background-color: var(--ink-mint); }
 
 .avatar-library.is-dragging {
   outline: 1px dashed var(--accent);

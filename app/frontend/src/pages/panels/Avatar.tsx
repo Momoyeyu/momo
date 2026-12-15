@@ -1,5 +1,5 @@
 import { reconcileResources } from "../../live2d/controlCatalog";
-// 形象面板（「拓展」tab 左栏）：Live2D 模型导入/切换/删除。
+// 管理内置立绘、Hiyori 与玩家自己的 Live2D。点角色预览，勾选后才切换。
 //
 // 形态与 MCP 面板同一套：检索框 + 右侧加号 → 卡片列表 → 底部翻页器；
 // 两个动作各自走弹窗，列表本身保持紧凑：
@@ -13,7 +13,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type JSZip from "jszip";
 import { loadArchive } from "../../lib/archive";
 import {
-  AVATAR_BUILTIN,
   getAvatarId,
   getAvatars,
   newId,
@@ -24,6 +23,7 @@ import type { AvatarMeta, AvatarResources } from "../../lib/types";
 import { CARD_PAGE_SIZE, clampPage } from "../../lib/paging";
 import { deleteBlob, getBlob, putBlob } from "../../lib/idb";
 import { checkManifest, listManifests } from "../../live2d/avatarZip";
+import { DEFAULT_AVATAR, isPortrait, portraitUrl } from "../../portraits/cast";
 import { getStage } from "../../live2d/stage";
 import { useT } from "../../i18n";
 import Button from "../../ui/Button";
@@ -287,7 +287,7 @@ export default function AvatarPanel() {
   const remove = (id: string): void => {
     update({
       avatars: getAvatars().filter((a) => a.id !== id),
-      ...(activeId === id ? { avatarId: AVATAR_BUILTIN } : {}),
+      ...(activeId === id ? { avatarId: DEFAULT_AVATAR } : {}),
     });
     void thumbCache.get(id)?.then((u) => u && URL.revokeObjectURL(u));
     thumbCache.delete(id);
@@ -420,16 +420,24 @@ export default function AvatarPanel() {
         {slice.map((a) => (
           <div
             key={a.id}
+            data-appearance={a.id}
             className={`list-item list-open${
               a.id === activeId ? " avatar-current" : ""
             }`}
             onClick={() => setResId(a.id)}
           >
-            <div className="list-content avatar-row">
+            <div className="list-content avatar-row" role="button" tabIndex={0}
+              aria-label={t("avatar.resources") + " · " + a.name}
+              onKeyDown={e => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setResId(a.id);
+                }
+              }}>
               {a.builtin ? (
                 <img
                   className="avatar-thumb"
-                  src={BUILTIN_THUMB}
+                  src={isPortrait(a.id) ? portraitUrl(a.id, "thumb") : BUILTIN_THUMB}
                   alt=""
                   draggable={false}
                 />
@@ -449,7 +457,7 @@ export default function AvatarPanel() {
                   )}
                 </div>
                 <div className="avatar-meta muted">
-                  {a.manifest}
+                  {isPortrait(a.id) ? t("avatar." + a.id) : a.builtin ? "Live2D · Cubism" : a.manifest}
                   {a.builtin ? "" : ` · ${fmtSize(a.size)}`}
                 </div>
               </div>
@@ -459,7 +467,7 @@ export default function AvatarPanel() {
               <IconButton
                 icon="check"
                 size="sm"
-                label={t("avatar.use")}
+                label={t("avatar.useName", { name: a.name })}
                 tip={t("avatar.use")}
                 active={a.id === activeId}
                 onClick={(e) => {

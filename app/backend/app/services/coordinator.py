@@ -12,7 +12,6 @@ import uuid
 
 from ..core import db, state
 from ..core.instance_lock import InstanceLock
-from ..core.private_profile import migrate_private_stores
 from ..core.plugin_host import PluginHost, HostError
 from .turn_queue import WebQueue, open_queue
 from . import activity_lifecycle, channel_ingress, delivery_ledger, phone_events
@@ -108,7 +107,6 @@ class Coordinator:
         self.lock = InstanceLock(state.DATA_DIR).acquire()
         try:
             self.agenda = open_queue(self.core_id)
-            migrate_private_stores(state.DATA_DIR)
             self.schema()
             self._reload_preferences()
             delivery_ledger.recover_after_restart()

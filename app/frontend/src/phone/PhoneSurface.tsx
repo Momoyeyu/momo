@@ -41,7 +41,7 @@ export default function PhoneSurface({
   const [open, setOpen] = useState(session.open),
     [app, setApp] = useState<string | null>(session.app),
     [peer, setPeer] = useState<string | undefined>(session.peer);
-  const now = usePhoneNow(active && open);
+  const now = usePhoneNow(active && open, !app || app === 'clock' || app === 'notebook');
   const zone = usePhoneTimeZone();
   useEffect(() => {
     if (closeSignal) {
@@ -239,6 +239,7 @@ export default function PhoneSurface({
                       return (
                         <button
                           className="phone-app"
+                          data-app={a.id}
                           key={a.id}
                           onClick={() => {
                             changeApp(a.id);

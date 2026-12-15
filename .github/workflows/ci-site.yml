@@ -7,11 +7,13 @@ on:
     branches: [master]
     paths:
       - 'site/**'
+      - 'app/frontend/src/art/**'
       - 'docs/**'
       - '.github/workflows/ci-site.yml'
   pull_request:
     paths:
       - 'site/**'
+      - 'app/frontend/src/art/**'
       - 'docs/**'
       - '.github/workflows/ci-site.yml'
 

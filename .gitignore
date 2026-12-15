@@ -13,7 +13,6 @@ __pycache__/
 .idea/
 .DS_Store
 .momo-private/
-.workbuddy/
 .superpowers/
 app/backend/data/
 app/backend/models/

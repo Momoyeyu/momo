@@ -22,6 +22,32 @@ import MessageMedia from "../components/MessageMedia";
 import PageHeader from "../ui/PageHeader";
 import "../styles/backlog.css";
 
+// A short take-up motion on the room's tape deck. The replay request has
+// no public audio clock, so the reels never represent elapsed time.
+function ArchiveRecorder({replaying}: {replaying: boolean}) {
+  const tape = "M3 23C33 22 29 12 54 15S69 22 87 22";
+  return <svg className="archive-recorder" viewBox="0 0 220 40" fill="none" aria-hidden="true"
+    data-running={replaying || undefined}>
+    <g strokeWidth="1.5" strokeDasharray="16 3 2 3 25 2 34" opacity=".75">
+      <path stroke="var(--sky-player)" d={tape}/>
+      <path stroke="var(--sky-reply)" transform="translate(220 0) scale(-1 1)" d={tape}/>
+    </g>
+    <path fill="var(--ink-base)" stroke="currentColor" d="M85 5Q85 2 89 2L132 1.5Q135 2 135 5L134.5 37L86 38Z"/>
+    <path stroke="currentColor" opacity=".65" d="M86 25.5L134 25"/>
+    {[98.5, 121.5].map(x => <g key={x} transform={`translate(${x} 14)`}>
+      <g className="archive-reel">
+        <circle r="9.5" fill="currentColor"/>
+        {[0, 90, 180, 270].map(angle => <path key={angle} fill="var(--ink-base)" transform={`rotate(${angle})`}
+          d="M-2 -3Q0 -2 2 -3L3.7 -6.7Q0 -8.6 -3.7 -6.7Z"/>)}
+        <circle r="1.7" stroke="var(--ink-base)" strokeWidth="1.2"/>
+      </g>
+    </g>)}
+    <path fill="currentColor" d="M98 29L122 28.5V34H98Z"/>
+    <path stroke="var(--ink-base)" d="M101 31.5H119M105 30V33M110 29V33M115 30V33"/>
+    <circle className="archive-lamp" cx="128.5" cy="31.5" r="1.8"/>
+  </svg>;
+}
+
 export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   const t = useT();
   // 回放期间若有新消息落账/状态变化，刷新列表；store 订阅用于语言/角色名热更。
@@ -115,11 +141,12 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
         {!embedded && <PageHeader
           className="backlog-head"
           title={t("backlog.title")}
-          actions={
+          actions={<>
+            <ArchiveRecorder replaying={replaying !== null}/>
             <Button variant="ghost" onClick={() => navigate("chat")}>
               {t("common.backChat")}
             </Button>
-          }
+          </>}
         />}
 
         <div className="backlog-list" ref={listRef}>
@@ -133,13 +160,16 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
             const m = group.messages[0]!;
             const groupChat=m.peerId?.startsWith('group:');
             const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
-            return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}>
+            return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}
+              data-replaying={replaying === m.id || undefined}>
               <div className="bl-name">
                 {m.source==='qq'?<span title={m.senderId||m.peerId}>{qqSpeaker} · {groupChat?(m.conversationName||t('phone.group')):'QQ'}</span>:m.role==='user'?t('chat.you'):name}
                 <small className="muted">{m.source==='meeting'?'chat':!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"
+                    aria-busy={replaying === m.id}
+                    aria-label={t("backlog.replay")}
                     disabled={!idle || replaying !== null || !voiceReady || muted || !meetingIdentity() || !m.runId || !m.eventId}
                     title={
                       !voiceReady

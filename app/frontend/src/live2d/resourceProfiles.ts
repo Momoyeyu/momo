@@ -50,7 +50,7 @@ const previousMotions = [
 Object.values(LEGACY_MOTIONS).forEach((name, i) => { oldDefaults[name] = previousMotions[i]; });
 export function mergeBuiltinResources(old?: AvatarResources): AvatarResources {
   return Object.fromEntries(Object.entries(BUILTIN_RESOURCES).map(([kind, defaults]) => [kind, defaults.map((base: AvatarResource) => {
-    const previous = old?.[kind as keyof AvatarResources].find(r => (LEGACY_MOTIONS[r.name] ?? r.name) === base.name);
+    const previous = old?.[kind as keyof AvatarResources]?.find(r => (LEGACY_MOTIONS[r.name] ?? r.name) === base.name);
     if (!previous) return { ...base };
     const migrated = { ...base, ...previous, name: base.name };
     if (oldDefaults[base.name]?.includes(previous.desc)) migrated.desc = base.desc;

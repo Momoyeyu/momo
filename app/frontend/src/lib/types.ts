@@ -127,10 +127,10 @@ export interface Settings {
 }
 
 /** 记忆条目（backend /api/memories 返回；pinned=true 即初始记忆 pin）。 */
-/** Live2D 资源语义层：稳定 ID、展示名称、实际表现与使用语境。 */
+/** 立绘与 Live2D 共用的演出语义层：稳定 ID、展示名称、实际表现与使用语境。 */
 export interface AvatarResource {
   enabled?: boolean;
-  /** 表情 = FileReferences.Expressions[].Name；动作 = 相对 manifest 的文件路径。 */
+  /** 立绘用固定的提示 ID，Live2D 用表情名或相对模型目录的动作路径。 */
   name: string;
   /** 可观察的实际表现；不要把使用场景混入这里。 */
   desc: string;
@@ -146,7 +146,7 @@ export interface AvatarResources {
   motions: AvatarResource[];
 }
 
-/** Live2D 模型元信息。导入模型 zip 本体存 IndexedDB（key=id）；
+/** 角色元信息。导入模型 zip 本体存 IndexedDB（key=id）；
  *  内置模型（builtin=true）无 zip，仅占位携带资源清单。 */
 export interface AvatarMeta {
   id: string;
@@ -156,7 +156,7 @@ export interface AvatarMeta {
   name: string;
   /** 原始 zip 文件名。 */
   fileName: string;
-  /** zip 内选定的 model3.json 路径。 */
+  /** 内置立绘的主图，或模型 zip 内选定的 model3.json 路径。 */
   manifest: string;
   /** zip 体积（字节）。 */
   size: number;
@@ -189,7 +189,7 @@ export type ChatStatus = "idle" | "listening" | "thinking" | "speaking";
  *  初始记忆（pin）与会话历史在 momo.db，不在此 schema。 */
 export interface PersistedState {
   settings: Settings;
-  /** Live2D 模型清单（含内置条目；导入模型 blob 在 IndexedDB）。 */
+  /** 形象清单（含内置条目；导入模型 blob 在 IndexedDB）。 */
   avatars: AvatarMeta[];
   /** 当前形象：avatars[].id。 */
   avatarId: string;

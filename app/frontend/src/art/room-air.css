@@ -1,0 +1,64 @@
+/* Paper lanterns have a single out-and-back trip. Each side starts at the
+   state change, so a fast reply never waits for the outward animation. */
+.room-air,.room-lights {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  overflow:clip;
+  pointer-events:none;
+}
+.room-lights {
+  color:var(--ink-yellow);
+  contain:strict;
+}
+.room-lights .light-cut {stroke:currentColor;stroke-width:2.5}
+.room-lights .light-cut,.room-lights .light-spill,.desk-pool {opacity:0}
+.room-air[data-low-light="true"] .desk-pool {opacity:.23;mix-blend-mode:screen}
+.room-air i {position:absolute;aspect-ratio:1;display:block;background:var(--ink-paper);opacity:0}
+.room-post {opacity:0}
+.post-thread {stroke:currentColor;stroke-width:2;stroke-dasharray:1 1;opacity:.7}
+.post-fold {offset-path:path("M570 87Q690 135 815 100T1089 71Q1200 105 1367 84")}
+@media(prefers-reduced-motion:no-preference) {
+  .room-air i {animation:window-dust linear infinite}
+  .app-stage:has(.chat-page[data-channel=thinking]:not([inert])) .room-lights {
+    color:var(--sky-player);
+    --trip:outbound;
+    --post:dispatch;
+  }
+  .app-stage:has(.chat-page[data-channel=speaking]:not([inert])) .room-lights {
+    color:var(--sky-reply);
+    --trip:inbound;
+    --post:receive;
+  }
+  .app-stage:has(.chat-page[data-channel=phone]:not([inert])) .room-lights > g:nth-of-type(even) .light-spill {
+    animation:post-flare 1.2s ease-out;
+  }
+  .room-post {animation:1.23s ease-out both;animation-name:var(--post,none)}
+  .post-fold {animation:1.22s cubic-bezier(.35,0,.64,1) both;animation-name:var(--trip,none)}
+  .room-lights > g {--send:0s;--receive:.87s}
+  .room-lights > g:nth-of-type(2) {--send:.29s;--receive:.58s}
+  .room-lights > g:nth-of-type(3) {--send:.58s;--receive:.29s}
+  .room-lights > g:nth-of-type(4) {--send:.87s;--receive:0s}
+  .app-stage:has(.chat-page[data-channel=thinking]:not([inert])) :is(.light-spill,.light-cut) {
+    animation:post-flare .86s var(--send) ease both;
+  }
+  .app-stage:has(.chat-page[data-channel=speaking]:not([inert])) :is(.light-spill,.light-cut) {
+    animation:post-answer .86s var(--receive) ease both;
+  }
+}
+@keyframes window-dust {
+  0% {opacity:0; transform:translate(0,3.5cqh)}
+  25% {opacity:.57}
+  55% {opacity:.16;transform:translate(var(--breeze),-3cqh)}
+  78% {opacity:.49}
+  100% {opacity:0; transform:translate(calc(var(--breeze)*.55),-9cqh)}
+}
+@keyframes outbound {from {offset-distance:0} to {offset-distance:100%}}
+@keyframes inbound {from {offset-distance:100%} to {offset-distance:0}}
+@keyframes dispatch {0%,100%{opacity:0}16%,76%{opacity:.94}}
+@keyframes receive {0%,100%{opacity:0}22%,80%{opacity:.94}}
+@keyframes post-flare {0%,100%{opacity:0}28%{opacity:.85}}
+@keyframes post-answer {0%,100%{opacity:0}34%{opacity:.95}}
+.desktop-pet .room-air {display:none}
+@media(prefers-reduced-motion:reduce),(prefers-reduced-data:reduce){.room-air{display:none}}

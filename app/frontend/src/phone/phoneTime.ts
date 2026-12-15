@@ -16,15 +16,28 @@ export function usePhoneTimeZone() {
   }, [selected]);
 }
 
-export function usePhoneNow(running: boolean) {
+export function usePhoneNow(running: boolean, minutesOnly = false) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     if (!running) return;
-    const tick = () => setNow(new Date());
+    // Only the home screen and built-ins use minute precision. Keep the
+    // existing second-resolution Date for channel apps while they're visible.
+    const interval = minutesOnly ? 60000 : 1000;
+    let timer: number | undefined;
+    const tick = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const current = new Date();
+      setNow(current);
+      timer = window.setTimeout(tick, interval - current.getTime() % interval);
+    };
     tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [running]);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [running, minutesOnly]);
   return now;
 }
 

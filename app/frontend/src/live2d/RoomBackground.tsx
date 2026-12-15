@@ -2,6 +2,7 @@ import {useEffect,useState,useSyncExternalStore} from 'react';
 import {roomPhase,roomImages,type RoomPhase} from './roomTime';
 import {activeResource,observeMods,subscribeMods} from '../services/mods';
 import {readModAsset} from '../services/resourceClient';
+import RoomAir from '../art/RoomAir';
 import {ambient} from '../audio/ambient';
 
 const backgroundUrl=()=>activeResource('background');
@@ -28,7 +29,7 @@ function ModBackground({url}:{url:string}){
 }
 
 /** Persistent room lighting; does not remount the avatar or follow page changes. */
-export default function RoomBackground(){
+export default function RoomBackground({active}:{active:boolean}){
  const url=useSyncExternalStore(subscribeMods,backgroundUrl);
  const music=useSyncExternalStore(subscribeMods,musicUrl);
  useEffect(observeMods,[]);
@@ -48,6 +49,6 @@ export default function RoomBackground(){
  },[]);
  return <div className="room-background" data-room-phase={phase} aria-hidden="true">
   {(Object.keys(roomImages) as RoomPhase[]).map(key=><div key={key} className="room-lighting" style={{backgroundImage:`url(${roomImages[key]})`,opacity:key===phase?1:0}}/>)}
-  {url && <ModBackground key={url} url={url}/>}
+  {url ? <ModBackground key={url} url={url}/> : <RoomAir active={active} phase={phase}/>}
  </div>;
 }

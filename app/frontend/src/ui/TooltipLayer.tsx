@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {t} from "../i18n";
 import "../styles/controls.css";
 
 /** One transient layer, outside transformed pages and scroll containers. */
@@ -99,7 +100,7 @@ export default function TooltipLayer() {
   return anchor?.isConnected && tip ? createPortal(
     <div key={tip} ref={bubble} role={detail?"dialog":"tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
       <span>{tip}</span>
-      {detail&&<button type="button" className="tooltip-help" aria-expanded={expanded} aria-label={tip} onClick={()=>setExpanded(v=>!v)}>?</button>}
+      {detail&&<button type="button" className="tooltip-help" aria-expanded={expanded} aria-label={t("common.detailsName", {name:tip})} onClick={()=>setExpanded(v=>!v)}>?</button>}
       {expanded&&detail&&<p className="tooltip-detail">{detail}</p>}
     </div>, document.body,
   ) : null;

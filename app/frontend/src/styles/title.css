@@ -1,206 +1,165 @@
-/* Title：左侧品牌与菜单，右侧背景剪影；实况 Live2D 留在对话场景。 */
-
+/* Registration stays fixed during Boot so the first ASCII frame meets the drawing. */
 .title-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  background: var(--bg);
-  overflow: hidden;
+  position:fixed; inset:0; z-index:1; background:var(--ink-stage);
+  overflow:hidden;
 }
-
-/* 心跳特效画布：铺满标题页，位于品牌/菜单之下，纯装饰不拦截点击。 */
-.ecg-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
+.title-screen .nocturne { z-index:0; pointer-events:auto }
+.title-screen .ecg-canvas {
+  position:absolute; inset:auto auto 6% 0; width:74%; height:30%;
+  pointer-events:none; z-index:1; mix-blend-mode:screen;
+  mask-image:radial-gradient(ellipse 53% 48% at 39% 52%,black 12%,transparent 100%);
+  opacity:.78;
 }
-
-.title-brand,
-.title-menu {
-  z-index: 1;
-}
-
-.title-brand {
-  position: absolute;
-  top: 7cqh;
-  left: 4cqw;
-  animation: brand-in 0.5s ease both;
-  user-select: none;
-}
-
-@keyframes brand-in {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
+.title-brand,.title-menu {position:absolute;z-index:2}
+.title-brand {top:17cqh;left:10cqw;user-select:none}
 .title-logo {
-  display: flex;
-  align-items: center;
-  gap: clamp(12px, 2cqw, 24px);
-  margin: 0;
-  line-height: 1;
+  display:flex;
+  align-items:center;
+  gap:clamp(12px,1.45cqw,24px);
+  margin:0;
+  line-height:1;
+  filter:drop-shadow(3px 4px var(--ink-dark));
 }
-.title-brand-mark {
-  display: block;
-  width: clamp(68px, 9cqw, 112px);
-  height: auto;
-}
-.title-brand-wordmark {
-  display: block;
-  width: clamp(180px, 24cqw, 302px);
-  height: auto;
-}
-
-/* 品牌与标语间的细饰线。 */
+.title-brand-mark,.title-brand-wordmark {display:block;height:auto}
+.title-brand-mark {width:clamp(50px,7.3cqw,128px)}
+.title-brand-wordmark {width:clamp(153px,24cqw,390px)}
 .title-rule {
-  width: 3.2em;
-  height: 2px;
-  margin: 10px 0 12px 8cqw;
-  background: linear-gradient(90deg, var(--accent), transparent);
+  width:21cqw;
+  height:4px;
+  margin:1.8cqh 0 1.45cqh 8.7cqw;
+  color:var(--ink-yellow);
+  background:var(--ink-holes) left center / 9px 7px repeat-x;
+  opacity:.7;
 }
-
 .title-tagline {
-  display: grid;
-  width: max-content;
-  max-width: calc(88cqw - 16px);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, var(--font-ui);
-  margin: 0 0 0 8cqw;
-  font-size: clamp(14px, 1.5cqw, 18px);
-  letter-spacing: 0.1em;
-  color: var(--text-dim);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+  display:grid;
+  width:max-content;
+  max-width:37cqw;
+  margin:0 0 0 8.55cqw;
+  font-family:ui-monospace, "SFMono-Regular", Menlo, Consolas, var(--font-ui);
+  font-size:clamp(13px,1.44cqw,21px);
+  letter-spacing:.065em;
+  color:var(--ink-paper);
 }
-
-/* 标语下方左对齐，给右侧朝向菜单的剪影留出完整空间。 */
+.title-tagline:lang(en) {letter-spacing:.012em}
 .title-menu {
-  position: absolute;
-  top: 40cqh;
-  left: 12cqw;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(10px, 1.8cqh, 14px);
-  width: clamp(224px, 22cqw, 272px);
+  top:50cqh;
+  left:12.2cqw;
+  display:flex;
+  flex-direction:column;
+  gap:clamp(9px,1.9cqh,18px);
+  width:min(24.5cqw,356px);
 }
-
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 0.8em 1.2em 0.8em 0;
-  border: 1px solid rgba(243, 236, 223, 0.16);
-  border-radius: var(--r-md);
-  background-color: rgba(45, 39, 54, 0.38);
-  background-image: linear-gradient(135deg, rgba(243, 236, 223, 0.06), transparent 65%);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
-  backdrop-filter: blur(14px) saturate(1.2);
-  box-shadow: inset 0 1px 0 rgba(243, 236, 223, 0.09), 0 6px 18px rgba(0, 0, 0, 0.1);
-  color: var(--text);
-  font-size: clamp(14px, 1.25cqw, 16px);
-  font-weight: 500;
-  letter-spacing: 0.15em;
-  text-align: left;
-  animation: menu-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
-  transition:
-    transform 0.18s ease,
-    border-color 0.18s ease,
-    background-color 0.18s ease,
-    box-shadow 0.18s ease;
+.title-menu .menu-item {
+  --card:var(--ink-paper);
+  --copy:var(--ink-base);
+  position:relative;
+  isolation:isolate;
+  display:flex;
+  gap:clamp(9px,1.4cqw,20px);
+  align-items:center;
+  width:100%;
+  min-height:clamp(40px,7.8cqh,74px);
+  padding:0 1.52cqw 0 1.74cqw;
+  font-size:clamp(15px,1.5cqw,23px);
+  line-height:1.2;
+  letter-spacing:.14em;
+  text-align:left;
+  font-weight:650;
+  color:var(--copy);
+  background:transparent;
+  border:0;
+  box-shadow:none;
+  border-radius:var(--r-xs);
+  filter:drop-shadow(3px 4px var(--ink-dark));
 }
-
-@keyframes menu-in {
-  from {
-    opacity: 0;
-    transform: translateX(-20px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.title-menu [data-intro=boot] {--card:var(--ink-yellow)}
+.title-menu .menu-item::before {
+  content:"";
+  position:absolute;inset:0;
+  pointer-events:none;
+  z-index:-1;
+  background:
+    var(--ink-holes) left 4px center / 7px 9px repeat-y,
+    var(--sky-grain) repeat,
+    var(--card);
+  background-blend-mode:normal,multiply,normal;
+  clip-path:var(--ink-tab-clip);
+  mask:radial-gradient(circle at 100% 50%, transparent 4.5px, black 5.5px);
 }
-
+.title-menu .menu-item::after {
+  content:"";
+  position:absolute;
+  z-index:-1;
+  pointer-events:none;
+  right:clamp(56px,7.7cqw,104px);
+  top:7%;
+  bottom:7%;
+  width:2px;
+  opacity:.55;
+  background:repeating-linear-gradient(var(--copy) 0 3px,transparent 3px 6px);
+}
 .mi-orn {
-  flex: 0 0 clamp(38px,3.67cqw,47px);
-  height: 24px;
-  border-inline-end: 1px solid var(--line-strong);
-  display: grid;
-  place-items: center;
-  color: var(--accent);
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:1.35em;
+  height:1.35em;
 }
-.mi-orn svg {width: 17px; height: 17px;}
-@media (prefers-reduced-motion: no-preference) {
-  .menu-item[aria-busy="true"] .mi-orn svg {animation: title-boot-spin .9s linear infinite;}
-}
-@keyframes title-boot-spin {to {transform: rotate(360deg);}}
-.mi-label {
-  flex: 1;
-  white-space: nowrap;
-}
-
-/* 英文 hint 小字常显，悬停提亮。 */
+.mi-orn svg {width:100%;height:100%}
+.mi-label {flex:1;white-space:nowrap}
 .mi-hint {
-  flex: none;
-  min-width: 60px;
-  text-align: right;
-  font-size: 11px;
-  white-space: nowrap;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-  opacity: 0.75;
-  transition: opacity 0.18s ease;
+  flex:none;
+  text-align:right;
+  font:600 clamp(10px,.93cqw,14px)/1.2 ui-monospace, monospace;
+  letter-spacing:.12em;
+  text-transform:uppercase;
+  opacity:.8;
 }
+.menu-item:lang(en) {letter-spacing:0}
+.title-menu .menu-item:is(:hover,:focus-visible):enabled {--card:var(--ink-mint)}
+.title-menu .menu-item:focus-visible {outline:2px dashed var(--ink-paper);outline-offset:4px}
+.title-menu .menu-item:is(:hover,:focus-visible) .mi-hint {opacity:1}
+.title-boot-error {
+  position:absolute;z-index:3;left:12%;bottom:6%;font-size:13px;color:var(--danger-text);
+  padding:6px 12px;background:var(--sky-shade);max-width:70%;
+}
+.title-boot-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
-.menu-item:hover {
-  transform: translateX(8px);
-  border-color: var(--line-strong);
-  background-color: rgba(61, 51, 67, 0.55);
-  box-shadow:
-    0 0 18px var(--accent-ring),
-    inset 0 1px 0 rgba(243, 236, 223, 0.16);
+@container (max-width: 920px) {
+  .title-brand {top:13cqh;left:9cqw}
+  .title-menu {left:10cqw;width:31cqw}
+  .title-tagline {font-size:12px;letter-spacing:.025em}
+  .title-menu .menu-item {min-height:clamp(33px,8cqh,42px);font-size:13px;padding-left:16px}
+  .title-menu .menu-item:lang(en) {letter-spacing:0}
+  .mi-hint {letter-spacing:.02em}
 }
-
-.menu-item:hover .mi-hint {
-  opacity: 1;
+@media (prefers-reduced-motion: no-preference) {
+  .title-logo {animation:brand-in .53s var(--print-ease) backwards}
+  .title-menu .menu-item {
+    animation:menu-in .43s var(--print-ease) backwards;
+    transition:transform .23s var(--print-ease),filter .23s;
+  }
+  .title-menu .menu-item:is(:hover,:focus-visible):enabled {transform:translateX(7px) rotate(-.7deg)}
+  .title-menu .menu-item:active:enabled {transform:translate(5px,2px);filter:drop-shadow(1px 1px var(--ink-dark))}
+  .title-menu .menu-item[aria-busy=true] .mi-orn svg {animation:title-boot-spin .9s linear infinite}
 }
-
-.menu-item:active {
-  transform: translateX(4px) scale(0.98);
+@keyframes brand-in {from{opacity:0;transform:translateY(-8px)}}
+@keyframes menu-in {from{opacity:0;transform:translateX(-20px) rotate(-1.8deg)}}
+@keyframes title-boot-spin {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce) {
+  .title-menu .menu-item {transition:none;transform:none}
 }
-
-/* Approved website ink silhouette, cropped into the background. */
-.title-presence {
-  position: absolute;
-  height: auto;
-  object-fit: contain;
-  object-position: center bottom;
-  pointer-events: none;
-  user-select: none;
-  opacity: .2;
-}
-@media (prefers-reduced-motion: reduce) {
-  .title-presence { animation: none; }
-}
-.title-boot-error { position:absolute;left:12%;bottom:6%;font-size:13px;color:var(--danger); }
-.title-boot-status {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
 
 /* Reserve the complete line, so typing never moves the title/menu composition. */
 .terminal-reserve,.terminal-line{grid-area:1/1;white-space:pre-wrap;overflow-wrap:anywhere}
-.terminal-reserve{visibility:hidden}
+.terminal-reserve{display:flex;align-items:center;visibility:hidden}
 /* Separate line boxes: a CJK fallback glyph cannot change the prompt baseline. */
 .terminal-line{display:flex;align-items:center;min-height:1.7em;line-height:1.7}
 .terminal-prompt{display:grid;place-items:center;flex:none;width:1.25em;height:1.7em;color:var(--accent)}
 .terminal-prompt svg{display:block;width:.7em;height:1em;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .terminal-output{min-width:0;line-height:1.7;min-height:1.7em}
-.terminal-line>.terminal-cursor{flex:none}
+.title-tagline .terminal-cursor{flex:none}
 .terminal-cursor{display:inline-block;width:.48em;height:1.05em;margin-left:.2em;vertical-align:-.12em;background:var(--accent);animation:terminal-blink 1s steps(1,end) infinite}
 @keyframes terminal-blink{0%,49%{opacity:.9}50%,100%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.terminal-cursor{animation:none;opacity:.65}}

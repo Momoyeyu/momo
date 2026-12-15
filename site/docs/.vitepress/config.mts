@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
 import { prepareHelp } from '../../scripts/prepare-help.mjs'
 import { copy } from './theme/product-copy.mjs'
@@ -6,6 +7,10 @@ prepareHelp()
 prepareSoundtrack()
 const origin = 'https://momoyeyu.github.io/momo'
 export default defineConfig({
+  vite: { server: { fs: { allow: [
+    fileURLToPath(new URL('../..',import.meta.url)),
+    fileURLToPath(new URL('../../../app/frontend/src/art',import.meta.url)),
+  ] } } },
   title: copy.zh.title,
   description: copy.zh.description,
   scrollOffset: 0, // Our header scrolls with the page; the default theme’s fixed-header offset does not apply.

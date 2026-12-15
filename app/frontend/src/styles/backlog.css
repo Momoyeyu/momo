@@ -1,5 +1,4 @@
-/* Backlog 回顾页：遮罩式 overlay + 居中阅读栏（VN backlog 风格）。 */
-
+/* A dark sheet bound along the two voices, with a short paper label. */
 .backlog-page {
   position: fixed;
   inset: 0;
@@ -7,107 +6,281 @@
   display: flex;
   align-items: stretch;
   justify-content: center;
-  background: var(--backdrop);
-  backdrop-filter: blur(10px);
   padding: 6cqh 16px;
+  background:
+    linear-gradient(var(--sky-film, var(--backdrop)), var(--sky-film, var(--backdrop))),
+    var(--ink-stage) var(--sky-print) center / cover no-repeat;
 }
 
-/* Backlog 保持瘦长阅读栏，
-   只比原先（680px）略宽一点。 */
 .backlog-panel {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   width: min(760px, 92cqw);
   min-height: 0;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  backdrop-filter: blur(14px);
+  background: var(--ink-base);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-xs);
+  box-shadow: 2px 3px var(--line), 5px 7px var(--backdrop);
   overflow: hidden;
 }
 
+.backlog-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--sky-grain, none) repeat;
+  mix-blend-mode: soft-light;
+  opacity: .75;
+  pointer-events: none;
+}
+
+.backlog-panel::after {
+  content: "";
+  position: absolute;
+  inset: 74px auto 12px 4px;
+  width: 7px;
+  color: var(--ink-paper);
+  background: var(--ink-holes) center / 7px 9px repeat-y;
+  opacity: .45;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-data: reduce) {
+  .backlog-page {background: var(--ink-stage); --sky-grain: none;}
+}
+
 .backlog-head {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--line);
+  gap: 14px;
+  padding: 14px clamp(16px, 3cqw, 28px);
+  border-bottom: 1px solid transparent;
+}
+
+.backlog-head::after {
+  content: "";
+  position: absolute;
+  inset: auto 12px -1px;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 17px, transparent 17px 19px,
+    var(--line-strong) 19px 22px, transparent 22px 23px, var(--line-strong) 23px 65px);
+  opacity: .65;
+  pointer-events: none;
 }
 
 .backlog-head h1 {
+  position: relative;
+  isolation: isolate;
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--accent);
+  letter-spacing: .12em;
+  color: var(--ink-base);
+}
+
+.backlog-head h1::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -4px -12px -5px;
+  background: var(--sky-grain), var(--ink-paper);
+  background-blend-mode: multiply;
+  clip-path: var(--ink-tab-clip);
+  transform: rotate(-1.5deg);
+  pointer-events: none;
 }
 
 .backlog-head button {
-  padding: 0.35em 1.1em;
+  flex: none;
+  padding: .35em 1.1em;
   font-size: 13px;
+  border-radius: var(--r-xs);
 }
+
+.archive-recorder {
+  width: 220px;
+  min-width: 0;
+  height: 36px;
+  color: color-mix(in srgb, var(--ink-paper) 83%, var(--ink-base));
+  pointer-events: none;
+}
+.archive-lamp {fill: var(--line-strong);}
+.archive-recorder[data-running] {color: var(--ink-yellow);}
+.archive-recorder[data-running] .archive-lamp {fill: var(--ink-mint);}
 
 .backlog-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 22px 26px;
+  padding: 18px clamp(14px, 2.8cqw, 28px) 26px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 .backlog-empty {
-  padding: 40px 0;
+  display: grid;
+  place-items: center;
+  min-height: 90%;
+  padding-block: 30px;
   text-align: center;
 }
 
+.backlog-earlier {display: flex; justify-content: center; padding-bottom: 20px;}
+.backlog-replay-error {color: var(--danger-text);}
+
+/* Keep both strands continuous across the gap between adjacent sentences.
+   The outer pin belongs to the player, the inner one to the reply. */
 .bl-item {
-  margin: 0 0 18px;
+  --thread: var(--sky-reply, var(--accent));
+  --pin: 16px;
+  --player-weight: 18%;
+  --reply-weight: 50%;
+  position: relative;
+  padding: 0 0 18px 36px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 100px;
+}
+
+.bl-item.user {
+  --thread: var(--sky-player, var(--text-dim));
+  --pin: 6px;
+  --player-weight: 50%;
+  --reply-weight: 18%;
+}
+
+.bl-item::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 22px;
+  background: linear-gradient(to right,
+    transparent 6px,
+    color-mix(in srgb, var(--sky-player) var(--player-weight), transparent) 6px 7px,
+    transparent 7px 16px,
+    color-mix(in srgb, var(--sky-reply) var(--reply-weight), transparent) 16px 17px,
+    transparent 17px);
+  mask-image: repeating-linear-gradient(to bottom, currentColor 0 11px, transparent 11px 13px,
+    currentColor 13px 29px, transparent 29px 30px);
+  pointer-events: none;
+}
+
+.bl-item:last-child::before {bottom: 17px;}
+
+.bl-item::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--pin) - 3px);
+  top: 9px;
+  width: 7px;
+  height: 7px;
+  transform: rotate(-8deg);
+  background: radial-gradient(circle, var(--ink-base) 1.25px, var(--thread) 1.5px);
+  box-shadow: 0 0 0 2px var(--ink-base);
+  pointer-events: none;
+}
+
+.bl-item.user::after {border-radius: 50%;}
+.bl-item:is(:hover, :focus-within, [data-replaying])::after {
+  background: var(--thread);
 }
 
 .bl-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 3px 10px;
+  min-height: 24px;
   margin-bottom: 4px;
+  color: var(--thread);
   font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--accent);
+  letter-spacing: .08em;
+  overflow-wrap: anywhere;
 }
 
-/* 语音重播：小文本钮，回合进行中禁用。 */
+.bl-name small {font-size: 11px; font-weight: 400; letter-spacing: .04em;}
+.bl-name small:empty {display: none;}
+
 .bl-replay {
+  min-width: 5.2em;
   padding: 1px 10px;
   border: 1px solid var(--line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-xs);
   background: transparent;
   color: var(--text-dim);
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.06em;
+  letter-spacing: .06em;
 }
 
-.bl-replay:hover:not(:disabled) {
-  color: var(--accent-strong);
-  border-color: var(--line-strong);
-  background: var(--accent-soft);
+.bl-replay:lang(en) {min-width: 6.8em;}
+.bl-replay:is(:hover, :focus-visible):not(:disabled),
+.bl-replay[aria-busy=true] {
+  opacity: 1;
+  color: var(--ink-base);
+  border-color: var(--ink-yellow);
+  background: var(--sky-grain), var(--ink-yellow);
+  background-blend-mode: multiply;
   box-shadow: none;
 }
 
-.bl-replay:disabled {
-  opacity: 0.45;
-}
-
-.bl-item.user .bl-name {
-  color: var(--text-dim);
-}
-
+.bl-replay:disabled:not([aria-busy=true]) {opacity: .55;}
 .bl-text {
-  padding-left: 12px;
-  border-left: 2px solid var(--line);
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
   line-height: 1.75;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.backlog-earlier {display:flex;justify-content:center;padding:0 0 20px;}
-.bl-item {content-visibility:auto;contain-intrinsic-size:auto 100px;}
+/* One brief pass along the first baseline. Never inspect or split the text. */
+@media (prefers-reduced-motion: no-preference) {
+  .bl-item:is(:hover, :focus-within) .bl-text:not(:empty)::after,
+  .bl-item[data-replaying] .bl-text:not(:empty)::before {
+    content: "";
+    position: absolute;
+    top: 1.72em;
+    left: 0;
+    width: min(3.5em, 25%);
+    height: 1px;
+    background: linear-gradient(90deg, var(--thread) 0 12%, transparent 12% 17%, var(--thread) 17% 26%, transparent);
+    pointer-events: none;
+    animation: archive-trace .75s ease-out both;
+  }
+  .bl-item.user .bl-text:not(:empty)::after {
+    background: linear-gradient(-90deg, var(--thread) 0 12%, transparent 12% 17%, var(--thread) 17% 26%, transparent);
+    animation-direction: reverse;
+  }
+  .bl-item[data-replaying] .bl-text::after {visibility: hidden;}
+  .bl-item[data-replaying] .bl-text:not(:empty)::before {
+    animation: archive-echo 1.1s ease-in-out both;
+  }
+  .archive-recorder[data-running] .archive-reel {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: archive-wind 1.45s cubic-bezier(.32, .09, .2, 1) both;
+  }
+}
+
+@keyframes archive-trace {
+  from {transform: translateX(200%); opacity: 0;}
+  35% {opacity: .8;}
+  to {transform: translateX(0); opacity: 0;}
+}
+
+@keyframes archive-echo {
+  from {transform: translateX(290%); opacity: 0;}
+  40%, 75% {opacity: 1;}
+  to {transform: translateX(0); opacity: 0;}
+}
+
+@keyframes archive-wind {
+  from {transform: rotate(0deg);}
+  to {transform: rotate(270deg);}
+}

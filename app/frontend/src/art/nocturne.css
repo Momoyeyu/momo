@@ -1,0 +1,195 @@
+/* The room, its roof and the folded ticket on the menu are one print.
+   Only a change of scale separates the game's title and the web opening. */
+:root {
+  --ink-paper: #f5e3c3;
+  --ink-base: #231d2b;
+  --ink-mint: #90d5c6;
+  --ink-yellow: #f2bc68;
+  --ink-stage: #211b2b;
+  --ink-inset: #343043;
+  --ink-umber: #7a4537;
+  --ink-dark: #17131f;
+  --ink-pale: #fcf1d9;
+  --ink-carbon: rgba(19,14,29,.6);
+  --ink-teal: #2f6767;
+  --ink-rose: #d9805c;
+  --ink-tab-clip: polygon(0 .6%,13% 1%,22% .4%,27% 1.6%,49% .2%,60% 1.6%,87% 0,98% .3%,
+    99.5% 5%,100% 14%,99.45% 25%,100% 57%,99.6% 76%,100% 92%,99% 99%,
+    96% 98%,86% 100%,64% 98.6%,61% 99.8%,45% 98.9%,14% 100%,7% 98.6%,0 100%,
+    .55% 75%,0 68%,.25% 50%,0 47%,.4% 25%);
+  --ink-holes: radial-gradient(circle, currentColor 1.3px, transparent 1.75px);
+  --sky-player: #95e0d1;
+  --sky-reply: var(--ink-yellow);
+  --sky-gold: #ffdd97;
+  --sky-rim: rgba(246,217,172,.28);
+  --sky-veil: rgba(31,26,38,.94);
+  --sky-film: rgba(27,20,36,.64);
+  --sky-grain: url('./grain.svg');
+  --sky-faint: rgba(243,236,223,.16);
+  --sky-frost: rgba(145,220,203,.2);
+  --sky-depth: #171222;
+  --sky-shade: rgba(18,13,25,.78);
+  --sky-print: url('./rooftops.webp');
+  --print-ease: cubic-bezier(.21,.75,.23,1);
+}
+
+/* The grain sits over the ink, never over copy. */
+.nocturne {
+  position:absolute;
+  inset:0;
+  isolation:isolate;
+  overflow:clip;
+  pointer-events:none;
+  color:var(--ink-yellow);
+}
+.nocturne::before,
+.nocturne::after {
+  position:absolute;
+  inset:0;
+  content:"";
+  pointer-events:none;
+}
+.nocturne::before {
+  z-index:-1;
+  background:var(--sky-print) center / cover no-repeat, var(--ink-stage);
+}
+.nocturne::after {
+  z-index:1;
+  background:var(--sky-grain) repeat;
+  mix-blend-mode:overlay;
+}
+.nocturne .sky-seed {
+  position:absolute;
+  left:var(--portrait-left);
+  top:var(--portrait-top);
+  width:var(--portrait);
+  aspect-ratio:2/3;
+}
+.nocturne .sky-portrait {
+  pointer-events:none;
+  display:block;
+  width:100%;
+  height:auto;
+  max-width:none;
+  user-select:none;
+  filter:drop-shadow(4px 3px 0 var(--ink-base));
+}
+.nocturne .sky-lights, .nocturne .heartlight {
+  /* In the brand plate her gloved fingertip is (568,578) of 1024 × 1536. */
+  position:absolute;
+  left:55.47%;
+  top:37.63%;
+  transform:translate(-50%,-50%);
+  aspect-ratio:1;
+  height:auto;
+}
+.nocturne .sky-lights {
+  /* Keep the reveal below the chin even on a 16:9 stage. */
+  width:72%;
+  aspect-ratio:1/1;
+  left:50%;
+  top:46%;
+  pointer-events:none;
+  z-index:2;
+}
+.nocturne .heartlight {
+  display:grid;
+  place-items:center;
+  width:clamp(44px,11%,84px);
+  min-height:0;
+  cursor:pointer;
+  background:transparent;
+  padding:0;
+  border:0;
+  outline-offset:3px;
+  border-radius:50%;
+  pointer-events:auto;
+  box-shadow:none;
+  touch-action:manipulation;
+  color:var(--ink-mint);
+  z-index:3;
+}
+.nocturne .heartlight[hidden] {display:none}
+.nocturne .heartlight:disabled,.nocturne[inert] .heartlight {pointer-events:none}
+.nocturne .heartlight:focus-visible {outline:2px dashed var(--ink-mint);background:var(--ink-carbon)}
+.heartlight::before,.heartlight i,.heartlight::after {
+  content:"";
+  position:absolute;
+  display:block;
+  pointer-events:none;
+}
+.heartlight::before,.heartlight i {
+  clip-path:polygon(0% 18%,14% 4%,32% 4%,49% 22%,70% 0%,91% 7%,100% 26%,96% 50%,53% 98%,34% 81%,4% 45%);
+  rotate:-12deg;
+}
+.heartlight::before {inset:24% 21% 23% 22%;background:var(--ink-dark)}
+.heartlight i {
+  inset:29% 27% 30% 28%;
+  background:var(--sky-grain),linear-gradient(90deg,var(--ink-mint) 50%,var(--ink-pale) 50%);
+  background-blend-mode:multiply;
+}
+.heartlight::after {
+  inset:0;
+  background:currentColor;
+  clip-path:polygon(58% 14%,68% 0%,66% 17%,58% 14%, 81% 24%,100% 13%,85% 29%,81% 24%,
+    89% 41%,100% 44%,87% 47%,89% 41%,81% 24%,58% 14%);
+}
+.heartlight:is(:hover,:focus-visible) i {scale:1.19;rotate:0deg}
+.heartlight:is(:hover,:focus-visible)::before {scale:1.2;rotate:0deg}
+.nocturne[data-signal] .heartlight {color:var(--ink-yellow)}
+.nocturne[data-signal] .heartlight i,.nocturne[data-signal] .heartlight::before {opacity:0}
+.nocturne[data-signal] .heartlight:not(:focus-visible)::after {visibility:hidden}
+.nocturne .sky-description {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+
+/* A few hand-cut sheets pick up the cursor's direction. No frame loop when idle. */
+.nocturne .orbit {
+  position:absolute;
+  width:100%;
+  height:100%;
+  inset:0;
+  pointer-events:none;
+  overflow:visible;
+}
+.nocturne .sheet {
+  position:absolute;
+  left:var(--x);
+  top:var(--y);
+  width:var(--size);
+  aspect-ratio:1.72;
+  transform:rotate(var(--angle));
+  color:var(--ink-paper);
+  background:var(--sky-grain),linear-gradient(172deg,currentColor 0 44%,var(--ink-umber) 45% 48%,currentColor 49%);
+  background-blend-mode:multiply;
+  clip-path:polygon(0 10%,100% 0,81% 89%,14% 100%);
+}
+.nocturne .sheet:nth-child(1){--x:46%;--y:49%;--size:1.62%;--angle:-28deg}
+.nocturne .sheet:nth-child(2){--x:48.7%;--y:43%;--size:.84%;--angle:20deg;color:var(--ink-yellow)}
+.nocturne .sheet:nth-child(3){--x:93%;--y:61%;--size:1.24%;--angle:-17deg;color:var(--ink-mint)}
+.nocturne .sheet:nth-child(4){--x:38.5%;--y:71%;--size:.7%;--angle:-50deg;color:var(--ink-yellow)}
+@media(prefers-reduced-motion:no-preference) {
+  .nocturne .orbit {
+    transform:translate(var(--sky-x,0),var(--sky-y,0));
+    transition:transform .74s var(--print-ease);
+  }
+  .nocturne:not([data-frozen]) .sheet {animation:paper-loft 8.4s ease-in-out infinite alternate}
+  .nocturne .sheet:nth-child(2) {animation-delay:-3.8s}
+  .nocturne .sheet:nth-child(3) {animation-delay:-2s}
+  .nocturne .sheet:nth-child(4) {animation-delay:-6s}
+  .nocturne .heartlight i,.heartlight::before {transition:scale .28s var(--print-ease), rotate .24s var(--print-ease)}
+  .nocturne:not([data-frozen],[data-signal]) .heartlight::after {animation:finger-tap 4.8s ease-out infinite}
+}
+@keyframes paper-loft {
+  0% {translate:-75% 140%;rotate:-8deg}
+  48% {translate:60% -40%;rotate:25deg}
+  100% {translate:185% -220%;rotate:-20deg}
+}
+@keyframes finger-tap {
+  0%,44%,66%,85%,100% {scale:.8;opacity:0}
+  54%,73% {scale:1.08;opacity:1}
+}
+@media(prefers-reduced-motion:reduce) {
+  .nocturne .heartlight {transition:none}
+}
+@media (prefers-reduced-data: reduce) {
+  :root {--sky-grain:none}
+}

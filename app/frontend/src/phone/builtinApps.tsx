@@ -1,5 +1,5 @@
 import {Fragment, useEffect, useMemo, useState} from 'react';
-import {ClockFace, Combobox, Container, EmptyState} from '@momoyeyu/momo-ui';
+import {Combobox, Container, EmptyState} from '@momoyeyu/momo-ui';
 import '@momoyeyu/momo-ui/styles.css';
 import {currentLang, useT} from '../i18n';
 import {updateGeneral} from '../lib/store';
@@ -7,6 +7,8 @@ import type {Memory} from '../lib/types';
 import {listMemories} from '../services/memoryClient';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import {useScene} from '../portraits/useScene';
+import ClockDial from './ClockDial';
 import {formatPhoneTime, usePhoneTimeZone} from './phoneTime';
 import type {PhoneApp, PhoneViewProps} from './registry';
 
@@ -29,6 +31,7 @@ function NotebookView({setApp}: BuiltinViewProps) {
   const [notes, setNotes] = useState<Memory[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  useScene('notebook', !failed && !!notes?.length);
 
   useEffect(() => {
     const request = new AbortController();
@@ -65,7 +68,7 @@ function NotebookView({setApp}: BuiltinViewProps) {
         : notes.length === 0 ? <EmptyState className="phone-empty">{t('phone.notesEmpty')}</EmptyState>
           : groups.map(([date, entries]) => <Fragment key={date}>
             {date && <h3>{date}</h3>}
-            {entries.map(note => <p key={note.id}>{note.content}</p>)}
+            {entries.map(note => <p key={note.id} data-pinned={note.pinned}>{note.content}</p>)}
           </Fragment>)}
     </div>
   </>;
@@ -86,7 +89,7 @@ function ClockView({setApp, now}: BuiltinViewProps) {
   return <>
     <AppHeader title={t('phone.clock')} goHome={() => setApp(null)}/>
     <Container className="phone-scroll phone-clock" gutter="16px">
-      <ClockFace time={formatPhoneTime(now,lang,zone)} dateTime={now.toISOString()} date={date}/>
+      <ClockDial key={zone} time={formatPhoneTime(now,lang,zone)} dateTime={now.toISOString()} date={date}/>
       <label htmlFor="phone-time-zone">{t('phone.timeZone')}</label>
       <Combobox id="phone-time-zone" label={t('phone.timeZone')} value={zone}
         onChange={phoneTimeZone => updateGeneral({phoneTimeZone})} options={options}

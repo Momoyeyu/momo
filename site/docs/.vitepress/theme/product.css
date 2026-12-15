@@ -90,3 +90,92 @@
   .intro .primary:is(:hover,:focus-visible) > span { transform:rotate(90deg) scale(1.25) }
   .scene-skip:is(:hover,:focus-visible) span { transform:translateY(4px) }
 }
+
+
+/* The pale registration layer is also the source for the original scroll
+   choreography. It shares its exact box with the saturated rooftop print. */
+.first-meeting {
+  --portrait: max(70svh,min(54vw,940px));
+  --portrait-left: calc(50% + min(19vw,312px) - var(--portrait) * .5);
+  --portrait-top: 5.2%;
+}
+.first-meeting .intro {z-index:5;text-shadow:0 2px 6px var(--ink-stage)}
+.first-meeting .intro .intro-note {color:var(--ink-paper)}
+.first-meeting .intro p:not(.intro-note) {color:var(--text)}
+.first-meeting .intro h1 {line-height:1.45;text-wrap:balance}
+.first-meeting .intro .primary {
+  position:relative;
+  isolation:isolate;
+  color:var(--ink-base);
+  text-shadow:none;
+  border:0;
+  background:transparent;
+  filter:drop-shadow(3px 4px var(--ink-dark));
+}
+.first-meeting .intro .primary::before {
+  position:absolute;inset:0;
+  z-index:-1;
+  content:"";
+  background:var(--ink-holes) left 4px center / 7px 9px repeat-y,var(--sky-grain),var(--ink-yellow);
+  background-blend-mode:normal,multiply,normal;
+  clip-path:var(--ink-tab-clip);
+  mask:radial-gradient(circle at 100% 50%,transparent 4px,black 5px);
+}
+.first-meeting .intro .primary:is(:hover,:focus-visible)::before {background-color:var(--ink-mint)}
+.first-meeting .intro .primary::after {
+  content:"";height:78%;position:absolute;right:46px;border-left:1.5px dashed;opacity:.66;
+}
+.meeting-scene .meeting-scroll {z-index:5;pointer-events:none;text-shadow:0 2px 5px var(--ink-base)}
+.meeting-scene:not([data-landed=true]) .keepsakes {pointer-events:none}
+.meeting-runway:not(.has-motion) .keepsakes {pointer-events:auto;z-index:2}
+.meeting-runway:not(.has-motion) .first-meeting .meeting-sky {display:none}
+.meeting-runway:not(.has-motion) .first-meeting::before {
+  content:"";position:absolute;inset:0 calc(50% - 50vw);
+  background:linear-gradient(90deg,var(--ink-carbon),transparent),var(--sky-print) center/cover;
+  mask-image:linear-gradient(black 80%,transparent);
+  z-index:-1;
+}
+.has-motion .meeting-scene .meeting-presence {
+  inset:0 auto 0 50%;width:100vw;transform:translateX(-50%);
+  mask-image:linear-gradient(black 70%,transparent 98%);
+}
+.has-motion .meeting-scene .presence-figure {
+  width:var(--portrait);
+  left:var(--portrait-left);
+  top:var(--portrait-top);
+  opacity:.16;
+}
+@media(min-width:801px) and (min-height:621px) {
+  .has-motion .meeting-scene .first-meeting .intro {
+    width: min(42vw,650px);
+    padding-left:min(3vw,54px);
+    margin-right:-12vw;
+  }
+  .has-motion .intro .intro-note {margin-top:18px}
+  .has-motion .intro h1 {font-size:clamp(34px,3.5vw,56px)}
+  .locale-en .has-motion .intro h1 {font-size:clamp(28px,3.55vw,52px);line-height:1.2}
+  .locale-ja .has-motion .intro h1 {font-size:clamp(28px,3.22vw,50px)}
+}
+@media(min-width:601px) and (max-width:800px) and (min-height:621px) {
+  .has-motion .first-meeting {
+    --portrait:max(84vw,68svh);
+    --portrait-left:calc(79% - var(--portrait) * .5);
+    --portrait-top:10%;
+  }
+  .has-motion .meeting-scene .intro {right:auto;width:53%}
+  .has-motion .meeting-scene .intro .intro-note {position:static;max-width:none;margin-top:18px}
+  .has-motion .meeting-scene .intro h1 {font-size:clamp(26px,4.8vw,38px)}
+  .locale-ja .has-motion .meeting-scene .intro h1 {font-size:4.25vw}
+  .has-motion .meeting-scene .intro>p:not(.intro-note) br:nth-child(2){display:inline}
+  .has-motion .meeting-scene .intro>p:not(.intro-note){max-width:19em}
+}
+@media(max-width:600px) {
+  .meeting-runway:not(.has-motion) .first-meeting .meeting-sky {display:block}
+  .meeting-runway:not(.has-motion) .meeting-presence {display:none}
+  .meeting-runway:not(.has-motion) .first-meeting .intro {width:62%;min-width:174px}
+  .meeting-runway:not(.has-motion) .intro a {pointer-events:auto}
+  .meeting-runway:not(.has-motion) .intro h1 {font-size:clamp(22px,6.2vw,34px)}
+  .locale-ja .meeting-runway:not(.has-motion) .intro h1 {font-size:5.9vw}
+  .meeting-runway:not(.has-motion) .intro>p:not(.intro-note){font-size:13px;line-height:1.75}
+  .meeting-runway:not(.has-motion) .intro .intro-note {font-size:11px;line-height:1.7;position:relative;inset:auto;margin-top:18px}
+}

@@ -1,5 +1,6 @@
 import {bootChat} from './helpers';
 import { test, expect } from './fixtures';
+import {normalize} from '../src/lib/settingsSchema';
 import JSZip from 'jszip';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,8 @@ import { activeAvatar, presentation } from './helpers/runtime';
 test.beforeEach(async ({ page, request }) => {
   const state = await (await request.get('/api/state')).json();
   state.avatarId = 'builtin';
+  // Explicitly opt into the legacy rig, including on an untouched old profile.
+  state.avatars = normalize(state).avatars;
   state.settings.general = { ...state.settings.general, lang: 'zh', voiceInput: false };
   // Preview and edits must never write the user's real configuration or history.
   await page.route('**/api/state', route => route.fulfill({ json: state }));
@@ -22,7 +25,7 @@ test('resource dialog owns the live canvas and returns it when closed', async ({
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
-  await page.locator('.avatar-row').first().click();
+  await page.locator('[data-appearance="builtin"] .avatar-row').click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
   const canvas = dialog.locator('canvas');
   await expect(canvas).toBeVisible();
@@ -82,6 +85,8 @@ test('previewing an imported model keeps the active avatar and restores it on cl
   const state = await (await request.get('/api/state')).json();
   const builtin = state.avatars.find((avatar: { id: string }) => avatar.id === 'builtin');
   state.avatarId = 'builtin';
+  // Explicitly opt into the legacy rig, including on an untouched old profile.
+  state.avatars = normalize(state).avatars;
   state.settings.general = { ...state.settings.general, lang: 'zh', voiceInput: false };
   state.avatars.push({ ...builtin, id: 'preview-import', name: 'Preview imported', builtin: false, manifest: 'Hiyori.model3.json', fileName: 'preview.zip', size: 1, addedAt: '' });
   await page.route('**/api/state', route => route.fulfill({ json: state }));

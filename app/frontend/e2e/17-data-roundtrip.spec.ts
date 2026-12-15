@@ -38,7 +38,7 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
   await page.getByRole('button',{name:'管理形象'}).click();
   await page.getByRole('button',{name:'导入模型',exact:true}).click();
   await page.locator('input[type=file][accept=".zip,application/zip"]').setInputFiles({name:'public-Hiyori.zip',mimeType:'application/zip',buffer:model});
-  await expect.poll(async () => (await readState(request)).avatarId).not.toBe('builtin');
+  await expect.poll(async () => (await readState(request)).avatarId).toMatch(/^av_/);
   const id = String((await readState(request)).avatarId);
   await expect.poll(async () => (await blobs(page))[id]).toBe(sha(model));
   await expect.poll(async () => Boolean((await blobs(page))[id+':thumb'])).toBe(true);
@@ -108,7 +108,7 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
   expect(await page.evaluate(async () => {
     const entry=performance.getEntriesByType('resource').find(item=>new URL(item.name).pathname==='/src/live2d/stage.ts')!;
     const stage=(await import(entry.name)).getStage();
-    return stage.model.visible && stage.model.internalModel.coreModel.getDrawableCount()>0;
+    return stage.actor.model.visible && stage.actor.model.internalModel.coreModel.getDrawableCount()>0;
   })).toBe(true);
   // Let calibration autosave and the deliberately delayed edit finish too.
   await page.waitForTimeout(1500);

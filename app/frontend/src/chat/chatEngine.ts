@@ -3,7 +3,7 @@ import {ServiceError} from "../lib/errors";
 import {getSettings, newId, subscribe, updateGeneral} from "../lib/store";
 import type {ChatMessage, ChatStatus, ImageRef, StoredMessage} from "../lib/types";
 import type {PerformanceCue} from "../live2d/performanceTypes";
-import {getStage, type Live2DStage} from "../live2d/stage";
+import {getStage, type AvatarStage} from "../live2d/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
@@ -60,7 +60,7 @@ function toError(reason: unknown) {
   return reason instanceof Error ? reason : new Error(String(reason));
 }
 
-function withStage(effect: (stage: Live2DStage) => void) {
+function withStage(effect: (stage: AvatarStage) => void) {
   try { effect(getStage()); } catch { /* Dialogue is independent of avatar readiness. */ }
 }
 

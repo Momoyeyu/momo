@@ -38,7 +38,7 @@ test('resource editor supports custom checks, both lists, and keyboard close', a
   await page.goto('/#/settings');
   await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
   await page.getByRole('button', { name: '管理形象', exact: true }).click();
-  const card = page.locator('.avatar-row').first();
+  const card = page.locator('[data-appearance="builtin"] .avatar-row');
   await card.click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
   await expect(dialog).toBeVisible();

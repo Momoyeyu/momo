@@ -108,4 +108,8 @@ test('phone shows system time by default and persists its selected zone',async({
  await search.fill('跟随系统');
  await phone.getByRole('option',{name:/跟随系统/}).click();
  await expect(statusTime).toHaveText('21:10');
+ // A restored profile must not race the combobox's debounced settings PATCH.
+ await expect.poll(async()=>((await readState(request)).settings as {general:{phoneTimeZone?:string}}).general.phoneTimeZone ?? '').toBe('');
+ await page.locator('.phone-close').click();
+ await expect.poll(async()=>((await readState(request)).settings as {general:{phonePresentation?:string}}).general.phonePresentation).toBe('closed');
 });

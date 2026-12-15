@@ -83,7 +83,7 @@ test('settings overlays and resource controls remain reachable in a small window
   await (await chooseAvatar).setFiles([]);
   await insideStage(page.getByRole('dialog').last());
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  await page.locator('.avatar-row').first().click();
+  await page.locator('[data-appearance="builtin"] .avatar-row').click();
   const dialog = page.getByRole('dialog', { name: /表情与动作/ });
   await insideStage(dialog);
   await expect(dialog.locator('.avatar-res-row .icon-btn').first()).not.toHaveAttribute('data-tip');

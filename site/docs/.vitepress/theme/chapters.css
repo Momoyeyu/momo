@@ -743,3 +743,32 @@
   padding-top: 80px;
   padding-bottom: 80px;
 }
+
+/* The website uses a signed export of the selected K1 direction. The game
+   keeps its runtime plates clean, while the public plate carries provenance. */
+.momo-character-proof {
+  position: absolute;
+  inset: 4% 8% 6%;
+  z-index: -1;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  transform: rotate(-2deg) translateY(calc(var(--soul-drift) * 26px));
+  opacity: calc(.16 + var(--soul-lock) * .42);
+  filter: saturate(.82) contrast(1.04);
+  pointer-events: none;
+}
+.momo-character-proof img {
+  width: min(100%, 355px);
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  mix-blend-mode: screen;
+}
+@media (max-width: 800px) {
+  .momo-character-proof { inset: 0 7% 0; opacity: calc(.2 + var(--soul-lock) * .34); }
+  .momo-character-proof img { width: min(100%, 320px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .momo-character-proof { transform: rotate(-2deg); }
+}

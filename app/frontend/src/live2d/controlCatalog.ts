@@ -10,7 +10,7 @@ export interface RuntimeResource {
 export interface ResourceCatalog { expressions: RuntimeResource[]; motions: RuntimeResource[] }
 export function reconcileResources(catalog: ResourceCatalog, old?: AvatarResources): AvatarResources {
   return Object.fromEntries(Object.entries(catalog).map(([kind, entries]) => [kind, entries.map((entry: RuntimeResource) => {
-    const previous = old?.[kind as keyof AvatarResources].find(r => r.name === entry.name || entry.aliases.includes(r.name));
+    const previous = old?.[kind as keyof AvatarResources]?.find(r => r.name === entry.name || entry.aliases.includes(r.name));
     return { ...previous, name: entry.name, desc: previous?.desc ?? '' };
   })])) as unknown as AvatarResources;
 }

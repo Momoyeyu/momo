@@ -17,7 +17,7 @@ export default function TerminalTagline({text,active}:{text:string;active:boolea
   return()=>{clearTimeout(timer);media.removeEventListener('change',reduce);};
  },[active,characters]);
  return <p className="title-tagline" aria-label={text}>
-  <span className="terminal-reserve" aria-hidden="true">&gt; {text}<span className="terminal-cursor"/></span>
+  <span className="terminal-reserve" aria-hidden="true"><span className="terminal-prompt"/><span>{text}</span><span className="terminal-cursor"/></span>
   <span className="terminal-line" aria-hidden="true"><span className="terminal-prompt"><svg viewBox="0 0 12 16" aria-hidden="true"><path d="m3 4 6 4-6 4"/></svg></span><span className="terminal-output">{characters.slice(0,count).join('')}</span><span className="terminal-cursor"/></span>
  </p>;
 }

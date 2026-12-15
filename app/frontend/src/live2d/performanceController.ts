@@ -1,5 +1,9 @@
-import { ParameterMixer } from "./parameterMixer";
 import type { ExpressionDefinition, PerformanceCue } from "./performanceTypes";
+
+export interface ExpressionSink {
+  set(definition: ExpressionDefinition | null, intensity: number, now: number): void;
+  clear(): void;
+}
 
 export interface PerformanceTrace { cue: string; result: string; at: number }
 /** Lifecycle policy inspired by AIRI's expression context (MIT); see THIRD_PARTY_NOTICES.md. */
@@ -12,7 +16,7 @@ export class PerformanceController {
   private release: ReturnType<typeof setTimeout> | undefined;
   private motionSequence = 0;
   private faceGeneration = 0;
-  constructor(private definitions: ExpressionDefinition[], readonly mixer: ParameterMixer,
+  constructor(private definitions: ExpressionDefinition[], private mixer: ExpressionSink,
     private play: (id: string) => Promise<boolean>) {}
   record(cue: string, result: string): string {
     this.trace.push({ cue, result, at: performance.now() });
