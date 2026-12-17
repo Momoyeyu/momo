@@ -178,6 +178,18 @@ def discard_observation():
         _pending.pop(current_run.get(),None)
 
 
+def _discard_window_capture(control, generation):
+    """A released window cannot supply pixels. An independent screen read still can."""
+    rid = current_run.get()
+    with _lock:
+        pending = _pending.get(rid)
+        if pending is None:
+            return
+        validate = pending[4]
+        if isinstance(validate, _WindowPixels) and validate.control is control and validate.generation == generation:
+            _pending.pop(rid)
+
+
 def fit_observation(messages,cfg,tools=None):
     """Fit an already-captured read-only reaction without renewing its deadline."""
     try:rid=require_local()
@@ -423,7 +435,12 @@ def execute(name,args):
             result=native_control.start(args['windowId'],args['ownerPid'],args['permissions'],None,None,plugin)
         elif name == 'computer_release':
             from .native_control import native_control
-            result=native_control.stop('momo_released_window')
+            generation = native_control.generation
+            try:
+                result = native_control.stop('momo_released_window')
+            finally:
+                # The local grant ends even if the native stop acknowledgement is lost.
+                _discard_window_capture(native_control, generation)
         elif name in ('computer_observe','computer_action'):
             from .native_control import native_control, observation_command
             generation=native_control.generation
@@ -469,9 +486,11 @@ def execute(name,args):
                 return json.dumps(computer.observe_pet(visit, run_id))
             computer.desktop_frame()
             with computer.lock:
+                if not computer.frame:
+                    raise ValueError('No fresh frame')
                 generation = computer.generation
                 frame = computer.frame
-                observed = computer.observed if frame else None
+                observed = computer.observed
                 source = computer.source
             def validate():
                 if native_desktop() and computer.pet_visit() != visit:
@@ -597,6 +616,11 @@ def execute(name,args):
             from .native_control import native_control
             native_control.retire_input(desktop=True)
             discard_observation()
+        if name == 'screen_observe' and isinstance(error, ValueError) and str(error) in {
+            'No fresh frame', 'computer.observationExpired', 'computer.rate',
+        }:
+            return json.dumps({'ok': False, 'code': 'STALE_OBSERVATION',
+                               'error': 'No fresh desktop frame. Wait for the next capture or use computer_observe on the approved window. Do not repeat the input.'})
         diagnostic = {}
         if name in {'computer_targets','computer_request','computer_observe','computer_action','screen_observe'}:
             code = str(error) if isinstance(error,HostError) and str(error) in NATIVE_ERROR_CODES else 'NATIVE_UNAVAILABLE'

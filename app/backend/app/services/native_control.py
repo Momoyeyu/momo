@@ -347,7 +347,13 @@ class NativeControl:
             params={'command':command,'version':version,'bindingId':self.session_id,'permit':host.permit('native-action')}
             if method=='native.targets':
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
-        result=host.request(method,params)
+        try:
+            result = host.request(method, params)
+        finally:
+            if method == 'native.action':
+                # An interrupted or timed-out input may already have changed the display.
+                from .computer import computer
+                computer.invalidate_after_input()
         with self.lock:
             self.validate(generation)
             if not reading:return result

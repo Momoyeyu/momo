@@ -258,6 +258,7 @@ def react(
     latest_game_read = None
     read_game_this_step = False
     latest_window_read = None
+    latest_window_source = None
     live_tools = tools
     stream_local = False
     filtered = False
@@ -381,7 +382,7 @@ def react(
         round_text = ""
         budget.measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=pending_observation)
-        if latest_window_read is not None:
+        if latest_window_source == "computer_observe":
             # Only an actual tool receipt in the provider projection can unlock
             # text-only focus/key handling. Never trust a guessed next version.
             for row in reversed(projection):
@@ -410,7 +411,7 @@ def react(
                 "callbackModel":callback, "streamLocalOutput":stream_local, "config":model_config}
 
     def dispatch(call, projection=None):
-        nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step
+        nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
         name = call["function"]["name"]
         if (ack_only or observation_only or released or game_yielded or presenter.interrupted or cancelled(refresh=True)
                 or name not in {item["function"]["name"] for item in live_tools}):
@@ -419,6 +420,7 @@ def react(
         if name in {"computer_observe","screen_observe"}:
             native_control.retire_input(desktop=name == "screen_observe")
             latest_window_read = call["id"]
+            latest_window_source = name
             computer_tools.discard_observation()
         if (name == "minecraft_action" and read_game_this_step
                 and args.get("action") in {"submit","play","follow","chat","resume"}):
@@ -463,6 +465,12 @@ def react(
                     released = True
                 if "accepted" in content and (content.get("task") or {}).get("state") in {"queued","running","paused"}:
                     game_yielded = True
+            elif name == "computer_release" and latest_window_source == "computer_observe":
+                # Both release and failed stop retire the old binding. Use the
+                # release id as the boundary without retiring an independent
+                # desktop read from the same batch.
+                latest_window_read = call["id"]
+                latest_window_source = None
             elif name == "qq_read":
                 ident = (content.get("result") or {}).get("previewId")
                 if isinstance(ident, str):

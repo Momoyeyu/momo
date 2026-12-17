@@ -35,6 +35,7 @@ class Computer:
         self.observing = False
         self.frame = None
         self.frame_policy_version = None
+        self.input_revision = 0
         self.source = ''
         self.shared_source = False
         self.reason = 'stopped'
@@ -198,6 +199,12 @@ class Computer:
         if blocked:
             raise ComputerError('Use desktop observation to apply the application blocklist')
 
+    def invalidate_after_input(self):
+        """Discard pre-input pixels without resetting the capture rate or observation grant."""
+        with self.lock:
+            self.input_revision += 1
+            self.frame = None
+
     def desktop_frame(self):
         """Read the visible display through the current desktop policy."""
         native = native_desktop()
@@ -233,8 +240,12 @@ class Computer:
                 if self.shared_source:
                     if not blocked and self.frame and time.monotonic()-self.last < 15: return self.snapshot()
                     raise ComputerError('computer.observationExpired')
-                if self.frame and self.frame_policy_version == policy_version and time.monotonic()-self.last < 2:
+                # During the normal throttle period a retired frame is unavailable.
+                # Do not take another screenshot only to reject it in capture().
+                if self.last and time.monotonic()-self.last < 2 and (
+                        not self.frame or self.frame_policy_version == policy_version):
                     return self.snapshot()
+                input_revision = self.input_revision
             try:
                 result = runtime.host.request('native.screen',{'permit':runtime.host.permit('desktop-observe'),'blocked':blocked})
                 raw = base64.b64decode(result['data'],validate=True)
@@ -243,6 +254,12 @@ class Computer:
                     if (generation != self.generation or (native and self.visit != entry)
                             or (not native and not self.desktop_allowed)):
                         raise ComputerError('computer.revoked')
+                    if input_revision != self.input_revision:
+                        # This capture consumed the interval, but it began before
+                        # the input settled. Never extend a newer frame's lifetime.
+                        if self.frame is None:
+                            self.last = time.monotonic()
+                        return self.snapshot()
                     self.capture(raw,generation,continuous=True,policy_version=policy_version)
                     self.desktop_error = ''
                     return self.snapshot()

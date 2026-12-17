@@ -775,3 +775,127 @@ def test_owner_can_finish_a_scoped_read_only_inspection_without_claiming_input(w
     assert requests[-1][1]==[(80,90)]
     assert all(call["action"]=="observe" for call in window.calls)
     assert "computer_action" not in [item["function"]["name"] for item in computer_tools.declarations()]
+
+
+@pytest.mark.parametrize('read', ['computer_observe', 'screen_observe'])
+def test_pi_window_release_retires_only_the_pending_window_image(window, monkeypatch, read):
+    def script(results):
+        if not results:
+            args = {'view':'overview'} if read == 'computer_observe' else {}
+            return [_window_call('read', read, **args), _window_call('release', 'computer_release')]
+
+    requests = _window_turn(monkeypatch, script)
+    results, images = requests[-1]
+    assert results['release']['active'] is False
+    assert not window.native.target and not computer_tools.observation_budget()
+    if read == 'computer_observe':
+        assert images == []
+        assert results['read'].get('superseded') and not results['read'].get('pixelsFollow')
+    else:
+        assert images == [(32,32)] and results['read']['pixelsFollow']
+
+
+def test_pi_window_release_error_still_discards_only_this_runs_pending_pixels(window, local, monkeypatch):
+    from app.core.plugin_host import HostError
+
+    window.read(view='overview')
+    rid = current_run.get()
+    pending = computer_tools._pending[rid]
+    monkeypatch.setitem(computer_tools._pending, 'unrelated-run', pending)
+    host = local[0].host
+    original = host.request
+
+    def fail_stop(method, params=None):
+        if method == 'native.stop':
+            raise HostError('Plugin host timed out')
+        return original(method, params)
+
+    monkeypatch.setattr(host, 'request', fail_stop)
+    result = json.loads(computer_tools.execute('computer_release', {}))
+    assert result['ok'] is False and window.native.stop_unconfirmed
+    assert not computer_tools.observation_budget()
+    assert computer_tools._pending['unrelated-run'] is pending
+
+
+@pytest.mark.parametrize('outcome', ['success', 'unknown', 'not_dispatched'])
+def test_window_input_invalidates_cached_desktop_without_bypassing_capture_limit(window, local, monkeypatch, outcome):
+    from app.core.plugin_host import HostError
+
+    runtime, _, desktop, _, _ = local
+    now = [time.monotonic()]
+    clock = SimpleNamespace(monotonic=lambda:now[0], time=lambda:now[0])
+    monkeypatch.setattr(computer, 'time', clock)
+    monkeypatch.setattr(computer_tools, 'time', clock)
+    desktop.desktop_frame()
+    desktop.desktop_frame()
+    assert window.calls.count('native.screen') == 1
+    version = window.read(view='overview')['version']
+    assert window.project() == (512,384)
+    host = runtime.host
+    original = host.request
+    fresh = io.BytesIO()
+    Image.new('RGB', (64,48), 'green').save(fresh, 'PNG')
+
+    def request(method, params=None):
+        result = original(method, params)
+        if method == 'native.action' and outcome == 'unknown':
+            raise HostError('Plugin host timed out')
+        if method == 'native.screen':
+            result['data'] = base64.b64encode(fresh.getvalue()).decode()
+        return result
+
+    monkeypatch.setattr(host, 'request', request)
+    receipt = window.act(version + int(outcome=='not_dispatched'), action='key', key='tab')
+    if outcome == 'success':
+        assert receipt['ok']
+    else:
+        assert receipt['code'] == ('NATIVE_TIMEOUT' if outcome == 'unknown' else 'STALE_OBSERVATION')
+    result = json.loads(computer_tools.execute('screen_observe', {}))
+    assert window.calls.count('native.screen') == 1
+    if outcome == 'not_dispatched':
+        assert result['pixelsFollow'] and window.project() == (32,32)
+        return
+    assert result.get('code') == 'STALE_OBSERVATION' and not result.get('pixelsFollow')
+    assert window.project() is None and not desktop.snapshot()['observationAvailable']
+    now[0] += 2.1
+    result = json.loads(computer_tools.execute('screen_observe', {}))
+    assert result['pixelsFollow'] and window.project() == (64,48)
+    assert window.calls.count('native.screen') == 2
+
+
+def test_window_input_rejects_a_late_background_desktop_capture(window, local, monkeypatch):
+    runtime, _, desktop, _, _ = local
+    version = window.read(view='overview')['version']
+    assert window.project() == (512,384)
+    original = runtime.host.request
+
+    def request(method, params=None):
+        result = original(method, params)
+        if method == 'native.screen' and window.calls.count('native.screen') == 1:
+            # The old pixels have been captured, but have not reached Computer.capture yet.
+            assert window.act(version, action='click', x=12, y=18)['ok']
+        return result
+
+    monkeypatch.setattr(runtime.host, 'request', request)
+    snapshot = desktop.desktop_frame()
+    assert snapshot['observing'] and not snapshot['observationAvailable']
+    assert not desktop.desktop_frame()['observationAvailable']
+    assert not desktop.frame and window.calls.count('native.screen') == 1
+
+
+def test_pi_reused_call_id_cannot_associate_status_with_an_old_image(window, monkeypatch):
+    def script(results):
+        if not results:
+            return [_window_call("call_0", view="overview")]
+        if len(results) == 1:
+            return [_window_call("call_0", view="status")]
+
+    requests = _window_turn(monkeypatch, script)
+    assert len(requests) == 3
+    old = requests[1][0]["call_0"]
+    assert old["pixelsFollow"] and len(requests[1][1]) == 1
+    results, images = requests[2]
+    assert len(results) == 2 and not images
+    assert results["call_0"]["superseded"] and not results["call_0"]["pixelsFollow"]
+    current, = (row for ident, row in results.items() if ident != "call_0")
+    assert current["view"] == "status" and current["version"] > old["version"]
