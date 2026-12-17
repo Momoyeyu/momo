@@ -2,11 +2,116 @@
 import threading
 import math
 import time
+import unicodedata
 from .coordinator import runtime
+from .run_context import current_run
 from . import vision, activities
 from .app_permissions import is_browser, permissions, read_system_permissions, require_system_permissions
 from . import activity_lifecycle
 from ..core import state
+
+WINDOW_VIEWS = ('status', 'overview', 'changes', 'region', 'window')
+
+
+def observation_command(args):
+    """Translate only declared observation arguments, never helper or grant fields."""
+    view = args.get('view', 'window')
+    keys = {'view'}
+    if view in ('changes', 'region'):
+        keys.add('version')
+        if type(args.get('version')) is not int or args['version'] < 1:
+            raise ValueError('Observation mapping unavailable')
+    if view == 'region':
+        for key in ('x', 'y', 'width', 'height'):
+            keys.add(key)
+            minimum = 0 if key in ('x', 'y') else 1
+            if type(args.get(key)) is not int or not minimum <= args[key] <= 1536:
+                raise ValueError('Invalid observation coordinate')
+    if view == 'locate':
+        query = args.get('query')
+        if (set(args) != {'view', 'query'} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 64
+                or any(unicodedata.category(ch) in {'Cc','Cf','Cs','Zl','Zp'} for ch in query)):
+            raise ValueError('Invalid observation request')
+        return {'action':'observe', 'view':'locate', 'query':query.strip()}
+    if view not in WINDOW_VIEWS or set(args) - keys:
+        raise ValueError('Invalid observation request')
+    return {'action': 'observe', **args}
+
+
+def _window_status(result,can_interact):
+    """No raw AX strings, accessibility values, paths or labels enter the receipt."""
+    status = {key:result[key] for key in ('windowId','ownerPid','bounds','version','observedAt') if key in result}
+    status.update(view='status',pixelsFollow=False)
+    if type(result.get('appFrontmost')) is bool:
+        status['appFrontmost'] = result['appFrontmost']
+    if can_interact and result.get('focusStatus') in ('background','unavailable','unverified','observed'):
+        status['focusStatus'] = result['focusStatus']
+    if (can_interact and status.get('appFrontmost') and result.get('windowFocused') is True
+            and status.get('focusStatus') not in ('background','unavailable')):
+        status['windowFocused'] = True
+        focus = result.get('focus')
+        roles = ('AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXSlider')
+        if isinstance(focus,dict) and focus.get('role') in roles:
+            status['focus'] = {'role':focus['role']}
+            for key in ('checked','enabled'):
+                if type(focus.get(key)) is bool:status['focus'][key] = focus[key]
+    return status
+
+
+def _source_rect(observed):
+    """Actual source-pixel coverage, independent of the model's image size."""
+    w,h = observed.get('sourceWidth'),observed.get('sourceHeight')
+    if type(w) is not int or type(h) is not int or min(w,h)<=0 or w*h>vision.MAX_PIXELS:
+        raise ValueError('Observation mapping unavailable')
+    rect = observed['sourceRect']
+    if rect is None:
+        return 0,0,w,h
+    if (not isinstance(rect,dict) or set(rect) != {"x","y","width","height"}
+            or any(type(rect.get(k)) is not int for k in ('x','y','width','height'))):
+        raise ValueError('Observation mapping unavailable')
+    x,y,rw,rh = rect['x'],rect['y'],rect['width'],rect['height']
+    if min(x,y)<0 or min(rw,rh)<=0 or x+rw>w or y+rh>h:
+        raise ValueError('Observation mapping unavailable')
+    return x,y,rw,rh
+
+
+def _validate_box(result, key):
+    box = result.get(key)
+    if not isinstance(box, dict):
+        raise ValueError("Observation mapping unavailable")
+    left,top,width,height = _source_rect(result)
+    x,y,w,h = _source_rect({**result, "sourceRect":box})
+    if x < left or y < top or x+w > left+width or y+h > top+height:
+        raise ValueError("Observation mapping unavailable")
+
+
+def _locate_receipt(result):
+    """Specify only a label's presence and geometry. OCR text stays with the helper."""
+    match = result.get("match")
+    if result.get("view") != "locate" or match not in ("unique", "missing", "ambiguous", "unavailable"):
+        raise ValueError("Observation mapping unavailable")
+    if match != "unique":
+        # No input, version or baseline may be derived from a negative search.
+        return {"view":"locate", "match":match, "pixelsFollow":False}
+    allowed = ("view","match","version","observedAt","windowId","ownerPid","bounds","sourceWidth",
+               "sourceHeight","sourceRect","labelRect","data")
+    source = {key:result[key] for key in allowed if key in result}
+    source.setdefault("sourceRect", None)
+    if not source.get("data"):
+        raise ValueError("Observation mapping unavailable")
+    _validate_box(source, "labelRect")
+    return source
+
+
+def _map_label(observed, label, image_width, image_height):
+    """Round outwards in the same image-pixel space used by click and region."""
+    left,top,width,height = _source_rect(observed)
+    x,y = label["x"]-left, label["y"]-top
+    x0,y0 = x*image_width//width, y*image_height//height
+    x1 = ((x+label["width"])*image_width+width-1)//width
+    y1 = ((y+label["height"])*image_height+height-1)//height
+    return {"x":x0,"y":y0,"width":x1-x0,"height":y1-y0}
+
 
 class NativeControl:
     def __init__(self):
@@ -22,6 +127,9 @@ class NativeControl:
         self.session_id=None
         self.observation=None
         self.projection=None
+        self.baseline=None
+        self.window_views=False
+        self.can_locate=False
 
     def gate(self,client=None,lease=None,allow_busy=False):
         if client is None:
@@ -81,7 +189,7 @@ class NativeControl:
             self.plugin=plugin
             self.gate(client,lease)
             version,_=permissions.before_action(plugin=plugin)
-            result=runtime.host.request('native.targets')
+            result=runtime.host.request('native.targets',{'windowId':window,'ownerPid':pid})
             require_system_permissions(operation, result)
             target=next((row for row in result['targets'] if row.get('windowId')==window and row.get('ownerPid')==pid), None)
             if not target or not target.get('bundleId') or not target.get('path'):
@@ -93,6 +201,9 @@ class NativeControl:
                 'permit':runtime.host.permit('native-start'),
             })
             self.session_id=started['bindingId']
+            self.window_views=type(started.get("observationProtocol")) is int and started["observationProtocol"]==1
+            self.can_locate=(self.window_views and type(started.get("locateProtocol")) is int
+                             and started["locateProtocol"] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
             self.epoch=runtime.epoch
@@ -106,55 +217,179 @@ class NativeControl:
             raise ValueError('Application grant changed')
         permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
 
+    def _fresh(self,item,version):
+        return (item is not None and type(version) is int and version>0 and item['version']==version
+                and item['generation']==self.generation and item['run']==current_run.get()
+                and 0<=time.monotonic()-item['observed']<=15)
+
+    def retire_input(self, *, desktop=False):
+        """An explicit model read displaces old input, even when that read fails."""
+        with self.lock:
+            if self.observation and self.observation['run'] == current_run.get():
+                self.observation = None
+            # Region and change requests still need the last published transform
+            # for their own validation. A desktop read changes coordinate space.
+            if desktop and self.baseline and self.baseline['run'] == current_run.get():
+                self.projection = self.baseline = None
+
+    def publish_status(self, version):
+        """A text-only observation becomes actionable only on the next model step."""
+        with self.lock:
+            item = self.observation
+            if not self._fresh(item, version) or not item['pending']:
+                return
+            if item['view'] == 'status' or item['unchanged']:
+                self.validate(self.generation)
+                item['pending'] = False
+
+    def validate_projection(self,generation,observed,*,publish=False):
+        with self.lock:
+            self.validate(generation)
+            if self.observation is not observed:
+                raise ValueError('Observation mapping unavailable')
+            if observed is not None:
+                if not self._fresh(observed,observed['version']):
+                    raise ValueError('Observation mapping unavailable')
+                if publish:
+                    observed['pending']=False
+                    self.baseline=observed
+
     def bind_observation(self,generation,version,dimensions):
         """Bind provider image coordinates to this exact authorized window observation."""
         with self.lock:
             self.validate(generation)
             observed=self.observation
             width,height=dimensions.get('width'),dimensions.get('height')
-            if (not isinstance(version,int) or isinstance(version,bool) or version<1
-                    or not observed or observed['version']!=version or observed['generation']!=generation
-                    or not isinstance(width,int) or not isinstance(height,int) or not 0<width<=1536 or not 0<height<=1536):
+            if (not self._fresh(observed,version) or observed['view']=='status' or observed['unchanged']
+                    or type(width) is not int or type(height) is not int or not 0<width<=1536 or not 0<height<=1536):
                 raise ValueError('Observation mapping unavailable')
             bounds=observed['bounds']
             if not isinstance(bounds,dict) or any(not isinstance(bounds.get(k),(int,float)) or not math.isfinite(bounds[k]) or bounds[k]<=0 for k in ('width','height')):
                 raise ValueError('Observation mapping unavailable')
+            _source_rect(observed)
+            if observed["view"] == "locate":
+                _, _, rw, rh = _source_rect(observed)
+                edge = min(512, max(rw, rh))
+                if (max(width, height) != edge or abs(width - rw * edge / max(rw,rh)) > .501
+                        or abs(height - rh * edge / max(rw,rh)) > .501):
+                    raise ValueError("Observation mapping unavailable")
             self.projection={**observed,'imageWidth':width,'imageHeight':height}
-            return {'imageWidth':width,'imageHeight':height,'coordinateSpace':'image-pixels'}
+            mapping = {'imageWidth':width,'imageHeight':height,'coordinateSpace':'image-pixels'}
+            for key in ("labelRect", "changedRect"):
+                if observed.get(key):
+                    mapping[key] = _map_label(observed, observed[key], width, height)
+            return mapping
+
+    def _region(self,command,version):
+        p=self.projection
+        if not self.window_views or not self._fresh(p,version) or not self._fresh(self.baseline,version):
+            raise ValueError('Observation mapping unavailable')
+        left,top,width,height=_source_rect(p)
+        x,y,w,h=(command[k] for k in ('x','y','width','height'))
+        iw,ih=p['imageWidth'],p['imageHeight']
+        if x+w>iw or y+h>ih:
+            raise ValueError('Invalid observation coordinate')
+        # Round outward once in the original bitmap, including nested crops.
+        x0,y0=x*width//iw,y*height//ih
+        x1,y1=((x+w)*width+iw-1)//iw,((y+h)*height+ih-1)//ih
+        return {'x':left+x0,'y':top+y0,'width':x1-x0,'height':y1-y0}
 
     def _map_coordinates(self,command,version):
         projection=self.projection
-        if (not isinstance(version,int) or isinstance(version,bool)
-                or not projection or projection['version']!=version or projection['generation']!=self.generation
-                or time.monotonic()-projection['observed']>15):
+        if not self._fresh(projection,version):
             raise ValueError('Observation mapping unavailable')
         x,y=command.get('x'),command.get('y')
         if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y))
                 or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
             raise ValueError('Invalid observation coordinate')
-        return {**command,'x':x*projection['bounds']['width']/projection['imageWidth'],
-                'y':y*projection['bounds']['height']/projection['imageHeight']}
+        left,top,width,height=_source_rect(projection)
+        return {**command,
+                'x':(left+x*width/projection['imageWidth'])*projection['bounds']['width']/projection['sourceWidth'],
+                'y':(top+y*height/projection['imageHeight'])*projection['bounds']['height']/projection['sourceHeight']}
 
-    def execute(self,command,version=None):
+    def execute(self,command,version=None,*,expected_generation=None,for_projection=False):
         with self.operation:
-            return self._execute(command,version)
+            generation=self.generation if expected_generation is None else expected_generation
+            return self._execute(command,version,generation,for_projection=for_projection)
 
-    def _execute(self,command,version=None):
+    def _execute(self,command,version,generation,*,for_projection):
         host=runtime.host
         if not host:raise ValueError('Application executor unavailable')
         with self.lock:
-            generation=self.generation
             self.validate(generation)
-            method='native.observe' if command['action']=='observe' else 'native.action'
-            if command['action'] != 'observe' and 'interact' not in self.grant['capabilities']:
-                raise ValueError('Interaction not granted')
-            if command['action'] in ('click','scroll'):command=self._map_coordinates(command,version)
-            self.projection=None
+            reading=command['action']=='observe'
+            method='native.observe' if reading else 'native.action'
+            view=command.get('view','window')
+            previous=self.baseline
+            if not reading:
+                if 'interact' not in self.grant['capabilities']:
+                    raise ValueError('Interaction not granted')
+                if not self._fresh(self.observation,version) or self.observation['pending']:
+                    raise ValueError('Observation mapping unavailable')
+                if command['action'] in ('click','scroll'):command=self._map_coordinates(command,version)
+            elif view=='locate':
+                if not self.can_locate or not for_projection:
+                    raise ValueError('Invalid observation request')
+                command = observation_command({key:v for key,v in command.items() if key != "action"})
+            elif view=='region':
+                command={'action':'observe','view':view,'base':version,'region':self._region(command,version)}
+            elif view=='changes':
+                if self.window_views and self._fresh(previous,version) and previous['view'] not in ('region','locate'):
+                    command={**command,'base':version}
+                else:
+                    command={'action':'observe','view':'overview'}
+            elif view=='status' and not self.window_views:
+                # An old host ignores observe options and would capture pixels.
+                method='native.targets'
+            self.observation=self.projection=None
+            if reading:self.baseline=None
+            observed=time.monotonic()
             params={'command':command,'version':version,'bindingId':self.session_id,'permit':host.permit('native-action')}
+            if method=='native.targets':
+                params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
         result=host.request(method,params)
         with self.lock:
             self.validate(generation)
-            self.observation={"version":result.get("version"),"bounds":result.get("bounds"),"generation":generation,"observed":time.monotonic()} if command["action"]=="observe" else None
+            if not reading:return result
+            if method=='native.targets':
+                require_system_permissions('observe',result)
+                target=next((t for t in result['targets'] if all(t.get(k)==self.target[k]
+                             for k in ('windowId','ownerPid','bundleId','path'))),None)
+                if not target:raise ValueError('Application grant changed')
+                return {'view':'status','bounds':target.get('bounds'),'windowId':target['windowId'],'pixelsFollow':False}
+            if view=='changes' and command['view']=='overview':
+                result.update(view='overview',baselineReset=True)
+            if 'base' in command and result.get('baselineReset') is not True:
+                if (not self._fresh(previous,version)
+                        or any(result.get(k)!=previous[k] for k in ('bounds','sourceWidth','sourceHeight'))):
+                    raise ValueError('Observation mapping unavailable')
+                result['baseVersion']=version
+            if view=='region' and (result.get('baselineReset') or result.get('sourceRect')!=command['region']):
+                raise ValueError('Observation mapping unavailable')
+            unchanged=view=='changes' and result.get('changed') is False and 'base' in command
+            if view=='status':
+                result=_window_status(result,'interact' in self.grant['capabilities'])
+            elif view == 'locate':
+                result = _locate_receipt(result)
+                if result["match"] != "unique":
+                    return result
+            elif unchanged:
+                result.pop('data',None)
+                result['pixelsFollow']=False
+            elif for_projection and not result.get('data'):
+                raise ValueError('Observation mapping unavailable')
+            if "changedRect" in result:
+                if view != "changes" or "baseVersion" not in result or result.get("changed") is not True:
+                    raise ValueError("Observation mapping unavailable")
+                result.setdefault("sourceRect", None)
+                _validate_box(result, "changedRect")
+            self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
+                              'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
+                              'pending':for_projection,
+                              'sourceWidth':result.get('sourceWidth',1),'sourceHeight':result.get('sourceHeight',1),
+                              'sourceRect':result.get('sourceRect'), 'labelRect':result.get('labelRect'),
+                              'changedRect':result.get('changedRect')}
+            if unchanged:self.baseline=self.observation
             return result
 
     def frame(self,client,lease):
@@ -171,7 +406,8 @@ class NativeControl:
             self.generation+=1
             self.target=self.grant=None
             self.session_id=None
-            self.observation=self.projection=None
+            self.observation=self.projection=self.baseline=None
+            self.window_views=self.can_locate=False
             self.stopping=True
         try:
             if host and had_binding:host.request('native.stop')

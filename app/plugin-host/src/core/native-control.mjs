@@ -3,10 +3,40 @@ import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+const rectKeys = ['x','y','width','height'];
+const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
+const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
+const views = new Set(['window','overview','status','changes','region','locate']);
+const missedLabels = new Set(['missing','ambiguous','unavailable']);
+const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
+  text.trim().length > 0 && Array.from(text.trim()).length <= 64;
+function locateResult(result) {
+  // A search is evidence, never an instruction to click. The helper writes an
+  // image only for one unambiguous result. Never read its temporary full input.
+  if (result.view !== 'locate') throw new Error('CAPTURE_FAILED');
+  const {match, bounds} = result;
+  if (missedLabels.has(match)) return {match,bounds,view:'locate'};
+  if (match !== 'unique' || !validBounds(result.labelRect)) throw new Error('CAPTURE_FAILED');
+  const {sourceWidth, sourceHeight, labelRect, sourceRect} = result;
+  const full = {x:0,y:0,width:sourceWidth,height:sourceHeight};
+  const contained = (rect, parent) => validBounds(rect) &&
+    Object.keys(rect).length === 4 && rectKeys.every(key => Number.isSafeInteger(rect[key])) &&
+    rect.x >= parent.x && rect.y >= parent.y &&
+    rect.x + rect.width <= parent.x + parent.width && rect.y + rect.height <= parent.y + parent.height;
+  if (sourceRect === null || !contained(full, full) || sourceWidth*sourceHeight > 20_000_000 ||
+      !contained(sourceRect ?? full, full) || !contained(labelRect, sourceRect ?? full))
+    throw new Error('CAPTURE_FAILED');
+  return {match, bounds, view:'locate', sourceWidth, sourceHeight, labelRect, ...(sourceRect && {sourceRect})};
+}
 export class NativeControl {
  constructor(checkPermit,execute=null){this.checkPermit=checkPermit;this.execute=execute;this.children=new Set();this.generation=0;this.version=0;this.observed=0;this.binding=null;this.busy=false;}
  async invoke(input){if(this.execute)return this.execute(input);const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;if(!binary)throw new Error('NATIVE_RESOURCE_NOT_PREPARED');return new Promise((resolve,reject)=>{const child=execFile(binary,[],{timeout:12000,maxBuffer:1024*1024},(error,stdout)=>{this.children.delete(child);let result;try{result=JSON.parse(stdout);}catch{reject(new Error('NATIVE_HELPER_FAILED'));return;}error||result.error?reject(new Error(result.error||'NATIVE_HELPER_FAILED')):resolve(result);});this.children.add(child);child.stdin.end(JSON.stringify(input));});}
- async targets(){return this.invoke({action:'targets'});}
+ async targets(scope={}) {
+  const {windowId,ownerPid}=scope;
+  if(windowId===undefined&&ownerPid===undefined)return this.invoke({action:'targets'});
+  if(!Number.isInteger(windowId)||windowId<1||!Number.isInteger(ownerPid)||ownerPid<1)throw new Error('TARGET_GONE');
+  return this.invoke({action:'targets',windowId,ownerPid});
+ }
  async permissionStatus(kind){if(kind!==undefined&&!['screen','input'].includes(kind))throw new Error('INVALID_SCOPE');return this.invoke({action:'permissions',kind});}
  /** Read the composited display without creating an application binding or input version. */
  async screen(permit,blocked=[]){
@@ -15,11 +45,138 @@ export class NativeControl {
   finally{await rm(root,{recursive:true,force:true});}
  }
 
- async start(params){await this.stop();if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');const generation=this.generation;const {targets}=await this.targets();this.checkPermit(params.permit);if(generation!==this.generation)throw new Error('REVOKED');const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);if(!target?.bundleId||!target.path)throw new Error('TARGET_GONE');if(params.bundleId!==undefined&&(target.bundleId!==params.bundleId||target.path!==params.path))throw new Error('APP_IDENTITY_CHANGED');this.binding={...target,permissions:[...params.permissions],bindingId:randomUUID()};return {active:true,...this.binding};}
- async observe(permit,bindingId){return this.run({action:'observe'},permit,bindingId);}
+ async start(params) {
+  await this.stop();
+  if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
+     params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
+  const generation=this.generation;
+  const {targets,observationProtocol,locateProtocol}=await this.targets(params);
+  this.checkPermit(params.permit);
+  if(generation!==this.generation)throw new Error('REVOKED');
+  const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
+  if(!target?.bundleId||!target.path)throw new Error('TARGET_GONE');
+  if(params.bundleId!==undefined&&(target.bundleId!==params.bundleId||target.path!==params.path))throw new Error('APP_IDENTITY_CHANGED');
+  this.binding={...target,permissions:[...params.permissions],bindingId:randomUUID()};
+  this.windowProtocol=observationProtocol===1;
+  this.canLocate=this.windowProtocol&&locateProtocol===1;
+  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0};
+ }
+ async observe(permit,bindingId,options={}) {
+  const view=options.view??'window';
+  if(!views.has(view))throw new Error('ACTION_DENIED');
+  if(view==='locate') {
+   if(!this.canLocate||!validLabel(options.query))throw new Error('ACTION_DENIED');
+   return this.run({action:'observe',view,query:options.query.trim()},permit,bindingId);
+  }
+  // Never relay arbitrary model fields (including an output path or a baseline).
+  const maxEdge=view==='window'&&[512,1024].includes(options.maxEdge)?options.maxEdge:undefined;
+  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge},permit,bindingId);
+ }
  async action(command,permit,version,bindingId){if(!['click','type','scroll','key','focus'].includes(command?.action)||!this.binding?.permissions.includes('interact'))throw new Error('ACTION_DENIED');if(version!==this.version||Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');return this.run(command,permit,bindingId);}
- async run(command,permit,bindingId){this.checkPermit(permit);if(!this.binding||this.busy||bindingId!==this.binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');const generation=this.generation;this.busy=true;let root;try{const {targets}=await this.targets();const target=targets.find(t=>t.windowId===this.binding.windowId&&t.ownerPid===this.binding.ownerPid&&t.bundleId===this.binding.bundleId&&t.path===this.binding.path);if(!target)throw new Error('TARGET_GONE');if(command.action!=='observe'&&['x','y','width','height'].some(key=>!Number.isFinite(target.bounds?.[key])||target.bounds[key]!==this.binding.bounds?.[key]))throw new Error('TARGET_MOVED');this.binding.bounds=target.bounds;this.checkPermit(permit);if(generation!==this.generation)throw new Error('REVOKED');const input={...command,windowId:target.windowId,ownerPid:target.ownerPid,bundleId:target.bundleId,path:target.path};if(command.action==='observe'){root=await mkdtemp(join(tmpdir(),'momo-observe-'));input.output=join(root,'frame.png');}const result=await this.invoke(input);this.checkPermit(permit);if(generation!==this.generation)throw new Error('REVOKED');this.version++;this.observed=Date.now();return {...result,...(root?{data:(await readFile(input.output)).toString('base64')}:{}),version:this.version,observedAt:this.observed,windowId:target.windowId,ownerPid:target.ownerPid};}finally{if(root)await rm(root,{recursive:true,force:true});this.busy=false;}}
- async stop(){this.generation++;this.binding=null;this.observed=0;await Promise.all([...this.children].map(child=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);child.once('exit',()=>{clearTimeout(timer);resolve();});child.kill('SIGKILL');})));return {stopped:true};}
+ forgetBaseline() {
+  clearTimeout(this.baselineExpiry);
+  this.baseline=null;
+ }
+ async run(command,permit,bindingId) {
+  const generation=this.generation,binding=this.binding;
+  const check=()=>{
+   this.checkPermit(permit);
+   if(generation!==this.generation||this.binding!==binding)throw new Error('REVOKED');
+  };
+  check();
+  if(!binding||this.busy||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
+  if(command.action!=='observe'&&this.locateMiss)throw new Error('STALE_OBSERVATION');
+  this.busy=true;
+  let root,baseTime;
+  try {
+   const reading=command.action==='observe';
+   const {view,base,region}=command;
+   // The scoped helper verifies ID, PID, bundle, path and bounds itself before
+   // and after a read. A second process listing every window is unnecessary.
+   const direct=reading&&this.windowProtocol;
+   let target=binding;
+   if(!direct) {
+    const {targets}=await this.targets(binding);
+    check();
+    target=targets.find(t=>t.windowId===binding.windowId&&t.ownerPid===binding.ownerPid&&t.bundleId===binding.bundleId&&t.path===binding.path);
+    if(!target)throw new Error('TARGET_GONE');
+   }
+   const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
+    bundleId:target.bundleId,path:target.path};
+   if(!direct||view==='region')input.expectedBounds=target.bounds;
+   if(reading&&view==='locate')input.query=command.query;
+   if(!reading) {
+    if(!sameBounds(target.bounds,binding.bounds))throw new Error('TARGET_MOVED');
+    if(['click','scroll'].includes(command.action)&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
+    if(Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
+    input.expectedGeometry=this.geometry;
+   } else if(view==='status') {
+    input.readFocus=binding.permissions.includes('interact');
+   } else {
+    const previous=this.baseline;
+    if(previous&&base===previous.version&&Date.now()-previous.at<=15000&&sameBounds(previous.bounds,target.bounds)) {
+     if(view==='changes'||view==='region') {
+      input.previous=previous.signature;
+      baseTime=previous.at;
+     }
+    }
+    if(view==='region') {
+     if(!input.previous||base!==this.version||base!==this.imageVersion)throw new Error('STALE_OBSERVATION');
+     input.region=region;
+    }
+    root=await mkdtemp(join(tmpdir(),'momo-observe-'));
+    input.output=join(root,'frame.png');
+    check();
+   }
+   const at=Date.now();
+   const {signature,geometry,...response}=await this.invoke(input);
+   check();
+   const result=reading&&view==='locate'?locateResult(response):response;
+   const missed=reading&&view==='locate'&&result.match!=='unique';
+   if(reading) {
+    if(!validBounds(result.bounds))throw new Error('TARGET_HIDDEN');
+    if((input.expectedBounds||(view==='changes'&&result.baselineReset!==true))&&!sameBounds(target.bounds,result.bounds))throw new Error('TARGET_MOVED');
+    if(direct&&!geometry)throw new Error('CAPTURE_FAILED');
+   }
+   if(reading&&!signature&&!missed&&view!=='status'&&(direct||!['window','overview'].includes(view)))throw new Error('CAPTURE_FAILED');
+   if(reading&&view==='region'&&!result.sourceRect)throw new Error('CAPTURE_FAILED');
+   const unchanged=reading&&view==='changes'&&input.previous&&result.changed===false;
+   if(root&&!unchanged&&!missed) {
+    const payload=await readFile(input.output);
+    if (view==='locate') {
+     // Never forward the original window if producing its preview failed.
+     const {width,height}=result.sourceRect??{width:result.sourceWidth,height:result.sourceHeight};
+     const scale=Math.min(1,512/Math.max(width,height));
+     if (payload.length<24 || payload.toString('hex',0,8)!=='89504e470d0a1a0a' ||
+         payload.readUInt32BE(16)!==Math.max(1,Math.round(width*scale)) ||
+         payload.readUInt32BE(20)!==Math.max(1,Math.round(height*scale))) throw new Error('CAPTURE_FAILED');
+    }
+    result.data=payload.toString('base64');
+   }
+   check();
+   if(reading&&(Date.now()-at>15000||(input.previous&&Date.now()-baseTime>15000)))throw new Error('STALE_OBSERVATION');
+   this.version++;
+   this.observed=at;
+   binding.bounds=reading?result.bounds:target.bounds;
+   if(reading) {
+    this.imageVersion=root&&!unchanged&&!missed?this.version:null;
+    this.locateMiss=missed;
+    this.geometry=geometry;
+    this.forgetBaseline();
+    if(signature&&!missed) {
+     // Keep only tile hashes for the latest authorized window, never a PNG.
+     this.baseline={version:this.version,at,bounds:result.bounds,signature};
+     this.baselineExpiry=setTimeout(()=>this.forgetBaseline(),Math.max(0,15000-(Date.now()-at)));
+     this.baselineExpiry.unref();
+    }
+   }
+   return {...result,version:this.version,observedAt:at,windowId:target.windowId,ownerPid:target.ownerPid};
+  } finally {
+   try { if(root)await rm(root,{recursive:true,force:true}); }
+   finally { this.busy=false; }
+  }
+ }
+ async stop(){this.generation++;this.forgetBaseline();this.geometry=null;this.canLocate=this.locateMiss=false;this.imageVersion=null;this.binding=null;this.observed=0;await Promise.all([...this.children].map(child=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);child.once('exit',()=>{clearTimeout(timer);resolve();});child.kill('SIGKILL');})));return {stopped:true};}
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.

@@ -64,3 +64,214 @@ test('desktop pixels do not bind an application or enable input',async()=>{
  assert.deepEqual(calls,['screen']);assert.equal(broker.binding,null);assert.equal(broker.version,0);
  await assert.rejects(broker.action({action:'click'}, {},0),/ACTION_DENIED/);
 });
+
+test('status never allocates a screenshot and only an interact grant permits focused AX facts',async()=>{
+ for(const permissions of [['observe'],['observe','interact']]) {
+  let reads=0,lookups=0;
+  const broker=new NativeControl(()=>{},async input=>{
+   if(input.action==='targets'){
+    lookups++;
+    assert.equal(input.windowId,target.windowId);
+    assert.equal(input.ownerPid,target.ownerPid);
+    return {targets:[target],observationProtocol:1};
+   }
+   assert.equal(input.action,'observe');
+   assert.equal(input.view,'status');
+   assert.equal(input.output,undefined);
+   assert.equal(input.previous,undefined);
+   assert.equal(input.readFocus,permissions.includes('interact'));
+   assert.equal(input.bundleId,target.bundleId);
+   assert.equal(input.path,target.path);
+   reads++;
+   return {bounds:target.bounds,appFrontmost:true,view:'status',geometry:'fixture-display'};
+  });
+  const {bindingId,observationProtocol}=await broker.start({...target,permissions,permit:{}});
+  assert.equal(observationProtocol,1);
+  const result=await broker.observe({},bindingId,{view:'status',action:'type',readFocus:true,output:'bad',previous:{}});
+  assert.equal(reads,1);
+  assert.equal(lookups,1,'a bound read needs no second inventory call');
+  assert.equal(result.data,undefined);
+  assert.equal(result.geometry,undefined);
+  await broker.stop();
+ }
+});
+
+test('tile signatures stay internal, survive actions only for changes, and reset after window movement',async()=>{
+ const {writeFile}=await import('node:fs/promises');
+ let current=target;
+ const inputs=[];
+ const broker=new NativeControl(()=>{},async input=>{
+  if(input.action==='targets')return {targets:[current]};
+  inputs.push(input);
+  if(input.action!=='observe')return {executed:true};
+  const result={bounds:current.bounds,geometry:'display1',signature:{tiles:['private']},sourceWidth:200,sourceHeight:200};
+  if(input.view==='changes'&&input.previous) {
+   // Deliberately write no file. Any read or transfer would fail.
+   return {...result,changed:false};
+  }
+  await writeFile(input.output,'synthetic pixels');
+  if(input.view==='region')return {...result,sourceRect:input.region};
+  return input.view==='changes'?{...result,view:'overview',baselineReset:true}:result;
+ });
+ const {bindingId}=await broker.start({...target,permissions:['observe','interact'],permit:{}});
+ const first=await broker.observe({},bindingId,{view:'overview',previous:{tiles:['fake']}});
+ assert.equal(inputs[0].previous,undefined);
+ assert.ok(first.data);
+ assert.equal(first.signature,undefined);
+ assert.equal(first.geometry,undefined);
+ const region={x:20,y:50,width:30,height:40};
+ const cropped=await broker.observe({},bindingId,{view:'region',base:first.version,region});
+ assert.deepEqual(inputs[1].previous.tiles,['private']);
+ assert.deepEqual(cropped.sourceRect,region);
+ await broker.action({action:'click',x:2,y:5},{},cropped.version,bindingId);
+ assert.equal(inputs[2].expectedGeometry,'display1');
+ assert.deepEqual(inputs[2].expectedBounds,current.bounds);
+ await assert.rejects(broker.observe({},bindingId,{view:'region',base:cropped.version,region}),/STALE/);
+ const same=await broker.observe({},bindingId,{view:'changes',base:cropped.version});
+ assert.equal(same.data,undefined);
+ assert.equal(same.changed,false);
+ current={...target,bounds:{...target.bounds,x:12}};
+ await assert.rejects(broker.observe({},bindingId,{view:'region',base:same.version,region}),/STALE/);
+ const moved=await broker.observe({},bindingId,{view:'changes',base:same.version});
+ assert.equal(moved.baselineReset,true);
+ assert.ok(moved.data);
+ assert.equal(inputs.at(-1).previous,undefined);
+ await broker.stop();
+ assert.equal(broker.baseline,null);
+});
+
+test('a grant revoked while reading cannot publish a version or repopulate the baseline',async()=>{
+ let release,started;
+ const entered=new Promise(resolve=>{started=resolve;});
+ const broker=new NativeControl(()=>{},async input=>{
+  if(input.action==='targets')return {targets:[target]};
+  started();
+  return new Promise(resolve=>{release=resolve;});
+ });
+ const {bindingId}=await broker.start({...target,permissions:['observe'],permit:{}});
+ const work=broker.observe({},bindingId,{view:'overview'});
+ await entered;
+ await broker.stop();
+ release({bounds:target.bounds,signature:{tiles:['secret']}});
+ await assert.rejects(work,/REVOKED/);
+ assert.equal(broker.baseline,null);
+ assert.equal(broker.version,0);
+});
+
+test('scoped window reads forward only admitted edge limits and reject misleading unchanged receipts',async()=>{
+ const {writeFile}=await import('node:fs/promises');
+ const reads=[];
+ const broker=new NativeControl(()=>{},async input=>{
+  if(input.action==='targets')return {targets:[target],observationProtocol:1};
+  reads.push(input);
+  const result={bounds:target.bounds,geometry:'display',signature:{tiles:['fixture']}};
+  if(input.view==='changes')return {...result,bounds:{...target.bounds,x:45},changed:false};
+  await writeFile(input.output,'fixture');
+  return result;
+ });
+ const {bindingId}=await broker.start({...target,permissions:['observe'],permit:{}});
+ await broker.observe({},bindingId,{view:'window',maxEdge:512});
+ assert.equal(reads[0].maxEdge,512);
+ const second=await broker.observe({},bindingId,{view:'window',maxEdge:99999});
+ assert.equal(reads[1].maxEdge,undefined);
+ await assert.rejects(broker.observe({},bindingId,{view:'changes',base:second.version}),/TARGET_MOVED/);
+ await broker.stop();
+});
+
+test('an older window helper still returns pixels for the backend to downsize',async()=>{
+ const {writeFile}=await import('node:fs/promises');
+ const broker=new NativeControl(()=>{},async input=>{
+  if(input.action==='targets')return {targets:[target]};
+  await writeFile(input.output,'legacy');
+  return {bounds:target.bounds};
+ });
+ const {bindingId,observationProtocol}=await broker.start({...target,permissions:['observe'],permit:{}});
+ assert.equal(observationProtocol,0);
+ const result=await broker.observe({},bindingId,{view:'overview'});
+ assert.equal(result.data,Buffer.from('legacy').toString('base64'));
+ await broker.stop();
+});
+
+
+function labelFixture({protocol=1, match='unique', override={}, rectangle={width:512,height:384}}={}) {
+  const calls=[];
+  const broker=new NativeControl(()=>{},async input=>{
+    if(input.action==='targets')return {targets:[target],observationProtocol:1,locateProtocol:protocol};
+    assert.equal(input.action,'observe');
+    calls.push(input);
+    const {writeFile}=await import('node:fs/promises');
+    // Only an IHDR stub. The integration suite separately checks Swift and the real decoder.
+    const bytes=Buffer.from('89504e470d0a1a0a0000000d494844520000000000000000','hex');
+    bytes.writeUInt32BE(rectangle.width,16);
+    bytes.writeUInt32BE(rectangle.height,20);
+    await writeFile(input.output,bytes);
+    const result={view:'locate',match,bounds:target.bounds,geometry:'fixture-display',
+      rawText:'PRIVATE',observed:'PRIVATE',query:'PRIVATE',data:'PRIVATE'};
+    return match==='unique'?{...result,sourceWidth:2048,sourceHeight:1536,
+      sourceRect:{x:300,y:240,width:1024,height:768},labelRect:{x:900,y:480,width:120,height:40},
+      signature:{tiles:[]},...override}:result;
+  });
+  return {calls,broker};
+}
+
+test('exact local text search is negotiated, trims inputs and projects only one verified area',async()=>{
+  const {broker,calls}=labelFixture();
+  const {bindingId,locateProtocol}=await broker.start({...target,permissions:['observe'],permit:{}});
+  assert.equal(locateProtocol,1);
+  const row=await broker.observe({},bindingId,{view:'locate',query:'  保存  ',output:'ignored',previous:{},readFocus:true});
+  assert.equal(row.match,'unique');
+  assert.equal(calls[0].query,'保存');
+  assert.equal(calls[0].previous,undefined);
+  assert.equal(calls[0].readFocus,undefined);
+  assert.notEqual(calls[0].output,'ignored');
+  assert.ok(row.data && row.labelRect && !row.signature && !JSON.stringify(row).includes('PRIVATE'));
+  await assert.rejects(broker.action({action:'click',x:3,y:4},{},row.version,bindingId),/DENIED/);
+  await broker.stop();
+});
+
+test('an unsupported locator, invalid inputs or a failed match cannot produce click evidence',async()=>{
+  for (const protocol of [true,0,null,'1',2]) {
+    const {broker,calls}=labelFixture({protocol});
+    const {bindingId,locateProtocol}=await broker.start({...target,permissions:['observe'],permit:{}});
+    assert.equal(locateProtocol,0);
+    await assert.rejects(broker.observe({},bindingId,{view:'locate',query:'Open'}),/DENIED/);
+    assert.equal(calls.length,0);
+    await broker.stop();
+  }
+  for (const match of ['missing','ambiguous','unavailable']) {
+    const {broker,calls}=labelFixture({match});
+    const {bindingId}=await broker.start({...target,permissions:['observe','interact'],permit:{}});
+    for (const query of [null,'','\t',0,'a'.repeat(65),'a\n','foo\u200bbar','\u2028','\ud800']) {
+      await assert.rejects(broker.observe({},bindingId,{view:'locate',query}),/DENIED/);
+    }
+    assert.equal(calls.length,0);
+    const row=await broker.observe({},bindingId,{view:'locate',query:'Open'});
+    assert.equal(row.match,match);
+    assert.equal(row.data,undefined);
+    assert.equal(broker.baseline,null);
+    assert.doesNotMatch(JSON.stringify(row),/PRIVATE/);
+    await assert.rejects(broker.action({action:'key',key:'enter'},{},row.version,bindingId),/STALE/);
+    await assert.rejects(broker.action({action:'click',x:1,y:1},{},row.version,bindingId),/STALE/);
+    assert.equal(calls.length,1);
+    await broker.stop();
+  }
+});
+
+test('refuse a mismatched locate receipt or any unexpected full window data',async()=>{
+  for(const options of [
+    {rectangle:{width:2048,height:1536}},
+    {override:{labelRect:{x:0,y:0,width:8,height:9}}},
+    {override:{labelRect:{x:900,y:480,width:120,height:40,raw:'PRIVATE'}}},
+    {override:{labelRect:{x:900,y:480,width:120,height:.5}}},
+    {override:{view:'overview'}},
+    {override:{match:'invalid'}},
+    {override:{sourceRect:null}},
+    {override:{sourceWidth:300}},
+  ]){
+    const {broker}=labelFixture(options);
+    const {bindingId}=await broker.start({...target,permissions:['observe'],permit:{}});
+    await assert.rejects(broker.observe({},bindingId,{view:'locate',query:'Open'}),/CAPTURE_FAILED/);
+    assert.equal(broker.version,0);
+    await broker.stop();
+  }
+});

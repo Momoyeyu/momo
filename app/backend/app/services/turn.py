@@ -11,7 +11,7 @@ from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
 from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, vision
 from .capability import TOOLS, builtin_names, run_call
-from .reply_presentation import ReplyPresenter, clean_game_acknowledgement
+from .reply_presentation import ReplyPresenter
 from .run_context import CoordinationError, current_run
 from .request_budget import CONTEXT_CAPACITY_ERRORS, RequestBudget
 
@@ -233,12 +233,6 @@ def react(
 
     round_limit = MAX_ROUNDS
     prefix_scope = None if observation_only else foreground_scope(source, audience, gen, rid)
-    if source == "meeting" and not observation_only:
-        if minecraft.binding and "game.modify" in minecraft.permissions:
-            round_limit = 12
-        elif native_control.target and native_control.grant and "interact" in native_control.grant.get("capabilities", []):
-            round_limit = 24
-
     round_text = ""
     ack_only = False
     game_yielded = False
@@ -250,8 +244,12 @@ def react(
     budget = RequestBudget(cfg, messages, audience, prefix_scope, cancelled)
     callback = pi_transport.callback_model()
     image_extras = {}
-    retired = {}
+    latest_game_read = None
+    read_game_this_step = False
+    latest_window_read = None
     live_tools = tools
+    stream_local = False
+    filtered = False
     settings_events = []
     refresh_preferences = False
 
@@ -262,16 +260,30 @@ def react(
             # Only the completed assistant message identifies the public text.
             return
         round_text += text
-        if not ack_only:
+        if not ack_only and text:
             yield from presenter.push(text)
 
     admitted_session_reads = set()
+
+    def game_snapshot(row):
+        return (row.get("role") == "system" and isinstance(row.get("content"), str)
+                and row["content"].startswith(computer_tools.GAME_EVENT_PREFIX))
+
     def prepare(params):
-        nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text
+        nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text, stream_local, round_limit
+        nonlocal read_game_this_step
         if source == "qq" and qq_final_text == "":
             from .qq_delivery import delivery_outcome
             if delivery_outcome(rid) is not None:
                 return {"stop":True}
+        # A successful tool request can bind a window midway through this turn.
+        # Extend the existing budget once, never restart the counter or infer a
+        # grant from provider text. Execution still checks every live capability.
+        if source == "meeting" and not observation_only:
+            if minecraft.binding and "game.modify" in minecraft.permissions:
+                round_limit = max(round_limit, 12)
+            elif native_control.target and "interact" in (native_control.grant or {}).get("capabilities", []):
+                round_limit = max(round_limit, 24)
         if prepared_count >= round_limit:
             if game_event:
                 return {"stop":True}
@@ -281,16 +293,33 @@ def react(
         if game_yielded:
             ack_only = True
         if not first_round or params["messages"] != messages:
+            # Pi replays the initial system rows. Keep the local event after
+            # a recapture or retirement, without touching the fresh tool read.
+            current_scene = next((row["content"] for row in messages if game_snapshot(row)), None) if game_event else None
             rows = []
             for row in params["messages"]:
                 row = dict(row)
+                if current_scene and game_snapshot(row):
+                    row["content"] = current_scene
                 if row.get("role") == "assistant" and model_boundaries and isinstance(row.get("content"), str):
                     row["content"] = continuation_text(row["content"])
-                if row.get("role") == "tool" and row.get("tool_call_id") in retired:
-                    row = {**row, "content":retired[row["tool_call_id"]]}
                 rows.append(row)
                 if row.get("role") == "tool":
                     rows.extend(image_extras.get(row.get("tool_call_id"), ()))
+            if latest_window_read is not None:
+                computer_tools.retire_window_reads(rows, latest_window_read)
+            if latest_game_read is not None:
+                # Two reads in one Pi batch arrive here together. The first
+                # was never present in the old projection at dispatch time.
+                keep = latest_game_read
+                if game_event and not getattr(messages, 'game_observation_retired', True):
+                    # A fresh event recaptured after budget recovery is newer
+                    # than any of the outstanding tool reads.
+                    keep = None
+                computer_tools.retire_game_observations([
+                    row for row in rows if row["role"] == "assistant"
+                    or row["role"] == "tool"
+                ], latest_id=keep)
             if isinstance(messages, prompt_projection.ContextMessages):
                 messages.apply_pi_projection(rows, folded=params.get("folded", False))
             else:
@@ -298,6 +327,11 @@ def react(
         if isinstance(messages, prompt_projection.ContextMessages) and (refresh_preferences or messages.compact_performance):
             messages.refresh()
         domain_tools = tools if first_round else declarations()
+        # Pi applies one grammar to the journal and spoken deltas. The
+        # synthetic provider must use that path too, including after release.
+        stream_local |= source == "meeting" and any(
+            t.get("function", {}).get("name") in computer_tools.NAMES for t in domain_tools
+        )
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
         # The packaged sidecar offers only native read-only factories for this scope.
@@ -329,9 +363,24 @@ def react(
             return {"stop":True}
         first_round = False
         prepared_count += 1
+        read_game_this_step = False
         round_text = ""
         budget.measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=pending_observation)
+        if latest_window_read is not None:
+            # Only an actual tool receipt in the provider projection can unlock
+            # text-only focus/key handling. Never trust a guessed next version.
+            for row in reversed(projection):
+                if row.get("role") != "tool" or row.get("tool_call_id") != latest_window_read:
+                    continue
+                try:
+                    receipt = json.loads(row["content"])
+                except (KeyError, ValueError, TypeError):
+                    break
+                if (isinstance(receipt, dict) and receipt.get("pixelsFollow") is False
+                        and not receipt.get("superseded") and not receipt.get("error")):
+                    native_control.publish_status(receipt.get("version"))
+                break
         if clock and cancelled():
             return {"stop":True}
         if clock and runtime.opening_clock(rid, consume=True):
@@ -344,22 +393,35 @@ def react(
             budget.transient_clock = False
         return {"messages":projection, "tools":live_tools, "bindings":capability.extension_bindings(domain_tools, ext_tools),
                 "readOnlyTools":capability.parallel_reads(domain_tools, ext_tools),
-                "callbackModel":callback, "config":model_config}
+                "callbackModel":callback, "streamLocalOutput":stream_local, "config":model_config}
 
     def dispatch(call, projection=None):
-        nonlocal released, game_yielded
+        nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step
         name = call["function"]["name"]
-        if (ack_only or observation_only or released or presenter.interrupted or cancelled(refresh=True)
+        if (ack_only or observation_only or released or game_yielded or presenter.interrupted or cancelled(refresh=True)
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
+        if name in {"computer_observe","screen_observe"}:
+            native_control.retire_input(desktop=name == "screen_observe")
+            latest_window_read = call["id"]
+            computer_tools.discard_observation()
+        if (name == "minecraft_action" and read_game_this_step
+                and args.get("action") in {"submit","play","follow","chat","resume"}):
+            # Arguments in one provider response were fixed before the new
+            # observation. Never dispatch an effect based on an unseen read.
+            failure = {"ok":False, "code":"MINECRAFT_READ_PENDING",
+                       "error":"No action sent. Inspect this batch's observation before choosing an action."}
+            return {"role":"tool","tool_call_id":call["id"],"content":json.dumps(failure)}
         if name == "minecraft_action" and args.get("action") == "observe":
+            read_game_this_step = True
+            latest_game_read = call["id"]
+            computer_tools.discard_observation()
             computer_tools.retire_game_observations(messages)
-            for row in messages:
-                if row.get("role") == "tool" and isinstance(row.get("content"),str) and '"superseded":' in row["content"]:
-                    retired[row["tool_call_id"]] = row["content"]
         capture_edge = budget.capture_edge(call, live_tools)
         if capture_edge is None:
+            if name in {"computer_observe","screen_observe"}:
+                native_control.retire_input(desktop=True)
             released = game_event
             failure = {"ok": False, "code": "COMPUTER_CONTEXT_CAPACITY",
                        "error": "Observation was not captured. Do not claim pixels or retry mutations."}
@@ -439,7 +501,7 @@ def react(
                                                      usage_out=usage, reasoning_out=reasoning, cancelled=cancelled):
                             if cancelled():
                                 return
-                            if chunk["type"] == "text":
+                            if chunk["type"] == "text" and not stream_local:
                                 yield from delta(str(chunk["delta"]))
                             run.send("chunk", id=request_id, chunk=chunk)
                         run.send("result", id=request_id, result={"usage":usage, "reasoning":reasoning})
@@ -461,7 +523,7 @@ def react(
                               ("tokens","waitedMs","hard","offloaded","rejected","published")
                               if type(metric.get(key)) in (int,float,bool)}
                     logging.getLogger(__name__).debug("Pi compaction boundary", extra={"pi_compaction": fields})
-                elif event["type"] == "message_update" and not callback:
+                elif event["type"] == "message_update" and (not callback or stream_local):
                     update = event["assistantMessageEvent"]
                     if update["type"] == "text_delta":
                         yield from delta(update["delta"])
@@ -491,8 +553,9 @@ def react(
                             ))
                     if has_calls and observation_only:
                         raise llm.LlmError("Observation reactions cannot execute actions")
+                    filtered = msg.get("filtered") is True
                     if ack_only:
-                        yield from presenter.push(clean_game_acknowledgement(round_text))
+                        yield from presenter.push(round_text)
                         break
                     if has_calls and source == "meeting":
                         yield from presenter.finish_model_output()
@@ -506,7 +569,8 @@ def react(
         if source == "qq" and not cancelled(refresh=True):
             yield from presenter.qq_draft(lambda text: runtime.set_phone_draft(current_run.get(), 0, text, "typing"))
         if source != "qq" and not presenter.sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
-            yield _error(f"llm produced no response within {round_limit} rounds")
+            yield _error("llm returned invalid tool markup" if filtered else
+                         f"llm produced no response within {prepared_count} rounds")
         budget.record_request(live_tools)
     except pi_transport.HarnessDisconnected:
         raise

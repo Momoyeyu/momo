@@ -104,9 +104,9 @@ export class PluginHost {
     switch (message.method) {
       case 'native.screen': return this.nativeControl.screen(params.permit,params.blocked);
       case 'native.permissions': return this.nativeControl.permissionStatus(params.kind);
-      case 'native.targets': return this.nativeControl.targets();
+      case 'native.targets': return this.nativeControl.targets(params);
       case 'native.start': this.checkPermit(params.permit); return this.nativeControl.start(params);
-      case 'native.observe': return this.nativeControl.observe(params.permit, params.bindingId);
+      case 'native.observe': return this.nativeControl.observe(params.permit, params.bindingId, params.command);
       case 'native.action': return this.nativeControl.action(params.command, params.permit, params.version, params.bindingId);
       case 'native.stop': return this.nativeControl.stop();
       case 'browser.status': return { active: false, retired: true };
@@ -135,7 +135,8 @@ export class PluginHost {
       case 'minecraft.pause': return this.minecraft.pause(params.permission);
       case 'minecraft.resume': return this.minecraft.resume(params.permission, params.issuedAt ?? 0);
       case 'minecraft.cancel': return this.minecraft.cancel(params.taskId, params.permission);
-      case 'minecraft.observe': return this.minecraft.observe(params.permission,params.frame);
+      case 'minecraft.observe': return this.minecraft.observe(params.permission, params.frame, params.centerMaxEdge,
+        {focus:params.focus, sceneMaxEdge:params.sceneMaxEdge});
       case 'minecraft.chat': return this.minecraft.chat(params.text, params.permission);
       case 'minecraft.play': return this.minecraft.play(params, params.permission);
       case 'minecraft.follow': return this.minecraft.follow(params.player, params.durationMs, params.permission);

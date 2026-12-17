@@ -147,3 +147,88 @@ test("interleaved sessions resolve initial references only against their own req
   }
   assert.deepEqual(await Promise.all([execute("private"), execute("group")]), ["stop", "stop"]);
 });
+
+const minecraft = {
+  type:"function",
+  function:{name:"minecraft_action", description:"Game", parameters:{type:"object", properties:{
+    action:{type:"string"}, query:{type:"string"}, taskId:{type:"string"}, skill:{type:"string"}, args:{type:"object"},
+  }}},
+};
+
+async function replayLocalTurns({first, second, last, source="meeting", audience="owner", response={food:15}, retry=true}) {
+  const params = {...start(source), tools:[minecraft], bindings:{minecraft_action:"momo.minecraft"},
+    readOnlyTools:[], retryEmpty:retry};
+  params.scope.audience = audience;
+  const requests = [], calls = [], events = [], entries = [];
+  const rpc = async (method, packet, push) => {
+    if (method === "prepare") {
+      requests.push(packet);
+      if (packet.round > 3) throw new Error("Unbounded retry");
+      return { messages:packet.messages || params.messages, initialCatalog:true, callbackModel:true };
+    }
+    if (method === "tool") {
+      calls.push(packet.call);
+      return {role:"tool", tool_call_id:packet.call.id, content:JSON.stringify(response)};
+    }
+    assert.equal(method, "model");
+    const output = [first, second, last, "Done"][packet.round];
+    if (typeof output === "object") {
+      push({type:"tool_calls", calls:[{id:"call-"+packet.round, type:"function", function:{
+        name:"minecraft_action", arguments:JSON.stringify(output),
+      }}]});
+    } else {
+      for (const chunk of output || "") push({type:"text", delta:chunk});
+    }
+    return {};
+  };
+  const session = new AgentSession(params, rpc, event => events.push(event), new AbortController().signal);
+  const append = session.manager.appendMessage.bind(session.manager);
+  session.manager.appendMessage = message => {entries.push(structuredClone(message));return append(message);};
+  assert.equal(await session.run(), "stop");
+  return {calls,requests,entries,events};
+}
+
+test("a text-shaped pseudo action can only trigger one new decision after a read", async () => {
+  const legitimate = {action:"submit",taskId:"real",skill:"follow",args:{entityId:7,ticks:100}};
+  const report = await replayLocalTurns({
+    first:{action:"observe",query:"entities"},
+    second:'<tool_code>{"taskId":"NEVER_DISPATCH","action":"submit"}</tool_code>',
+    last:legitimate,
+  });
+  assert.equal(report.requests.length,4);
+  assert.deepEqual(report.calls.map(c => JSON.parse(c.function.arguments)),[{action:"observe",query:"entities"},legitimate]);
+  assert.equal(report.requests[2].messages.at(-1).role,"system");
+  assert.match(report.requests[2].messages.at(-1).content,/No action was executed/);
+  assert.doesNotMatch(JSON.stringify(report.requests[3]),/No action was executed/);
+  assert.doesNotMatch(JSON.stringify(report),/NEVER_DISPATCH|tool_code/);
+});
+
+test("repeated malformed output stops without another retry", async () => {
+  const report = await replayLocalTurns({
+    first:{action:"observe",query:"entities"},second:"<function=x>",last:"<tool_call>bogus",
+  });
+  assert.equal(report.requests.length, 3);
+  assert.equal(report.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(report),/bogus/);
+});
+
+test("never repair a command, an unavailable result, a visual read or ordinary visible speech", async () => {
+  for (const options of [
+    {first:{action:"submit",taskId:"real",skill:"follow"}, response:{accepted:true}},
+    {first:{action:"submit",taskId:"uncertain"},response:{ok:false,code:"MINECRAFT_RESULT_UNKNOWN"}},
+    {first:{action:"observe",query:"center"}},
+    {response:{ok:false}},
+    {second:"Public answer.<image id=\"PRIVATE\">"},
+    {retry:false},
+    {source:"qq"},
+    {audience:"visitor"},
+  ]) {
+    const report=await replayLocalTurns({
+      first:{action:"observe",query:"vitals"},second:"<tool_code>PRIVATE",last:"should not run",...options,
+    });
+    assert.equal(report.requests.length,2,JSON.stringify(options));
+    assert.equal(report.calls.length,1);
+    if (!options.source) assert.doesNotMatch(JSON.stringify(report.entries),/PRIVATE/);
+    if (options.second) assert.match(JSON.stringify(report.entries),/Public answer\./);
+  }
+});

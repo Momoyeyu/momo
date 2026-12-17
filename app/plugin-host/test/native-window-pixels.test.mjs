@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+test('Swift window evidence preserves a single changed source pixel and crops before scaling', {
+  skip:process.platform!=='darwin',
+},()=>{
+  // Compile only the pure bitmap functions. No window APIs, authorization
+  // prompts, screenshots, native control operations or production binary.
+  const source=readFileSync(new URL('../resources/native-control/control.swift',import.meta.url),'utf8');
+  const parts=source.split('let raw=FileHandle.standardInput.readDataToEndOfFile()');
+  assert.equal(parts.length,2);
+  const sdk=process.env.SDKROOT || join(execFileSync('xcode-select',['-p'],{encoding:'utf8'}).trim(),'SDKs','MacOSX.sdk');
+  const args=existsSync(sdk)?['-sdk',sdk,'-']:['-'];
+  const driver=parts[0]+String.raw`
+precondition(windowCaptureArguments(41,"frame.png")==["-x","-o","-a","-l","41","frame.png"])
+func fixture(_ changed:Bool)->CGImage {
+ let w=1024,h=768
+ var raw=[UInt8](repeating:255,count:w*h*4)
+ if changed {
+  let i=(210*w+700)*4
+  raw[i+1]=0;raw[i+2]=0
+ }
+ let provider=CGDataProvider(data:Data(raw) as CFData)!
+ let img=CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:w*4,
+                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
+                 provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent)!
+ let png=NSBitmapImageRep(cgImage:img).representation(using:.png,properties:[:])!
+ return CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData,nil)!,0,nil)!
+}
+let original=fixture(false),modified=fixture(true)
+let (base,overview)=windowEvidence(original,view:"overview",geometry:"a",previous:nil,region:nil)
+precondition(overview!.width==512 && overview!.height==384)
+let (_,budgetImage)=windowEvidence(original,view:"window",geometry:"a",previous:nil,region:nil,windowLimit:512)
+precondition(budgetImage!.width==512 && budgetImage!.height==384)
+// Reproduce the helper/host JSON roundtrip for numbers and tile hashes.
+let previous=try! JSONSerialization.jsonObject(with:JSONSerialization.data(withJSONObject:base["signature"]!)) as! [String:Any]
+let (same,empty)=windowEvidence(original,view:"changes",geometry:"a",previous:previous,region:nil)
+precondition(empty==nil && same["changed"] as? Bool == false)
+let (delta,patch)=windowEvidence(modified,view:"changes",geometry:"a",previous:previous,region:nil)
+precondition(delta["changed"] as? Bool == true)
+precondition(delta["changedRect"] as? [String:Int] == ["x":640,"y":128,"width":128,"height":128])
+let full=CGRect(x:0,y:0,width:1536,height:960)
+precondition(contextForChange(CGRect(x:384,y:128,width:384,height:384),in:full) ==
+             CGRect(x:192,y:0,width:768,height:704))
+precondition(contextForChange(CGRect(x:0,y:0,width:128,height:128),in:full) ==
+             CGRect(x:0,y:0,width:192,height:192))
+precondition(contextForChange(CGRect(x:128,y:128,width:1280,height:768),in:full) == full)
+let rect=delta["sourceRect"] as! [String:Int]
+precondition(rect==["x":576,"y":64,"width":256,"height":256])
+precondition(patch!.width==256 && patch!.height==256)
+let (reset,newImage)=windowEvidence(modified,view:"changes",geometry:"b",previous:previous,region:nil)
+precondition(reset["baselineReset"] as? Bool == true && reset["changed"]==nil && newImage!.width==512)
+let detail=["x":700,"y":210,"width":20,"height":16]
+let (region,crop)=windowEvidence(modified,view:"region",geometry:"a",previous:previous,region:detail)
+precondition(region["sourceRect"] as? [String:Int] == detail && crop!.width==20 && crop!.height==16)
+let rep=NSBitmapImageRep(cgImage:crop!)
+precondition(rep.colorAt(x:0,y:0)!.greenComponent<0.1 && rep.colorAt(x:1,y:0)!.greenComponent>0.9)
+let partial=region["signature"] as! [String:Any]
+let (afterDetail,snapshot)=windowEvidence(modified,view:"changes",geometry:"a",previous:partial,region:nil)
+precondition(afterDetail["baselineReset"] as? Bool == true && afterDetail["changed"]==nil && snapshot!.width==512)
+print("synthetic-window-ok")
+`;
+  const root=mkdtempSync(join(tmpdir(),'momo-bitmap-test-'));
+  try {
+    const binary=join(root,'synthetic');
+    execFileSync('swiftc',[...args,'-o',binary],{input:driver,timeout:60000});
+    assert.equal(execFileSync(binary,[],{encoding:'utf8',timeout:10000}).trim(),'synthetic-window-ok');
+  } finally {
+    rmSync(root,{recursive:true,force:true});
+  }
+});

@@ -304,3 +304,14 @@ def test_qq_fallback_checks_next_sentence_before_overfilling_bubble():
     first, second, last = "甲" * 39 + "。", "乙" * 39 + "。", "回头见。"
     assert [s.text for s in group_reply([first, second, last])] == [first, second + last]
     assert [s.text for s in group_reply([first, second, last], segment_starts={2})] == [first+second, last]
+
+
+@pytest.mark.parametrize("tag", ["<|momo-break/>", "<｜momo-break/>", "< momo-break/>"])
+def test_channel_noise_never_reaches_spoken_words_or_creates_a_spurious_message(tag):
+    for width in (1, 3, 30):
+        stream = SentenceStream(model_boundaries=True)
+        raw = "看到梯子。" + tag + "在墙边。"
+        result = [part for n in range(0,len(raw),width) for part in stream.push(raw[n:n+width])]
+        result += stream.flush()
+        assert "".join(part.text for part in result) == "看到梯子。在墙边。"
+        assert stream.invalid_boundaries and not any(s.starts_segment for s in result)

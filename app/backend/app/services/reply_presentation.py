@@ -3,19 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-import re
 
 from ..core.performance import allowed_act
 from ..core.sentences import Sentence, SentenceStream
 from ..models import TurnEvent
 from . import checkpoint
 from .qq_reply import group_reply
-
-
-def clean_game_acknowledgement(text: str) -> str:
-    """Quarantine the trailing provider syntax without altering ordinary dialogue."""
-    marker = re.search(r'<[/]?[|｜]+(?:DSML[|｜]+|(?:D(?:S(?:M(?:L)?)?)?)?$)', text)
-    return text[:marker.start()] if marker else text
 
 
 class ReplyPresenter:

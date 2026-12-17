@@ -3,7 +3,9 @@
 from enum import Enum, auto
 
 MARKER = "<momo-break/>"
-_PREFIXES = ("<momo-break", "</momo-break")
+# Some local providers insert a space or a channel separator into the marker.
+# Treat those as malformed controls. The literal/quoted paths below still win.
+_PREFIXES = ("<momo-break", "</momo-break", "< momo-break", "<|momo-break", "<｜momo-break")
 _LIMIT = 64
 _QUOTES = {'"': '"', "“": "”", "‘": "’", "「": "」", "『": "』", "«": "»"}
 

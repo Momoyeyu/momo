@@ -366,6 +366,8 @@ def test_accepted_game_task_acknowledgement_cannot_dispatch_or_retry(monkeypatch
     (['</||DSML|| invoke>'],[]),
     (['<｜DS'],[]),
     (['我不把 DSML 当作对话。'],['我不把 DSML 当作对话。']),
+    (['好。<too','l_code>','private parameters。','</tool_code>'],['好。']),
+    (['<tool_', 'call>','private parameters。'],[]),
 ])
 def test_game_acknowledgement_quarantines_internal_tool_markup_before_speech_and_history(monkeypatch, advertised_game_tools,chunks,expected):
     rounds=[];dispatched=[]
@@ -426,3 +428,136 @@ def test_empty_provider_round_can_recover_without_duplicate_input(monkeypatch):
     assert [e["text"] for e in events if e["t"]=="sentence"] == ["Here I am."]
     assert len(requests)==2
     assert [r["content"] for r in requests[1] if r["role"]=="user"] == ["Are you there?"]
+
+@pytest.mark.parametrize("marker", ["<tool_code>", "<tool_call>", "<function=", "<｜｜DSML｜｜ invoke",
+                                    '<tool_call name="computer_observe">', "<tool_code >", "<tool_call\n>",
+                                    '<image id="17">', '<image>', '<parameter=imageId>', '</image>', '</function>',
+                                    '<|image_start|>0|<|image_end|>', '<｜vision_start｜>', '<|image_pad|>',
+                                    '<|vision_pad|>', '</||tool_calls||>', '<|||||TOOL_CALL|>', '<｜|DSML|>'])
+def test_game_provider_markup_is_not_valid_speech_or_input(monkeypatch, advertised_game_tools, marker):
+    def provider(*args, **kwargs):
+        yield {"type": "text", "delta": "我看到了。"}
+        for char in marker + "private parameters。":
+            yield {"type": "text", "delta": char}
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    monkeypatch.setattr(turn, "run_call", lambda *_: pytest.fail("Markup must never execute"))
+    events = list(turn.run_turn("请看向村民"))
+    assert [e["text"] for e in events if e["t"] == "sentence"] == ["我看到了。"]
+    acknowledge_events(events)
+    assert "private parameters" not in json.dumps(checkpoint.live_messages())
+
+
+def test_filter_starts_when_a_window_binds_during_the_turn(monkeypatch):
+    from app.services import computer_tools
+    bound = False
+    def declarations(*_):
+        op = "computer_observe" if bound else "computer_request"
+        return [{"type":"function","function":{"name":op,"parameters":{"type":"object","properties":{}}}}]
+    def provider(cfg, messages, tools=None, **kwargs):
+        if not bound:
+            yield {"type":"tool_calls","calls":[_tool_call("computer_request", "{}")]}
+        else:
+            assert any(t["function"]["name"]=="computer_observe" for t in tools)
+            yield {"type":"text","delta":"Here. <tool_"}
+            yield {"type":"text","delta":"code>SYNTHETIC_TEXT.</tool_code>"}
+    def execute(call, *_):
+        nonlocal bound
+        bound = True
+        return {"role":"tool","tool_call_id":call["id"],"content":"{}"}
+    monkeypatch.setattr(computer_tools,"declarations",declarations)
+    monkeypatch.setattr(llm,"chat_stream",provider)
+    monkeypatch.setattr(turn,"run_call",execute)
+    events = list(turn.run_turn("show me the window"))
+    assert bound
+    assert [e["text"] for e in events if e["t"]=="sentence"] == ["Here."]
+    acknowledge_events(events)
+    assert "SYNTHETIC_TEXT" not in json.dumps(checkpoint.live_messages())
+
+
+def test_local_facts_recover_from_textual_action_once_without_replaying_data(monkeypatch, advertised_game_tools):
+    requests, calls = [], []
+    def provider(cfg, messages, tools=None, **kwargs):
+        requests.append(json.dumps(messages, ensure_ascii=False))
+        if len(requests) == 1:
+            yield {"type":"tool_calls","calls":[_tool_call("minecraft_action",
+                    '{"action":"observe","query":"entities"}',"read")]}
+        elif len(requests) == 2:
+            for char in '<tool_code>{"action":"submit","taskId":"NOT_AN_ACTION"}</tool_code>':
+                yield {"type":"text","delta":char}
+        elif len(requests) == 3:
+            assert "No action was executed" in requests[-1]
+            assert "NOT_AN_ACTION" not in requests[-1]
+            yield {"type":"tool_calls","calls":[_tool_call("minecraft_action",
+                    '{"action":"submit","taskId":"new","skill":"lookAt","args":{"entityId":7}}',"real")]}
+        else:
+            assert tools == []
+            yield {"type":"text","delta":"我朝那边看。<image id=\"private\">"}
+    def run(call, ext):
+        args = json.loads(call["function"]["arguments"])
+        calls.append(args)
+        receipt = ({"accepted":True,"task":{"taskId":"new","state":"running"}} if args["action"]=="submit"
+                   else {"visibleEntities":[{"entityId":7}],"observedAt":1,"view":"entities"})
+        return {"role":"tool","tool_call_id":call["id"],"content":json.dumps(receipt)}
+    monkeypatch.setattr(llm,"chat_stream",provider)
+    monkeypatch.setattr(turn,"run_call",run)
+    events = list(turn.run_turn("请转向村民"))
+    assert not [e for e in events if e["t"]=="error"]
+    assert [e["text"] for e in events if e["t"]=="sentence"]==["我朝那边看。"]
+    assert len(requests)==4 and [x["action"] for x in calls]==["observe","submit"] and calls[-1]["taskId"]=="new"
+    acknowledge_events(events)
+    history=json.dumps(checkpoint.live_messages(),ensure_ascii=False)
+    assert "NOT_AN_ACTION" not in history and "<image" not in history and "我朝那边看。" in history
+
+
+@pytest.mark.parametrize("text", [
+    'This is `<image href="example"/>` in code.',
+    'A < B, 4 < 6. It is here.',
+    '`<tool_code>` is text.',
+])
+def test_local_public_text_retains_transcribed_literals(monkeypatch,advertised_game_tools,text):
+    def provider(*args,**kwargs):
+        for ch in text:
+            yield {"type":"text","delta":ch}
+    monkeypatch.setattr(llm,"chat_stream",provider)
+    events=list(turn.run_turn("Read the quoted text."))
+    assert not [e for e in events if e["t"]=="error"]
+    assert "".join(e["text"] for e in events if e["t"]=="sentence").replace(" ","")==text.replace(" ","")
+
+
+def test_unusable_markup_does_not_misreport_an_exhausted_tool_budget(monkeypatch,advertised_game_tools):
+    monkeypatch.setattr(llm,"chat_stream",lambda *args,**kwargs:iter([{"type":"text","delta":"<image>"}]))
+    events=list(turn.run_turn("Inspect this."))
+    assert [e["message"] for e in events if e["t"]=="error"]==["llm returned invalid tool markup"]
+    assert not [e for e in events if e["t"]=="sentence"]
+
+
+def test_game_read_then_input_in_one_batch_waits_for_a_real_decision(monkeypatch, advertised_game_tools):
+    requests, calls = [], []
+    def move(ident):
+        return _tool_call("minecraft_action", json.dumps({
+            "action":"submit","taskId":ident,"skill":"lookAt","args":{"entityId":7},
+        }), ident)
+    def model(_, messages, **kwargs):
+        requests.append(messages)
+        if len(requests)==1:
+            yield {"type":"tool_calls","calls":[_tool_call("minecraft_action",
+                    '{"action":"observe","query":"entities"}',"read"),move("guess")]}
+        elif len(requests)==2:
+            replies = {r["tool_call_id"]:json.loads(r["content"]) for r in messages if r["role"]=="tool"}
+            assert replies["guess"]["code"]=="MINECRAFT_READ_PENDING"
+            assert replies["read"]["visibleEntities"][0]["entityId"]==7
+            yield {"type":"tool_calls","calls":[move("decided"),move("duplicate")]}
+        else:
+            assert kwargs["tools"]==[]
+            yield {"type":"text","delta":"我看看。"}
+    def execute(call,*args):
+        calls.append(call["id"])
+        result = ({"observedAt":1,"view":"entities","visibleEntities":[{"entityId":7}]}
+                  if call["id"]=="read" else {"accepted":True,"task":{"taskId":"decided","state":"queued"}})
+        return {"role":"tool","tool_call_id":call["id"],"content":json.dumps(result)}
+    monkeypatch.setattr(llm,"chat_stream",model)
+    monkeypatch.setattr(turn,"run_call",execute)
+    events = list(turn.run_turn("转头看看那个人"))
+    assert calls==["read","decided"] and len(requests)==3
+    assert [e["text"] for e in events if e["t"]=="sentence"]==["我看看。"]

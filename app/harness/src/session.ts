@@ -9,6 +9,7 @@ import { ExtensionRunner } from "./extensions.ts";
 import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
 import { qqPageContext } from "./extensions/qq.ts";
+import { LocalOutput } from "./extensions/local-output.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
 
 function durable(message) {
@@ -87,6 +88,7 @@ export class AgentSession extends SessionHooks {
   private compactionEvents = [];
   private readonly dialogueOnly: boolean;
   private readonly dialogueWire: boolean;
+  private readonly output: LocalOutput | null;
   private readonly promptMessages = [];
   constructor(
     readonly params,
@@ -98,6 +100,8 @@ export class AgentSession extends SessionHooks {
     super();
     this.dialogueOnly = params.eventMode === "dialogue" && !factories.length;
     this.dialogueWire = this.dialogueOnly && params.dialogueWire === 2;
+    const output = this.output = this.dialogueWire && params.source === "meeting"
+      ? new LocalOutput(params.scope?.audience === "owner") : null;
     this.schemas = params.tools ?? [];
     this.store = new SqliteSessionStore(params.dbPath, params.scope);
     this.manager = new SqliteSessionManager(this.store);
@@ -159,6 +163,7 @@ export class AgentSession extends SessionHooks {
           }
           for (const offer of this.readOffers.values()) requested.push(offer.schema);
           const rows = current.filter(m => m.role !== "system" || m.content).map(toWire);
+          output?.project(rows);
           const sameInput = this.dialogueWire && initialRequest && params.plainTextStart === true &&
             !update.messages && isDeepStrictEqual(rows, params.messages);
           initialRequest = false;
@@ -203,10 +208,13 @@ export class AgentSession extends SessionHooks {
         this.refreshTools(nextSchemas, p.bindings ?? params.bindings, p.readOnlyTools ?? params.readOnlyTools);
         const activeNames = new Set(p.tools.map((t) => t.function.name));
         this.agent.state.tools = this._extensionRunner.getTools().filter((t) => activeNames.has(t.name));
+        output?.prepared(activeNames, p.streamLocalOutput === true);
         this.prepared = { ...p, config: p.config ?? params.config };
         return { context: { ...context, messages: projection, tools: this.agent.state.tools }, model: modelFor(this.prepared.config) };
       },
       finishTurn: ({ message }) => {
+        const repair = output?.finish(message, params.retryEmpty === true);
+        if (repair) return repair;
         if (
           params.retryEmpty &&
           message.stopReason === "stop" &&
@@ -259,6 +267,7 @@ export class AgentSession extends SessionHooks {
       }),
       ({ event }) => this.emit({ type: "extension_error", event }),
     );
+    if (output) this._extensionRunner.attach("momo.local-output", output.attach);
     for (const { id, factory } of this.factories) this._extensionRunner.attach(id, factory);
     this.refreshTools(this.schemas, params.bindings, params.readOnlyTools);
     this.agent.state.tools = this._extensionRunner.getTools();
@@ -371,12 +380,23 @@ export class AgentSession extends SessionHooks {
       } else this.manager.appendMessage(journal);
       if (this.dialogueOnly && msg.role !== "assistant") return;
       const summary = this.dialogueWire ? dialogueSummary(journal, this.params.source === "qq") : durable(msg);
+      if (this.output) {
+        const tail = this.output.finishText();
+        if (tail && (!this.prepared?.callbackModel || this.prepared?.streamLocalOutput)) {
+          this.emit({ type:"message_update", assistantMessageEvent:{type:"text_delta", delta:tail, contentIndex:0} });
+        }
+        if (this.output.filtered) summary.filtered = true;
+      }
       this.emit({ type: "message_end", message: summary });
     } else if (event.type === "message_update") {
-      if (this.dialogueWire && (this.params.source === "qq" || this.prepared?.callbackModel)) return;
-      const { type, delta, contentIndex } = event.assistantMessageEvent;
-      if (type === "text_delta")
-        this.emit({ type: event.type, assistantMessageEvent: { type, delta, contentIndex } });
+      if (this.dialogueWire && (this.params.source === "qq" ||
+          (this.prepared?.callbackModel && !this.prepared?.streamLocalOutput))) return;
+      const { type, contentIndex } = event.assistantMessageEvent;
+      if (type === "text_delta") {
+        const raw = event.assistantMessageEvent.delta;
+        const delta = this.output?.delta(raw) ?? raw;
+        if (delta) this.emit({ type: event.type, assistantMessageEvent: { type, delta, contentIndex } });
+      }
     } else if (this.dialogueOnly) {
       // Pi extensions have already seen the full event. The Python broker
       // consumes assistant events, compaction metrics and callbacks only.

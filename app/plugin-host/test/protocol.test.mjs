@@ -9,7 +9,10 @@ import { createServer } from 'node:http';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function child(t) {
-  const processHandle = spawn(process.execPath, [fileURLToPath(new URL('../src/index.mjs', import.meta.url))], { stdio: ['pipe', 'pipe', 'pipe'] });
+  // Protocol fixtures must never inherit the native smoke test's real helper.
+  const env = { ...process.env };
+  delete env.MOMO_NATIVE_CONTROL_EXECUTABLE;
+  const processHandle = spawn(process.execPath, [fileURLToPath(new URL('../src/index.mjs', import.meta.url))], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const messages = [], pending = new Map();
   let stderr = '';
   processHandle.stderr.on('data', data => { stderr += data; });
