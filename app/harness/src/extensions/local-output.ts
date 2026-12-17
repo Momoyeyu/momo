@@ -4,10 +4,11 @@
 
 // Parse at most one partial control marker across provider chunks. Both the
 // streaming presenter and Pi's finalized entry use exactly this grammar.
-const plainTags = ["tool_code","tool_call","tool_calls","function","invoke","parameter","image"];
+const plainTags = ["tool_code","tool_call","tool_calls","function","invoke","parameter","image",
+  "system-note","system_note","system-reminder"];
 const channels = ["tool_call","tool_calls","dsml","image_start","image_pad","image_end",
   "vision_start","vision_pad","vision_end"];
-const quoted = String.fromCharCode(96);
+const quoted = "`";
 const cap = 24;
 
 function control(value: string): "prefix" | "marker" | "text" {

@@ -232,3 +232,31 @@ test("never repair a command, an unavailable result, a visual read or ordinary v
     if (options.second) assert.match(JSON.stringify(report.entries),/Public answer\./);
   }
 });
+
+
+test("stream chunks and Pi history apply one public text policy, including tool-free acknowledgements",async()=>{
+  for (const marker of [
+    "<|vision_pad|>","</||tool_calls||>","<｜｜DSML｜｜ invoke","<|image_start|>","<parameter=x>",
+    "<system-note>","<system-reminder>","<image id='17'>","<tool_code>","</function>",
+  ]) {
+    for (const split of [1,3,30]) {
+      const params={...start(),tools:[minecraft],bindings:{minecraft_action:"momo.minecraft"}};
+      const prefix="A < B. `<image>` is literal. ";
+      const raw=prefix+marker+"SENSITIVE";
+      const seen=[],entries=[];
+      const session=new AgentSession(params,async(method,_packet,push)=>{
+        if(method==="prepare")return {initialMessages:true,initialCatalog:true,streamLocalOutput:true,callbackModel:true};
+        assert.equal(method,"model");
+        for(let i=0;i<raw.length;i+=split)push({type:"text",delta:raw.slice(i,i+split)});
+        return {};
+      },event=>seen.push(event),new AbortController().signal);
+      const append=session.manager.appendMessage.bind(session.manager);
+      session.manager.appendMessage=message=>{entries.push(structuredClone(message));return append(message)};
+      assert.equal(await session.run(),"stop");
+      const stream=seen.filter(x=>x.type==="message_update").map(x=>x.assistantMessageEvent.delta).join("");
+      assert.equal(stream,prefix);
+      assert.equal(entries.at(-1).content[0].text,prefix);
+      assert.doesNotMatch(JSON.stringify(entries),/SENSITIVE/);
+    }
+  }
+});

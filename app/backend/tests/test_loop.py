@@ -433,7 +433,8 @@ def test_empty_provider_round_can_recover_without_duplicate_input(monkeypatch):
                                     '<tool_call name="computer_observe">', "<tool_code >", "<tool_call\n>",
                                     '<image id="17">', '<image>', '<parameter=imageId>', '</image>', '</function>',
                                     '<|image_start|>0|<|image_end|>', '<｜vision_start｜>', '<|image_pad|>',
-                                    '<|vision_pad|>', '</||tool_calls||>', '<|||||TOOL_CALL|>', '<｜|DSML|>'])
+                                    '<|vision_pad|>', '</||tool_calls||>', '<|||||TOOL_CALL|>', '<｜|DSML|>',
+                                    '<system-note>', '<system_note>', '<system-reminder>'])
 def test_game_provider_markup_is_not_valid_speech_or_input(monkeypatch, advertised_game_tools, marker):
     def provider(*args, **kwargs):
         yield {"type": "text", "delta": "我看到了。"}
