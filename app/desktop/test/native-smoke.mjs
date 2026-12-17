@@ -141,7 +141,7 @@ async function launch() {
 async function api(route, init = {}) {
   return request(page, route, init);
 }
-async function quit() {
+async function quit(fromTitle = false) {
   if (!child) return;
   const process = child;
   const workers = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
@@ -154,7 +154,13 @@ async function quit() {
     for (const [pid, parent] of workers) if (owned.has(parent)) owned.add(pid);
   assert.ok(owned.size >= 4, "missing utility processes");
   const exit = new Promise((resolve) => process.once("exit", resolve));
-  if (page && !page.isClosed()) await page.close();
+  if (fromTitle) {
+    const button = page.locator('.title-menu [data-intro="quit"]');
+    await expect(button).toHaveAccessibleName("退出");
+    await expect(button).toBeEnabled();
+    // The native window can disappear before Playwright receives the click reply.
+    await Promise.race([button.click(), exit]);
+  } else if (page && !page.isClosed()) await page.close();
   await Promise.race([
     exit,
     new Promise((_, reject) =>
@@ -241,6 +247,11 @@ try {
   await expect(page.locator('.intro-guide[data-ready="true"]')).toBeVisible();
   await page.screenshot({ path: path.join(evidence, "fresh-intro.png") });
   await sampleProcesses("title");
+  await expect(page.locator('.title-menu [data-intro="quit"]')).toBeEnabled();
+  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+    "data-avatar",
+    "momo-k1",
+  );
   const second = spawn(executable, [], {
     env: { ...process.env, MOMO_DESKTOP_DATA_DIR: profile },
     stdio: "ignore",
@@ -337,6 +348,17 @@ c.commit()`,
     path.join(profile, "data/momo.db"),
   ]);
   await launch();
+  await expect(page.locator(".title-menu .menu-item")).toHaveCount(3);
+  await page.evaluate(() => document.fonts.ready);
+  await page.locator(".title-menu").evaluate(async (node) => {
+    await Promise.allSettled(
+      node
+        .getAnimations({ subtree: true })
+        .filter((anim) => anim.effect.getTiming().iterations !== Infinity)
+        .map((anim) => anim.finished),
+    );
+  });
+  await page.screenshot({ path: path.join(evidence, "title.png") });
   await page
     .locator(".menu-item")
     .filter({ hasText: /启动|Boot/ })
@@ -572,7 +594,7 @@ c.commit()`,
     timeout: 30000,
   });
   await page.screenshot({ path: path.join(evidence, "chat.png") });
-  await sampleProcesses("chat-live2d");
+  await sampleProcesses("chat-portrait");
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.locator(".settings-page")).toBeVisible();
   await expect(page.locator(".app-stage")).not.toHaveClass(/tx-active/);
@@ -582,6 +604,29 @@ c.commit()`,
       .locator("xpath=ancestor::*[contains(@class, 'page-wrap')]"),
   ).not.toHaveAttribute("inert", "");
   await page.screenshot({ path: path.join(evidence, "settings.png") });
+  await page.locator('[aria-controls="config-customize"]').click();
+  await expect(
+    page.locator('.config-index [aria-controls="config-customize"]'),
+  ).toHaveAttribute("aria-current", "location");
+  await expect(page.locator(".portrait-picker button")).toHaveCount(2);
+  await expect(page.locator(".portrait-picker input")).toHaveCount(0);
+  await page.locator('[data-appearance="momo-k2"]').click();
+  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+    "data-avatar",
+    "momo-k2",
+  );
+  await expect
+    .poll(async () => (await (await api("/api/state")).json()).avatarId)
+    .toBe("momo-k2");
+  await page.mouse.move(5, 5);
+  await page.evaluate(() =>
+    Promise.all(
+      [...document.querySelectorAll(".portrait-picker img")].map((image) =>
+        image.decode(),
+      ),
+    ),
+  );
+  await page.screenshot({ path: path.join(evidence, "costumes.png") });
   await page.evaluate(async () => {
     await new Promise((resolve, reject) => {
       const request = indexedDB.open("momo-web", 1);
@@ -720,7 +765,11 @@ c.commit()`,
   if (await page.locator(".chat-page").isVisible())
     await page.getByRole("button", { name: "返回标题", exact: true }).click();
   await expect(page.locator(".title-screen")).toBeVisible({ timeout: 30000 });
-  await quit();
+  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+    "data-avatar",
+    "momo-k2",
+  );
+  await quit(true);
   await writeFile(
     path.join(evidence, "result.json"),
     JSON.stringify(
@@ -732,7 +781,9 @@ c.commit()`,
         auth: true,
         officialModsAbsent: true,
         titleBootChatSettingsHome: true,
+        titleQuitReclaimsWorkers: true,
         exitReclaimsBackend: true,
+        twoBundledPortraits: true,
         singleInstance: true,
         timings,
         backupRoundTrip: true,

@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
+from ..contracts.portraits import Face, Gesture, PortraitId
+
 # ==================== 配置层（桌面版 SQLite、独立 Web 版 YAML） ====================
 
 Transport = Literal["stdio", "http", "sse"]
@@ -80,32 +82,6 @@ class Settings(TypedDict):
     extensions: list[Extension]
 
 
-class Resource(TypedDict):
-    """形象控件：稳定标识、实际表现、展示名称与使用语境。"""
-
-    name: str
-    desc: str
-    label: NotRequired[str]
-    context: NotRequired[str]
-    enabled: NotRequired[bool]
-
-
-class AvatarResources(TypedDict):
-    expressions: list[Resource]
-    motions: list[Resource]
-
-
-class Avatar(TypedDict):
-    id: str
-    builtin: bool
-    name: str
-    fileName: str
-    manifest: str
-    size: int
-    addedAt: str
-    resources: AvatarResources
-
-
 class State(TypedDict):
     """归一化后的完整配置（`state.normalize_state` 的产物）。
 
@@ -114,8 +90,7 @@ class State(TypedDict):
     """
 
     settings: Settings
-    avatars: list[Avatar]
-    avatarId: str
+    avatarId: PortraitId
 
 
 # ==================== 数据层（data/momo.db） ====================
@@ -264,7 +239,7 @@ ErrorService = Literal["llm", "backend"]
 
 
 class ExpressionCue(TypedDict):
-    name: str
+    name: Face
     intensity: float
     duration: NotRequired[float]
 
@@ -275,7 +250,7 @@ class PerformanceCue(TypedDict):
     expression: NotRequired[ExpressionCue | None]
     music: NotRequired[Literal["next", "auto", "title", "connection", "daily", "night", "uplift", "comfort"]]
     mood: NotRequired[Literal["neutral", "bright", "quiet", "comfort"]]
-    motion: NotRequired[str]
+    motion: NotRequired[Gesture]
 
 
 class SentenceEvent(TypedDict):
@@ -311,7 +286,7 @@ class DoneEvent(TypedDict):
 
 class SettingsPatch(TypedDict, total=False):
     general: dict[str, str | int | bool]
-    avatarId: str
+    avatarId: PortraitId
 
 
 class SettingsChangedEvent(TypedDict):

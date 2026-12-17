@@ -18,6 +18,15 @@ test("desktop requests require the owner main frame, trusted origin and exact ar
     { handle: (channel, fn) => void handlers.set(channel, fn) },
     () => owner,
   );
+  let quits = 0;
+  handle(DesktopChannel.Quit, 0, () => {
+    quits++;
+  });
+  const quit = (id: number, senderFrame: unknown, ...args: unknown[]) =>
+    handlers.get(DesktopChannel.Quit)!(
+      { sender: { id }, senderFrame } as IpcMainInvokeEvent,
+      ...args,
+    );
   const seen: unknown[] = [];
   handle(DesktopChannel.SetGameOverlay, 1, (value) => {
     if (typeof value !== "boolean") throw Error("Invalid game overlay");
@@ -29,15 +38,22 @@ test("desktop requests require the owner main frame, trusted origin and exact ar
       ...args,
     );
 
+  assert.throws(() => quit(15, frame), /Window access denied/);
+  assert.throws(() => quit(14, { ...frame }), /Window access denied/);
+  assert.throws(() => quit(14, frame, true), /Window access denied/);
   assert.throws(() => call(15, frame, true), /Window access denied/);
   assert.throws(() => call(14, { ...frame }, true), /Window access denied/);
   frame.url = "https://momo.example/";
+  assert.throws(() => quit(14, frame), /Window access denied/);
   assert.throws(() => call(14, frame, true), /Window access denied/);
   frame.url = "momo://app/index.html";
   assert.throws(() => call(14, frame, true, false), /Window access denied/);
   assert.throws(() => call(14, frame, "true"), /Invalid game overlay/);
   call(14, frame, true);
+  quit(14, frame);
   owner = undefined;
+  assert.throws(() => quit(14, frame), /Window access denied/);
+  assert.equal(quits, 1);
   assert.throws(() => call(14, frame, false), /Window access denied/);
   assert.deepEqual(seen, [true]);
 });
@@ -129,8 +145,10 @@ test("compiled preload exposes only named operations and removes its listeners",
   listeners.get(DesktopChannel.WindowState)!(nativeEvent, state);
   unsubscribe();
   assert.equal(listeners.size, 0);
+  await bridge.quit();
   assert.deepEqual(sent, [
     [DesktopChannel.SetWindowMode, "pet"],
     [DesktopChannel.GetRuntime],
+    [DesktopChannel.Quit],
   ]);
 });

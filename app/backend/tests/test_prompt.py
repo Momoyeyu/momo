@@ -1,4 +1,4 @@
-"""system prompt 组装：soul 注入 + pins + 表情/动作指令段（按形象资源清单条件注入）。
+"""system prompt 组装：soul 注入 + pins + 表情/动作指令段（仅本机舞台启用）。
 
 模版**只有英文一份**：语言相关的东西只有两处 ——
 1. lang_line（值来自设置里的「对话语言」）
@@ -35,11 +35,7 @@ def _state(lang: str, **over):
 
 def _prompt(lang: str, pins=_PINS, **over) -> str:
     state = _state(lang, **over)
-    res = next((a.get('resources', {}) for a in state['avatars'] if a['id'] == state['avatarId']), {})
-    catalog = {'avatarId': state['avatarId'], 'revision': 'test',
-               'expressions': res.get('expressions', []), 'motions': res.get('motions', []),
-               'expressionState': {'name': None, 'intensity': 0}}
-    return prompt.build_system_prompt(state, pins, catalog)
+    return prompt.build_system_prompt(state, pins, {"avatarId": state["avatarId"], "revision": "test"})
 
 
 # ---------------- 模版与语言无关 ----------------
@@ -132,40 +128,38 @@ def test_unknown_lang_falls_back_zh():
 # ---------------- 行为配置（指令段） ----------------
 
 
-def test_runtime_motion_catalog_is_injected():
-    p = _prompt('zh', avatarId='test-model', avatars=[{'id':'test-model', 'resources': {'expressions': [], 'motions': [{'name': 'motions/think.motion3.json', 'desc': '歪头'}]}}])
-    assert '<|ACT ' in p and 'motions/think.motion3.json' in p
-    assert '歪头' in p
+def test_both_outfits_have_the_same_fixed_direction_and_cannot_inject_descriptions():
+    from app.contracts.portraits import PORTRAITS, FACES, GESTURES
 
-
-def test_runtime_expression_catalog_is_injected():
-    p = _prompt('zh', avatarId='av_x', avatars=[{'id':'av_x', 'resources': {
-        'expressions': [{'name':'star_eyes', 'desc':'非常期待'}],
-        'motions': [{'name':'Tap/0', 'desc':''}]
-    }}])
-    assert 'star_eyes' in p and '非常期待' in p and 'Tap/0' in p
-    assert '<|ACT ' in p and '<exp>' not in p
-
-
-def test_no_performance_section_when_no_runtime_resources():
-    p = _prompt('zh', avatarId='av_x', avatars=[{'id':'av_x'}])
-    assert '# Performance direction' not in p
-
-
-def test_performance_examples_use_only_available_props_and_never_default_to_the_first_face():
-    controls = {
-        'expressions': [{'name': 'shy', 'desc': '脸红'}],
-        'motions': [{'name': 'hold-gamepad', 'desc': '拿起手柄'}, {'name': 'show-letter'}],
-    }
-    for lang in ('zh', 'en', 'ja'):
-        text = prompt.build_system_prompt(_state(lang), [], controls)
-        assert '<|ACT {"motion":"hold-gamepad"}|>' in text
-        assert '<|ACT {"motion":"show-letter"}|>' in text
-        assert 'open-journal' not in text
-        assert 'motion IDs are file paths' not in text
-        assert '"expression": {"name": "shy"' not in text
-    controls['motions'] = [{'name': 'motions/custom.motion3.json'}]
     for compact in (True, False):
-        text = prompt.build_system_prompt(_state('en'), [], controls, compact_performance=compact)
-        assert 'motions/custom.motion3.json' in text
-        assert 'hold-gamepad' not in text and 'show-letter' not in text
+        expected = None
+        for avatar_id in PORTRAITS:
+            state = _state("en", avatarId=avatar_id, avatars=[{"id": avatar_id, "desc": "profile injection"}])
+            view = {"avatarId": avatar_id, "revision": "untrusted metadata",
+                    "motions": [{"name": "unknown", "context": "client injection"}]}
+            text = prompt.build_system_prompt(state, [], view, compact_performance=compact)
+            if expected is not None:
+                assert text == expected
+            expected = text
+            assert all(key in text for key in (*FACES, *GESTURES))
+            assert "injection" not in text and "untrusted metadata" not in text
+            assert text.count("# Performance direction") == 1
+            direction, ambient = text.split("# Performance direction")[1].split("Ambient performance:")
+            assert direction.isascii() and "夜间微光 / Afterglow" in ambient
+
+
+def test_headless_or_unrecognized_presentation_has_no_performance():
+    for view in (None, {}, {"avatarId": "unknown"}):
+        assert "# Performance direction" not in prompt.build_system_prompt(_state("zh"), [], view)
+
+
+def test_performance_examples_provide_exact_gestures_and_a_change_within_one_sentence():
+    from app.contracts.portraits import GESTURES
+
+    for lang in ("zh", "en", "ja"):
+        text = _prompt(lang)
+        for gesture in GESTURES:
+            assert f"<|ACT {gesture}|>" in text
+        assert '<|ACT neutral|>' in text and 'serious distress' in text
+        assert '<|ACT happy|>Welcome back, <|ACT curious|>' in text
+        assert "settings_update" in text

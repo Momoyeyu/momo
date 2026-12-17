@@ -2,8 +2,8 @@ import { test, expect } from './fixtures';
 import { bootChat, waitForChatReady } from './helpers';
 import { IsolatedMeeting } from './helpers/meeting';
 import { readFileSync, writeFileSync } from 'node:fs';
-const cases: {id:string; prompt:string; faces:string[]; avoidJoy:boolean; guided?:boolean}[] = JSON.parse(readFileSync(new URL('./fixtures/performance-prompts.json', import.meta.url), 'utf8'));
-import {normalize} from '../src/lib/settingsSchema';
+const cases: {id:string; prompt:string; faces:string[]; avoidJoy:boolean; guided?:boolean; prop?:keyof typeof gesturePlate}[] = JSON.parse(readFileSync(new URL('./fixtures/performance-prompts.json', import.meta.url), 'utf8'));
+import {facePlate, gesturePlate, PORTRAITS} from '../src/portraits/cast';
 import { presentation } from './helpers/runtime';
 
 test('real provider chooses calibrated controls and the stage executes them', async ({ context }, testInfo) => {
@@ -21,24 +21,18 @@ test('real provider chooses calibrated controls and the stage executes them', as
       const profile = {real: true, legacy: true};
       await meeting.attach(page, profile);
       const state = JSON.parse((await meeting.call('/api/state', 'GET', undefined, profile)).body);
-      state.avatars = normalize(state).avatars;
-      state.avatarId = 'builtin';
+      state.avatarId = PORTRAITS[results.length % PORTRAITS.length];
       Object.assign(state.settings.general, {lang: 'zh', chatLang: 'zh', voiceInput: false, textSpeed: 70, sentenceSpeed: 100});
       expect((await meeting.call('/api/state', 'PUT', state)).status).toBe(204);
       await bootChat(page);
-      await expect.poll(() => presentation(page).then(s => s?.motions.length ?? 0)).toBe(10);
-      const catalog = (await presentation(page))!;
-      await page.evaluate(async () => {
-        const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/live2d/stage.ts')!;
-        const stage = (await import(entry.name)).getStage();
-        const frames: any[] = []; (window as any).__performanceFrames = frames;
-        let last = 0;
-        stage.actor.model.internalModel.on('beforeModelUpdate', () => {
-          if (performance.now() - last < 100) return; last = performance.now();
-          const core = stage.actor.model.internalModel.coreModel;
-          frames.push({ name:stage.getPresentation()?.expressionState.name,
-            values:['ParamEyeLSmile','ParamBrowLY','ParamCheek'].map(id=>core.getParameterValueById(id)) });
-        });
+      await expect.poll(async () => (await presentation(page))?.avatarId).toBe(state.avatarId);
+      const frames = await page.locator('.portrait-canvas').evaluateHandle(canvas => {
+        const painted: string[] = [];
+        new MutationObserver(() => {
+          const plate = canvas.getAttribute('data-plate');
+          if (plate && plate !== painted.at(-1)) painted.push(plate);
+        }).observe(canvas,{attributes:true,attributeFilter:['data-plate']});
+        return painted;
       });
       await waitForChatReady(page);
       await page.locator('.input-row input').fill(c.prompt);
@@ -48,37 +42,48 @@ test('real provider chooses calibrated controls and the stage executes them', as
       ]);
       expect(response.status()).toBe(200);
       const events = (await response.text()).split('\n').filter(l => l.startsWith('data: ')).map(l => JSON.parse(l.slice(6)));
-      expect(events.some(e => e.t === 'done')).toBe(true);
       expect(events.filter(e => e.t === 'error')).toEqual([]);
+      expect(events.some(e => e.t === 'done')).toBe(true);
       const sentences = events.filter(e => e.t === 'sentence');
       const cues = sentences.flatMap(e => e.cues ?? []);
       const faces = cues.filter(cue => cue.expression).map(cue => cue.expression.name);
       const motions = cues.filter(cue => cue.motion).map(cue => cue.motion);
-      expect(sentences.map(s => s.text).join('')).not.toContain('<|ACT');
+      const speech = sentences.map(s=>s.text).join('');
+      expect.soft(speech.trim(),c.id+' should include spoken dialogue').not.toBe('');
+      expect(speech).not.toMatch(/<\|ACT|momo-break\s*\/?>|<time[ >]/);
+      if(c.prop) expect.soft(motions,c.id+' should pick the requested prop').toContain(c.prop);
       for (const cue of cues) {
-        if (cue.expression) expect(catalog.expressions.some(r => r.name === cue.expression.name)).toBe(true);
-        if (cue.motion) expect(catalog.motions.some(r => r.name === cue.motion)).toBe(true);
+        if (cue.expression) expect(Object.hasOwn(facePlate, cue.expression.name)).toBe(true);
+        if (cue.motion) expect(Object.hasOwn(gesturePlate, cue.motion)).toBe(true);
       }
       writeFileSync(testInfo.outputPath('real-performance.json'), JSON.stringify([...results,{id:c.id,prompt:c.prompt,text:sentences.map(s=>s.text).join(''),faces,motions}],null,2));
       if (c.faces.length) expect.soft(faces.some(f => c.faces.includes(f)), c.id + ' should choose an appropriate face').toBe(true);
       if (c.avoidJoy) {
         expect.soft(faces, c.id).not.toContain('happy'); expect.soft(faces, c.id).not.toContain('shy');
-        expect.soft(motions, c.id).not.toContain('motions/Hiyori_m08.motion3.json');
-        expect.soft(motions, c.id).not.toContain('motions/Hiyori_m06.motion3.json');
+        expect.soft(motions, c.id).not.toContain('hold-gamepad');
+        expect.soft(motions, c.id).not.toContain('show-letter');
       }
       await expect(page.getByRole('button',{name:'发送',exact:true})).toBeVisible({timeout:45_000});
       const trace = await page.evaluate(async () => {
-        const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/live2d/stage.ts')!;
+        const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/stage/stage.ts')!;
         return (await import(entry.name)).getStage().getPerformanceTrace();
       });
       if (cues.length) expect(trace.some((t: {result:string}) => t.result === 'applied')).toBe(true);
       else expect.soft(c.faces, c.id + ' has no cues').toHaveLength(0);
-      const frames = await page.evaluate(() => (window as any).__performanceFrames);
-      if (c.avoidJoy) expect.soft(frames.some((f:any) => f.name === 'happy' || f.name === 'shy')).toBe(false);
-      if (c.faces.length) expect.soft(frames.some((f:any) => c.faces.includes(f.name) && f.values.some((v:number)=>Math.abs(v)>0.1)), c.id + ' should render the face').toBe(true);
+      if(c.prop && motions.includes(c.prop)) {
+        const expected = gesturePlate[c.prop];
+        await expect.poll(()=>frames.jsonValue(),{timeout:4000,message:c.id+' should render the requested prop'}).toContain(expected);
+      }
+      const painted = await frames.jsonValue();
+      const renderedFaces = Object.entries(facePlate).filter(([,plate]) => painted.includes(plate)).map(([face])=>face);
+      if (c.avoidJoy) expect.soft(renderedFaces.filter(f=>f==="happy"||f==="shy"),c.id).toEqual([]);
+      if (c.faces.length) expect.soft(renderedFaces.some(f=>c.faces.includes(f)), c.id + ' should render the face').toBe(true);
       expect(trace.some((t: {result:string}) => /rejected|failed|unavailable|stale/.test(t.result))).toBe(false);
-      const result = {id:c.id,prompt:c.prompt,text:sentences.map(s=>s.text).join(''),faces,motions,guided:c.guided??false,renderedFaces:[...new Set(frames.map((f:any)=>f.name).filter(Boolean))],withinSentenceChanges:sentences.some(s => (s.cues??[]).filter((q:any)=>q.expression).length>1),trace};
-      if (c.guided) expect.soft(result.withinSentenceChanges, c.id + ' should change expression within a sentence').toBe(true);
+      const result = {id:c.id,prompt:c.prompt,text:sentences.map(s=>s.text).join(''),faces,motions,guided:c.guided??false,renderedFaces,painted,withinSentenceChanges:sentences.some(s => (s.cues??[]).filter((q:any)=>q.expression).length>1),trace};
+      if (c.guided) {
+        expect.soft(result.withinSentenceChanges, c.id + ' should change expression within a sentence').toBe(true);
+        expect.soft(renderedFaces.length,c.id+' should paint distinct expressions').toBeGreaterThanOrEqual(2);
+      }
       results.push(result);
       writeFileSync(testInfo.outputPath('real-performance.json'), JSON.stringify(results,null,2));
       await testInfo.attach(c.id, {body:JSON.stringify(result,null,2),contentType:'application/json'});

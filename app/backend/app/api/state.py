@@ -4,8 +4,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Header, Response, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
+from ..contracts.portraits import PortraitId
 from ..services import state
 
 router = APIRouter()
@@ -18,8 +19,7 @@ class SettingsPatch(BaseModel):
     llm: dict[str, Any] | None = None
     tts: dict[str, Any] | None = None
     extensions: list[dict[str, Any]] | None = None
-    avatars: list[dict[str, Any]] | None = None
-    avatarId: str | None = Field(default=None, min_length=1, max_length=128)
+    avatarId: PortraitId | None = None
 
 
 def _save(operation, payload, if_match):

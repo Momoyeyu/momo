@@ -6,13 +6,13 @@ import { collectErrors, gotoRoute, openApp, useStateRestore } from "./helpers";
 const restore = useStateRestore();
 test.afterEach(restore);
 
-test("标题页：品牌 + tagline + 见面与设置菜单 + 星云背景", async ({ page }) => {
+test("网页版首页保留启动与设置，隐藏桌面端退出操作", async ({ page }) => {
   const errors = collectErrors(page);
   await openApp(page, "title");
 
   await expect(page.locator(".title-logo")).toHaveAccessibleName("momo");
   await expect(page.locator(".title-tagline")).not.toBeEmpty();
-  await expect(page.locator(".menu-item")).toHaveCount(2);
+  await expect(page.locator(".title-menu [data-intro=quit]")).toHaveCount(0);
   await expect(page.locator(".ecg-canvas")).toHaveCount(1);
   expect(await page.locator(".mi-label").allTextContents()).toEqual([
     "启动",
@@ -46,9 +46,10 @@ test("标题页「设置」进设置页，「返回标题」回得去", async ({
   await expect(page.locator(".title-screen")).toBeVisible();
 });
 
-test("Live2D 画布已挂载（使用随应用提供的 Cubism Core）", async ({ page }) => {
-  await openApp(page, "title");
-  const canvas = page.locator("div canvas").first();
-  await expect(canvas).toBeAttached();
+test("进入聊天后，原生立绘画布已绘制首帧", async ({ page }) => {
+  await openApp(page, "chat");
+  const canvas = page.locator(".portrait-home canvas[data-renderer=portrait]");
+  await expect(canvas).toHaveCSS("opacity", "1");
+  await expect(canvas).toHaveAttribute("data-plate", /.+/);
   expect((await canvas.boundingBox())?.width ?? 0).toBeGreaterThan(100);
 });

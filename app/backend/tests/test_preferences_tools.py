@@ -4,6 +4,7 @@ import json
 from threading import Thread
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main
@@ -26,13 +27,13 @@ def _isolated_runtime(monkeypatch):
     config = state.load()
     config["settings"]["llm"] = {"url": "https://example.test", "model": "test", "key": "secret-model-key"}
     config["settings"]["general"].update(musicMuted=True, musicVolume=0, voiceMuted=True, voiceVolume=42)
-    config["avatars"].append({"id": "avatar_test", "name": "Test Avatar"})
     state.write_state(config)
     with db.tx() as connection:
         intro._save(connection, {"version": 1, "phase": "completed", "legacy": True, "languageConfirmed": True})
 
 
-def test_live_chat_unmutes_audio_changes_language_and_selects_avatar(monkeypatch):
+@pytest.mark.parametrize("on_stage", [True, False])
+def test_live_chat_unmutes_audio_changes_language_and_selects_avatar(monkeypatch, on_stage):
     _isolated_runtime(monkeypatch)
 
     def model(_config, messages, tools=None, **_kwargs):
@@ -41,31 +42,33 @@ def test_live_chat_unmutes_audio_changes_language_and_selects_avatar(monkeypatch
         if not receipts:
             yield _call("settings_read", {"section": "appearance"})
         elif len(receipts) == 1:
-            assert {entry["id"] for entry in receipts[0]["avatars"]} == {"builtin", "avatar_test"}
+            assert {entry["id"] for entry in receipts[0]["avatars"]} == {"momo-k1", "momo-k2"}
             yield _call("settings_update", {
                 "language": {"interface": "ja", "dialogue": "en"},
                 "audio": {"music": {"enabled": True}, "voice": {"enabled": True}, "sfx": {"volume": 60}},
-                "avatarId": "avatar_test",
+                "avatarId": "momo-k2",
             })
         else:
             receipt = receipts[1]
+            assert receipt["avatar"] == {"id": "momo-k2", "name": "momo · K2"}
             assert receipt["ok"] and receipt["language"]["effectiveDialogue"] == "en"
             assert receipt["audio"]["music"] == {"enabled": True, "volume": 22, "muted": False}
             assert receipt["audio"]["voice"] == {"enabled": True, "volume": 42, "muted": False, "configured": False}
             systems = "\n".join(row["content"] for row in messages if row["role"] == "system")
             assert "Your conversation language is English" in systems
-            assert "Performance direction" not in systems
+            assert ("Performance direction" in systems) == on_stage
+            assert ("Current face: happy, intensity 0.5" in systems) == on_stage
             assert "secret-model-key" not in str(receipts)
-            yield {"type": "text", "delta": "Your settings are saved."}
+            yield {"type": "text", "delta": '<|ACT {"expression":{"name":"shy"},"motion":"show-letter"}|>Your settings are saved.'}
 
     monkeypatch.setattr(llm, "chat_stream", model)
     with TestClient(main.app) as client:
         lease = client.post("/api/meeting/enter", json={"clientId": "settings-test"}).json()
         response = client.post("/api/chat", json={
             "clientId": "settings-test", "leaseId": lease["leaseId"],
-            "text": "打开背景音乐和语音，音效60%，界面切日语、对话用英语，换成 Test Avatar。",
-            "presentation": {"avatarId": "builtin", "revision": "old",
-                             "expressions": [{"name": "smile"}], "motions": []},
+            "text": "打开背景音乐和语音，音效60%，界面切日语、对话用英语，换成 K2。",
+            "presentation": {"avatarId": "momo-k1", "revision": "old",
+                             "expressionState": {"name": "happy", "intensity": 0.5}} if on_stage else None,
         })
         assert response.status_code == 200
         events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
@@ -73,11 +76,14 @@ def test_live_chat_unmutes_audio_changes_language_and_selects_avatar(monkeypatch
         assert events[0] == {"t": "settings_changed", "patch": {"general": {
             "lang": "ja", "chatLang": "en", "musicVolume": 22, "musicMuted": False,
             "voiceMuted": False, "sfxVolume": 60,
-        }, "avatarId": "avatar_test"}}
+        }, "avatarId": "momo-k2"}}
+        assert events[1]["text"] == "Your settings are saved."
+        expected = [{"id": "0:0", "offset": 0, "expression": {"name": "shy", "intensity": 1}, "motion": "show-letter"}]
+        assert events[1]["cues"] == (expected if on_stage else [])
         result = client.get("/api/state").json()
         assert result["settings"]["llm"]["key"] == "secret-model-key"
         assert result["settings"]["general"] == state.load()["settings"]["general"]
-        assert result["avatarId"] == "avatar_test"
+        assert result["avatarId"] == "momo-k2"
 
 
 def test_chat_adds_an_http_mcp_and_uses_its_tool_next_turn(monkeypatch):

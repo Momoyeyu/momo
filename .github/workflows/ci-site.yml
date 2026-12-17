@@ -1,6 +1,6 @@
 name: ci-site
 
-# Product website uses local fonts and a static scene; no runtime Live2D CDN.
+# Product website uses local fonts and local artwork.
 
 on:
   push:

@@ -2,8 +2,8 @@ import {musicDirector} from "../audio/director";
 import {ServiceError} from "../lib/errors";
 import {getSettings, newId, subscribe, updateGeneral} from "../lib/store";
 import type {ChatMessage, ChatStatus, ImageRef, StoredMessage} from "../lib/types";
-import type {PerformanceCue} from "../live2d/performanceTypes";
-import {getStage, type AvatarStage} from "../live2d/stage";
+import type {PerformanceCue} from "../stage/performanceTypes";
+import {getStage, type AvatarStage} from "../stage/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
@@ -300,7 +300,6 @@ export class ChatEngine {
   private async runTurn(turn: Turn) {
     try {
       await consumeTurn(turn, {
-        avatarChanged: () => withStage(stage => { void stage.loadAvatar().catch(() => {}); }),
         output: event => this.accept(turn, event),
       });
     } catch (reason) {

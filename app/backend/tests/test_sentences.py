@@ -315,3 +315,31 @@ def test_channel_noise_never_reaches_spoken_words_or_creates_a_spurious_message(
         result += stream.flush()
         assert "".join(part.text for part in result) == "看到梯子。在墙边。"
         assert stream.invalid_boundaries and not any(s.starts_segment for s in result)
+
+
+@pytest.mark.parametrize("width", [1, 2, 7, 64])
+def test_fragment_of_message_break_is_not_dialogue_or_an_extra_cue(width):
+    # Local chat models can lose the leading angle bracket between two ACTs.
+    raw = '前面，momo-break/><|ACT {"expression":{"name":"shy"}}|>有点害羞。'
+    stream = SentenceStream(model_boundaries=True)
+    sentences = [s for i in range(0, len(raw), width) for s in stream.push(raw[i:i + width])] + stream.flush()
+    assert [s.text for s in sentences] == ["前面，有点害羞。"]
+    assert stream.invalid_boundaries
+    assert [(c.offset, c.payload["expression"]["name"]) for c in sentences[0].cues] == [(3, "shy")]
+
+
+@pytest.mark.parametrize("width", [1, 2, 7, 64])
+def test_similarly_named_literals_and_quoted_fragments_survive(width):
+    raw = 'momo 和 momo-break，momo-breakfast，代码 `momo-break/>`，「momo-break/>」和 x-momo-break/>。'
+    stream = SentenceStream(model_boundaries=True)
+    sentences = [s for i in range(0, len(raw), width) for s in stream.push(raw[i:i + width])] + stream.flush()
+    assert ''.join(s.text for s in sentences) == raw
+    assert not stream.invalid_boundaries
+
+
+def test_name_immediately_before_cue_keeps_its_offset_in_streaming_mode():
+    stream = SentenceStream(model_boundaries=True)
+    chunks = '叫我 momo<|ACT {"expression":{"name":"shy"}}|>就好。'
+    parts = [s for ch in chunks for s in stream.push(ch)] + stream.flush()
+    assert parts[0].text == '叫我 momo就好。'
+    assert parts[0].cues[0].offset == len('叫我 momo')

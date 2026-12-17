@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { webRequest } from "../../../contracts/commands";
 import {
   activeResource,
+  applyModChange,
   changeMod,
   officialMods,
   refreshMods,
@@ -42,6 +43,29 @@ beforeEach(async () => {
 });
 
 describe("Mod service operations", () => {
+  it("resolves each portrait slot independently, with stable precedence across refreshes", async () => {
+    const first: InstalledMod = {
+      ...record, id: "paper.a", resources: [
+        { type: "portrait", path: "portraits/k1/listen.png", url: "first" },
+        { type: "portrait", path: "portraits/k2/ear.webp", url: "k2" },
+      ],
+    };
+    const last: InstalledMod = {
+      ...record, id: "paper.z", resources: [
+        { type: "portrait", path: "portraits/k1/listen.webp", url: "last" },
+      ],
+    };
+    send.mockResolvedValueOnce(Response.json({mods: [last, first]}));
+    await refreshMods();
+    expect(activeResource("portrait", "portraits/k1/listen")).toBe("last");
+    expect(activeResource("portrait", "portraits/k2/ear")).toBe("k2");
+    expect(activeResource("portrait", "portraits/k2/listen")).toBeNull();
+    applyModChange(last.id, {...last, enabled: false});
+    expect(activeResource("portrait", "portraits/k1/listen")).toBe("first");
+    applyModChange(first.id, null);
+    expect(activeResource("portrait", "portraits/k1/listen")).toBeNull();
+  });
+
   it("loads the official catalog under the caller cancellation signal", async () => {
     const signal = new AbortController().signal;
     send.mockResolvedValueOnce(Response.json({ mods: [{ id: "momo.qq" }] }));

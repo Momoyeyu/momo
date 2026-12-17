@@ -14,6 +14,7 @@ from threading import Condition
 from pydantic import Field, StrictBool, ValidationError
 
 from ..core import db, state
+from ..contracts.portraits import PORTRAITS, PortraitId
 from ..models.preference_tools import Arguments, PreferencesError, tool_schema
 from . import checkpoint, intro, mcp_settings_tool
 from .run_context import current_run
@@ -52,7 +53,7 @@ class Audio(Arguments):
 class UpdatePreferences(Arguments):
     language: Language | None = None
     audio: Audio | None = None
-    avatarId: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    avatarId: PortraitId | None = None
 
 
 class PreferencesDenied(PreferencesError):
@@ -159,9 +160,8 @@ def _audio(current):
     return audio
 
 
-def _avatars(current):
-    return [{"id": avatar["id"], "name": avatar.get("name") or avatar["id"]}
-            for avatar in current["avatars"] if isinstance(avatar, dict) and isinstance(avatar.get("id"), str)]
+def _portrait(avatar_id: PortraitId):
+    return {"id": avatar_id, "name": "momo · " + avatar_id[-2:].upper()}
 
 
 def _read(args):
@@ -171,10 +171,12 @@ def _read(args):
         return {"ok": True, "language": _language(current)}
     if request.section == "audio":
         return {"ok": True, "audio": _audio(current)}
-    return {"ok": True, "avatarId": current["avatarId"], "avatars": _avatars(current)}
+    return {"ok": True, "avatarId": current["avatarId"], "avatars": [_portrait(key) for key in PORTRAITS]}
 
 
 def _update(args):
+    if isinstance(args, dict) and isinstance(args.get("avatarId"), str) and args["avatarId"] not in PORTRAITS:
+        raise PreferencesError("SETTINGS_AVATAR_UNKNOWN", "Choose a built-in portrait from settings_read.")
     request = UpdatePreferences.model_validate(args)
     language = request.language.model_dump(exclude_none=True) if request.language else {}
     audio = request.audio.model_dump(exclude_none=True) if request.audio else {}
@@ -201,11 +203,8 @@ def _update(args):
                     general[volume_key] = state.DEFAULT_STATE["settings"]["general"][volume_key]
             receipt["audio"] = _audio(current)
         if request.avatarId is not None:
-            avatar = next((avatar for avatar in _avatars(current) if avatar["id"] == request.avatarId), None)
-            if avatar is None:
-                raise PreferencesError("SETTINGS_AVATAR_UNKNOWN", "Use settings_read to find an installed avatar ID.")
-            current["avatarId"] = avatar["id"]
-            receipt["avatar"] = avatar
+            current["avatarId"] = request.avatarId
+            receipt["avatar"] = _portrait(request.avatarId)
         return receipt
 
     return apply_settings(mutate)
@@ -217,14 +216,14 @@ def _mcp(args):
 
 _TOOLS = MappingProxyType({
     "settings_read": (
-        "Read language, audio settings, or installed avatar IDs in local chat.",
+        "Read language, audio settings, or built-in portrait IDs in local chat.",
         tool_schema(ReadPreferences),
         _read,
     ),
     "settings_update": (
         "Change settings only at the local player's explicit request. Dialogue:auto follows interface language. "
         "For BGM, voice or effects set audio.music/voice/sfx enabled:true to unmute, false to mute, and volume 0–100. "
-        "ACT only selects music tracks. Look up avatarId with settings_read. Confirm the saved result after the tool, "
+        "For audio, ACT selects the track, never the volume. Look up avatarId with settings_read. Confirm the saved result after the tool, "
         "without claiming playback was heard.",
         tool_schema(UpdatePreferences),
         _update,

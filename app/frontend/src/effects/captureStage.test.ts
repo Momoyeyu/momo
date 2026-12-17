@@ -4,7 +4,7 @@ import {captureStage} from "./captureStage";
 
 vi.mock("html-to-image", () => ({toCanvas:vi.fn()}));
 vi.mock("./captureFonts", () => ({captureFonts:async () => ""}));
-vi.mock("../live2d/stage", () => ({getStage:vi.fn()}));
+vi.mock("../stage/stage", () => ({getStage:vi.fn()}));
 
 class Layer {
   opacity = "1";

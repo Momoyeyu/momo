@@ -120,7 +120,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await expect.poll(()=>proactive.evaluate(el=>getComputedStyle(el).color)).not.toBe(inactiveColor);
  await expect(tts).toHaveAttribute('aria-label',ttsLabel!);
  await page.mouse.move(1,1);await page.screenshot({path:info.outputPath('chat-proactive.png')});
- const before=await page.evaluate(()=>({lease:sessionStorage.getItem('momo.meeting-owner.v1'),canvases:document.querySelectorAll('.live2d-canvas').length}));
+ const before=await page.evaluate(()=>({lease:sessionStorage.getItem('momo.meeting-owner.v1'),canvases:document.querySelectorAll('.portrait-canvas').length}));
  await page.getByRole('button',{name:copy.desktop.enter,exact:true}).click();
  await page.setViewportSize({width:360,height:520});
  await expect(page.locator('html')).toHaveClass(/desktop-pet/);
@@ -178,7 +178,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.locator('.chat-page').evaluate(el=>{el.inert=false;});
  await page.setViewportSize({width:1280,height:720});
  await expect(page.locator('html')).not.toHaveClass(/desktop-pet/);
- const after=await page.evaluate(()=>({lease:sessionStorage.getItem('momo.meeting-owner.v1'),canvases:document.querySelectorAll('.live2d-canvas').length}));
+ const after=await page.evaluate(()=>({lease:sessionStorage.getItem('momo.meeting-owner.v1'),canvases:document.querySelectorAll('.portrait-canvas').length}));
  expect(after).toEqual(before);
  await expect(page.locator('.chat-toolbar:not(.desktop-pet-controls)')).toBeVisible();
  await expect(proactive).toHaveAttribute('aria-pressed','false');

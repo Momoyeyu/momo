@@ -16,11 +16,8 @@
   },
   "dependencies": {
     "@momoyeyu/momo-ui": "https://momoyeyu.github.io/momo-ui/packages/momo-ui-0.3.0.tgz",
-    "@pixi/unsafe-eval": "7.4.3",
     "html-to-image": "1.11.13",
     "jszip": "^3.10.2",
-    "pixi-live2d-display": "0.5.0-beta",
-    "pixi.js": "^7.4.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

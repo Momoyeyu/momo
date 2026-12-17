@@ -33,8 +33,9 @@ app/frontend/.playwright/
 *.sqlite3-wal
 *.sqlite3-shm
 
-# Proprietary Core build input; prepare from official source, bundle only with application.
-app/frontend/public/live2d/live2dcubismcore.min.js
+# Never publish leftover development inputs from retired renderers.
+app/frontend/public/live2d/
+site/docs/public/live2d/
 
 # Native E2E artifacts and local browser reports.
 site/test-results/
@@ -47,7 +48,6 @@ site/.playwright-evidence/
 # Preserve local leftovers from the retired implementation without staging them.
 app/web/
 app/data/
-site/docs/public/live2d/
 site/docs/.vitepress/cache/
 .archify/
 

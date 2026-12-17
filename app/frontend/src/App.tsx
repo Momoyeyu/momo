@@ -1,4 +1,4 @@
-import {getStage} from './live2d/stage';
+import {getStage} from './stage/stage';
 import {desktopWindowAvailable,useDesktopWindowBridge,setDesktopMode} from './services/desktopWindow';
 import './styles/desktop-pet.css';
 import {registerPhoneApp} from './phone/registry';
@@ -17,7 +17,7 @@ import {useT} from "./i18n";
 import TooltipLayer from "./ui/TooltipLayer";
 import IntroGuide from "./components/IntroGuide";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import StageCanvas from "./live2d/StageCanvas";
+import StageCanvas from "./stage/StageCanvas";
 import {renderRoute} from './shell/renderRoute';
 import GridBackdrop from "./components/GridBackdrop";
 import ChatEntryTransition from "./components/ChatEntryTransition";
@@ -258,7 +258,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
       {/* sweep 放长到 900ms：遮幕/漫开盖住的时段之外仍能看到旋转 */}
       <GridBackdrop angle={ROUTE_ANGLE[route]} sweepMs={900} />
 
-      {/* 对话场景的房间底图 + Live2D：不随路由重挂载 */}
+      {/* 对话场景的房间底图 + 立绘：不随路由重挂载 */}
       <div className="chat-layer">
         <StageCanvas visible={route === 'chat'||route !== 'title'&&activeLease !== null}
           interactive={route === 'chat'&&curRef.current===route&&!front&&!booting&&ready&&meetingReady}

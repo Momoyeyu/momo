@@ -181,3 +181,22 @@ test('an in-progress export stays locked across browser history navigation', asy
     finishExport();
   }
 });
+
+test("a missing voice has one route to its existing editor, closing returns to Sound", async ({page,request})=>{
+  const state=await (await request.get('/api/state')).json();
+  state.settings.tts={engine:"gpt-sovits",url:"",key:"",voice:"",prompt:""};
+  await page.route('**/api/state',r=>r.fulfill({json:state}));
+  await openTab(page,"声音");
+  const setup=page.getByRole("button",{name:"设置语音服务"});
+  await expect(setup).toBeVisible();
+  await expect(page.locator('#config-sound')).not.toContainText('GPT-SoVITS');
+  await expect(page.locator('[data-model="TTS"]')).toContainText("未配置");
+  await setup.press("Enter");
+  const sheet=page.getByRole('dialog');
+  await expect(sheet).toHaveCount(1);
+  await expect(sheet.getByRole('heading')).toHaveText("语音合成");
+  await expect(sheet.getByRole('textbox',{name:'服务地址'})).toHaveCount(1);
+  await sheet.getByRole('button',{name:'返回'}).click();
+  await expect(setup).toBeFocused();
+  await expect(page.locator('[data-intro=tab-sound]')).toHaveAttribute('aria-current','location');
+});

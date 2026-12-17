@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { getStage } from "../live2d/stage";
-import type { SceneEvent } from "../live2d/actor";
+import { getStage } from "../stage/stage";
+import type { SceneEvent } from "../stage/actor";
 
 /** No prompt, tool call, private text or listening request crosses this boundary. */
 export function useScene(event: SceneEvent, active: boolean) {

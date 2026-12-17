@@ -96,7 +96,7 @@ const interruption=new Promise((_,reject)=>{interrupted=()=>{stopping=true;rejec
 interruption.catch(()=>{});
 process.once('SIGINT',interrupted);process.once('SIGTERM',interrupted);
 try{
-  for(const file of [python,path.join(frontend,'node_modules/@playwright/test/cli.js'),path.join(frontend,'public/live2d/live2dcubismcore.min.js'),path.join(options.resources,'asr/manifest.json'),path.join(options.resources,'embedding/multilingual-e5-small/manifest.json')])await access(file);
+  for(const file of [python,path.join(frontend,'node_modules/@playwright/test/cli.js'),path.join(frontend,'public/portraits/k1/listen.webp'),path.join(frontend,'public/portraits/k2/listen.webp'),path.join(options.resources,'asr/manifest.json'),path.join(options.resources,'embedding/multilingual-e5-small/manifest.json')])await access(file);
   for(const spec of options.specs)await access(path.join(frontend,spec));
   await Promise.all([freePort(options.apiPort),freePort(options.webPort)]);
   const data=await mkdtemp(path.join(tmpdir(),'momo-browser-e2e-'));

@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import statistics
 import sys
 import tempfile
@@ -39,18 +38,15 @@ def fixtures():
     ]
 
 
-def catalog():
-    """Read the same calibrated resource descriptions used by the frontend."""
-    source = (ROOT / 'frontend/src/live2d/resourceProfiles.ts').read_text()
-    expressions = []
-    for match in re.finditer(r"\{ name: '([^']+)', label: '([^']+)', desc: '([^']+)', context: '([^']+)' \}", source):
-        expressions.append(dict(zip(('name', 'label', 'desc', 'context'), match.groups())))
-    motions = []
-    for match in re.finditer(r"motion\((\d+), '([^']+)', '([^']+)', '([^']+)'\)", source):
-        no, label, desc, context = match.groups()
-        motions.append({'name': f'motions/Hiyori_m{int(no):02d}.motion3.json', 'label': label, 'desc': desc, 'context': context})
-    assert len(expressions) == 4 and len(motions) == 10, 'Resource catalog format changed'
-    return {'avatarId': 'builtin', 'revision': 'thinking-benchmark-v1', 'expressions': expressions, 'motions': motions, 'expressionState': {'name': None, 'intensity': 0}}
+def presentation_snapshot():
+    """Same minimal state as a fresh stage. Cues are defined by the service."""
+    from app.contracts.portraits import DEFAULT_AVATAR
+
+    return {
+        'avatarId': DEFAULT_AVATAR,
+        'revision': 'thinking-benchmark-v2',
+        'expressionState': {'name': None, 'intensity': 0},
+    }
 
 
 RUBRIC = '''# 预注册评分规则（运行前固定）
@@ -66,7 +62,7 @@ RUBRIC = '''# 预注册评分规则（运行前固定）
 
 客观记录：HTTP和SSE状态、首个有正文句子的后端发出时间(TTFS)、总耗时、每轮及累计usage（含供应商提供的reasoning_tokens）、实际工具调用及临时数据库结果。TestClient会缓冲HTTP流，所以TTFS在真实run_turn迭代器的yield边界测量，不把客户端收齐时间当首句时间。TTS不调用，本试验不评价声音/动画渲染效果。
 
-设计：6场景×2开关×2重复，成对使用完全相同的固定上下文、中文语言和Hiyori动作目录；每次全新临时目录/数据库，无记忆交叉污染。模式先后交替，场景用固定随机种子打乱。不改变模型默认采样参数，不把用户历史或人设设置复制进试验；使用仓库现有soul和提示词。仅停用后台记忆向量索引，避免CPU干扰，工具真实执行。
+设计：6场景×2开关×2重复，成对使用完全相同的固定上下文、中文语言和默认立绘初始状态；每次全新临时目录/数据库，无记忆交叉污染。模式先后交替，场景用固定随机种子打乱。不改变模型默认采样参数，不把用户历史或人设设置复制进试验；使用仓库现有soul和提示词。仅停用后台记忆向量索引，避免CPU干扰，工具真实执行。
 
 安全边界：只从活动配置读取LLM凭据和模型；不访问用户DB；不打印/保存key、URL或reasoning_content。reasoning仅进程内短暂用于协议回填和泄漏断言，结果仅保存token统计。未经适配的服务启用thinking必须抛明确错误。
 '''
@@ -84,16 +80,16 @@ def main():
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    cases, presentation = fixtures(), catalog()
+    sys.path.insert(0, str(BACKEND))
+    cases, presentation = fixtures(), presentation_snapshot()
     write_json(out / 'fixtures.json', {'cases': cases, 'presentation': presentation, 'seed': 41009, 'repetitions': args.repetitions})
     (out / 'rubric.md').write_text(RUBRIC)
     if args.prepare_only:
         print('Prepared six cases and scoring rubric; no model requests made.', flush=True)
         return
-    # Never import the app until a temporary data root has been established.
+    # Set up temporary storage before importing database services.
     with tempfile.TemporaryDirectory(prefix='momo-thinking-bootstrap-') as bootstrap:
         os.environ['MOMO_DATA_DIR'] = bootstrap
-        sys.path.insert(0, str(BACKEND))
         import yaml
         from fastapi.testclient import TestClient
         from app.core import db, state

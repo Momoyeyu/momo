@@ -4,7 +4,7 @@ import { apiJson, jsonBody } from "./http";
 import { runtimeFetch } from "./runtime";
 
 export type ModResource = {
-  type: "background" | "bgm";
+  type: "background" | "bgm" | "portrait";
   path: string;
   url: string;
 };
@@ -43,7 +43,7 @@ const subscribers = new Set<() => void>();
 let changes: BroadcastChannel | null = null;
 
 function publish(next: InstalledMod[]) {
-  records = next;
+  records = next.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   subscribers.forEach((fn) => fn());
 }
 
@@ -53,7 +53,7 @@ export function applyModChange(id: string, record: InstalledMod | null) {
   revision++;
   const next = records.filter((item) => item.id !== id);
   if (record) next.push(record);
-  publish(next.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  publish(next);
   changes?.postMessage("changed");
 }
 
@@ -152,10 +152,15 @@ export function subscribeMods(fn: () => void) {
     subscribers.delete(fn);
   };
 }
-export function activeResource(type: ModResource["type"]) {
+export function activeResource(type: "bgm" | "background"): string | null;
+export function activeResource(type: "portrait", slot: string): string | null;
+export function activeResource(type: ModResource["type"], slot?: string) {
   // Prefer the last enabled pack in the catalog's stable order.
-  for (const mod of [...records].reverse()) {
-    const resource = mod.enabled && mod.resources.find((r) => r.type === type);
+  for (let index = records.length - 1; index >= 0; index--) {
+    const mod = records[index];
+    const resource = mod.enabled && mod.resources.find((r) =>
+      r.type === type && (type !== "portrait" || r.path === slot + ".webp" || r.path === slot + ".png"),
+    );
     if (resource) return resource.url;
   }
   return null;

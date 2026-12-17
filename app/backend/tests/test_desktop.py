@@ -153,18 +153,10 @@ def test_archive_hash_failure_has_no_mutation():
     assert db.conn().execute("SELECT id FROM sessions WHERE id='live'").fetchone()
 
 
-def test_desktop_cubism_never_downloads(monkeypatch):
-    from app.services import live2d
-
-    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "a" * 64)
-    monkeypatch.setenv("MOMO_RESOURCES_DIR", str(state.DATA_DIR / "missing"))
-    monkeypatch.setattr(
-        live2d.httpx,
-        "get",
-        lambda *a, **kw: pytest.fail("Desktop must not download runtime resources"),
-    )
-    with pytest.raises(ValueError, match="Bundled"):
-        live2d.runtime()
+def test_no_character_runtime_download():
+    assert "/api/live2d/core" not in app.openapi()["paths"]
+    with TestClient(app) as client:
+        assert client.get("/api/live2d/core").status_code == 404
 
 
 @pytest.mark.parametrize(

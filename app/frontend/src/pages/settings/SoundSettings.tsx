@@ -17,7 +17,7 @@ const channels = [
 ] as const;
 type Channel = (typeof channels)[number];
 
-export default function SoundSettings({general, tts}: Pick<Settings, 'general' | 'tts'>) {
+export default function SoundSettings({general, tts, onConfigure}: Pick<Settings, 'general' | 'tts'> & {onConfigure?:()=>void}) {
   const t = useT();
   const [playing, setPlaying] = useState<Channel['id']>();
   const [failure, setFailure] = useState<{channel: Channel['id']; key: string}>();
@@ -80,9 +80,11 @@ export default function SoundSettings({general, tts}: Pick<Settings, 'general' |
       return <FieldRow key={channel.id} label={label} hint={channel.id === 'voice' && !voiceReady ? t('settings.voiceNeedTts') : undefined}>
         <Slider label={label} value={volume} disabled={muted}
           onChange={value => updateGeneral({[channel.volume]:value})}/>
-        <IconButton icon={playing === channel.id ? 'stop' : failed ? 'close' : 'play'} label={previewLabel}
-          className={failed ? 'audio-preview-failed' : undefined} tip={failed ?? previewLabel}
-          disabled={muted || volume === 0 || (channel.id === 'voice' && !voiceReady)} onClick={() => void play(channel)}/>
+        {channel.id === 'voice' && !voiceReady && onConfigure
+          ? <IconButton icon="gear" sound="tap" label={t('settings.voiceSetup')} tip={t('settings.voiceSetup')} onClick={onConfigure}/>
+          : <IconButton icon={playing === channel.id ? 'stop' : failed ? 'close' : 'play'} label={previewLabel}
+            className={failed ? 'audio-preview-failed' : undefined} tip={failed ?? previewLabel}
+            disabled={muted || volume === 0 || (channel.id === 'voice' && !voiceReady)} onClick={() => void play(channel)}/>}
         <IconButton icon={muted ? 'voiceOff' : 'voice'} active={muted} label={muteLabel}
           tip={muted ? t('settings.audioUnmute', {channel:label}) : muteLabel}
           onClick={() => {

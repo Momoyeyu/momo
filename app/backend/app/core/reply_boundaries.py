@@ -6,13 +6,14 @@ MARKER = "<momo-break/>"
 # Some local providers insert a space or a channel separator into the marker.
 # Treat those as malformed controls. The literal/quoted paths below still win.
 _PREFIXES = ("<momo-break", "</momo-break", "< momo-break", "<|momo-break", "<｜momo-break")
+_BARE_MARKER = MARKER[1:]
 _LIMIT = 64
 _QUOTES = {'"': '"', "“": "”", "‘": "’", "「": "」", "『": "』", "«": "»"}
 
 INSTRUCTION = (
-    "For a reply with distinct thoughts, put the exact marker <momo-break/> on its own line between them. "
+    "For separate messages only, put the exact marker <momo-break/> on its own line between messages. "
     "Use it only where a new chat message would feel natural, at most three times. "
-    "A short reply needs no marker. Punctuate normally. Keep lists, URLs and code together. "
+    "Never split a single sentence, a short answer, a list, URL or code block. "
     "Never use a boundary inside a word. To show the literal marker, put it in a code span "
     "or prefix it with a backslash. The marker is invisible to the reader."
 )
@@ -59,6 +60,19 @@ class ReplyBoundaries:
                 self._previous = data[pos + 1]
                 pos += 2
                 continue
+            if ch in "mM" and not self._code and not self._quotes:
+                # A few providers lose the opening bracket. Match only the exact
+                # remaining wire token, never a partial name, file path or URL.
+                fragment = data[pos:pos + len(_BARE_MARKER)].lower()
+                previous = self._previous
+                attached = previous and previous.isascii() and (previous.isalnum() or previous in "-_/\\.")
+                if not attached and not final and len(fragment) < len(_BARE_MARKER) and _BARE_MARKER.startswith(fragment):
+                    self._pending = data[pos:]
+                    break
+                if not attached and fragment == _BARE_MARKER:
+                    output.append(Boundary.INVALID)
+                    pos += len(fragment)
+                    continue
             if ch in "<\\":
                 result = self._marker(data, pos, final)
                 if result is None:

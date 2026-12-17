@@ -9,6 +9,7 @@ import { probeExtension } from "../../services/extClient";
 import type { ExtProbeResult } from "../../services/extClient";
 import Hint from "../../ui/Hint";
 import Icon from "../../ui/Icon";
+import Button from "../../ui/Button";
 import IconButton from "../../ui/IconButton";
 import Confirm from "../../ui/Confirm";
 import Pager from "../../ui/Pager";
@@ -73,7 +74,8 @@ export default function McpSettings() {
     };
   }, [settings.extensions, viewed]);
 
-  // 检索 + 分页（与 Live2D 面板同构：过滤命中集分页，索引映射回原清单）
+  // Preserve source indices while paging through filtered connections.
+  const canSearch = settings.extensions.length > MCP_PAGE_SIZE || !!extQuery;
   const extHits = settings.extensions
     .map((ext, i) => ({ ext, i }))
     .filter(({ ext }) =>
@@ -123,6 +125,20 @@ export default function McpSettings() {
     return probe.ok ? t("settings.extStOk", { n: String(probe.tools) })
       : probe.error || t("settings.extStFail");
   }
+  function probeFailed(i: number) {
+    const probe = extProbes[i];
+    return !!probe && probe !== "running" && !probe.ok;
+  }
+  const empty = !settings.extensions.length;
+  const actions = [
+    { mode: "import", icon: "load", label: t("settings.extJsonBtn") },
+    { mode: "add", icon: "plus", label: t("settings.extAdd") },
+  ] as const;
+  const buttons = actions.map(({mode, icon, label}) => empty
+    ? <Button key={mode} size="sm" variant="ghost" aria-label={label} onClick={() => setEditor({mode})}>
+        <Icon name={icon} size={16}/>{mode === "add" ? t("settings.extAddShort") : label}
+      </Button>
+    : <IconButton key={mode} icon={icon} label={label} tip={label} onClick={() => setEditor({mode})}/>);
   const editIndex = editor?.mode === "edit" ? connectionIndex(settings.extensions, editor.original) : -1;
 
   return (
@@ -131,20 +147,28 @@ export default function McpSettings() {
         <header className="mcp-heading">
           <h3>{t("settings.extConnections")}</h3>
           <Hint text={t("settings.extHint")} side="down" />
-          <div className="mcp-search">
+          {canSearch && <div className="mcp-search">
             <Icon name="search" size={14}/>
             <input className="list-search" type="search" aria-label={t("settings.extSearchPh")}
               placeholder={t("settings.extSearch")} value={extQuery}
               onChange={e => { setExtQuery(e.target.value); setExtPage(0); }} />
-          </div>
-          <IconButton icon="load" label={t("settings.extJsonBtn")} tip={t("settings.extJsonBtn")} onClick={() => setEditor({mode:'import'})} />
-          <IconButton icon="plus" label={t("settings.extAdd")} tip={t("settings.extAdd")} onClick={() => setEditor({mode:'add'})} />
+          </div>}
+          {!empty && <div className="mcp-actions">{buttons}</div>}
         </header>
-        <div className="list-body mcp-items">
-          {!extSlice.length && <p className="muted">{t(settings.extensions.length ? "settings.extEmpty" : "settings.extNoConnections")}</p>}
+        <div className="mcp-items">
+          {empty ? <div className="mcp-empty">
+            <p>{t("settings.extInvite")}</p>
+            <div className="mcp-actions">{buttons}</div>
+          </div> : !extSlice.length && <p className="muted">{t("settings.extEmpty")}</p>}
           {extSlice.map(({ ext, i }) => (
             <div className="mcp-row ext-row" key={i}>
-              <strong className="ext-name" title={statusLabel(i, ext)}>{ext.name || t("settings.extUnnamed")}</strong>
+              <span className="mcp-identity">
+                <strong className="ext-name">{ext.name || t("settings.extUnnamed")}</strong>
+                <small data-enabled={ext.enabled || undefined} data-error={ext.enabled && probeFailed(i) || undefined}>
+                  {ext.enabled && probeFailed(i)
+                    ? t("settings.extStFail") : statusLabel(i, ext)}
+                </small>
+              </span>
               <Switch title={ext.name || t("settings.extUnnamed")} on={ext.enabled}
                 onChange={enabled => patchExtensions(settings.extensions.map((item, index) =>
                   index === i ? { ...item, enabled } : item))} />

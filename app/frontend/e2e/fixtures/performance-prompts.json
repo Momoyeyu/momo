@@ -90,5 +90,26 @@
     "prompt": "我把留给你的最后一块布丁吃掉了，还故意说这没什么大不了的。你不用迁就我，可以认真表达你的不满。",
     "faces": [],
     "avoidJoy": true
+  },
+  {
+    "id": "letter",
+    "prop": "show-letter",
+    "prompt": "momo，把你手里那封信举起来给我看看吧，今天想听一句问候。",
+    "faces": [],
+    "avoidJoy": false
+  },
+  {
+    "id": "notes",
+    "prop": "open-journal",
+    "prompt": "可以把你的手记翻开给我看一下吗？翻开后和我说一声，不用写进记忆。",
+    "faces": [],
+    "avoidJoy": false
+  },
+  {
+    "id": "gamepad",
+    "prop": "hold-gamepad",
+    "prompt": "我们准备玩一会儿游戏。你现在能拿起手柄让我看看吗？不用启动游戏。",
+    "faces": [],
+    "avoidJoy": false
   }
 ]

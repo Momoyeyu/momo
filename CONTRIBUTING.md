@@ -32,4 +32,4 @@ English and Japanese contributions are welcome. You can write issues and pull re
 
 ## 许可
 
-原创贡献遵循项目的 [MIT 许可](LICENSE.md)。引入或修改第三方内容时，遵循其原许可并更新 [第三方声明](THIRD_PARTY_NOTICES.md)；不要把模型、字体、Cubism Core 或其他依赖重新标为 MIT。
+原创贡献遵循项目的 [MIT 许可](LICENSE.md)。引入或修改第三方内容时，遵循其原许可并更新 [第三方声明](THIRD_PARTY_NOTICES.md)；不要把模型、字体或其他依赖重新标为 MIT。

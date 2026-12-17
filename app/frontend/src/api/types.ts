@@ -17,3 +17,5 @@ export type CheckpointCreated = Schemas["CheckpointCreated"];
 export type StoredMessage = Schemas["StoredMessage"];
 export type LiveTranscript = Schemas["LiveTranscript"];
 export type ExtProbeResult = Schemas["ProbeResult"];
+export type PresentationIn = Schemas["PresentationIn"];
+export type FaceIn = Schemas["FaceIn"];

@@ -9,6 +9,7 @@ import {
 } from '../../services/mods';
 import {retiredSocialRecords, type RetiredSocialRecord} from '../../services/socialClient';
 import Confirm from '../../ui/Confirm';
+import {SettingsEntry} from './ConfigAction';
 import Pager from '../../ui/Pager';
 import {clampPage} from '../../lib/paging';
 import FieldRow from '../../ui/FieldRow';
@@ -48,7 +49,13 @@ export default function ModsPanel(){
   const busy=pending!==null;
   const working=useRef(false), code=(key:string)=>t('modManager.'+key);
   const item=selection ? mods.find(m=>m.id===selection.id) : undefined;
-  const load=()=>refreshMods().catch(()=>setError('listError'));
+  const [loading, setLoading] = useState(false);
+  async function load() {
+    setLoading(true);
+    try { await refreshMods(); }
+    catch { setError('listError'); }
+    finally { setLoading(false); }
+  }
   useEffect(()=>{
     if(!manager||view!=='catalog')return;
     const controller=new AbortController();
@@ -101,11 +108,13 @@ export default function ModsPanel(){
   const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
   const paging=clampPage(page,matches.length,5);
   return <>
-    <FieldRow label={code('library')}><IconButton icon="gear" label={code('manageLibrary')} tip={code('manageLibrary')} disabled={busy} onClick={()=>{
+    <SettingsEntry label={code('library')} icon="extensions" action={code('manageLibrary')}
+      value={mods.length ? t('modManager.activeCount',{count:String(mods.filter(m=>m.enabled).length),total:String(mods.length)}) : undefined}
+      disabled={busy} onClick={()=>{
       showView('installed');
       setManager(true);
       void load();
-    }}/></FieldRow>
+    }}/>
     {manager&&<Modal label={code('library')} onClose={closeLibrary} className="extension-modal mod-library">
       <header className="extension-detail-header settings-dialog-heading mod-dialog-heading">
         <DialogBackButton onClick={closeLibrary} disabled={busy}/>
@@ -126,11 +135,12 @@ export default function ModsPanel(){
         </>}
       </div>
       {filterable&&<input type="search" className="list-search" value={query} aria-label={code('search')} placeholder={code('search')} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
-      {view==='catalog' && catalogFailed ? <p role="alert">{code('catalogError')} {button('retry',()=>setCatalogRetry(n=>n+1))}</p>
+      {view==='installed' && loading && !mods.length ? <p role="status">{t('config.loading')}</p>
+      : view==='catalog' && catalogFailed ? <p role="alert">{code('catalogError')} {button('retry',()=>setCatalogRetry(n=>n+1))}</p>
       : view==='catalog' && catalog===null ? <p role="status">{t('config.loading')}</p>
-      : !matches.length && <p className="muted">{code(entries.length?'noMatches':view==='installed'?'empty':'catalogEmpty')}</p>}
-      <div className="mod-library-rows">
-        {!!retired.length && <FieldRow label={t('social.retiredLibrary')}>
+      : !matches.length && !error && <p className="muted">{code(entries.length?'noMatches':view==='installed'?'empty':'catalogEmpty')}</p>}
+      <div className="mod-library-rows" aria-busy={loading}>
+        {view==='installed' && !!retired.length && <FieldRow label={t('social.retiredLibrary')}>
           <span className="config-value">{t('social.retiredCount',{count: String(retired.length)})}</span>
           <IconButton icon="backlog" label={t('social.retiredLibrary')} tip={t('social.retiredLibrary')}
             disabled={busy} onClick={() => setHistory(true)}/>
@@ -154,7 +164,7 @@ export default function ModsPanel(){
           </>}
         </FieldRow>)}
       </div>
-      {filterable&&<Pager page={paging.page} pages={paging.pages} onChange={setPage}/>}
+      {paging.pages>1&&<Pager page={paging.page} pages={paging.pages} onChange={setPage}/>}
       {!selection&&error&&<p role="alert">{code(error)} {button('retry',()=>{setError('');void load();})}</p>}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}

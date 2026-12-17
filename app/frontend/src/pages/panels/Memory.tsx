@@ -147,7 +147,7 @@ export default function MemoryPanel() {
       // 图钉与编辑/删除同列：都是右侧图标操作，垂直居中对齐
       actions={
         <Button
-          aria-label="PIN"
+          aria-label="PIN" data-tip={t("memory.pinTip")}
           data-intro={m.id===intro.data?.memoryId?"name-pin":undefined}
           aria-pressed={m.pinned}
           className={`mem-pinicon${m.pinned ? " on" : ""}`}
@@ -178,11 +178,13 @@ export default function MemoryPanel() {
         <div className="list-edit">
           <textarea
             rows={3}
+            aria-label={t("common.edit")}
+            autoFocus
             value={editDraft}
             onChange={(e) => setEditDraft(e.target.value)}
           />
           <div className="row">
-            <Button size="sm" onClick={() => void commitEdit()}>
+            <Button size="sm" disabled={!editDraft.trim()} onClick={() => void commitEdit()}>
               {t("common.save")}
             </Button>
             <Button variant="ghost" size="sm" onClick={cancelEdit}>
@@ -201,6 +203,7 @@ export default function MemoryPanel() {
       <div className="list-toolbar">
         <input
           className="list-search"
+          type="search" aria-label={t("memory.searchPh")}
           placeholder={t("memory.searchPh")}
           value={query}
           onChange={(e) => {
@@ -210,7 +213,7 @@ export default function MemoryPanel() {
         />
         <IconButton
           icon="plus"
-          label={t("memory.newTitle")}
+          label={t("memory.newTitle")} tip={t("memory.newTitle")}
           onClick={() => setAdding(true)}
           disabled={editingId !== null}
         />
@@ -222,11 +225,9 @@ export default function MemoryPanel() {
         )}
         {shownSlice.map(memCard)}
       </div>
-      <div className="col-foot">
-        <div className="list-foot">
-          <Pager page={pg.page} pages={pg.pages} onChange={setPage} />
-        </div>
-      </div>
+      {pg.pages > 1 && <div className="list-foot">
+        <Pager page={pg.page} pages={pg.pages} onChange={setPage} />
+      </div>}
 
       {/* 添加记忆弹窗：内容 + PIN 选项 */}
       {/* 添加走弹窗：与工具栏的「+」软绑定（见 ui/AddItemModal 顶部注释） */}

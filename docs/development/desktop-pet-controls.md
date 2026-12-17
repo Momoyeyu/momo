@@ -43,7 +43,7 @@ Validation: three-locale browser smoke at 360×520 and 320×440 plus the expande
 
 ## Switch and level persistence (2026-11-08)
 
-- General settings now retain chat/pet framing separately, pet dialog folding, TTS mute, microphone intent, mouse pass-through, and explicit phone visibility. Automatic phone reveal or temporary hiding does not replace the user's choice. Live2D settings preview framing remains temporary.
+- General settings now retain chat/pet framing separately, pet dialog folding, TTS mute, microphone intent, mouse pass-through, and explicit phone visibility. Automatic phone reveal or temporary hiding does not replace the user's choice. K1 and K2 share the same camera. Switching the portrait keeps both framing preferences.
 - Native/browser interaction and Minecraft chat/move choices are saved as the next request's defaults; they do not grant access, attach a target, or resume an operation.
 - The existing proactive-reaction, desktop-observation preference and focus switches persist in database metadata across backup and restore. The separate per-visit screen grant stays in memory. Returning to title, lease expiry or process restart still stops activity and discards captured pixels; it does not reset the user's switches.
 - General preferences use a synchronous local pending-field journal before the debounced API save. Only unacknowledged fields replay on restart; acknowledged fields cannot override a later restore. Failed saves retain the pending choices. API credentials are not journaled.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { loadTranscript, getChatEngine, subscribeTranscript, transcriptVersion } from '../chat/engineInstance';
-import { getStage } from '../live2d/stage';
+import { getStage } from '../stage/stage';
 import { getState, saveModelConnection } from '../lib/store';
 import { liveTranscript } from '../services/lifeClient';
 import { firstMeetingStatus, type FirstMeetingStatus } from '../services/onboardingClient';

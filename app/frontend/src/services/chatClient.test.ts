@@ -81,18 +81,23 @@ describe("chat 的 SSE 消费", () => {
     expect(cancel).toHaveBeenCalledOnce();
     expect(body.locked).toBe(false);
   });
+  it("drops unknown avatar IDs without discarding valid settings in the same receipt", async () => {
+    expect(await drain(sse([frame({
+      t: "settings_changed", patch: { avatarId: "avatar-x", general: { musicMuted: false } },
+    })]))).toEqual([{ t: "settings_changed", patch: { general: { musicMuted: false } } }]);
+  });
   it("decodes committed settings before the following sentence and exposes only allowed fields", async () => {
     const reply = sentence(0, "Music is on.");
     expect(await drain(sse([
       frame({ t: "settings_changed", patch: {
         general: { musicMuted: false, voiceVolume: 45, chatLang: "auto", microphoneEnabled: true, sfxVolume: -1 },
-        avatarId: "avatar-x",
+        avatarId: "momo-k2",
         extensions: [{ headers: { Authorization: "sse-secret" } }],
       }, extensionsChanged: true }),
       frame(reply),
     ]))).toEqual([
       { t: "settings_changed", patch: { general: { musicMuted: false, voiceVolume: 45, chatLang: "auto" },
-        avatarId: "avatar-x" }, extensionsChanged: true },
+        avatarId: "momo-k2" }, extensionsChanged: true },
       reply,
     ]);
   });

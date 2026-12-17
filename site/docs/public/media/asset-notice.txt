@@ -15,8 +15,8 @@ room and the night rooftops were developed with ImageGen. The game and
 site share the print textures and paper heart in app/frontend/src/art.
 The first screen retains the project's momo-presence-v2 silhouette.
 
-Hiyori is an optional Live2D sample in this development build and the default
-in v0.3.2. The sample belongs to Live2D Inc. See hiyori-notice.txt and
-hiyori-license.md for the sample terms. It is not in the new K1 footage.
+For the previous v0.3.2 release see its original notices:
+https://github.com/Momoyeyu/momo/blob/v0.3.2/THIRD_PARTY_NOTICES.md
+
 Fonts include Noto Sans SC, Noto Sans JP and Nunito. SIL Open Font License
 notices are preserved in the font directory.

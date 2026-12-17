@@ -1,11 +1,10 @@
-import type { SceneEvent } from "../live2d/actor";
+import type { SceneEvent } from "../stage/actor";
 import { facePlate, gesturePlate, type Face, type Gesture, type Plate } from "./cast";
 
 export interface Direction {
   face: Face | null;
   gesture: Gesture | null;
   events: ReadonlySet<SceneEvent>;
-  preview: boolean;
   tapped: boolean;
 }
 
@@ -17,15 +16,13 @@ export function reactionMs(face: Face | null, intensity: number) {
   return (earnest ? 690 : 320) + Math.round(intensity * 340);
 }
 
-export function selectPlate({ face, gesture, events, preview, tapped }: Direction, reaction = !!face): Plate {
+export function selectPlate({ face, gesture, events, tapped }: Direction, reaction = !!face): Plate {
   if (face && reaction) return facePlate[face];
   if (gesture) return gesturePlate[gesture];
   if (face) return facePlate[face];
-  if (!preview) {
-    if (events.has("notebook")) return "notes";
-    if (events.has("game")) return "play";
-    if (events.has("listening")) return "ear";
-    if (tapped || events.has("welcome")) return "letter";
-  }
+  if (events.has("notebook")) return "notes";
+  if (events.has("game")) return "play";
+  if (events.has("listening")) return "ear";
+  if (tapped || events.has("welcome")) return "letter";
   return "listen";
 }

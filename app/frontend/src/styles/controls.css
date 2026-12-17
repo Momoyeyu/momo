@@ -400,16 +400,6 @@ button.switch:disabled {opacity: .45; cursor: not-allowed;}
   min-height: 70px;
 }
 
-/* 卡片列表容器：条目自带 margin-bottom，故这里不再加 gap（间距统一 8px）。
-   无论实际几条都按一页预留满高度，两侧面板因此始终等高、翻页器也停在同一线上。 */
-.list-body {
-  display: flex;
-  flex-direction: column;
-  /* 按一页 5 条预留高度：5 × (卡片 70 + 间距 8) = 390。
-     配套常量见 lib/paging.ts 的 CARD_PAGE_SIZE —— 改一处必须改另一处。 */
-  min-height: 390px;
-}
-
 /* 编辑态回到纵向：输入框在上、保存/取消在下 */
 .list-item.list-editing {
   flex-direction: column;

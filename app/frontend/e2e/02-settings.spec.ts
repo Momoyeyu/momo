@@ -1,14 +1,13 @@
-// 设置页：四 tab、i18n 即时生效、控件写盘、端点探测、拓展登记、Live2D 面板。
+// 设置页：七章、i18n 即时生效、控件写盘、端点探测、拓展登记、内置立绘。
 //
 // 打的是真实实例，故：配置改动由 useStateRestore 整体快照还原；
 // 拓展记录只做「建 → 断言 → 删」。
 import { expect, test } from "./fixtures";
-import JSZip from "jszip";
 import {
   fieldRow,
   openApp,
   openTab,
-  openExtensionTab,
+  openCustomize,
   pickSelect,
   readState,
   useStateRestore,
@@ -117,7 +116,7 @@ test("端点探测在原位显示等待、失败和成功，修改地址清除�
 });
 
 test("工具章节：登记、停用并删除一条 MCP 连接", async ({ page }) => {
-  await openExtensionTab(page, "MCP");
+  await openCustomize(page);
   // 「说明书」性质的说明收进了问号浮窗：正文里不该再有那段长句，
   // 但说明本身要能在浮窗里拿到（鼠标走 data-tip，读屏走 aria-label）。
   // 直接查内容而不是类名：以后就算换了类名，只要长句又排回版面上就会红
@@ -125,7 +124,7 @@ test("工具章节：登记、停用并删除一条 MCP 连接", async ({ page }
   const hint = page.locator(".ext-panel .hint").first();
   await expect(hint).toHaveAttribute("data-tip", /MCP/);
   await expect(hint).toHaveAttribute("aria-label", /MCP/);
-  await expect(page.locator(".ext-panel .list-body")).toBeVisible();
+  await expect(page.locator(".ext-panel .mcp-items")).toBeVisible();
 
   await page.locator(".ext-panel").getByRole("button",{name:"添加 MCP server",exact:true}).click();
   await expect(page.getByRole("dialog")).toHaveCount(1);
@@ -150,7 +149,7 @@ test("工具章节：登记、停用并删除一条 MCP 连接", async ({ page }
 });
 
 test('adapter permission policy survives JSON import, metadata edit and document reload',async({page,request})=>{
-  await openExtensionTab(page,'MCP');
+  await openCustomize(page);
   await page.locator('.ext-panel').getByRole('button',{name:'导入 JSON',exact:true}).click();
   const policy={declaredPermissions:['mcp.tools','activities.game'],grantedPermissions:['mcp.tools','activities.game']};
   await page.locator('.ext-json textarea').fill(JSON.stringify({name:'e2e-scoped-game',command:'echo',enabled:false,...policy}));
@@ -203,82 +202,43 @@ test("模型配置图标对齐，键盘关闭后焦点回到入口", async ({pag
   const speech = section.getByRole("button", {name:"配置语音",exact:true});
   const modelBox = await entry.boundingBox();
   const speechBox = await speech.boundingBox();
-  expect(modelBox).toMatchObject({width:34,height:34});
-  expect(speechBox).toMatchObject({x:modelBox!.x,width:34,height:34});
+  expect(modelBox!.height).toBeGreaterThanOrEqual(44);
+  expect(speechBox).toMatchObject({x:modelBox!.x,width:modelBox!.width,height:modelBox!.height});
   for (const button of [entry, speech]) {
-    await expect(button).toHaveText("");
-    await expect(button).toHaveAttribute("data-tip", /\S/);
+    await expect(button).toHaveAttribute("aria-haspopup","dialog");
     await expect(button.locator("svg")).toBeVisible();
+    await button.click({position:{x:10,y:22}});
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
   }
   await entry.focus(); await entry.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape"); await expect(entry).toBeFocused();
 });
 
-test("形象库直接选择压缩包，仅有多个模型入口时弹出选择", async ({
-  page,
-}) => {
-  await openExtensionTab(page, "Live2D");
-  const panel = page.locator(".config-modal-body");
-
-  await expect(panel.locator(".list-search")).toBeVisible();
-  // 只取工具条的加号：卡片上还有编辑/删除两个 .icon-btn，多个匹配会触发严格模式报错
-  await expect(panel.locator(".list-toolbar .icon-btn")).toBeVisible();
-  await expect(panel.locator(".list-pager")).toBeVisible();
-  await expect(panel.locator(".list-item").first()).toBeVisible();
-
-  const choose = page.waitForEvent("filechooser");
-  await panel.getByRole("button", {name:"导入模型", exact:true}).click();
-  const picker = await choose;
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-  await picker.setFiles({name:"invalid.zip", mimeType:"application/zip", buffer:Buffer.from("invalid")});
-  await expect(panel.getByRole("alert")).toHaveText("不是有效的 zip 文件");
-
-  const dt = await page.evaluateHandle(() => {
-    const d = new DataTransfer();
-    d.items.add(new File(["x"], "a.txt", { type: "text/plain" }));
-    return d;
+test("定制页只提供两张立绘，键盘可直接切换，持久化只传形象 ID", async ({page,request})=>{
+  await writeState(request,{...await readState(request), avatarId:"momo-k1"});
+  await openCustomize(page);
+  const gallery=page.locator(".portrait-picker");
+  await expect(gallery.getByRole("button")).toHaveCount(2);
+  await expect(gallery.locator("input,canvas,.list-pager")).toHaveCount(0);
+  await expect(page.locator("#config-customize input[type=file]")).toHaveCount(0);
+  const changes: unknown[] = [];
+  page.on("request", r=>{
+    if(r.method()==="PATCH"&&new URL(r.url()).pathname==="/api/state")changes.push(r.postDataJSON());
   });
-  await panel.locator(".avatar-library").dispatchEvent("drop", { dataTransfer: dt });
-  await expect(panel.getByRole("alert")).toHaveText("不是有效的 zip 文件");
-  await expect(page.getByRole("dialog")).toHaveCount(1);
-
-  const multiModel = new JSZip();
-  multiModel.file("a/a.model3.json", "{}");
-  multiModel.file("b/b.model3.json", "{}");
-  const chooseAgain = page.waitForEvent("filechooser");
-  await panel.getByRole("button", {name:"导入模型", exact:true}).click();
-  await (await chooseAgain).setFiles({name:"choose.zip",mimeType:"application/zip",buffer:await multiModel.generateAsync({type:"nodebuffer"})});
-  const selectModel=page.getByRole("dialog",{name:/检测到多个模型描述文件/});
-  await expect(selectModel.getByText("choose.zip", {exact:true})).toBeVisible();
-  await selectModel.getByRole("button",{name:"返回",exact:true}).click();
-  await expect(panel.getByRole("button",{name:"导入模型",exact:true})).toBeFocused();
-});
-
-test("设置弹窗：点模型卡片弹出「表情与动作」，并可按名检索", async ({ page }) => {
-  await openExtensionTab(page, "Live2D");
-  const panel = page.locator(".config-modal-body");
-
-  // 检索过滤（内置 Hiyori 命中，乱词落空态）
-  await panel.locator(".list-search").fill("Hiyori");
-  await expect(panel.locator(".list-item").first()).toBeVisible();
-  await panel.locator(".list-search").fill("no-such-model-xyz");
-  await expect(panel.locator(".muted", { hasText: "没有匹配的模型" })).toBeVisible();
-  await panel.locator(".list-search").fill("");
-
-  // 点卡片 → 弹窗里是该模型的清单，描述可编辑
-  await panel.locator(".list-item").first().click();
-  await expect(page.locator(".modal-meta")).toContainText("表情与动作");
-  const row = page.locator(".avatar-res-row").first();
-  await expect(row).toBeVisible();
-  const desc = row.getByRole("textbox", {name: /· 实际表现$/});
-  const before = await desc.inputValue();
-  await desc.fill("e2e-描述");
-  await expect(desc).toHaveValue("e2e-描述");
-  await desc.fill(before); // 还原
-
-  await page.locator(".avatar-res-modal .settings-dialog-heading").getByRole("button",{name:"返回",exact:true}).click();
-  await expect(page.locator(".modal-box:not(.config-modal)")).toBeHidden();
+  for(const [id,key] of [["momo-k2","Space"],["momo-k1","Enter"]]) {
+    const button=gallery.locator('[data-appearance="'+id+'"]');
+    await button.focus();
+    await button.press(key);
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-pressed","true");
+    await expect(gallery.locator('[aria-pressed=true]')).toHaveCount(1);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(async()=>(await readState(request)).avatarId).toBe(id);
+  }
+  expect(changes).toEqual([{avatarId:"momo-k2"}, {avatarId:"momo-k1"}]);
 });
 
 test("语言设置：下拉选项可见且可点", async ({ page }) => {

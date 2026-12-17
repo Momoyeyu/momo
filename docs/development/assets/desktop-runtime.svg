@@ -9,7 +9,7 @@
 <text x="39" y="114" text-anchor="start" font-size="15" font-weight="600" fill="#b2bdcb">桌面入口  ·  Electron</text>
 <rect x="40" y="130" width="246" height="68" rx="8" fill="#26374c" stroke="#a4afbd" stroke-width="1.4" />
 <text x="163" y="159" text-anchor="middle" font-size="16" font-weight="600" fill="#e0e5ec">React Renderer</text>
-<text x="163" y="180" text-anchor="middle" font-size="14" font-weight="400" fill="#b2bdcb">主对话、手机、Live2D、音频</text>
+<text x="163" y="180" text-anchor="middle" font-size="14" font-weight="400" fill="#b2bdcb">主对话、手机、立绘、音频</text>
 <rect x="352" y="130" width="256" height="68" rx="8" fill="#26374c" stroke="#a4afbd" stroke-width="1.4" />
 <text x="480" y="159" text-anchor="middle" font-size="16" font-weight="600" fill="#e0e5ec">Sandbox Preload</text>
 <text x="480" y="180" text-anchor="middle" font-size="14" font-weight="400" fill="#b2bdcb">具名调用、事件订阅</text>

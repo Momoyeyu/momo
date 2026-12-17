@@ -1,27 +1,27 @@
 import {test,expect,type Page} from "./fixtures";
-import {bootChat, openExtensionTab, readState, useStateRestore, writeState} from "./helpers";
-import {activeAvatar, presentation} from "./helpers/runtime";
+import {bootChat, openCustomize, readState, useStateRestore, writeState} from "./helpers";
+import {activeAvatar, presentation, perform} from "./helpers/runtime";
 import {defaults} from "../src/lib/settingsSchema";
-import {facePlate, gesturePlate} from "../src/portraits/cast";
+import {facePlate, gesturePlate, type PortraitId} from "../src/portraits/cast";
 
 const restore = useStateRestore();
 test.afterEach(restore);
-const actor = (page:Page) => page.locator(".live2d-canvas");
+const actor = (page:Page) => page.locator(".portrait-canvas");
 
 async function library(page: Page) {
-  await openExtensionTab(page,"Live2D");
-  await expect(page.locator(".avatar-row")).toHaveCount(3);
+  await openCustomize(page);
+  await expect(page.locator(".portrait-picker button")).toHaveCount(2);
 }
 
 async function choose(page: Page, id: string) {
-  const button = page.locator('[data-appearance="' + id + '"] .list-ops .icon-btn').first();
+  const button = page.locator('[data-appearance="' + id + '"]').first();
   await button.click();
   await expect(button).toHaveAttribute("aria-pressed","true");
   await expect(actor(page)).toHaveCount(1);
   await expect(actor(page)).toHaveAttribute("data-avatar",id);
 }
 
-async function fixture(page: Page, id = "momo-k1") {
+async function fixture(page: Page, id: PortraitId = "momo-k1") {
   const state = defaults();
   state.avatarId = id;
   state.settings.llm = {url:"https://fixture.test",key:"",model:"fixture"};
@@ -44,80 +44,64 @@ async function fixture(page: Page, id = "momo-k1") {
   ]}));
 }
 
-test("registers the new default in an isolated old profile, preserves K2 and lets the player switch back",async({page,request}, info)=>{
-  const old = await readState(request);
-  const hiyori={...defaults().avatars[2],resources:{expressions:[],motions:[]}};
+test("the default loads only K1 and a chosen print survives reload without republishing a catalog",async({page,request}, info)=>{
+  await writeState(request,{...await readState(request),avatarId:"momo-k1"});
   const patches: unknown[]=[];
-  await writeState(request,{...old,avatars:[hiyori],avatarId:"builtin"});
-  const requests:string[]=[];
+  const resources:string[]=[];
   page.on("request",req=>{
-    if (/\/portraits\/|cubism|\/live2d\/hiyori\//i.test(req.url())) requests.push(new URL(req.url()).pathname);
+    if (/\/portraits\/.*\.webp|cubism|\.model3/.test(req.url())) resources.push(new URL(req.url()).pathname);
     if (req.method()==="PATCH" && new URL(req.url()).pathname==="/api/state") patches.push(req.postDataJSON());
   });
   await page.goto("/");
   await expect(actor(page)).toHaveAttribute("data-avatar","momo-k1");
   await expect(actor(page)).toHaveCSS("opacity","0");
-  expect(requests.filter(url=>url.includes("/portraits/") && url.endsWith(".webp"))).toEqual(["/portraits/k1/listen.webp"]);
-  expect(requests.filter(url=>/live2dcubismcore|\.model3/.test(url))).toEqual([]);
-  expect((await readState(request)).avatarId).toEqual("momo-k1");
-  expect(patches).toHaveLength(1);
-  expect(Object.keys(patches[0] as object).sort()).toEqual(["avatarId","avatars"]);
+  expect(resources).toEqual(["/portraits/k1/listen.webp"]);
   await library(page);
-  for (const name of ["momo · K1", "momo · K2","Hiyori"]) {
-    const row = page.locator(".avatar-row").filter({hasText:name});
+  for (const id of ["momo-k1","momo-k2"]) {
+    const row = page.locator('[data-appearance="'+id+'"]');
     await expect(row).toBeVisible();
-    await expect.poll(()=>row.locator("img").evaluate((img: HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(()=>row.locator("img").first().evaluate((img: HTMLImageElement)=>img.naturalWidth)).toBe(1024);
   }
   await page.screenshot({path:info.outputPath("portraits.png")});
-  await choose(page,"momo-k2");
-  await expect.poll(async()=>(await readState(request)).avatarId).toBe("momo-k2");
-  await page.reload();
-  await expect(actor(page)).toHaveAttribute("data-avatar","momo-k2");
-  await library(page);
-  await choose(page,"builtin");
-  await expect.poll(async()=>(await readState(request)).avatarId).toBe("builtin");
-  await page.reload();
-  await expect(actor(page)).toHaveAttribute("data-avatar","builtin");
-  await expect(actor(page)).toHaveAttribute("data-renderer","cubism");
-  await library(page);
-  await choose(page,"momo-k1");
-  await expect.poll(async()=>(await readState(request)).avatarId).toBe("momo-k1");
-  expect(patches).toHaveLength(4);
+  for (const id of ["momo-k2", "momo-k1"]) {
+    await choose(page,id);
+    await expect.poll(async()=>(await readState(request)).avatarId).toBe(id);
+    await page.reload();
+    await expect(actor(page)).toHaveAttribute("data-avatar",id);
+    await library(page);
+  }
+  expect(patches).toEqual([{avatarId:"momo-k2"},{avatarId:"momo-k1"}]);
 });
 
-for (const id of ["momo-k1","momo-k2"]) {
-  test(id+" plays every expression and prop, the resource editor returns to the selected actor", async({page},info)=>{
+for (const id of ["momo-k1","momo-k2"] as const) {
+  test(id+" paints every expression and prop on the real dialogue stage", async({page},info)=>{
     await page.emulateMedia({reducedMotion:"reduce"});
-    const selected = id === "momo-k1" ? "momo-k2" : "momo-k1";
-    await fixture(page,selected);
-    await page.goto("/#/settings");
-    await library(page);
-    await page.locator('[data-appearance="'+id+'"] .avatar-row').click();
-    const dialog = page.getByRole("dialog").last();
+    await fixture(page,id);
+    await bootChat(page);
     await expect(actor(page)).toHaveAttribute("data-avatar",id);
-    await expect(dialog.locator("canvas")).toHaveCount(1);
-    await expect(dialog.locator(".avatar-res-row")).toHaveCount(6);
-    for (const [key,plate] of Object.entries(facePlate)) {
-      await dialog.locator('[data-resource-id="'+key+'"] .resource-play').click();
+    const samples = new Set<number>();
+    const sample = async (plate:string) => {
       await expect(actor(page)).toHaveAttribute("data-plate",plate);
-      await expect(dialog.getByTestId("performance-face")).toHaveText(key);
-      expect(await activeAvatar(page)).toBe(selected);
+      const ink = await actor(page).evaluate((c:HTMLCanvasElement)=>c.getContext("2d")!
+        .getImageData(0,0,c.width,c.height).data.reduce((sum,pixel)=>sum+pixel,0));
+      expect(ink).toBeGreaterThan(0);
+      samples.add(ink);
+    };
+    await sample("listen");
+    for (const [name,plate] of Object.entries(facePlate)) {
+      await perform(page,{expression:{name,intensity:1}});
+      await sample(plate);
+      expect((await presentation(page))?.expressionState).toEqual({name,intensity:1});
+      expect(await activeAvatar(page)).toBe(id);
     }
-    await dialog.getByRole("button",{name:/动作\s*3/}).click();
-    for (const [key,plate] of Object.entries(gesturePlate)) {
-      await dialog.locator('[data-resource-id="'+key+'"] .resource-play').click();
-      await expect(actor(page)).toHaveAttribute("data-plate",plate);
-      await expect(dialog.getByRole("progressbar")).toHaveAttribute("data-state","playing");
+    for (const [motion,plate] of Object.entries(gesturePlate)) {
+      await perform(page,{motion, expression:null});
+      await sample(plate);
+      await page.screenshot({path:info.outputPath(id+"-"+plate+".png")});
     }
-    await dialog.getByRole("button",{name:"全身"}).click();
-    await page.screenshot({path:info.outputPath(id+"-preview.png")});
-    await dialog.getByRole("button",{name:"恢复自然"}).click();
+    expect(samples.size).toBe(10);
     await expect(actor(page)).toHaveAttribute("data-plate","listen");
-    await page.keyboard.press("Escape");
-    await expect(dialog.locator("canvas")).toHaveCount(0);
     await expect(actor(page)).toHaveCount(1);
-    await expect(actor(page)).toHaveAttribute("data-avatar",selected);
-    await expect.poll(()=>presentation(page).then(s=>s?.avatarId)).toBe(selected);
   });
 
   test(id+" renders on cue, audio playback releases the mouth, phone returns to the original shot",async({page},info)=>{
@@ -126,14 +110,14 @@ for (const id of ["momo-k1","momo-k2"]) {
     await page.setViewportSize({width:1440,height:810});
     let stageURL="";
     page.on("request", request=>{
-      if(new URL(request.url()).pathname==="/src/live2d/stage.ts") stageURL=request.url();
+      if(new URL(request.url()).pathname==="/src/stage/stage.ts") stageURL=request.url();
     });
     await page.clock.setFixedTime(new Date("2026-11-06T13:10:00Z"));
     let valid=false;
     const line="今天回来的时候，你猜我看见了什么？";
     await page.route("**/api/chat",route=>{
       const {presentation:p}=route.request().postDataJSON();
-      valid = p.avatarId===id && p.expressions.length===6 && p.motions.length===3;
+      valid = p.avatarId===id && Object.keys(p).sort().join(',')==='avatarId,expressionState,revision';
       const event={t:"sentence",no:0,text:line,at:"",cues:[
         {id:"cheer",offset:0,expression:{name:"happy",intensity:.8}},
         {id:"question",offset:8,expression:{name:"curious",intensity:.9}}
@@ -193,7 +177,7 @@ test("missing and delayed plates cannot block chat or replace a later appearance
   let delayed=false;
   await page.route("**/portraits/k2/listen.webp", async r=>{delayed=true;await held;await r.continue();});
   await library(page);
-  await page.locator('[data-appearance="momo-k2"] .list-ops .icon-btn').click();
+  await page.locator('[data-appearance="momo-k2"]').click();
   await expect.poll(()=>delayed).toBe(true);
   await choose(page,"momo-k1");
   release();

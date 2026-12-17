@@ -38,7 +38,7 @@ def test_react_tool_then_text(monkeypatch):
             return
         yield {
             "type": "text",
-            "delta": '你好呀。<|ACT {"expression":{"name":"开心"}}|>今天很开心！',
+            "delta": '你好呀。<|ACT {"expression":{"name":"happy"}}|>今天很开心！',
         }
 
     monkeypatch.setattr(llm, "chat_stream", fake_chat)
@@ -47,10 +47,8 @@ def test_react_tool_then_text(monkeypatch):
         turn.run_turn(
             "在吗",
             {
-                "avatarId": "a",
+                "avatarId": "momo-k1",
                 "revision": "r",
-                "expressions": [{"name": "开心", "desc": ""}],
-                "motions": [],
                 "expressionState": {"name": None, "intensity": 0},
             },
         )
@@ -65,7 +63,7 @@ def test_react_tool_then_text(monkeypatch):
     ]
     assert sents[0]["cues"] == []
     assert sents[1]["cues"] == [
-        {"id": "1:0", "offset": 0, "expression": {"name": "开心", "intensity": 1.0}}
+        {"id": "1:0", "offset": 0, "expression": {"name": "happy", "intensity": 1.0}}
     ]
 
     # 第二轮 messages 带 tool 结果（common_time → utc+tz JSON）

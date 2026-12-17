@@ -9,9 +9,8 @@ import Select from '../../ui/Select';
 import Slider from '../../ui/Slider';
 import Switch from '../../ui/Switch';
 import DialogPreview from './DialogPreview';
-import SoundSettings from './SoundSettings';
 
-export default function GeneralTab({section}: {section: 'language' | 'sound' | 'display' | 'preview'}) {
+export default function GeneralTab({section}: {section: 'language' | 'display' | 'preview'}) {
   const t = useT();
   const intro = useIntro();
   const guided = !!intro.data && intro.data.phase !== 'completed';
@@ -42,7 +41,7 @@ export default function GeneralTab({section}: {section: 'language' | 'sound' | '
     const label = t('settings.' + key);
     return <FieldRow label={label}><Slider label={label} value={general[key]} onChange={v => patch({[key]: v})}/></FieldRow>;
   };
-  if (section === 'display') return <>
+  return <>
     {slider('dialogOpacity')}{slider('textSpeed')}{slider('sentenceSpeed')}
     <div className="config-split config-split-stack dialogue-switches">
       <FieldRow label={t('settings.showStatus')}>
@@ -51,6 +50,4 @@ export default function GeneralTab({section}: {section: 'language' | 'sound' | '
       <ProactiveResponseToggle placement="settings"/>
     </div>
   </>;
-
-  return <SoundSettings general={general} tts={settings.tts}/>;
 }

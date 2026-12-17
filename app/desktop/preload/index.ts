@@ -101,6 +101,7 @@ function getRuntime() {
 }
 
 const bridge: DesktopBridge = Object.freeze({
+  quit: () => invoke(DesktopChannel.Quit),
   chooseMinecraftInstance: () => invoke(DesktopChannel.ChooseMinecraftInstance),
   requestSystemPermission: (kind: DesktopPermissionKind) =>
     invoke(DesktopChannel.RequestSystemPermission, kind),

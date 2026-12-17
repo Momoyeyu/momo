@@ -120,24 +120,23 @@
  .chat-page .chat-status .dot,.chat-page .phone-status-icon {animation:none}
 }
 
-/* The full figure moves from the left margin to the center. Only the
-   portrait stage owns this composition. Imported models keep their framing. */
-html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .dialog-zone {
+/* The full figure and the subtitle drawer share the same center line. */
+html:not(.desktop-pet) .app-stage:has(.portrait-home [data-renderer=portrait][data-shot=full]) .dialog-zone {
   --inset: max(88px, 50cqw - 520px);
   --side: 32cqw;
   padding-inline: calc(var(--side) + (var(--inset) - var(--side)) * var(--shot-center, 0)) var(--inset);
 }
-html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .dialog-box {
+html:not(.desktop-pet) .app-stage:has(.portrait-home [data-renderer=portrait][data-shot=full]) .dialog-box {
   --dialog-padding-top: 12px;
   width: 100%;
   min-width: 0;
   padding: var(--dialog-padding-top) clamp(16px,2cqw,24px) 12px;
 }
-html:not(.desktop-pet) .app-stage:has(.live2d-home [data-renderer=portrait][data-shot=full]) .subtitle {
+html:not(.desktop-pet) .app-stage:has(.portrait-home [data-renderer=portrait][data-shot=full]) .subtitle {
   max-height: 76px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.app-stage[data-phone-present=true] .live2d-home:has([data-renderer=portrait][data-shot=full]) {
+.app-stage[data-phone-present=true] .portrait-home:has([data-renderer=portrait][data-shot=full]) {
   translate: calc(11% - 22% * var(--shot-center, 0)) 0;
 }

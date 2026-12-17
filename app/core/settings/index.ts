@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import { isPortrait } from "../../contracts/portraits.ts";
 import type {
   SettingsChanged,
   SettingsPatch,
@@ -12,6 +13,7 @@ import type {
 import {
   isDocument,
   object,
+  profile,
   project,
   type SettingsDocument as Document,
 } from "./projection.ts";
@@ -82,15 +84,12 @@ function applyPatch(current: Document | null, patch: SettingsPatch): Document {
         settings[key] = object(value);
         break;
       case "extensions":
-      case "avatars":
         if (!Array.isArray(value))
           throw Error("Expected a settings collection");
-        if (key === "avatars") next.avatars = value;
-        else settings.extensions = value;
+        settings.extensions = value;
         break;
       case "avatarId":
-        if (typeof value !== "string" || !value)
-          throw Error("Invalid avatar ID");
+        if (!isPortrait(value)) throw Error("Invalid avatar ID");
         next.avatarId = value;
         break;
       default:
@@ -202,10 +201,11 @@ export class SettingsService {
       }
       const next = revision(this.lastRevision + 1);
       if (!snapshot) {
+        const state = legacy == null ? null : profile(legacy);
         db.prepare(
           "INSERT INTO settings(singleton,revision,document) VALUES(1,?,?)",
-        ).run(next, JSON.stringify(legacy));
-        snapshot = { revision: next, state: legacy ?? null };
+        ).run(next, JSON.stringify(state));
+        snapshot = { revision: next, state };
       } else if (snapshot.revision < next) {
         // Imported profiles and rollbacks must keep increasing this session's cursor.
         db.prepare("UPDATE settings SET revision=? WHERE singleton=1").run(
@@ -247,7 +247,7 @@ export class SettingsService {
     const body = JSON.parse(String(row.document));
     return {
       revision: revision(row.revision),
-      state: body === null ? null : object(body),
+      state: body === null ? null : profile(object(body)),
     };
   }
 
@@ -259,6 +259,11 @@ export class SettingsService {
   private commit(base: number, state: Document): SettingsSnapshot {
     const current = this.snapshot();
     if (current.revision !== base) return { ...current, conflict: true };
+    if (
+      "avatars" in state ||
+      ("avatarId" in state && !isPortrait(state.avatarId))
+    )
+      throw Error("Invalid character selection");
     if (isDeepStrictEqual(current.state, state)) return current;
     const next = { revision: revision(base + 1), state };
     const saved = this.db!.prepare(

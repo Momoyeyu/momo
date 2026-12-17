@@ -409,3 +409,75 @@ def test_explicit_zip_directory_entries_are_portable():
     with zipfile.ZipFile(bundle, "a") as archive:
         archive.mkdir("images/")
     assert mods.install(bundle)["id"] == "artist.evening"
+
+
+def portrait(size=(1024, 1536), fmt="PNG", alpha=None, animated=False):
+    out = io.BytesIO()
+    page = Image.new("RGBA", size, (11, 54, 240, alpha if alpha is not None else 255))
+    if alpha is None:
+        page.putpixel((0, 0), (0, 0, 0, 0))
+    if animated:
+        page.save(out, fmt, save_all=True, append_images=[Image.new("RGBA", size, "red")])
+    else:
+        page.save(out, fmt)
+    return out.getvalue()
+
+
+def costume(files):
+    return package(files=files, resources=[{"type": "portrait", "path": path} for path in files])
+
+
+def test_partial_portrait_mod_replacement_and_fallback(tmp_path):
+    path = "portraits/k1/ear.png"
+    data = portrait()
+    installed = client.post("/api/mods", files={"file": ("coat.momomod", costume({path: data}).getvalue())})
+    assert installed.is_success, installed.text
+    previous = installed.json()["resources"][0]["url"]
+    assert client.get(previous).status_code == 404
+    mods.set_enabled("artist.evening", True)
+    assert client.get(previous).content == data
+    thumb = "portraits/k2/thumb.webp"
+    replacement = {path: data, thumb: portrait((156, 156), fmt="WEBP")}
+    changed = mods.install(costume(replacement))
+    assert changed["enabled"] and client.get(previous).status_code == 404
+    url = changed["resources"][1]["url"]
+    assert client.get(url).headers["content-type"] == "image/webp"
+    assert client.get(url).content == replacement[thumb]
+    assert client.get(url.replace("k2", "k1")).status_code == 404
+    # Missing or changed files are no longer the approved static asset.
+    target = next((tmp_path / "mods" / "packages").glob("*/" + thumb))
+    target.write_bytes(data)
+    assert client.get(url).status_code == 404
+    target.unlink()
+    assert client.get(url).status_code == 404
+    mods.set_enabled("artist.evening", False)
+    assert client.get(changed["resources"][0]["url"]).status_code == 404
+
+
+@pytest.mark.parametrize("path", [
+    "portraits/k3/letter.png", "portraits/k1/idle.png", "portraits/k1/happy.PNG",
+    "portraits/k2/letter.gif", "portraits/k2/ear.js", "k1/ear.png", "portraits/k2/private/ear.png",
+])
+def test_portrait_slots_are_closed(path):
+    with pytest.raises(ValueError, match="portrait slot|media type"):
+        mods.install(costume({path: image()}))
+
+
+def test_duplicate_portrait_slot_rejected_across_formats():
+    with pytest.raises(ValueError, match="duplicate portrait"):
+        mods.install(costume({"portraits/k1/listen.png": image(), "portraits/k1/listen.webp": image()}))
+
+
+@pytest.mark.parametrize("filename,options", [
+    ("thumb.png", {}), ("thumb.png", {"size": (156, 156), "alpha": 255}),
+    ("listen.png", {"size": (156, 156)}), ("listen.png", {"alpha": 0}),
+    ("quiet.png", {"animated": True}), ("letter.webp", {"fmt": "WEBP", "animated": True}),
+    ("play.png", {"fmt": "WEBP"}), ("ear.webp", {}),
+])
+def test_bad_portrait_image_never_replaces_installed_pack(filename, options):
+    mods.install(package())
+    mods.set_enabled("artist.evening", True)
+    with pytest.raises(ValueError, match="portrait image"):
+        mods.install(costume({"portraits/k1/" + filename: portrait(**options)}))
+    previous = mods.listing()[0]
+    assert previous["enabled"] and previous["resources"][0]["type"] == "background"

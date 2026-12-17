@@ -5,6 +5,7 @@ const { copyFile } = require("node:fs/promises");
 const { packageIgnore } = require("./desktop/packaging/runtime-files.cjs");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
+  copyModels,
   normalizeResourceLinks,
   resourceNames,
 } = require("./desktop/packaging/resources.cjs");
@@ -24,9 +25,9 @@ module.exports = {
     // CSC_NAME=- is only for remote staging; sign locally before installation.
     osxSign: validatedSigningOptions(process.env.CSC_NAME),
     icon: path.join(__dirname, "desktop/assets/icon"),
-    extraResource: resourceNames.map((name) =>
-      path.join(__dirname, "resources", name),
-    ),
+    extraResource: resourceNames
+      .filter((name) => name !== "models")
+      .map((name) => path.join(__dirname, "resources", name)),
     afterCopy: [
       async ({ buildPath }) => {
         await run(process.execPath, [
@@ -42,6 +43,7 @@ module.exports = {
           buildPath,
           platform === "darwin" ? "momo.app/Contents/Resources" : "resources",
         );
+        await copyModels(path.join(__dirname, "resources"), resources);
         await normalizeResourceLinks(
           path.join(__dirname, "resources"),
           resources,

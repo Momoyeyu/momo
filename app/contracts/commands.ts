@@ -53,7 +53,6 @@ export const routes = {
   "vision.store": "POST /api/vision/images",
   "vision.read": "GET /api/vision/images/:image",
   "vision.delete": "DELETE /api/vision/images/:image",
-  "avatar.core": "GET /api/live2d/core",
   "phone.snapshot": "GET /api/phone",
   "phone.friend": "GET /api/phone/qq/friends/:peer",
   "social.accounts": "GET /api/social/accounts",

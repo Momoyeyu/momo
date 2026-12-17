@@ -747,65 +747,6 @@
         "title": "ContactIn",
         "type": "object"
       },
-      "ControlIn": {
-        "additionalProperties": false,
-        "properties": {
-          "context": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Context"
-          },
-          "desc": {
-            "default": "",
-            "maxLength": 500,
-            "title": "Desc",
-            "type": "string"
-          },
-          "duration": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "maximum": 3600.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Duration"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "name": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "ControlIn",
-        "type": "object"
-      },
       "DesktopFrame": {
         "properties": {
           "clientId": {
@@ -887,6 +828,7 @@
         "type": "object"
       },
       "FaceIn": {
+        "additionalProperties": false,
         "properties": {
           "intensity": {
             "default": 0,
@@ -898,7 +840,14 @@
           "name": {
             "anyOf": [
               {
-                "maxLength": 128,
+                "enum": [
+                  "happy",
+                  "curious",
+                  "surprised",
+                  "shy",
+                  "pout",
+                  "concern"
+                ],
                 "type": "string"
               },
               {
@@ -1555,40 +1504,26 @@
         "additionalProperties": false,
         "properties": {
           "avatarId": {
-            "maxLength": 128,
+            "enum": [
+              "momo-k1",
+              "momo-k2"
+            ],
             "title": "Avatarid",
             "type": "string"
           },
           "expressionState": {
             "$ref": "#/components/schemas/FaceIn"
           },
-          "expressions": {
-            "items": {
-              "$ref": "#/components/schemas/ControlIn"
-            },
-            "maxItems": 128,
-            "title": "Expressions",
-            "type": "array"
-          },
-          "motions": {
-            "items": {
-              "$ref": "#/components/schemas/ControlIn"
-            },
-            "maxItems": 256,
-            "title": "Motions",
-            "type": "array"
-          },
           "revision": {
             "maxLength": 128,
+            "minLength": 1,
             "title": "Revision",
             "type": "string"
           }
         },
         "required": [
           "avatarId",
-          "revision",
-          "expressions",
-          "motions"
+          "revision"
         ],
         "title": "PresentationIn",
         "type": "object"
@@ -2024,8 +1959,10 @@
           "avatarId": {
             "anyOf": [
               {
-                "maxLength": 128,
-                "minLength": 1,
+                "enum": [
+                  "momo-k1",
+                  "momo-k2"
+                ],
                 "type": "string"
               },
               {
@@ -2033,21 +1970,6 @@
               }
             ],
             "title": "Avatarid"
-          },
-          "avatars": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Avatars"
           },
           "extensions": {
             "anyOf": [
@@ -4502,22 +4424,6 @@
           }
         },
         "summary": "Continuous Transcript"
-      }
-    },
-    "/api/live2d/core": {
-      "get": {
-        "operationId": "cubism_core_api_live2d_core_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Cubism Core"
       }
     },
     "/api/meeting": {

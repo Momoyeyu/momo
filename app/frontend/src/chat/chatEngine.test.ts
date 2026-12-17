@@ -1,5 +1,5 @@
 // ChatEngine 回合编排单测：打断落账（seenText）、打断→发送排序、
-// 麦克风挂起/恢复语义、解析层资源清单过滤。
+// 麦克风挂起/恢复语义、对话演出状态。
 // 外部依赖全部 mock：chatClient(SSE)、ttsClient、asrClient、capture、player、stage。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,11 +49,11 @@ vi.mock("../audio/player", () => ({
   },
 }));
 const setScene = vi.fn();
-vi.mock("../live2d/stage", () => ({
+vi.mock("../stage/stage", () => ({
   getStage: () => ({
     setMouthOpen() {}, setScene,
     cancelPerformance() {}, beginPerformance() {}, endPerformance() {}, applyCue() {},
-    getPresentation() { return { avatarId: "runtime-model", revision: "r1", expressions: [{name: "happy", desc: "开心"}], motions: [], expressionState: {name: null, intensity: 0} }; },
+    getPresentation() { return { avatarId: "momo-k2", revision: "r1", expressionState: {name: null, intensity: 0} }; },
   }),
 }));
 
@@ -89,7 +89,7 @@ const setVoiceInput = (v: boolean): void => {
 interface EngineInternals {
   displayTick(turn: NonNullable<EngineInternals["turn"]>): void;
   turn: {
-    sentences: { text: string; cues: import("../live2d/performanceTypes").PerformanceCue[] }[];
+    sentences: { text: string; cues: import("../stage/performanceTypes").PerformanceCue[] }[];
     disp: { idx: number; reveal: number };
     clock: {stop(): void};
   } | null;
@@ -412,14 +412,14 @@ describe("麦克风开关语义", () => {
   });
 });
 
-describe("解析层资源清单过滤", () => {
-  it("sends the actual runtime model catalog with each request", async () => {
+describe("对话演出状态", () => {
+  it("sends only the current portrait identity, revision and expression", async () => {
     chatMock.mockImplementation(async function* () {
       yield { t: "sentence" as const, no: 0, text: "好。", cues: [], at: "" };
       yield { t: "done" as const };
     });
     const { eng } = makeEngine(); eng.sendText("hi"); await tick();
-    expect(chatMock.mock.calls.at(-1)?.[2]).toMatchObject({ avatarId: "runtime-model", revision: "r1" });
+    expect(chatMock.mock.calls.at(-1)?.[2]).toEqual({ avatarId: "momo-k2", revision: "r1", expressionState: {name: null, intensity: 0} });
     eng.dispose();
   });
 

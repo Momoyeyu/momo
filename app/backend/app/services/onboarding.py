@@ -12,6 +12,7 @@ import uuid
 from ..core import db
 from ..core.state import load, section
 from ..models import first_meeting as progress
+from ..contracts.portraits import on_stage
 from . import checkpoint, intro, llm
 from .prompt import conversation_lang
 
@@ -129,7 +130,7 @@ def opening(presentation):
         ]
         value.update(generation=gen, openingRunId=run_id)
         progress.save(c, value)
-    names = {e["name"] for e in (presentation or {}).get("expressions", [])}
+    performing = on_stage(presentation)
     events = []
     for n, (original_index, text) in enumerate(pieces):
         name = "happy" if original_index == 0 else "curious"
@@ -141,7 +142,7 @@ def opening(presentation):
                     "expression": {"name": name, "intensity": 0.65},
                 }
             ]
-            if name in names
+            if performing
             else []
         )
         seq = db.query("SELECT seq FROM messages WHERE event_id=?", (event_ids[n],))[0][

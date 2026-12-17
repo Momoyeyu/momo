@@ -1,4 +1,4 @@
-/** The built-in avatar needs no ZIP decoder. Custom avatars and backups share one on demand. */
+/** Load the ZIP reader only when transferring backup data. */
 export async function loadArchive(data: Blob | ArrayBuffer) {
   const { default: JSZip } = await import("jszip");
   return JSZip.loadAsync(data);

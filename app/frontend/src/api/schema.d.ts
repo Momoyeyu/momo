@@ -251,22 +251,6 @@ export interface components {
             /** Peerid */
             peerId: string;
         };
-        /** ControlIn */
-        ControlIn: {
-            /** Context */
-            context?: string | null;
-            /**
-             * Desc
-             * @default
-             */
-            desc: string;
-            /** Duration */
-            duration?: number | null;
-            /** Label */
-            label?: string | null;
-            /** Name */
-            name: string;
-        };
         /** DesktopFrame */
         DesktopFrame: {
             /** Clientid */
@@ -307,7 +291,7 @@ export interface components {
              */
             intensity: number;
             /** Name */
-            name?: string | null;
+            name?: ("happy" | "curious" | "surprised" | "shy" | "pout" | "concern") | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -526,13 +510,12 @@ export interface components {
         };
         /** PresentationIn */
         PresentationIn: {
-            /** Avatarid */
-            avatarId: string;
+            /**
+             * Avatarid
+             * @enum {string}
+             */
+            avatarId: "momo-k1" | "momo-k2";
             expressionState?: components["schemas"]["FaceIn"];
-            /** Expressions */
-            expressions: components["schemas"]["ControlIn"][];
-            /** Motions */
-            motions: components["schemas"]["ControlIn"][];
             /** Revision */
             revision: string;
         };
@@ -689,11 +672,7 @@ export interface components {
         /** SettingsPatch */
         SettingsPatch: {
             /** Avatarid */
-            avatarId?: string | null;
-            /** Avatars */
-            avatars?: {
-                [key: string]: unknown;
-            }[] | null;
+            avatarId?: ("momo-k1" | "momo-k2") | null;
             /** Extensions */
             extensions?: {
                 [key: string]: unknown;

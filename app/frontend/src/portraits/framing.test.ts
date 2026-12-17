@@ -5,7 +5,7 @@ it('moves the full figure above the dialogue before sliding across it', () => {
   let x = 0, feet = 0;
   for (let height = 360; height <= 1440; height++) {
     const width = Math.round(height * 16 / 9);
-    const {left, top, scale} = composition({width, height, pet:false, preview:false, closeUp:false});
+    const {left, top, scale} = composition({width, height, pet:false, closeUp:false});
     const center = left + PAGE_WIDTH * scale / 2;
     const bottom = top + PAGE_HEIGHT * scale;
     if (feet) {

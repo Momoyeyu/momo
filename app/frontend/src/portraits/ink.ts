@@ -152,6 +152,36 @@ export function pinLight(pen: Pen, id: PortraitId, plate: Plate, progress: numbe
   pen.restore();
 }
 
+// A four-byte echo of the bookmark on the nameplate. Perforations travel
+// along the outer edge of the hairpin, never across the actor's eyes.
+export function recallLight(pen: Pen, id: PortraitId, plate: Plate, progress: number) {
+  if (progress < 0 || progress >= 1) return;
+  const [x,y] = marks[id][plate].pin;
+  const weight = Math.sin(progress * Math.PI);
+  pen.save();
+  pen.translate(x,y);
+  const light = pen.createRadialGradient(0,0,3,0,0,78);
+  light.addColorStop(0, "#ffeb9bc7");
+  light.addColorStop(1, "#ffbd5900");
+  pen.globalAlpha = weight;
+  pen.fillStyle = light;
+  pen.fillRect(-78,-78,156,156);
+  pen.fillStyle = "#ffedb3";
+  for (let i=0; i<signature.length; i++) {
+    const arrival = i / (signature.length - 1);
+    const exposure = Math.max(0, 1 - Math.abs(progress * 1.55 - arrival - .28) / .3);
+    if (!exposure) continue;
+    const a = (arrival - .66) * 4;
+    const r = (signature[i] === "1" ? 49 : 42) + 6 * (1-weight);
+    pen.globalAlpha = exposure * weight;
+    pen.beginPath();
+    pen.arc(Math.cos(a)*r,Math.sin(a)*r,2.35,0,Math.PI*2);
+    pen.fill();
+  }
+  pen.restore();
+  pinLight(pen, id, plate, progress);
+}
+
 // A folded ticket under the shoes carries the same four bytes as the
 // nameplate. Draw behind the figure so that both feet cover the fold.
 export function paperStand(pen: Pen) {

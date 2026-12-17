@@ -1,5 +1,5 @@
 import type {ChatMessage} from "../lib/types";
-import type {PerformanceCue} from "../live2d/performanceTypes";
+import type {PerformanceCue} from "../stage/performanceTypes";
 import type {SentenceIdentity} from "../services/chatClient";
 import {charsPerSec} from "./pacing";
 

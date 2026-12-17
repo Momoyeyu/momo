@@ -1,3 +1,5 @@
+import { DEFAULT_AVATAR, isPortrait } from "../../contracts/portraits.ts";
+
 /** The worker supplies its default document once. No duplicate list of
  * preference defaults belongs in the desktop transport. */
 export type SettingsDocument = Record<string, unknown>;
@@ -25,6 +27,17 @@ function fillDefaults(
   return result;
 }
 
+/** Only the selected built-in ID survives the old profile format. Leave
+ * unrelated fields and sparse documents untouched until the next edit. */
+export function profile(source: SettingsDocument): SettingsDocument {
+  const invalid = "avatarId" in source && !isPortrait(source.avatarId);
+  if (!invalid && !("avatars" in source)) return source;
+  const result = { ...source };
+  delete result.avatars;
+  if (invalid) result.avatarId = DEFAULT_AVATAR;
+  return result;
+}
+
 /** Matches the standalone web projection, including first-run and old partial profiles. */
 export function project(
   raw: SettingsDocument | null,
@@ -42,11 +55,5 @@ export function project(
   delete settings.asr;
   delete settings.embedding;
   result.settings = settings;
-  if (!Array.isArray(result.avatars)) result.avatars = defaults.avatars;
-  else if (
-    !result.avatars.some((item) => isDocument(item) && item.id === "builtin")
-  ) {
-    result.avatars = [...(defaults.avatars as unknown[]), ...result.avatars];
-  }
-  return result;
+  return profile(result);
 }

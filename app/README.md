@@ -9,7 +9,7 @@ momo runs in Electron. Its React renderer, Pi agent and plugin host use a shared
 | `desktop/` | Electron main, sandboxed preloads, window controls, OS permissions and packaging |
 | `contracts/` | Public command names, transport frames and private domain protocols |
 | `core/` | Application utility process, Pi and plugin routing, session tickets, settings and profile reads |
-| `frontend/` | React scenes, display receipts, Live2D, sound and input |
+| `frontend/` | React scenes, [K1/K2 portraits](../docs/development/portraits.md), display receipts, sound and input |
 | `harness/` | Headless Pi agent, extensions, context compaction and SQLite execution history |
 | `plugin-host/` | Isolated MCP and signed mod execution |
 | `backend/` | Python worker, domain services, local inference, media and the Web adapter |

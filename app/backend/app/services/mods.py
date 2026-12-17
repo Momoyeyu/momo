@@ -344,9 +344,18 @@ def asset(ident, path, version=None):
             for resource in record["manifest"].get("resources", []):
                 if resource["path"] == path:
                     target = _directory(record) / path
-                    if target.resolve() != target.absolute():
+                    try:
+                        if (target.resolve() != target.absolute() or not target.is_file()
+                                or target.stat().st_size > mod_bundle.MAX_CONTENT):
+                            break
+                        data = target.read_bytes()
+                    except OSError:
                         break
-                    return target.read_bytes(), mod_bundle.MEDIA[resource["type"]][target.suffix.lower()]
+                    if resource["type"] == "portrait":
+                        expected = record["manifest"]["files"].get(path)
+                        if hashlib.sha256(data).hexdigest() != expected:
+                            break
+                    return data, mod_bundle.MEDIA[resource["type"]][target.suffix.lower()]
         raise KeyError(path)
 
 

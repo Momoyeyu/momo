@@ -18,7 +18,7 @@ vi.mock("../audio/player", () => ({
     dispose() {}
   },
 }));
-vi.mock("../live2d/stage", () => ({getStage: () => ({})}));
+vi.mock("../stage/stage", () => ({getStage: () => ({})}));
 
 const original = getSettings();
 beforeEach(() => {

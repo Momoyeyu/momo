@@ -1,6 +1,5 @@
 import { ttsEndpoint } from "../../lib/asr";
-// 「模型」tab：LLM / TTS 两个服务配置卡片（地址、密钥、模型、探测）。
-// 原先这些都挤在 Settings.tsx 里，状态与辅助一并搬过来。
+// First-run setup owns its heading. The saved model editor shares the dialog title.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useT } from "../../i18n";
@@ -41,7 +40,7 @@ function urlError(sec: EndpointSection, url: string): boolean {
 }
 
 
-export default function ModelsTab({ section }: { section: EndpointSection }) {
+export default function ModelsTab({ section, embedded = false }: { section: EndpointSection; embedded?: boolean }) {
   const t = useT();
   const intro=useIntro();
   const saved = useSyncExternalStore(subscribe, getState).settings;
@@ -150,6 +149,10 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
         required={required}
       >
         <input
+          aria-label={sec === "llm" ? t("settings.apiUrl") : t("settings.svcUrl")}
+          aria-required={required}
+          aria-invalid={warn}
+          spellCheck={false}
           className={warn ? "invalid" : undefined}
           value={endpoint[sec].url}
           placeholder={disabled ? "—" : t(phKey)}
@@ -165,7 +168,6 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
     );
   };
 
-  // 返回目标与来源页一致：chat 进来回 chat，其余回 title。
   const patchEndpoint = (sec: EndpointSection, key: string, v: string): void => {
     if (sec === "tts") {
       request.current?.abort();
@@ -189,6 +191,7 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
   const keyRow = (sec: EndpointSection, disabled = false) => (
     <FieldRow label={t("settings.apiKey")}>
       <input
+        aria-label={t("settings.apiKey")} autoComplete="off" spellCheck={false}
         type={showKey ? "text" : "password"}
         value={endpoint[sec].key}
         disabled={disabled || (firstSetup && running)}
@@ -203,14 +206,15 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
   return (
 <>
 {section === "llm" && <section data-intro="llm" className="panel settings-col opt-list">
-  <h3 className="opt-group">
+  {!embedded && <h3 className="opt-group">
     {t("settings.groups.llm")}
     <Hint text={t("settings.llmHint")} side="down" />
-  </h3>
+  </h3>}
   {urlRow("llm", "settings.llmUrlPh", true)}
   {keyRow("llm")}
   <FieldRow label={t("settings.model")} required>
     <input
+      aria-label={t("settings.model")} aria-required spellCheck={false}
       className={
         settings.llm.model.trim() ? undefined : "invalid"
       }
@@ -238,10 +242,10 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
     if (desktop() || meetingIdentity()) warmVoice();
   }
 }} data-intro="tts" className="panel settings-col opt-list">
-  <h3 className="opt-group">
+  {!embedded && <h3 className="opt-group">
     {t("settings.groups.tts")}
     <Hint text={t(indexTts ? "settings.indexTtsHint" : "settings.ttsHint")} side="down" />
-  </h3>
+  </h3>}
   <FieldRow label={t("settings.ttsEngine")}>
     <Select label={t("settings.ttsEngine")} value={indexTts ? "index-tts" : "gpt-sovits"}
       options={[{value:"gpt-sovits",label:"GPT-SoVITS"},{value:"index-tts",label:"IndexTTS"}]}
@@ -276,6 +280,7 @@ export default function ModelsTab({ section }: { section: EndpointSection }) {
   </FieldRow>
   {!indexTts && <FieldRow label={t("settings.ttsRefText")}>
     <input
+      aria-label={t("settings.ttsRefText")}
       value={settings.tts.prompt}
       placeholder={t("settings.ttsRefTextPh")}
       onChange={(e) => patchEndpoint("tts", "prompt", e.target.value)}

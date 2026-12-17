@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
 </p>
 
-The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or Minecraft, or import local music and backgrounds. Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or Minecraft, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
 
 ## Start with “How was your day?”
 
@@ -34,7 +34,7 @@ momo has a consistent core personality, with room for shared experiences. We wan
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch real silent footage and turn through a few moments together</a></p>
 
-<sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release opens with Hiyori. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
+<sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release has different artwork. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
 
 ## What you can do together today
 
@@ -42,10 +42,10 @@ momo has a consistent core personality, with room for shared experiences. We wan
 | --- | --- |
 | **A first hello** | An opening greeting, a question about your name, and your own conversations from there. |
 | **Text or microphone** | Type or speak; speech recognition comes with the app. |
-| **A face that responds** | A Live2D avatar, expressions, and motion; optionally connect GPT-SoVITS for spoken replies, interruption, and recovery. |
+| **A face that responds** | Watch her lean in, blush, or hold up a letter. Connect a speech service to hear her voice. |
 | **Memories you can shape** | View, edit, or delete memories, including little things she gets wrong. |
 | **Keep it, or take it with you** | Conversation history, saves, and data export / import for records you can restore. |
-| **Your way to spend time** | Change avatars and motions, switch between 中文 / English / 日本語, and connect trusted extension tools. |
+| **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
 | **Play Minecraft together** | On macOS, let momo explore, gather, and build with your existing Minecraft Java 1.21.1 Fabric character. The desktop companion stays visible in fullscreen. |
 
 [Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), six original instrumentals in their full album arrangements.
@@ -87,6 +87,6 @@ Code is one way to help. A specific experience report, a more natural translatio
 
 ## Thanks and licenses
 
-Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The development build opens with the original K1 portrait. K2 is also available. The optional Hiyori model is by Live2D Inc.; the fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
+Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The development build opens with the original K1 portrait. K2 is also available. The fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
 
-Project code is available under the [MIT license](LICENSE.md). Third-party models, Cubism Core, fonts, dependencies, and showcase materials retain their own terms; the repository’s MIT license does not replace them. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources, licenses, and redistribution considerations.
+Project code is available under the [MIT license](LICENSE.md). Third-party models, fonts, dependencies, and showcase materials retain their own terms; the repository’s MIT license does not replace them. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources, licenses, and redistribution considerations.

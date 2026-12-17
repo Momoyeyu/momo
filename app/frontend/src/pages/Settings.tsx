@@ -3,6 +3,7 @@ import '@momoyeyu/momo-ui/styles.css';
 import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {useT} from '../i18n';
 import {getState, subscribe} from '../lib/store';
+import {ttsConfigured} from '../lib/asr';
 import {navigate} from '../router';
 import {meetingSnapshot, storedMeetingIdentity, subscribeMeeting} from '../services/meetingClient';
 import {useIntro} from '../services/introClient';
@@ -10,8 +11,7 @@ import Button from '../ui/Button';
 import DialogBackButton from '../ui/DialogBackButton';
 import GridBackdrop, {type GridBackdropApi} from '../components/GridBackdrop';
 import BuiltinResourcesNotice from '../components/BuiltinResourcesNotice';
-import AvatarPanel from './panels/Avatar';
-import {getStage} from '../live2d/stage';
+import PortraitPicker from './settings/PortraitPicker';
 import MemoryPanel from './panels/Memory';
 import ConfigAction from './settings/ConfigAction';
 import DataTransfer from './settings/DataTransfer';
@@ -21,6 +21,7 @@ import GeneralTab from './settings/GeneralTab';
 import ModelsTab from './settings/ModelsTab';
 import ModsPanel from './settings/ModsPanel';
 import VisionSettings from './settings/VisionSettings';
+import SoundSettings from './settings/SoundSettings';
 import '../styles/settings.css';
 import '../styles/config-document.css';
 
@@ -33,14 +34,16 @@ export default function Settings() {
   const t = useT();
   const {data: intro} = useIntro();
   const state = useSyncExternalStore(subscribe, getState);
-  const stage = getStage();
-  const displayed = useSyncExternalStore(stage.observeDisplay, stage.getDisplay);
-  const displayName = state.avatars.find(a => a.id === displayed.id)?.name;
-  const appearance = displayed.loading ? t('performance.loading')
-    : !displayName ? t('performance.loadFailed')
-    : displayed.id === state.avatarId ? displayName : displayName + ' · ' + t('avatar.temporary');
+  const {llm, tts} = state.settings;
+  const llmName = (llm.url.trim() && llm.model.trim()) || t('config.notSet');
+  const voiceEngine = tts.engine === "index-tts" ? "IndexTTS" : "GPT-SoVITS";
+  const voiceName = ttsConfigured(tts) ? voiceEngine : t('config.notSet');
   const scroll = useRef<HTMLDivElement>(null);
   const grid = useRef<GridBackdropApi>(null);
+  const [sheet, setSheet] = useState<'llm' | 'tts' | 'memory' | null>(null);
+  function editor(id: NonNullable<typeof sheet>) {
+    return {open: sheet === id, onChange: (open: boolean) => setSheet(open ? id : null)};
+  }
   const [active, setActive] = useState<Chapter>('language');
   const hasMeeting = useSyncExternalStore(subscribeMeeting, canResumeMeeting);
   const back = intro?.phase === 'return_title' || !hasMeeting ? 'title' : 'chat';
@@ -86,33 +89,32 @@ export default function Settings() {
         <GeneralTab section="preview"/>
       </section>
     </>,
-    sound: <GeneralTab section="sound"/>,
+    sound: <SoundSettings general={state.settings.general} tts={tts}
+      onConfigure={guided ? undefined : () => setSheet('tts')}/>,
     models: guided ? <>
       <ModelsTab section={intro.phase === 'tts' && intro.configurationValid ? 'tts' : 'llm'}/>
       <BuiltinResourcesNotice/>
     </> : <>
-      <ConfigAction model="LLM" label={t('config.llm')} action={t('config.llmAction')} value={state.settings.llm.model}>
-        <ModelsTab section="llm"/><VisionSettings/>
+      <ConfigAction {...editor('llm')} model="LLM" label={t('config.llm')} action={t('config.llmAction')} value={llmName} hint={t('settings.llmHint')}>
+        <ModelsTab section="llm" embedded/><VisionSettings/>
       </ConfigAction>
-      <ConfigAction model="TTS" label={t('config.tts')} action={t('config.ttsAction')} value={state.settings.tts.engine === "index-tts" ? "IndexTTS" : "GPT-SoVITS"}>
-        <ModelsTab section="tts"/>
+      <ConfigAction {...editor('tts')} model="TTS" label={t('config.tts')} action={t('config.ttsAction')} value={voiceName}
+        hint={t(tts.engine === "index-tts" ? 'settings.indexTtsHint' : 'settings.ttsHint')}>
+        <ModelsTab section="tts" embedded/>
       </ConfigAction>
       <BuiltinResourcesNotice/>
     </>,
     data: <>
-      {guided ? <MemoryPanel/> : <ConfigAction label={t('config.memories')} action={t('config.memoriesAction')} icon="backlog"><MemoryPanel/></ConfigAction>}
+      {guided ? <MemoryPanel/> : <ConfigAction {...editor('memory')} label={t('config.memories')} action={t('config.memoriesAction')} icon="backlog"><MemoryPanel/></ConfigAction>}
       <DataTransfer/>
     </>,
     operations: <DesktopSettings/>,
     customize: <div className="config-split config-split-stack">
+      <PortraitPicker/>
       <div className="customize-library">
-        <ConfigAction label={t('config.avatar')} action={t('config.avatarAction')}
-          value={appearance}>
-          <AvatarPanel/>
-        </ConfigAction>
         <ModsPanel/>
+        <McpSettings/>
       </div>
-      <McpSettings/>
     </div>,
   };
   return <div className="settings-page config-document">

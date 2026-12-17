@@ -16,6 +16,6 @@ test('room follows local time and keeps the existing avatar across lighting chan
   await expect(room).toHaveAttribute('data-room-phase',phase);
   await page.waitForTimeout(1500);
   await page.screenshot({path:info.outputPath(`room-${phase}.png`)});
-  await expect(page.locator('.live2d-canvas')).toHaveCount(1);
+  await expect(page.locator('.portrait-canvas')).toHaveCount(1);
  }
 });

@@ -1,23 +1,11 @@
 import {test, expect} from './fixtures';
 import {createHash} from 'node:crypto';
-import {readdir, readFile} from 'node:fs/promises';
-import {join, resolve} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import JSZip from 'jszip';
 import {presentation} from './helpers/runtime';
 import {bootChat,openTab, readState, writeState, settle} from './helpers';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-async function publicModelZip(): Promise<Buffer> {
-  const zip = new JSZip(), root = resolve('public/live2d/hiyori');
-  async function add(directory: string, relative = '') {
-    for (const entry of await readdir(directory, {withFileTypes:true})) {
-      const name = relative + entry.name, path = join(directory,entry.name);
-      if (entry.isDirectory()) await add(path,name+'/');
-      else zip.file(name,await readFile(path));
-    }
-  }
-  await add(root); return zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'});
-}
 async function blobs(page: import('@playwright/test').Page) {
   return page.evaluate(async () => {
     const {allBlobs} = await import('/src/lib/idb.ts');
@@ -30,19 +18,19 @@ async function blobs(page: import('@playwright/test').Page) {
   });
 }
 
-test('backup round-trips imported model ZIP, YAML and SQLite through actual controls', async ({page,request}, info) => {
+test('backup restores K2, preferences and memory and preserves opaque files from older versions', async ({page,request}, info) => {
   test.setTimeout(120_000);
   await page.emulateMedia({reducedMotion:'reduce'});
-  const model = await publicModelZip();
+  const model = Buffer.from("retired costume bytes; not executable or an image");
+  const id = "av_saved";
   await openTab(page,'定制');
-  await page.getByRole('button',{name:'管理形象'}).click();
-  await page.getByRole('button',{name:'导入模型',exact:true}).click();
-  await page.locator('input[type=file][accept=".zip,application/zip"]').setInputFiles({name:'public-Hiyori.zip',mimeType:'application/zip',buffer:model});
-  await expect.poll(async () => (await readState(request)).avatarId).toMatch(/^av_/);
-  const id = String((await readState(request)).avatarId);
-  await expect.poll(async () => (await blobs(page))[id]).toBe(sha(model));
-  await expect.poll(async () => Boolean((await blobs(page))[id+':thumb'])).toBe(true);
-  await expect.poll(async () => (await presentation(page))?.avatarId).toBe(id);
+  await page.evaluate(async ({id,data})=>{
+    const {replaceBlobs} = await import('/src/lib/idb.ts');
+    await replaceBlobs({[id]:new Blob([new Uint8Array(data)]),[id+':thumb']:new Blob(['old thumbnail'])});
+  }, {id,data:[...model]});
+  await page.locator('[data-appearance=momo-k2]').click();
+  await expect.poll(async ()=>(await readState(request)).avatarId).toBe("momo-k2");
+  await expect.poll(async ()=>(await presentation(page))?.avatarId).toBe("momo-k2");
   await page.evaluate(async()=>{
     const entry=performance.getEntriesByType('resource').find(item=>new URL(item.name).pathname==='/src/lib/store.ts')!;
     const store=await import(entry.name);
@@ -71,7 +59,7 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
   expect(await archive.file('momo.yaml')!.async('string')).toContain('synthetic-backup-marker');
   expect((await archive.file('momo.db')!.async('nodebuffer')).subarray(0,16).toString()).toBe('SQLite format 3\0');
   await page.evaluate(async () => (await import('/src/lib/idb.ts')).replaceBlobs({}));
-  const changed = await readState(request) as any; changed.settings.llm.key='after-export'; changed.avatarId='builtin'; changed.avatars=changed.avatars.filter((a:any)=>a.id==='builtin');
+  const changed = await readState(request) as any; changed.settings.llm.key='after-export'; changed.avatarId='momo-k1';
   await writeState(request,changed); await request.delete(`/api/memories/${savedMemory.id}`);
   const after = await (await request.post('/api/memories',{data:{content:'discard post-export mutation'}})).json();
   // Keep a genuine preference edit in flight while Restore is pressed.
@@ -104,15 +92,16 @@ test('backup round-trips imported model ZIP, YAML and SQLite through actual cont
   await bootChat(page);
   await expect(page.locator('.chat-page')).toBeVisible();
   await settle(page);
-  await expect.poll(async () => (await presentation(page))?.avatarId).toBe(id);
-  expect(await page.evaluate(async () => {
-    const entry=performance.getEntriesByType('resource').find(item=>new URL(item.name).pathname==='/src/live2d/stage.ts')!;
-    const stage=(await import(entry.name)).getStage();
-    return stage.actor.model.visible && stage.actor.model.internalModel.coreModel.getDrawableCount()>0;
-  })).toBe(true);
-  // Let calibration autosave and the deliberately delayed edit finish too.
+  await expect.poll(async () => (await presentation(page))?.avatarId).toBe('momo-k2');
+  const actor=page.locator('.portrait-canvas');
+  await expect(actor).toHaveAttribute('data-avatar','momo-k2');
+  await expect(actor).toHaveCSS("opacity","1");
+  expect(await actor.evaluate((c:HTMLCanvasElement)=>c.getContext("2d")!
+    .getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>200))).toBe(true);
+  expect((await readState(request)).avatars).toBeUndefined();
+  // The deliberately delayed edit must not overwrite the newly restored state.
   await page.waitForTimeout(1500);
   expect(((await readState(request)) as any).settings.llm.key).toBe('synthetic-backup-marker');
-  expect((await readState(request)).avatarId).toBe(id);
-  await page.screenshot({path:info.outputPath('restored-imported-model.png')});
+  expect((await readState(request)).avatarId).toBe('momo-k2');
+  await page.screenshot({path:info.outputPath('restored-portrait.png')});
 });

@@ -10,10 +10,17 @@ import logging
 import math
 from typing import Any
 
+from ..contracts.portraits import FACES, GESTURES, on_stage
+
 PREFIX = '<|ACT '
 MUSIC_COMMANDS = ('next', 'auto', 'title', 'connection', 'daily', 'night', 'uplift', 'comfort')
 LIMIT = 2048
 log = logging.getLogger(__name__)
+
+
+def _finite(value: Any) -> bool:
+    # Avoid converting unbounded JSON integers to float for an isfinite check.
+    return type(value) is int or (isinstance(value, float) and math.isfinite(value))
 
 
 def normalize_act(value: Any) -> dict[str, Any]:
@@ -27,8 +34,7 @@ def normalize_act(value: Any) -> dict[str, Any]:
         elif isinstance(exp, dict) and isinstance(exp.get('name'), str) and 0 < len(exp['name']) <= 128:
             intensity = exp.get('intensity', 1)
             duration = exp.get('duration')
-            finite = lambda x: isinstance(x, (float, int)) and not isinstance(x, bool) and math.isfinite(x)
-            if finite(intensity) and (duration is None or (finite(duration) and 0.1 <= duration <= 30)):
+            if _finite(intensity) and (duration is None or (_finite(duration) and 0.1 <= duration <= 30)):
                 result['expression'] = {'name': exp['name'], 'intensity': max(0.0, min(1.0, intensity))}
                 if duration is not None:
                     result['expression']['duration'] = duration
@@ -40,6 +46,19 @@ def normalize_act(value: Any) -> dict[str, Any]:
     if isinstance(motion, str) and 0 < len(motion) <= 256:
         result['motion'] = motion
     return result
+
+
+def _parse_cue(body: str) -> dict[str, Any]:
+    """A single stage name covers the common case. JSON carries strength,
+    duration, combined cues and sound. No free-form text is executable."""
+    value = body.strip()
+    if value in FACES:
+        return {"expression": {"name": value, "intensity": 1.0}}
+    if value in GESTURES:
+        return {"motion": value}
+    if value == "neutral":
+        return {"expression": None}
+    return normalize_act(json.loads(value))
 
 
 class ActStream:
@@ -79,13 +98,17 @@ class ActStream:
                 continue
             if not self.discard:
                 self.body += ch
-            if self.tail.endswith('|>') and (self.discard or not self.quoted):
+            # A missing closing pipe after a JSON object must not swallow
+            # the spoken line. The same JSON parser and allowlist still apply.
+            closed = self.tail.endswith('|>')
+            if ch == '>' and (self.discard or not self.quoted):
                 if not self.discard:
                     try:
-                        payload = normalize_act(json.loads(self.body[:-2]))
+                        raw = self.body[:-2] if closed else self.body[:-1]
+                        payload = _parse_cue(raw)
                         if payload:
                             out.append(payload)
-                    except (ValueError, TypeError):
+                    except (ValueError, TypeError, RecursionError):
                         log.warning('performance: invalid ACT discarded')
                 self.body = None
                 self.tail = ''
@@ -116,17 +139,14 @@ class ActStream:
 
 
 def allowed_act(payload: dict, presentation: dict | None) -> dict:
-    if not presentation:
+    if not on_stage(presentation):
         return {}
-    result = {}
-    if payload.get('music') in MUSIC_COMMANDS:
-        result['music'] = payload['music']
-    if payload.get('mood') in ('neutral', 'bright', 'quiet', 'comfort'):
-        result['mood'] = payload['mood']
-    if 'expression' in payload:
-        exp = payload['expression']
-        if exp is None or any(e['name'] == exp['name'] for e in presentation['expressions']):
-            result['expression'] = exp
-    if 'motion' in payload and any(m['name'] == payload['motion'] for m in presentation['motions']):
-        result['motion'] = payload['motion']
+    # The tokenizer accepts any syntactically correct cue. Only the built-in
+    # performance vocabulary can reach the stage, independently per channel.
+    result = normalize_act(payload)
+    expression = result.get('expression')
+    if expression and expression['name'] not in FACES:
+        del result['expression']
+    if 'motion' in result and result['motion'] not in GESTURES:
+        del result['motion']
     return result

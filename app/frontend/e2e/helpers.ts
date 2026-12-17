@@ -63,9 +63,8 @@ export async function openTab(page: Page, label: string): Promise<void> {
   await expect(button).toHaveAttribute("aria-current", "location");
 }
 
-export async function openExtensionTab(page: Page, label: string): Promise<void> {
+export async function openCustomize(page: Page): Promise<void> {
   await openTab(page, "定制");
-  if (label === "Live2D") await page.getByRole("button", {name:"管理形象", exact:true}).click();
 }
 
 /** 收集控制台错误与未捕获异常，供「无错误」断言使用。 */

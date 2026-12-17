@@ -35,8 +35,6 @@ if not state.STATE_PATH.exists():
     original['settings']['tts'] = {'url': '', 'key': '', 'voice': '', 'prompt': ''}
     if request.get('tts'):
         original['settings']['tts'] = {'url': 'https://voice.test', 'key': '', 'voice': 'test.wav', 'prompt': ''}
-    original['avatars'] = [state.DEFAULT_STATE['avatars'][0]]
-    original['avatarId'] = 'builtin'
     if not request.get('real'):
         original['settings']['llm'] = {'url': 'https://preview.test', 'model': 'test', 'key': ''} if request.get('configured', True) else {'url': '', 'model': '', 'key': ''}
     if not request.get("pristine"):

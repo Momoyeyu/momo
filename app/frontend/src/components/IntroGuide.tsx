@@ -10,7 +10,13 @@ import {probeTts} from '../services/probe';
 import {getState,pausePersistence} from '../lib/store';
 import '../styles/intro.css';
 
-type Box={x:number;y:number;width:number;height:number;stageWidth:number;stageHeight:number;dialog?:{x:number;y:number;width:number;height:number}};
+type Rect={x:number;y:number;width:number;height:number};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect};
+
+// A first-run guide restricts navigation, but leaving the app remains available.
+function quitTicket(target: HTMLElement | null) {
+ return target?.closest('.title-menu')?.querySelector<HTMLElement>('[data-intro="quit"]') ?? null;
+}
 export default function IntroGuide({ready}:{ready:boolean}){
  const intro=useIntro(),route=useRoute(),t=useT();
  const [guideHeight,setGuideHeight]=useState(140);
@@ -91,7 +97,9 @@ export default function IntroGuide({ready}:{ready:boolean}){
      target.current=el;
      const raw=el.getBoundingClientRect(),list=el.querySelector('.sel-list')?.getBoundingClientRect();
      const r=list?{x:Math.min(raw.x,list.x),y:Math.min(raw.y,list.y),width:Math.max(raw.right,list.right)-Math.min(raw.x,list.x),height:Math.max(raw.bottom,list.bottom)-Math.min(raw.y,list.y)}:raw;
-     const next={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height,dialog:undefined as Box['dialog']};
+     const next:Box={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height};
+     const quit=quitTicket(el)?.getBoundingClientRect();
+     if(quit)next.quit={x:quit.x-stage.x-2,y:quit.y-stage.y,width:quit.width+4,height:quit.height+2};
      if(anchor==='name-pin'){const card=el.closest('[data-intro-memory]')?.getBoundingClientRect();if(card)next.dialog={x:card.x-stage.x-4,y:card.y-stage.y-4,width:card.width+8,height:card.height+8};}
      if(route==='chat'){
        const dialogue=document.querySelector('.page-wrap:not([aria-hidden]) .dialog-box')?.getBoundingClientRect();
@@ -106,8 +114,9 @@ export default function IntroGuide({ready}:{ready:boolean}){
    if(!ready||!restricted)return;
    const activeTarget=target.current;
    const structuralTarget=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
-   const protectedNodes=[phase==='celebration'?null:structuralTarget,panel.current].filter((el):el is HTMLElement=>!!el);
-   const allowed=[phase==='celebration'?null:activeTarget,panel.current].filter((el):el is HTMLElement=>!!el);
+   const quit=quitTicket(structuralTarget);
+   const protectedNodes=[phase==='celebration'?null:structuralTarget,quit,panel.current].filter((el):el is HTMLElement=>!!el);
+   const allowed=[phase==='celebration'?null:activeTarget,quit,panel.current].filter((el):el is HTMLElement=>!!el);
    const changed=new Map<HTMLElement,boolean>();
    // Inert siblings at every fork, never an ancestor containing the target.
    for(const leaf of protectedNodes){for(let p=leaf.parentElement;p&&p!==document.body;p=p.parentElement){for(const child of p.children){if(child instanceof HTMLElement && !protectedNodes.some(a=>child===a||child.contains(a))&&!child.hasAttribute('inert')){changed.set(child,child.inert);child.dataset.introInert='true';child.inert=true;}}}}
@@ -137,18 +146,20 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const displayedAnchor=shown?.anchor??anchor;
  let style:React.CSSProperties={left:'50%',top:'40%',transform:'translateX(-50%)'};
  if(placement){
-   const w=Math.min(318,placement.stageWidth-32),h=guideHeight;
+   const rightSpace=placement.stageWidth-placement.x-placement.width-32;
+   const w=Math.min(318,placement.quit&&rightSpace>=220?rightSpace:placement.stageWidth-32),h=guideHeight;
    let left=placement.x,top=placement.y+placement.height+16;
-   if(placement.x+placement.width+16+w<=placement.stageWidth-16){left=placement.x+placement.width+16;top=placement.y;}
+   if(w<=rightSpace){left=placement.x+placement.width+16;top=placement.y;}
    else if(placement.x>=w+32){left=placement.x-w-16;top=placement.y;}
-   else if(top+h>placement.stageHeight-16)top=placement.y-h-16;
+   else if(placement.quit||top+h>placement.stageHeight-16)top=placement.y-h-16;
    if(placement.dialog){left=placement.dialog.x;top=placement.dialog.y-h-16;}
-   style={left:Math.max(16,Math.min(placement.stageWidth-w-16,left)),top:Math.max(16,Math.min(placement.stageHeight-h-16,top))};
+   style={width:placement.quit?w:undefined,left:Math.max(16,Math.min(placement.stageWidth-w-16,left)),top:Math.max(16,Math.min(placement.stageHeight-h-16,top))};
  }
 
  if(phase==='celebration')style={left:'50%',top:'50%',transform:'translate(-50%,-50%)'};
- const rectangle=(r:{x:number;y:number;width:number;height:number})=>`M${r.x} ${r.y} h${r.width} v${r.height} h-${r.width} Z`;
+ const rectangle=(r:Rect)=>`M${r.x} ${r.y} h${r.width} v${r.height} h-${r.width} Z`;
  let holes=box&&phase!=='celebration'?rectangle(box):'';
+ if(box?.quit&&phase!=='celebration')holes+=rectangle(box.quit);
  if(box?.dialog){
    const d=box.dialog;
    // Input is inside the dialogue: use one union hole, not overlapping XOR cuts.

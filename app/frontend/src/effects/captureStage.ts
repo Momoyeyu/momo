@@ -1,6 +1,6 @@
 import {captureFonts} from './captureFonts';
-import {getStage} from '../live2d/stage';
-import {roomImages} from '../live2d/roomTime';
+import {getStage} from '../stage/stage';
+import {roomImages} from '../stage/roomTime';
 import {PRESENCE_URL} from '../lib/presenceTransition';
 
 /** A transient local texture, never persisted, uploaded or kept after navigation.
@@ -63,7 +63,7 @@ export async function captureStage(node:HTMLElement):Promise<HTMLCanvasElement|n
         }
         // WebGL discards its buffer between paints. Repaint in the same task
         // immediately before html-to-image serializes this particular canvas.
-        if(element instanceof HTMLCanvasElement && element.classList.contains('live2d-canvas'))getStage().renderForSnapshot();
+        if(element instanceof HTMLCanvasElement && element.classList.contains('portrait-canvas'))getStage().renderForSnapshot();
         return true;
       },
     });

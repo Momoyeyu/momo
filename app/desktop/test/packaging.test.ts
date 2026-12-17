@@ -6,6 +6,7 @@ import {
   writeFile,
   symlink,
   readlink,
+  readdir,
   readFile,
   rm,
 } from "node:fs/promises";
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { resourcePaths } from "../main/resources.ts";
 
 const {
+  copyModels,
   normalizeResourceLinks,
   resourceNames,
 } = require("../../../desktop/packaging/resources.cjs");
@@ -32,7 +34,6 @@ test("the packaged runtime needs a licensed MCP bundle but no extra Node install
     "harness/cli.mjs",
     "helpers/momo-native-control",
     "models/resource-manifest.json",
-    "models/live2d/live2dcubismcore.min.js",
   ];
   try {
     for (const name of required) {
@@ -124,6 +125,26 @@ test("QQ framework link chains relocate before final validation", async () => {
     assert.equal(
       await readFile(path.join(target, "models/Library"), "utf8"),
       "QQ library",
+    );
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("stale renderer files cannot be included with the model resources", async () => {
+  const temp = await mkdtemp(path.join(tmpdir(), "momo-models-"));
+  const source = path.join(temp, "source");
+  const destination = path.join(temp, "installed");
+  try {
+    const expected = ["asr", "embedding", "resource-manifest.json"];
+    for (const name of ["asr", "embedding", "live2d"]) {
+      await mkdir(path.join(source, "models", name), { recursive: true });
+    }
+    await writeFile(path.join(source, "models/resource-manifest.json"), "{}");
+    await copyModels(source, destination);
+    assert.deepEqual(
+      (await readdir(path.join(destination, "models"))).sort(),
+      expected,
     );
   } finally {
     await rm(temp, { recursive: true, force: true });

@@ -18,7 +18,7 @@ test('blur and avatar share a 350ms clock in both directions',async({page,reques
  const fx=page.locator('.blur-presence'),content=page.locator('.blur-presence-source'),toggle=page.locator('.phone-toggle');
  for(const opening of [true,false]){
   const sample=page.waitForFunction(()=>{
-   const el=document.querySelector('.blur-presence-source'),home=document.querySelector('.live2d-home');
+   const el=document.querySelector('.blur-presence-source'),home=document.querySelector('.portrait-home');
    const running=(a:Animation)=>a.playState==='running'&&a.startTime!==null;
    const phone=el?.getAnimations().find(running),avatar=home?.getAnimations().find(running);
    if(!el||!phone||!avatar)return null;
@@ -41,9 +41,9 @@ test('blur and avatar share a 350ms clock in both directions',async({page,reques
   const grid=await page.locator('.phone-grid-defs clipPath').evaluate(el=>({count:el.children.length,top:Number(el.firstElementChild?.getAttribute('width')),bottom:Number(el.lastElementChild?.getAttribute('width'))}));
   expect(grid.count).toBeGreaterThan(100);expect(grid.top).toBe(0);expect(grid.bottom).toBeGreaterThan(0);
   await page.screenshot({path:info.outputPath(opening?'blur-in.png':'blur-out.png')});
-  await page.evaluate(()=>{for(const selector of ['.blur-presence-source','.live2d-home'])for(const a of document.querySelector(selector)!.getAnimations())a.play();});
+  await page.evaluate(()=>{for(const selector of ['.blur-presence-source','.portrait-home'])for(const a of document.querySelector(selector)!.getAnimations())a.play();});
   await expect(fx).toHaveAttribute('data-phase',opening?'visible':'hidden');
-  await expect.poll(()=>page.locator('.live2d-home').evaluate(el=>el.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
+  await expect.poll(()=>page.locator('.portrait-home').evaluate(el=>el.getAnimations().filter(a=>a.playState==='running').length)).toBe(0);
  }
  await expect(content).toBeHidden();
  await toggle.click();await expect(fx).toHaveAttribute('data-phase','visible');

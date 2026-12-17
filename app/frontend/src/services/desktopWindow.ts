@@ -15,6 +15,7 @@ export interface PermissionGuideCopy {
  revealLabel?:string;
 }
 export interface DesktopWindowBridge {
+ quit?():Promise<void>;
  chooseMinecraftInstance?(): Promise<string | null>;
  requestSystemPermission?(kind:"screen"|"input"):Promise<void>;
  openPermissionGuide?(kind:"screen"|"input",copy:PermissionGuideCopy):Promise<void>;

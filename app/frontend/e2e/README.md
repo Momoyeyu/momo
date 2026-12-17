@@ -2,7 +2,7 @@
 
 Playwright 验证 Web 的 React 界面。必须指定隔离实例的 `MOMO_E2E_BASE_URL`；禁止连接玩家正在使用的实例。用例会修改配置与连续记录，不能依靠事后删除几条记录保证安全。
 
-先按 [开发说明](../../README.md) 准备固定 Core 和离线模型，默认位置为 `frontend/public/live2d/` 与 `resources/models/`。从仓库的 `app/` 目录准备测试依赖。
+两套立绘随源码保存在 `frontend/public/portraits/`。先按[开发说明](../../README.md)在 `resources/models/` 准备离线语音与检索模型。从仓库的 `app/` 目录准备测试依赖。
 
 ```sh
 uv sync --project backend --frozen
@@ -14,9 +14,9 @@ pnpm --dir frontend exec playwright install chromium
 使用仓库内的隔离启动器：
 
 ```sh
-# 只验证启动、标题和路由（4 项），不代表完整回归通过
+# 快速验证启动、标题和路由
 node scripts/browser-e2e.mjs --smoke
-# 完整浏览器回归（含真实模型 ZIP / YAML / SQLite 备份恢复）
+# 完整浏览器回归（含立绘切换、内容模组、旧备份附件和数据库恢复）
 node scripts/browser-e2e.mjs
 ```
 

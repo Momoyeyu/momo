@@ -1,12 +1,12 @@
 import {mockEnabledMod,openModLibrary,openModSettings} from './mod-fixtures';
 import {test,expect} from './fixtures';
-import {bootChat,openExtensionTab,waitForChatReady} from './helpers';
+import {bootChat,openCustomize,waitForChatReady} from './helpers';
 
 test('cold routes stay dormant until Boot, including settings and a direct chat URL',async({page,request})=>{
   await page.goto('/#/chat');
   await expect(page.locator('.title-screen')).toBeVisible();
   expect((await (await request.get('/api/meeting')).json()).activation).toBe('dormant');
-  await openExtensionTab(page,'插件');
+  await openCustomize(page);
   await expect(page.locator('#config-customize').getByRole('button',{name:'管理模组',exact:true})).toBeVisible();
   await expect(page.locator('#config-customize .customize-library')).not.toContainText(/QQ|Minecraft/);
   await expect(page.getByRole('dialog',{name:'QQ 账号设置',exact:true})).toHaveCount(0);

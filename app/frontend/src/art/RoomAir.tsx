@@ -1,5 +1,5 @@
 import {memo, type CSSProperties} from 'react';
-import type {RoomPhase} from '../live2d/roomTime';
+import type {RoomPhase} from '../stage/roomTime';
 import './room-air.css';
 
 // Positions are registered to the 1672 × 941 room plate. Only the built-in

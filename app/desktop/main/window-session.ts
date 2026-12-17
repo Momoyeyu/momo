@@ -1,4 +1,4 @@
-import { dialog, ipcMain, screen, type BrowserWindow } from "electron";
+import { app, dialog, ipcMain, screen, type BrowserWindow } from "electron";
 import {
   DesktopChannel,
   type RuntimeConnection,
@@ -33,6 +33,7 @@ export function configureWindow(
   const handle = desktopIpc(ipcMain, () =>
     window.isDestroyed() ? undefined : window.webContents,
   );
+  handle(DesktopChannel.Quit, 0, () => app.quit());
   handle(DesktopChannel.GetRuntime, 0, getRuntime);
   handle(DesktopChannel.GetWindowState, 0, () => modes.getState());
   handle(DesktopChannel.ChooseMinecraftInstance, 0, async () => {

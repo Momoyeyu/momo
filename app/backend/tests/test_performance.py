@@ -1,5 +1,7 @@
 """ACT stream: chunk boundaries, invalid controls and independent channels."""
 
+import pytest
+
 from app.services import prompt_projection
 from app.core.performance import ActStream
 from app.core.sentences import SentenceStream
@@ -16,12 +18,12 @@ def parse(text, size=1):
 
 
 def test_act_is_removed_from_text_for_any_chunk_size():
-    source = '前😊<|ACT {"expression":{"name":"happy","intensity":0.8},"motion":"TapBody/0"}|>后。'
+    source = '前😊<|ACT {"expression":{"name":"happy","intensity":0.8},"motion":"show-letter"}|>后。'
     for size in (1, 2, 7, len(source)):
         plain, acts = parse(source, size)
         assert plain == "前😊后。"
         assert acts == [
-            {"expression": {"name": "happy", "intensity": 0.8}, "motion": "TapBody/0"}
+            {"expression": {"name": "happy", "intensity": 0.8}, "motion": "show-letter"}
         ]
 
 
@@ -67,22 +69,27 @@ def test_sentence_cues_keep_codepoint_offsets_and_control_only_tail():
         whole = result
 
 
-def test_prompt_uses_only_runtime_catalog_not_stored_avatar():
-    from app.core.state import normalize_state
-    from app.services.prompt import build_system_prompt
-
-    state = normalize_state({})
-    assert "ACT" not in build_system_prompt(state, [])
-    catalog = {
-        "avatarId": "fallback",
-        "revision": "r1",
-        "expressions": [{"name": "happy", "desc": "开心"}],
-        "motions": [],
+def _presentation():
+    return {
+        "avatarId": "momo-k1", "revision": "r1",
         "expressionState": {"name": None, "intensity": 0},
     }
-    prompt = build_system_prompt(state, [], catalog)
-    assert "<|ACT " in prompt and "happy" in prompt and "开心" in prompt
-    assert "Idle/4" not in prompt
+
+
+def test_character_cues_use_only_fixed_names_and_keep_valid_channels():
+    from app.core.performance import allowed_act
+    from app.contracts.portraits import FACES, GESTURES, PORTRAITS
+
+    for avatar_id in PORTRAITS:
+        view = {**_presentation(), "avatarId": avatar_id}
+        for name in FACES:
+            for motion in GESTURES:
+                act = {"expression": {"name": name, "intensity": 0.5}, "motion": motion}
+                assert allowed_act(act, view) == act
+        mixed = {"expression": {"name": "unknown"}, "motion": "unknown", "mood": "quiet", "extra": "untrusted"}
+        assert allowed_act(mixed, view) == {"mood": "quiet"}
+        assert allowed_act({"expression": None, "motion": "unknown"}, view) == {"expression": None}
+    assert allowed_act({"music": "next"}, {"avatarId": "untrusted"}) == {}
 
 
 def test_control_only_round_is_not_written_as_empty_history(monkeypatch):
@@ -93,14 +100,7 @@ def test_control_only_round_is_not_written_as_empty_history(monkeypatch):
         yield {"type": "text", "delta": '<|ACT {"expression":null}|>'}
 
     monkeypatch.setattr(llm, "chat_stream", fake)
-    catalog = {
-        "avatarId": "a",
-        "revision": "r",
-        "expressions": [],
-        "motions": [],
-        "expressionState": {"name": None, "intensity": 0},
-    }
-    events = list(turn.run_turn("你好", catalog))
+    events = list(turn.run_turn("你好", _presentation()))
     assert events[0]["text"] == "" and events[0]["cues"][0]["expression"] is None
     # Controls alone do not constitute a spoken reply or keep an unanswered input.
     assert checkpoint.live_messages() == []
@@ -116,7 +116,7 @@ def test_surrounding_whitespace_does_not_erase_control_only_output():
 
 def test_performance_reminder_precedes_input_without_replaying_stored_history():
     from app.core.state import normalize_state
-    from app.services import checkpoint, turn
+    from app.services import checkpoint
 
     checkpoint.begin_turn("before", checkpoint.generation(), "")
     checkpoint.append_sentence("previous plain reply", checkpoint.generation(), "")
@@ -125,14 +125,7 @@ def test_performance_reminder_precedes_input_without_replaying_stored_history():
         "previous plain reply",
         checkpoint.generation(),
     )
-    catalog = {
-        "avatarId": "a",
-        "revision": "r",
-        "expressions": [{"name": "happy", "desc": "开心"}],
-        "motions": [],
-        "expressionState": {"name": None, "intensity": 0},
-    }
-    messages = prompt_projection.build_messages(normalize_state({}), "now", catalog)
+    messages = prompt_projection.build_messages(normalize_state({}), "now", _presentation())
     assert all(message["role"] != "assistant" for message in messages)
     reminder = next(i for i, message in enumerate(messages) if message["role"] == "system" and "Live performance mode remains active" in message["content"])
     assert reminder < len(messages) - 1
@@ -142,34 +135,33 @@ def test_performance_reminder_precedes_input_without_replaying_stored_history():
     assert checkpoint.live_messages()[-1]["text"] == "previous plain reply"
 
 
-def test_catalog_keeps_visual_fact_separate_from_context_and_uses_file_ids():
-    from app.api.chat import ControlIn
-    from app.core.state import normalize_state
-    from app.services.prompt import build_system_prompt
+@pytest.mark.parametrize("overrides", [
+    {"avatarId": "imported"}, {"revision": ""},
+    {"motions": [{"name": "show-letter", "desc": "untrusted"}]},
+    {"expressions": []},
+    {"expressionState": {"name": "unknown"}},
+    {"expressionState": {"name": "happy", "intensity": True}},
+    {"expressionState": {"intensity": 1.1}},
+    {"expressionState": {"intensity": -1}},
+    {"expressionState": {"desc": "untrusted"}},
+])
+def test_all_entrypoints_reject_untrusted_presentation(overrides):
+    from app.api.chat import ChatIn, PresentationIn, ScreenReactionIn
+    from app.api.onboarding import OpeningIn
+    from pydantic import ValidationError
 
-    control = ControlIn(
-        name="motions/wave.motion3.json",
-        label="挥手",
-        desc="右手抬起左右摆动",
-        context="欢迎；安慰时避免",
-        duration=2.5,
-    )
-    catalog = {
-        "avatarId": "a",
-        "revision": "r",
-        "expressions": [],
-        "motions": [control.model_dump()],
-        "expressionState": {"name": None, "intensity": 0},
-    }
-    prompt = build_system_prompt(normalize_state({}), [], catalog)
-    assert "visual appearance" in prompt and "usage context" in prompt
-    assert "右手抬起左右摆动" in prompt and "欢迎；安慰时避免" in prompt
-    assert "motions/wave.motion3.json" in prompt
+    view = _presentation()
+    assert PresentationIn.model_validate(view).model_dump() == view
+    client = {"clientId": "fixture", "leaseId": "fixture"}
+    for request, fields in [(ChatIn, client), (OpeningIn, client), (ScreenReactionIn, {**client, "generation": 1})]:
+        request.model_validate({**fields, "presentation": view})
+        with pytest.raises(ValidationError):
+            request.model_validate({**fields, "presentation": {**view, **overrides}})
 
 
 def test_music_mood_is_bounded_and_not_spoken():
     from app.core.performance import allowed_act
-    presentation={'expressions':[], 'motions':[]}
+    presentation = _presentation()
     for mood in ('neutral','bright','quiet','comfort'):
         plain, acts=parse('<|ACT {"mood":"'+mood+'"}|>I am here.')
         assert plain=='I am here.' and acts==[{'mood':mood}]
@@ -183,7 +175,7 @@ def test_explicit_music_commands_are_bounded_local_and_hidden():
     from app.core.performance import allowed_act, MUSIC_COMMANDS
     from app.services.prompt import build_system_prompt
     from app.core.state import normalize_state
-    presentation = {'expressions': [], 'motions': []}
+    presentation = _presentation()
     for command in MUSIC_COMMANDS:
         plain, acts = parse('<|ACT {"music":"'+command+'"}|>Okay.')
         assert plain == 'Okay.' and acts == [{'music': command}]
@@ -194,3 +186,64 @@ def test_explicit_music_commands_are_bounded_local_and_hidden():
     prompt = build_system_prompt(normalize_state({}), [], presentation)
     assert 'You CAN control' in prompt and '"music":"next"' in prompt
     assert 'You CAN control' not in build_system_prompt(normalize_state({}), [], None)
+
+
+def test_act_does_not_lose_dialogue_after_bad_numeric_channels():
+    huge = "9" * 500
+    text = 'A<|ACT {"expression":{"name":"concern","duration":' + huge + '},"motion":"open-journal"}|>B'
+    assert parse(text) == ("AB", [{"motion": "open-journal"}])
+
+
+@pytest.mark.parametrize("avatar_id", ["momo-k1", "momo-k2"])
+def test_scripted_opening_uses_builtin_cues_without_a_catalog(avatar_id):
+    from app.core import state
+    from app.services import onboarding
+
+    profile = state.load()
+    profile["settings"]["llm"] = {"url": "https://example.test", "model": "test", "key": ""}
+    state.write_state(profile)
+    opening = onboarding.opening({**_presentation(), "avatarId": avatar_id})
+    assert [row["cues"][0]["expression"]["name"] for row in opening] == ["happy", "curious"]
+
+
+def test_prompt_refresh_replaces_the_current_face_without_replaying_client_fields():
+    from app.core.state import normalize_state
+    view = _presentation()
+    view["expressionState"] = {"name": "concern", "intensity": 0.75, "desc": "untrusted face"}
+    conversation = prompt_projection.build_messages(normalize_state({}), "go on", view)
+    for compact in (False, True):
+        conversation.compact_performance = compact
+        conversation.refresh()
+        system = "\n".join(message["content"] for message in conversation if message["role"] == "system")
+        assert system.count("Current face: concern, intensity 0.75") == 1
+        assert system.count("# Performance direction") == 1
+        assert "untrusted face" not in system
+
+
+@pytest.mark.parametrize('width', [1, 2, 5, 64])
+def test_closing_bracket_without_pipe_keeps_the_following_spoken_words(width):
+    # Observed from a local provider. The whole line used to disappear.
+    face = '{"expression":{"name":"happy"}}'
+    raw = '<|ACT ' + face + '>你回来啦！<|ACT {"motion":"show-letter"}|>有你的信。'
+    assert parse(raw, width) == (
+        "你回来啦！有你的信。",
+        [{"expression": {"name": "happy", "intensity": 1.0}}, {"motion": "show-letter"}],
+    )
+    assert parse('甲<|ACT {"x":"}>","expression":null}|>乙', width) == (
+        "甲乙", [{"expression": None}],
+    )
+
+
+@pytest.mark.parametrize("width", [1, 2, 7, 80])
+def test_short_direction_has_a_closed_vocabulary_and_never_becomes_speech(width):
+    from app.contracts.portraits import FACES, GESTURES
+
+    for face in FACES:
+        for prop in GESTURES:
+            source = f"<|ACT {face}|>嗨，<|ACT {prop}|>你看。<|ACT neutral|>"
+            assert parse(source, width) == (
+                "嗨，你看。",
+                [{"expression": {"name": face, "intensity": 1}}, {"motion": prop}, {"expression": None}],
+            )
+    assert parse("<|ACT shy>谢谢！", width) == ("谢谢！", [{"expression":{"name":"shy", "intensity":1.0}}])
+    assert parse("A<|ACT unrecognized|>B<|ACT music|>C", width) == ("ABC", [])

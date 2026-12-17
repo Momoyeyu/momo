@@ -36,7 +36,6 @@ function packageIgnore(root) {
   }
   for (const file of [
     "/package.json",
-    "/migration/web-source.json",
     "/desktop/assets/icon.png",
     "/desktop/permission-guide/index.html",
     "/frontend/dist",
@@ -52,6 +51,12 @@ function packageIgnore(root) {
     const name = file.replaceAll("\\", "/").replace(/\/+$/, "");
     if (shipped.has(name)) return false;
     if (!name.startsWith("/frontend/dist/")) return true;
+    // A checkout may still contain obsolete, untracked static assets.
+    if (
+      name.startsWith("/frontend/dist/live2d/") ||
+      name === "/frontend/dist/live2d"
+    )
+      return true;
     // Lossless audio is staged by afterCopy. OST mixes and the listening
     // page are distributed only through the web build.
     return /^\/frontend\/dist\/audio\/(listen\.html|[^/]+-ost\.mp3|[^/]+\.wav)$/.test(

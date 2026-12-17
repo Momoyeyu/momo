@@ -74,7 +74,7 @@ def test_local_turn_does_not_inherit_previous_channel_or_lose_controls(monkeypat
 
 
 def test_remote_channel_never_enables_live_performance_even_for_owner(monkeypatch):
-    presentation = {"expressions": [{"name": "happy", "desc": "smile"}], "motions": [],
+    presentation = {"avatarId": "momo-k2", "revision": "1",
                     "expressionState": {"name": None, "intensity": 0}}
     messages, _ = capture(monkeypatch, presentation=presentation)
     text = "\n".join(m["content"] for m in messages if m["role"] == "system")

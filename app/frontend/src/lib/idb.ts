@@ -1,6 +1,5 @@
-// 用户导入的 Live2D ZIP 存入 IndexedDB，设置服务只记录形象元数据。
-// 浏览器外（测试环境）所有调用静默降级为 miss/no-op。
-
+// Previous releases stored opaque files in IndexedDB. Only full backup and
+// restore can access them. The stage never opens the store or decodes them.
 const DB_NAME = "momo-web";
 const DB_VERSION = 1;
 const STORE = "avatars";
@@ -22,53 +21,12 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function run<T>(
-  mode: IDBTransactionMode,
-  op: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  return openDb().then(
-    (db) =>
-      new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(STORE, mode);
-        const req = op(tx.objectStore(STORE));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error ?? new Error("idb op failed"));
-      }),
-  );
-}
-
-/** 存模型 zip；key = avatar id。 */
-export async function putBlob(key: string, blob: Blob): Promise<void> {
-  if (!hasIdb()) return;
-  await run("readwrite", (s) => s.put(blob, key));
-}
-
-export async function getBlob(key: string): Promise<Blob | null> {
-  if (!hasIdb()) return null;
-  try {
-    const v = await run<Blob | undefined>("readonly", (s) => s.get(key));
-    return v ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export async function deleteBlob(key: string): Promise<void> {
-  if (!hasIdb()) return;
-  try {
-    await run("readwrite", (s) => s.delete(key));
-  } catch {
-    // 清理失败无妨：孤儿 blob 只占磁盘，不影响逻辑
-  }
-}
-
-/** Wait for transaction completion so a failed model import cannot partially commit. */
 export async function allBlobs(): Promise<Record<string, Blob>> {
   if (!hasIdb()) return {};
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readonly');
-    const result: Record<string, Blob> = {};
+    const result: Record<string, Blob> = Object.create(null);
     const cursor = tx.objectStore(STORE).openCursor();
     cursor.onsuccess = () => {
       const row = cursor.result;

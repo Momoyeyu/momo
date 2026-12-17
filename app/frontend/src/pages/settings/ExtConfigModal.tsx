@@ -1,5 +1,3 @@
-
-
 import { useRef, useState } from "react";
 import type { McpExtension } from "../../lib/types";
 import { useT } from "../../i18n";
@@ -50,6 +48,7 @@ function KvEditor({
         <div className="kv-row" key={i}>
           <input
             className="kv-key"
+            aria-label={t("settings.extKvKey")} spellCheck={false}
             value={k}
             placeholder={t("settings.extKvKey")}
             onChange={(e) => setPair(i, e.target.value, v)}
@@ -57,11 +56,12 @@ function KvEditor({
           <span className="kv-eq">=</span>
           <input
             className="kv-val"
+            aria-label={t("settings.extKvVal")} spellCheck={false}
             value={v}
             placeholder={t("settings.extKvVal")}
             onChange={(e) => setPair(i, k, e.target.value)}
           />
-<IconButton
+            <IconButton
               icon="trash"
               size="sm"
               danger
@@ -147,7 +147,7 @@ export default function ExtConfigModal({
     <Modal onClose={onClose} className="ext-modal" label={t("settings.extCfgTitle")}>
         <header className="ext-modal-head settings-dialog-heading">
           <DialogBackButton onClick={onClose}/>
-          <h3 className="opt-group">{t("settings.extCfgTitle")}</h3>
+          <h3>{t("settings.extCfgTitle")}</h3>
         </header>
         {mode==="edit" && <div className="settings-view-tabs" role="group" aria-label={t("settings.extCfgTitle")}>
           <Button aria-pressed={view === "form"} onClick={() => {fileRead.current++; setView("form");}}>{t("settings.extManual")}</Button>
@@ -181,16 +181,15 @@ export default function ExtConfigModal({
         <div className="opt-list">
           <FieldRow label={t("settings.extName")} required>
             <input
+              aria-label={t("settings.extName")} spellCheck={false} aria-required
               value={form.name}
               placeholder={t("settings.extNamePh")}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            {!form.name.trim() && (
-              <span className="probe-err">{t("settings.required")}</span>
-            )}
           </FieldRow>
           <FieldRow label={t("settings.extTransport")}>
             <Select
+              label={t("settings.extTransport")}
               value={form.transport}
               options={[
                 {
@@ -215,18 +214,16 @@ export default function ExtConfigModal({
             <>
               <FieldRow label={t("settings.extCommand")} required>
                 <input
-                  className={form.command.trim() ? undefined : "invalid"}
+                  aria-label={t("settings.extCommand")} spellCheck={false} aria-required
                   value={form.command}
                   placeholder={t("settings.extCommandPh")}
                   onChange={(e) => patch({ command: e.target.value })}
                 />
-                {!form.command.trim() && (
-                  <span className="probe-err">{t("settings.required")}</span>
-                )}
               </FieldRow>
               <FieldRow label={t("settings.extArgs")} hint={t("settings.extArgsHint")}>
                 <input
                   aria-invalid={!validArgs}
+                  aria-label={t("settings.extArgs")} spellCheck={false}
                   value={form.argsText}
                   placeholder={t("settings.extArgsPh")}
                   onChange={(e) => patch({ argsText: e.target.value })}
@@ -246,17 +243,12 @@ export default function ExtConfigModal({
               <FieldRow label={t("settings.extEndpoint")} required>
                 <input
                   className={endpointErr ? "invalid" : undefined}
+                  aria-label={t("settings.extEndpoint")} spellCheck={false} aria-required
                   value={form.endpoint}
                   placeholder={t("settings.extEndpointPh")}
                   onChange={(e) => patch({ endpoint: e.target.value })}
                 />
-                {endpointErr ? (
-                  <span className="probe-err">{t("settings.invalidUrl")}</span>
-                ) : (
-                  !form.endpoint.trim() && (
-                    <span className="probe-err">{t("settings.required")}</span>
-                  )
-                )}
+                {endpointErr && <span className="probe-err" role="alert">{t("settings.invalidUrl")}</span>}
               </FieldRow>
               <FieldRow label={t("settings.extHeaders")} top>
                 <KvEditor

@@ -31,30 +31,21 @@ for (const lang of ['zh', 'en', 'ja']) {
   });
 }
 
-test('resource editor supports custom checks, both lists, and keyboard close', async ({ page, request }) => {
-  const state = await (await request.get('/api/state')).json();
-  state.settings.general = { ...state.settings.general, lang: 'zh', voiceInput: false };
-  await page.route('**/api/state', route => route.fulfill({ json: state }));
+test("a print reacts without changing clothes, opening an editor or requesting motion under reduced motion", async ({page}) => {
+  await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/#/settings');
-  await page.locator('.config-index').getByRole('button', { name: '定制', exact: true }).click();
-  await page.getByRole('button', { name: '管理形象', exact: true }).click();
-  const card = page.locator('[data-appearance="builtin"] .avatar-row');
-  await card.click();
-  const dialog = page.getByRole('dialog', { name: /表情与动作/ });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.avatar-res-row')).toHaveCount(4);
-  await dialog.getByRole('button', { name: /动作\s*10/ }).click();
-  await expect(dialog.locator('.avatar-res-row')).toHaveCount(10);
-  const checkbox = dialog.getByRole('checkbox').first();
-  const before = await checkbox.isChecked();
-  await checkbox.focus();
-  await page.keyboard.press('Space');
-  await expect(checkbox).toBeChecked({ checked: !before });
-  await page.setViewportSize({ width: 800, height: 450 });
-  const last = dialog.locator('.avatar-res-row').last();
-  await last.scrollIntoViewIfNeeded();
-  await expect(last).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '返回', exact: true })).toBeInViewport();
-  await page.keyboard.press('Escape');
-  await expect(dialog).not.toBeVisible();
+  await page.locator('[aria-controls=config-customize]').click();
+  const button = page.locator('[data-appearance=momo-k2]');
+  const selection = await button.getAttribute('aria-pressed');
+  await button.locator('.portrait-print').hover();
+  await expect(button.locator('.portrait-greeting')).toHaveCount(0);
+  await page.mouse.move(4,4);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const print = button.locator('.portrait-print');
+  await print.hover();
+  await expect(print.locator('.portrait-greeting')).toHaveCSS('opacity','1');
+  await page.mouse.move(4,4);
+  await expect(print.locator('.portrait-greeting')).toHaveCSS('opacity','0');
+  await expect(button).toHaveAttribute('aria-pressed',selection!);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });

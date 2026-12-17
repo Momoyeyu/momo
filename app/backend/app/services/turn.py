@@ -9,6 +9,7 @@ from ..core import db, mcp
 from ..core.reply_boundaries import continuation_text
 from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
+from ..contracts.portraits import on_stage
 from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, vision
 from .capability import TOOLS, builtin_names, run_call
 from .reply_presentation import ReplyPresenter
@@ -520,9 +521,12 @@ def react(
                             state["settings"]["general"].update(general)
                             if "avatarId" in patch:
                                 state["avatarId"] = patch["avatarId"]
-                                presenter.presentation = None
-                                if isinstance(messages, prompt_projection.ContextMessages):
-                                    messages.presentation = None
+                                # An outfit swap keeps the actor, expression and revision.
+                                # Never create a stage for a headless turn.
+                                if on_stage(presenter.presentation):
+                                    presenter.presentation = {**presenter.presentation, "avatarId": patch["avatarId"]}
+                                    if isinstance(messages, prompt_projection.ContextMessages):
+                                        messages.presentation = presenter.presentation
                             refresh_preferences |= "avatarId" in patch or any(key in general for key in preferences_tools.LANGUAGE_KEYS)
                             yield event
                         settings_events.clear()

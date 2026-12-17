@@ -1,25 +1,48 @@
-import {useState, type ReactNode} from 'react';
+import type {ReactNode} from 'react';
+import Button from '../../ui/Button';
 import Modal from '../../ui/Modal';
-import FieldRow from '../../ui/FieldRow';
 import DialogBackButton from '../../ui/DialogBackButton';
-import IconButton from '../../ui/IconButton';
+import Icon from '../../ui/Icon';
+import Hint from '../../ui/Hint';
 import type {IconName} from '../../ui/icons';
 
-export default function ConfigAction({label, action, icon = 'gear', value, model, children}: {
-  label: string; action: string; icon?: IconName; value?: string; model?: 'LLM' | 'TTS'; children?: ReactNode;
+interface Entry {
+  label: string;
+  action: string;
+  icon?: IconName;
+  value?: string;
+  model?: 'LLM' | 'TTS';
+}
+
+export function SettingsEntry({label, action, icon = 'gear', value, model, onClick, disabled}: Entry & {
+  onClick: () => void; disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  const trigger = <IconButton icon={icon} label={action} tip={action} sound="tap" onClick={() => setOpen(true)}/>;
+  return <Button className={'settings-entry' + (model ? ' config-model-row' : '')}
+    data-model={model} aria-label={action} aria-description={value || undefined} aria-haspopup="dialog"
+    disabled={disabled} onClick={onClick}>
+    {model && <b>{model}</b>}
+    <span className="opt-label">{label}</span>
+    <span className="config-value" title={value}>{value}</span>
+    <Icon name={icon}/>
+  </Button>;
+}
+
+export default function ConfigAction({children, hint, open, onChange, ...entry}: Entry & {
+  children: ReactNode;
+  hint?: string;
+  open: boolean;
+  onChange: (open: boolean) => void;
+}) {
+  const close = () => onChange(false);
   return <>
-    {model ? <div className="config-model-row">
-      <b>{model}</b><span>{label}</span><span className="config-value" title={value}>{value}</span>{trigger}
-    </div> : <FieldRow label={label}>
-      {value && <span className="config-value" title={value}>{value}</span>}
-      {trigger}
-    </FieldRow>}
-    {open && <Modal label={label} className="config-modal" onClose={close}>
-      <header className="config-modal-head settings-dialog-heading"><DialogBackButton onClick={close}/><h2>{label}</h2></header>
+    <SettingsEntry {...entry} onClick={() => onChange(true)}/>
+    {open && <Modal label={entry.label} className="config-modal" onClose={close}>
+      <header className="config-modal-head settings-dialog-heading">
+        <DialogBackButton onClick={close}/>
+        <h2>{entry.label}</h2>
+        {hint && <Hint text={hint} side="down"/>}
+        {entry.model && <b aria-hidden="true">{entry.model}</b>}
+      </header>
       <div className="config-modal-body">{children}</div>
     </Modal>}
   </>;

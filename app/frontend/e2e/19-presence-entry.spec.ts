@@ -3,22 +3,38 @@ import {writeFile} from 'node:fs/promises';
 
 type GlyphFrame={cells:number;painted:boolean;png:string};
 
-async function fixture(page: Page, lang = 'zh') {
+async function desktop(page: Page, baseURL: string, quit = async () => {}) {
+  await page.exposeFunction('quitForTest', quit);
+  await page.addInitScript(baseUrl => {
+    window.momoDesktop = {
+      getRuntime: async () => ({baseUrl,token:'isolated-title'}),
+      getWindowState: async () => ({mode:'chat',clickThrough:false}),
+      setWindowMode: async mode => ({mode,clickThrough:false}),
+      onWindowStateChanged: () => () => {},
+      quit: () => (window as Window & {quitForTest():Promise<void>}).quitForTest(),
+    };
+  }, baseURL);
+}
+
+async function fixture(page: Page, lang = 'zh', phase = 'completed') {
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
+    if(path==='/api/intro')return route.fulfill({json:{phase,configurationValid:phase==='completed',languageConfirmed:true}});
     if(path.startsWith('/api/meeting/'))return route.fulfill(path.endsWith('/leave')?{status:204}:{json:{leaseId:'visual-lease',epoch:1,expiresIn:60}});
     if (!['/api/state','/api/onboarding','/api/life/history','/api/life/live','/api/memories'].includes(path)) return route.continue();
     if (request.method() !== 'GET') return route.fulfill({status:204});
     const json = path === '/api/state' ? {settings:{general:{lang,voiceInput:false},llm:{url:'https://fixture.test',key:'',model:'fixture'}}}
       : path === '/api/onboarding' ? {stage:'completed',configured:true}
       : path === '/api/life/history' ? {messages:[],summary:'',hasMore:false,nextBefore:null} : [];
-    await route.fulfill({json});
+    const headers=path==='/api/state'?{'x-momo-settings-revision':'1'}:undefined;
+    await route.fulfill({json,headers});
   });
   await page.goto('/');
   await expect(page.locator('.title-screen')).toBeVisible();
 }
 
-test('Boot shows pending feedback in place and restores both actions after a failure',async({page})=>{
+test('Boot shows pending feedback in place and restores all desktop actions after a failure',async({page,baseURL})=>{
+  await desktop(page,baseURL!);
   await page.emulateMedia({reducedMotion:'reduce'});
   await fixture(page);
   let rejectBoot:(()=>void)|undefined;
@@ -28,6 +44,7 @@ test('Boot shows pending feedback in place and restores both actions after a fai
   },{times:1});
   const boot=page.locator('[data-intro=boot]');
   const settings=page.locator('.title-menu [data-intro=settings]');
+  const quit=page.locator('.title-menu [data-intro=quit]');
   const layout=()=>page.locator('.title-menu button').evaluateAll(buttons=>buttons.map(button=>{
     const {offsetLeft,offsetTop,offsetWidth,offsetHeight}=button as HTMLButtonElement;
     return {offsetLeft,offsetTop,offsetWidth,offsetHeight};
@@ -39,6 +56,7 @@ test('Boot shows pending feedback in place and restores both actions after a fai
   await expect(boot).toHaveAttribute('aria-busy','true');
   await expect(page.locator('.title-boot-status')).toHaveText('正在启动 momo…');
   await expect(settings).toBeDisabled();
+  await expect(quit).toBeDisabled();
   await expect(boot.locator('svg')).toHaveCSS('animation-name','none');
   expect(await layout()).toEqual(bounds);
   await expect.poll(()=>typeof rejectBoot).toBe('function');
@@ -46,17 +64,105 @@ test('Boot shows pending feedback in place and restores both actions after a fai
   await expect(boot).toHaveAccessibleName('启动 boot');
   await expect(boot).toBeEnabled();
   await expect(settings).toBeEnabled();
+  await expect(quit).toBeEnabled();
   await expect(page.getByRole('alert')).toContainText('重试');
   await boot.click();
   await expect(page.locator('.input-row input')).toBeEditable();
 });
 
-for (const lang of ['zh','en','ja']) {
-  test(`title keeps ${lang} controls below the brand and clear of the right silhouette`, async ({page},info) => {
+async function pendingEdit(page: Page) {
+  let finishSave!: () => void;
+  const saved = new Promise<void>(resolve => {finishSave=resolve;});
+  const patch=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/state' && req.method()==='PATCH');
+  await page.route('**/api/state',async route=>{
+    if (route.request().method()!=='PATCH') return route.fallback();
+    await saved;
+    await route.fulfill({status:204,headers:{'x-momo-settings-revision':'2'}});
+  });
+  const showStatus=await page.evaluate(async()=>{
+    const store = await import('/src/lib/store.ts');
+    const showStatus=!store.getSettings().general.showStatus;
+    store.updateGeneral({showStatus});
+    return showStatus;
+  });
+  return {finishSave,patch,showStatus};
+}
+
+test('desktop quit waits for autosave, blocks double activation and recovers from a rejected request',async({page,baseURL})=>{
+  let requests = 0;
+  await desktop(page,baseURL!,async () => {
+    if (++requests === 1) throw new Error('Quit unavailable');
+  });
+  await fixture(page);
+  const quit=page.getByRole('button',{name:'退出',exact:true});
+  await expect(quit).toBeEnabled();
+  const {finishSave,patch,showStatus}=await pendingEdit(page);
+  await quit.click();
+  expect((await patch).postDataJSON()).toEqual({general:{showStatus}});
+  await expect(quit).toHaveAttribute('aria-busy','true');
+  await expect(page.locator('.title-menu :disabled')).toHaveCount(3);
+  await quit.evaluate(button => (button as HTMLButtonElement).click());
+  expect(requests).toBe(0);
+  finishSave();
+  await expect(page.getByRole('alert')).toHaveText('退出未完成，请重试。');
+  expect(requests).toBe(1);
+  await expect(page.locator('.title-menu :enabled')).toHaveCount(3);
+  await quit.press('Enter');
+  await expect.poll(()=>requests).toBe(2);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('returning to the title cannot revive an abandoned desktop quit',async({page,baseURL})=>{
+  let requests=0;
+  await desktop(page,baseURL!,async()=>{requests++;});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await fixture(page);
+  const quit=page.getByRole('button',{name:'退出',exact:true});
+  await expect(quit).toBeEnabled();
+  const {finishSave,patch}=await pendingEdit(page);
+  await quit.click();
+  await patch;
+  await expect(quit).toHaveAttribute('aria-busy','true');
+  await page.evaluate(()=>{location.hash='#/settings';});
+  await expect(page.locator('.title-screen')).toHaveCount(0);
+  await page.goBack();
+  await expect(quit).toBeEnabled();
+  finishSave();
+  await page.evaluate(async()=>{await (await import('/src/lib/store.ts')).flushPendingState();});
+  expect(requests).toBe(0);
+  await quit.press('Space');
+  await expect.poll(()=>requests).toBe(1);
+});
+
+test('desktop quit is reachable by keyboard and pointer in the first-run guide',async({page,baseURL},info)=>{
+  let requests = 0;
+  await desktop(page,baseURL!,async () => { requests++; });
+  await page.setViewportSize({width:640,height:360});
+  await fixture(page,'zh','setup');
+  await expect(page.locator('.intro-guide[data-step=settings]')).toHaveAttribute('data-ready','true');
+  const quit=page.getByRole('button',{name:'退出',exact:true});
+  await expect(page.locator('.title-menu [data-intro=boot]')).toHaveAttribute('inert','');
+  await page.locator('.title-menu [data-intro=settings]').focus();
+  await page.keyboard.press('Tab');
+  await expect(quit).toBeFocused();
+  const guide=page.locator('.intro-guide');
+  await expect.poll(async()=> (await guide.boundingBox())!.x).toBeGreaterThan(
+    await page.locator('.title-menu').evaluate(el=>el.getBoundingClientRect().right));
+  await page.screenshot({path:info.outputPath('first-run-quit.png')});
+  await quit.click();
+  await expect.poll(()=>requests).toBe(1);
+});
+
+for (const [lang,label] of [['zh','退出'],['en','Quit'],['ja','終了']]) {
+  test(`title keeps ${lang} controls below the brand and clear of the right silhouette`, async ({page,baseURL},info) => {
+    await desktop(page,baseURL!);
     await fixture(page,lang);
     await expect.poll(() => page.locator('.title-menu .menu-item').last().evaluate(element=>Number(getComputedStyle(element).opacity))).toBe(1);
-    for (const width of [960,1280]) {
-      await page.setViewportSize({width,height:800});
+    await expect(page.getByRole('button',{name:label,exact:true})).toBeVisible();
+    await expect.poll(()=>page.locator('.terminal-output').textContent()).toBe(
+      await page.locator('.title-tagline').getAttribute('aria-label'));
+    for (const [width,height] of [[640,360],[960,540],[960,800],[1920,1080],[1280,800]]) {
+      await page.setViewportSize({width,height});
       const layout = await page.evaluate(() => {
         const rect = (selector:string) => document.querySelector(selector)!.getBoundingClientRect();
         const brand=rect('.title-brand'),menu=rect('.title-menu'),art=rect('.title-presence'),tagline=rect('.title-tagline'),stage=rect('.app-stage');
@@ -68,6 +174,7 @@ for (const lang of ['zh','en','ja']) {
       expect(layout.menuRight).toBeLessThan(layout.artLeft);
       expect(layout.menuBottom).toBeLessThan(layout.stageBottom-16);
       expect(layout.taglineLeft).toBeGreaterThan(layout.brandLeft+30);
+      if(width===640)await page.screenshot({path:info.outputPath(`title-compact-${lang}.png`)});
     }
     await page.screenshot({path:info.outputPath(`title-left-menu-${lang}.png`)});
   });

@@ -102,8 +102,8 @@
 .phone-field svg{position:relative;display:block;width:100%;overflow:visible}
 .phone-paper-plane{transition:transform .45s var(--phone-motion-ease)}
 .phone-home:has(.phone-app:is(:hover,:focus-visible)) .phone-paper-plane{transform:translate(5px,-4px)}
-.live2d-home{transition:translate var(--phone-motion-duration) var(--phone-motion-ease)}
-.app-stage[data-phone-present="true"] .live2d-home{translate:-11% 0}
+.portrait-home{transition:translate var(--phone-motion-duration) var(--phone-motion-ease)}
+.app-stage[data-phone-present="true"] .portrait-home{translate:-11% 0}
 .dialog-drawer{position:absolute;inset:0;pointer-events:none;transform:translateY(0);transition:transform var(--phone-motion-duration) var(--phone-motion-ease)}
 .chat-page.has-phone .dialog-drawer{transition-delay:0s;transform:translateY(var(--drawer-travel,236px))}
 .dialog-drawer .dialog-box{overflow:visible}
@@ -236,7 +236,7 @@
 }
 @container (max-width:186px){.phone-wallpaper{--clearance:31%}}
 @media(prefers-reduced-motion:reduce){
- .phone-surface,.live2d-home,.dialog-drawer,.dialog-reopen,.phone-app-icon,.phone-surface .phone-nav,
+ .phone-surface,.portrait-home,.dialog-drawer,.dialog-reopen,.phone-app-icon,.phone-surface .phone-nav,
  .phone-home-bar,.phone-paper-plane,.phone-dial-trigger .phone-dial-marks{transition:none}
  .phone-home:has(.phone-app:is(:hover,:focus-visible)) .phone-paper-plane,
  .phone-app:is(:hover,:focus-visible) .phone-app-icon{transform:none}

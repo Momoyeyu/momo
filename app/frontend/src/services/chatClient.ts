@@ -60,7 +60,8 @@ export function interrupt(
 import type {
   PerformanceCue,
   PresentationSnapshot,
-} from "../live2d/performanceTypes";
+} from "../stage/performanceTypes";
+import { isPortrait } from "../../../contracts/portraits";
 import type { SettingsReceipt } from "../lib/types";
 
 export interface SentenceIdentity {
@@ -146,7 +147,7 @@ function parseSettingsReceipt(
     t: "settings_changed",
     patch: {
       ...(Object.keys(general).length ? { general } : {}),
-      ...(typeof avatarId === "string" ? { avatarId } : {}),
+      ...(isPortrait(avatarId) ? { avatarId } : {}),
     },
     ...(extensionsChanged === true ? { extensionsChanged: true } : {}),
   };

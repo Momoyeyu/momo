@@ -1,3 +1,5 @@
+import type { PortraitId } from "./portraits";
+
 /** Renderer notifications contain only a cursor. Credentials travel only in explicit requests. */
 export interface SettingsChanged {
   readonly revision: number;
@@ -9,8 +11,7 @@ export interface SettingsPatch {
   llm?: Record<string, unknown>;
   tts?: Record<string, unknown>;
   extensions?: unknown[];
-  avatars?: unknown[];
-  avatarId?: string;
+  avatarId?: PortraitId;
 }
 
 export interface SettingsSnapshot extends SettingsChanged {

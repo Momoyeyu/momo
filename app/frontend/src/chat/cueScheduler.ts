@@ -1,4 +1,4 @@
-import type { PerformanceCue } from "../live2d/performanceTypes";
+import type { PerformanceCue } from "../stage/performanceTypes";
 
 /** Consume in order. A display jump presents only the final target of each channel. */
 export function dueCues(cues: PerformanceCue[], from: number, reveal: number, length: number): { next: number; cues: PerformanceCue[] } {

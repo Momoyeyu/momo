@@ -23,7 +23,12 @@ MAX_CONTENT = 64 * 1024 * 1024
 MAX_FILES = 8192
 MEDIA = {"background": {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                         ".webp": "image/webp"},
+         "portrait": {".png": "image/png", ".webp": "image/webp"},
          "bgm": {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg"}}
+
+PORTRAIT_PATH = re.compile(
+    r"portraits/(k1|k2)/(listen|ear|letter|notes|play|happy|shy|pout|surprised|quiet|thumb)\.(?:png|webp)"
+)
 
 
 def current_platform():
@@ -110,12 +115,18 @@ def _manifest(data):
         if ident.startswith("momo.") or not isinstance(m["resources"], list) or not m["resources"]:
             raise ValueError("Invalid content manifest")
         declared = []
+        portrait_slots = set()
         for resource in m["resources"]:
             if not isinstance(resource, dict) or set(resource) != {"type", "path"}:
                 raise ValueError("Invalid resource")
             path = safe_path(resource["path"])
             if not isinstance(resource["type"], str) or Path(path).suffix.lower() not in MEDIA.get(resource["type"], {}):
                 raise ValueError("Unsupported media type")
+            if resource["type"] == "portrait":
+                slot = PORTRAIT_PATH.fullmatch(path)
+                if not slot or slot.groups() in portrait_slots:
+                    raise ValueError("Invalid or duplicate portrait slot")
+                portrait_slots.add(slot.groups())
             declared.append(path)
         if set(declared) != set(files) or len(declared) != len(files):
             raise ValueError("Content package must declare every media file once")
@@ -154,9 +165,31 @@ def _wav_file(path):
         raise ValueError("Invalid WAV audio") from None
 
 
+def _portrait_file(path):
+    from PIL import Image
+
+    expected_size = (156, 156) if path.stem == "thumb" else (1024, 1536)
+    expected_mime = MEDIA["portrait"][path.suffix]
+    try:
+        with Image.open(path, formats=("PNG", "WEBP")) as image:
+            if (image.size != expected_size or image.get_format_mimetype() != expected_mime
+                    or getattr(image, "is_animated", False)):
+                raise ValueError()
+            image.verify()
+        # verify checks the envelope, not the decoded page or its transparency.
+        with Image.open(path, formats=("PNG", "WEBP")) as image:
+            low, high = image.convert("RGBA").getchannel("A").getextrema()
+            if low != 0 or high == 0:
+                raise ValueError()
+    except (OSError, EOFError, SyntaxError, ValueError, Image.DecompressionBombError):
+        raise ValueError("Invalid portrait image") from None
+
+
 def _media_file(resource, root):
     path = root / resource["path"]
-    if resource["type"] == "background":
+    if resource["type"] == "portrait":
+        _portrait_file(path)
+    elif resource["type"] == "background":
         from PIL import Image
 
         try:

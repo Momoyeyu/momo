@@ -146,13 +146,9 @@ def test_landmark_projection_preserves_native_priority_instead_of_discarding_fir
  assert facts['exploredPlaces'][0]['landmarks']==landmarks[:4]
 
 
-def test_active_game_keeps_the_full_avatar_catalog_without_the_long_tutorial():
- """UI requests include acting resources; headless gameplay probes do not."""
- resources={
-  'expressions':[{'name':'curious','label':'疑问','desc':'一边眉毛轻抬，嘴角平直','context':'好奇或没有听清；不是愤怒'}],
-  'motions':[{'name':f'motions/gesture-{i}.motion3.json','label':f'姿态{i}',
-              'desc':f'可见姿态{i}：侧头并缓慢收回手臂','context':'平静倾听；不适用于悲伤安慰','duration':2.5} for i in range(10)]}
- presentation={**resources,'avatarId':'fixture','revision':'7','expressionState':{'name':'curious','intensity':0.7}}
+def test_active_game_keeps_all_builtin_cues_without_the_long_tutorial():
+ from app.contracts.portraits import FACES, GESTURES
+ presentation={'avatarId':'momo-k1','revision':'7','expressionState':{'name':'curious','intensity':0.7}}
  cfg=state.load()
  ordinary=prompt_projection.build_messages(cfg,'继续聊聊',presentation)
  with patch.object(minecraft,'binding',{'world':'world','account':'player'}):
@@ -160,16 +156,12 @@ def test_active_game_keeps_the_full_avatar_catalog_without_the_long_tutorial():
  from app.services.prompt import build_system_prompt
  baseline=build_system_prompt(cfg,[])
  header=game[0]['content']
- catalog_bytes=len(json.dumps(resources,ensure_ascii=False,separators=(',',':')).encode())
- assert len(header.encode())-len(baseline.encode())-catalog_bytes<1900, 'A UI avatar must not crowd the game observation out of a 32k request'
- for entries in resources.values():
-  for entry in entries:
-   for value in entry.values():
-    assert str(value) in header, 'Keep every exact control, appearance, exclusion and duration'
- assert 'expression:null' in header and 'music' in header and 'comfort' in header
+ assert len(header.encode())-len(baseline.encode())<1900, 'The cast must not crowd out a game observation'
+ assert all(name in header for name in (*FACES,*GESTURES))
+ assert '<|ACT neutral|>' in header and 'music' in header and 'comfort' in header
  assert 'Current face:' in '\n'.join(m['content'] for m in game if isinstance(m.get('content'),str))
  assert ordinary[0]['content']!=header, 'Ordinary chat keeps its existing acting direction'
- assert '疑问' in header and 'Core identity is author-defined' in header
+ assert 'Core identity is author-defined' in header
 
 
 def test_game_context_does_not_repeat_the_full_control_tutorial_beside_every_frame():
@@ -183,8 +175,7 @@ def test_game_context_does_not_repeat_the_full_control_tutorial_beside_every_fra
 
 
 def test_game_event_has_live_acting_but_no_second_visual_novel_tutorial():
- presentation={'avatarId':'fixture','revision':'7','expressions':[{'name':'curious','desc':'raised eyebrow'}],
-               'motions':[],'expressionState':{'name':None,'intensity':0}}
+ presentation={'avatarId':'momo-k2','revision':'7','expressionState':{'name':None,'intensity':0}}
  with patch.object(minecraft,'binding',{'world':'world','account':'player'}):
   messages=prompt_projection.build_messages(state.load(),'',presentation,observation={'kind':'minecraft','state':{'health':20}})
  current_face=next(m['content'] for m in messages if str(m.get('content','')).startswith('Current face:'))

@@ -77,26 +77,18 @@ test('settings overlays and resource controls remain reachable in a small window
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: '管理形象' }).click();
-  const chooseAvatar=page.waitForEvent('filechooser');
-  await page.getByRole('button',{name:'导入模型',exact:true}).click();
-  await (await chooseAvatar).setFiles([]);
-  await insideStage(page.getByRole('dialog').last());
-  await expect(page.getByRole('dialog')).toHaveCount(1);
-  await page.locator('[data-appearance="builtin"] .avatar-row').click();
-  const dialog = page.getByRole('dialog', { name: /表情与动作/ });
-  await insideStage(dialog);
-  await expect(dialog.locator('.avatar-res-row .icon-btn').first()).not.toHaveAttribute('data-tip');
-  await dialog.locator('.avatar-res-row .icon-btn').first().hover();
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
-  await dialog.getByRole('button', { name: /动作\s*10/ }).click();
-  const scroll=dialog.locator('.avatar-res-scroll');
-  const scrollBounds=await scroll.boundingBox();
-  await page.mouse.move(scrollBounds!.x+scrollBounds!.width/2,scrollBounds!.y+30);
-  await page.mouse.wheel(0,10000);
-  await expect.poll(()=>scroll.evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop))).toBeLessThan(2);
-  const last=await dialog.locator('.avatar-res-row').last().boundingBox();
-  const clip=await scroll.boundingBox();
-  expect(last!.y+last!.height).toBeLessThanOrEqual(clip!.y+clip!.height+1);
-  await expect(dialog.getByRole('button', {name:'返回',exact:true})).toBeInViewport();
+  const choices = page.locator(".portrait-picker button");
+  await expect(choices).toHaveCount(2);
+  for (const choice of await choices.all()) {
+    await choice.scrollIntoViewIfNeeded();
+    await insideStage(choice);
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+  const mods = page.getByRole("button",{name:"管理模组"});
+  await mods.click();
+  await insideStage(page.getByRole('dialog'));
+  await page.keyboard.press('Escape');
+  await expect(mods).toBeFocused();
 });

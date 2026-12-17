@@ -1,8 +1,6 @@
-
-
 // 设置页的对话框实时预览：多句循环，逐字上屏 + 按切句速度换句。
 // 切句用本文件旁边的 dialogPreviewSplit —— 真实对话的切句在后端。
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SentenceSplitter } from "../dialogPreviewSplit";
 import { charsPerSec, dwellMs, sentencePauseMs } from "../../chat/pacing";
 import { useT } from "../../i18n";
@@ -31,6 +29,14 @@ export default function DialogPreview({
 }) {
   const t = useT();
   const [text, setText] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(false);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setActive(entry.isIntersecting));
+    if (root.current) observer.observe(root.current);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const splitter = new SentenceSplitter();
@@ -38,6 +44,11 @@ export default function DialogPreview({
     const tail = splitter.flush();
     if (tail) sentences.push(tail);
     if (!sentences.length) return;
+    // The sample should never run a 25 Hz timer while another chapter is open.
+    if (!active) {
+      setText(sentences[0]);
+      return;
+    }
     let idx = 0;
     let reveal = 0;
     let doneAt = 0;
@@ -62,11 +73,11 @@ export default function DialogPreview({
       setText(cur.slice(0, Math.floor(reveal)));
     }, 40);
     return () => window.clearInterval(timer);
-  }, [sample, textSpeed, sentenceSpeed]);
+  }, [active, sample, textSpeed, sentenceSpeed]);
 
   return (
     <div
-      className="dialog-preview"
+      ref={root} className="dialog-preview"
       style={{ "--dialog-alpha": opacity / 100 } as React.CSSProperties}
     >
       <DialogBox
@@ -85,5 +96,3 @@ export default function DialogPreview({
     </div>
   );
 }
-
-/* ---- 拓展配置弹窗（prototype/setting：居中 modal，背景变暗、点背景丢弃） ---- */

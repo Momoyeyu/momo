@@ -32,12 +32,7 @@
 .plugin-library-items>.plugin-library-card>.plugin-library-actions{margin-top:auto;gap:8px}
 .plugin-library .list-pager{margin-top:auto}
 .extension-activities .plugin-library-items{grid-template-columns:1fr}
-@media(max-height:800px){.plugin-library{gap:10px}.plugin-library-items>.plugin-library-card{height:126px;padding:12px}.extension-panel .list-body{min-height:0}.extension-panel .list-item{min-height:48px;margin-bottom:6px}}
-@media(max-height:800px){
- .extension-panel .list-item{padding:6px 10px;min-height:52px}
- .extension-panel .avatar-thumb{width:36px;height:36px}
- .extension-panel .list-body{min-height:290px}
-}
+@media(max-height:800px){.plugin-library{gap:10px}.plugin-library-items>.plugin-library-card{height:126px;padding:12px}}
 .extension-modal .icon-btn{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:7px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text-dim);cursor:pointer}
 .extension-modal .icon-btn:hover{color:var(--text);background:var(--accent-soft);border-color:var(--line)}
 .extension-modal .icon-btn svg{width:18px;height:18px}

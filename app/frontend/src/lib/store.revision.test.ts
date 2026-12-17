@@ -93,15 +93,14 @@ it("rebases a stale edit on newer language, model and avatar data without overwr
   const { store } = await editor(snapshot(3));
   const concurrent = snapshot(4, { lang: "en" });
   concurrent.state.settings.llm.key = "new-secret";
-  concurrent.state.avatars.push({ ...concurrent.state.avatars[0], id: "imported" });
-  concurrent.state.avatarId = "imported";
+  concurrent.state.avatarId = "momo-k2";
   vi.mocked(fetchState).mockResolvedValueOnce(concurrent);
   vi.mocked(patchState).mockResolvedValueOnce("conflict").mockResolvedValueOnce(5);
   store.updateGeneral({ textSpeed: 23 });
   await store.flushPendingState();
   expect(store.getSettings().llm.key).toBe("new-secret");
   expect(store.getSettings().general).toMatchObject({ textSpeed: 23, lang: "en" });
-  expect(store.getAvatarId()).toBe("imported");
+  expect(store.getAvatarId()).toBe("momo-k2");
   expect(patchState).toHaveBeenNthCalledWith(1, 3, { general: { textSpeed: 23 } });
   expect(patchState).toHaveBeenNthCalledWith(2, 4, { general: { textSpeed: 23 } });
 });
@@ -109,7 +108,6 @@ it("rebases a stale edit on newer language, model and avatar data without overwr
 it("projects a chat receipt immediately while independent MCP and manual edits are pending", async () => {
   const initial = snapshot(4);
   initial.state.settings.extensions = [extension("first")];
-  initial.state.avatars.push({ ...initial.state.avatars[0], id: "second" });
   const { store, announce } = await editor(initial);
   const turn = await store.beginChatSettings();
   const manual = { ...extension("first"), enabled: false };
@@ -117,12 +115,12 @@ it("projects a chat receipt immediately while independent MCP and manual edits a
   store.updateGeneral({ musicVolume: 86 });
   store.updateGeneral({ musicVolume: 22 });
   announce(5);
-  await turn.apply({ t: "settings_changed", patch: { general: { voiceMuted: true, musicVolume: 57 }, avatarId: "second" } });
-  expect(store.getAvatarId()).toBe("second");
+  await turn.apply({ t: "settings_changed", patch: { general: { voiceMuted: true, musicVolume: 57 }, avatarId: "momo-k2" } });
+  expect(store.getAvatarId()).toBe("momo-k2");
   expect(store.getSettings().general).toMatchObject({ voiceMuted: true, musicVolume: 22 });
   const next = structuredClone(initial);
   next.revision = 6;
-  next.state.avatarId = "second";
+  next.state.avatarId = "momo-k2";
   Object.assign(next.state.settings.general, { voiceMuted: true, musicVolume: 57 });
   next.state.settings.extensions.push(extension("from-model"));
   vi.mocked(fetchState).mockResolvedValueOnce(next);
@@ -188,26 +186,28 @@ it("does not replace the logged-in model until the first-meeting save succeeds",
   expect(Array.from(storage.values()).join("")).not.toContain("secret");
 });
 
-it("registers portrait IDs once and preserves a newer selection when registration races with an import", async () => {
+it.each(["builtin", "old-import", "momo-k2"])("projects legacy selection %s without a registration write", async avatarId => {
   const legacy = snapshot(11);
-  const live = legacy.state.avatars[2];
-  live.resources = { expressions: [], motions: [] };
-  legacy.state.avatars = [live];
-  legacy.state.avatarId = "builtin";
-  const concurrent = structuredClone(legacy);
-  concurrent.revision = 12;
-  concurrent.state.avatars.push({...live,id:"av_manual",name:"Mine",fileName:"model.zip",builtin:false});
-  concurrent.state.avatarId = "av_manual";
-  const {store} = await editor();
-  vi.mocked(fetchState).mockResolvedValueOnce(legacy).mockResolvedValueOnce(concurrent);
-  vi.mocked(patchState).mockResolvedValueOnce("conflict").mockResolvedValueOnce(13);
-  await store.bootPersist();
+  Object.assign(legacy.state, { avatars: [{ id: avatarId, name: "retired" }], avatarId });
+  const { store } = await editor(legacy);
   await store.flushPendingState();
-  expect(patchState).toHaveBeenCalledTimes(2);
-  expect(patchState).toHaveBeenNthCalledWith(1,11,{avatarId:"momo-k1",avatars:expect.any(Array)});
-  const patch = vi.mocked(patchState).mock.calls[1][1];
-  expect(Object.keys(patch)).toEqual(["avatars"]);
-  expect(patch.avatars!.slice(-2)).toEqual(concurrent.state.avatars);
-  expect(store.getAvatarId()).toBe("av_manual");
-  expect(store.getAvatars().map(a=>a.id)).toEqual(["momo-k1","momo-k2","builtin","av_manual"]);
+  expect(store.getAvatarId()).toBe(avatarId === "momo-k2" ? "momo-k2" : "momo-k1");
+  expect(store.getState()).not.toHaveProperty("avatars");
+  expect(store.getSettings().llm.key).toBe("fixture-secret");
+  expect(patchState).not.toHaveBeenCalled();
+  expect(putState).not.toHaveBeenCalled();
+});
+
+it("only commits a built-in ID and ignores untrusted IDs in settings receipts", async () => {
+  const { store } = await editor(snapshot(12));
+  vi.mocked(patchState).mockResolvedValueOnce(13);
+  store.update({ avatarId: "momo-k2" });
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(12, { avatarId: "momo-k2" });
+  const invalid = JSON.parse('{"avatarId":"unknown"}');
+  expect(() => store.update(invalid)).toThrow();
+  const turn = await store.beginChatSettings();
+  await turn.apply({ t: "settings_changed", patch: invalid });
+  turn.close();
+  expect(store.getAvatarId()).toBe("momo-k2");
 });

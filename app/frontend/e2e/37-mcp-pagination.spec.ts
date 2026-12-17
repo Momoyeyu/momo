@@ -1,5 +1,5 @@
 import {test, expect} from './fixtures';
-import {openExtensionTab, readState, writeState} from './helpers';
+import {openCustomize, readState, writeState} from './helpers';
 
 test('many MCP entries page, search, and remove the original indexed record', async ({page, request}) => {
   const original = await readState(request);
@@ -10,7 +10,7 @@ test('many MCP entries page, search, and remove the original indexed record', as
   }));
   await writeState(request, seeded);
   try {
-    await openExtensionTab(page, 'MCP');
+    await openCustomize(page);
     const panel = page.locator('#config-customize .ext-panel');
     const rows = panel.locator('.ext-row');
     const firstPageNames = await rows.locator('.ext-name').allTextContents();
@@ -40,7 +40,7 @@ test('many MCP entries page, search, and remove the original indexed record', as
 test('a connection file can populate an SSE draft and persists through reload', async ({page, request}) => {
   const original = await readState(request);
   try {
-    await openExtensionTab(page, 'MCP');
+    await openCustomize(page);
     const panel = page.locator('#config-customize .ext-panel');
     await panel.getByRole('button',{name:'导入 JSON',exact:true}).click();
     const editor = page.getByRole('dialog');
@@ -57,9 +57,9 @@ test('a connection file can populate an SSE draft and persists through reload', 
         transport:'sse', endpoint:'https://example.invalid/events', headers:{'X-Client':'fixture'}, enabled:false
       });
     await page.reload();
-    await openExtensionTab(page,'MCP');
-    await panel.getByRole('searchbox').fill('SSE fixture');
-    await panel.getByRole('button',{name:'编辑',exact:true}).click();
+    await openCustomize(page);
+    await expect(panel.getByRole('searchbox')).toHaveCount(0);
+    await panel.locator('.ext-row').filter({hasText:'SSE fixture'}).getByRole('button',{name:'编辑',exact:true}).click();
     await expect(editor.locator('.sel-face')).toHaveText(/SSE/);
   } finally {
     await writeState(request, original);
@@ -70,7 +70,7 @@ test('importing one stdio connection keeps each argument intact when saving the 
   const original = await readState(request);
   const args = ["--root", "/Users/Test User/Documents", "", `"quoted" and 'single'`, "a\nb"];
   try {
-    await openExtensionTab(page, 'MCP');
+    await openCustomize(page);
     await page.locator('#config-customize .ext-panel').getByRole('button',{name:'导入 JSON',exact:true}).click();
     const editor = page.getByRole('dialog');
     await editor.locator('input[type=file]').setInputFiles({

@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import Confirm from "./Confirm";
 import IconButton from "./IconButton";
+import Button from "./Button";
 import "../styles/controls.css";
 
 export default function EditableItem({
@@ -38,18 +39,15 @@ export default function EditableItem({
   return (
     <div
       className={`list-item${editing ? " list-editing" : " list-open"}`}
-      onClick={() => {
-        if (!editing) onOpen?.();
-      }}
     >
       {editing ? (
         edit
       ) : (
         <>
-          <div className="list-main">
-            {head && <div className="list-head">{head}</div>}
-            <div className="list-content">{children}</div>
-          </div>
+          <Button className="list-main" sound={false} onClick={onOpen}>
+            {head && <span className="list-head">{head}</span>}
+            <span className="list-content">{children}</span>
+          </Button>
           <div className="list-ops">
             {actions}
             <IconButton

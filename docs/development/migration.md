@@ -2,7 +2,7 @@
 
 从本仓库的 `app/` 目录构建。桌面版使用 Electron 内置的 Node 运行应用内核、Pi 和插件宿主。Python 工作进程通过私有管道接入。独立 Web 实例保留网络接口。两种入口使用不同的资料目录。
 
-[运行时分工与数据流](module-refactor.md) · [配置](configuration.md) · [macOS 本机签名](local-macos-signing.md)
+[运行时分工与数据流](module-refactor.md) · [角色演出与立绘模组](portraits.md) · [配置](configuration.md) · [macOS 本机签名](local-macos-signing.md)
 
 ## 准备 macOS arm64 候选包
 
@@ -14,7 +14,6 @@ pnpm install --frozen-lockfile
 (cd backend && uv sync --frozen && uv pip install pyinstaller==6.20.0)
 (cd frontend && pnpm install --frozen-lockfile --ignore-workspace)
 python3 scripts/prepare-models.py /path/to/momo-resources.zip
-python3 scripts/prepare-core.py
 python3 scripts/prepare-plugin-runtime.py
 python3 scripts/freeze-backend.py
 node scripts/frontend.mjs build

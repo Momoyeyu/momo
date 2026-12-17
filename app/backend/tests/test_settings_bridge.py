@@ -100,6 +100,8 @@ def test_player_and_pi_commit_against_one_private_profile(bridge, monkeypatch):
     state.STATE_PATH.write_text(
         yaml.safe_dump(
             {
+                "avatarId": "old-skin",
+                "avatars": [{"id": "old-skin"}],
                 "future": {"preserve": True},
                 "settings": {"llm": {"key": "fixture-model-key"}, "embedding": {"key": "retired"}},
             }
@@ -109,6 +111,7 @@ def test_player_and_pi_commit_against_one_private_profile(bridge, monkeypatch):
     first = client.get("/api/state")
     assert first.status_code == 200
     assert "embedding" not in first.json()["settings"]
+    assert first.json()["avatarId"] == "momo-k1" and "avatars" not in first.json()
     assert (state.DATA_DIR / "settings.sqlite").is_file()
     old = first.headers["x-momo-settings-revision"]
     result = client.patch(
@@ -219,10 +222,10 @@ def test_native_projection_matches_web_and_restarts_without_reopening_yaml(bridg
         {},
         {"future": {"a": True}, "settings": {"general": {"lang": "ja"}, "llm": {"thinking": "false"}}},
         {
-            "avatars": [{"id": "custom"}],
+            "avatarId": "momo-k2",
             "settings": {"llm": {"thinking": True}, "tts": {"voice": "声.wav"}},
         },
-        {"settings": {"llm": None, "asr": {"key": "retired"}}, "avatars": []},
+        {"settings": {"llm": None, "asr": {"key": "retired"}}, "avatarId": "momo-k1"},
     ):
         settings.replace(document)
         assert views[-1] == {"revision": state.revision(), "state": state.get_state()}

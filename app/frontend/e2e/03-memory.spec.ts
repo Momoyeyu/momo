@@ -46,9 +46,6 @@ test("空态 → 添加 → 出现在列表 → 删除", async ({ page }) => {
   await addViaUi(page, `${PREFIX}喜欢吃草莓蛋糕`);
   await expect(card(page, `${PREFIX}喜欢吃草莓蛋糕`)).toBeVisible();
 
-  // 删除走 window.confirm：Playwright 默认忽略弹窗（≈取消），必须显式接受，
-  // 且要在点击之前注册。
-  page.on("dialog", (d) => void d.accept());
   await card(page, `${PREFIX}喜欢吃草莓蛋糕`).getByLabel("删除").click();
   await page.locator(".confirm-box").getByRole("button", {name: "删除", exact: true}).click();
   await expect(card(page, `${PREFIX}喜欢吃草莓蛋糕`)).toHaveCount(0);
@@ -130,8 +127,25 @@ test("卡片内联编辑：改内容后列表与后端都更新", async ({ page,
   expect(list.some((m) => m.content === `${PREFIX}新事实`)).toBe(true);
 });
 
-test("分页器始终渲染（单页也显示 1/1）", async ({ page }) => {
+test("记忆单页不显示翻页器，多页可以翻阅、检索、用键盘读全文", async ({page}) => {
+  const items = Array.from({length:7}, (_,i)=>({
+    id:String(i),content:"我的故事 " + i,createdAt:new Date(2026, 11, 1+i).toISOString(),pinned:false,
+  }));
+  await page.route('**/api/memories',r=>r.fulfill({json:items}));
   await openTab(page, "数据");
   await page.getByRole("button", {name:"查看记忆"}).click();
-  await expect(page.locator(".mem-panel .list-pager .pager-text")).toHaveText("1 / 1");
+  const panel = page.locator('.mem-panel');
+  await expect(panel.locator('.pager-text')).toHaveText("1 / 2");
+  await panel.getByRole("button",{name:"下一页"}).click();
+  await expect(panel.locator(".list-item")).toHaveCount(2);
+  await panel.getByRole("button",{name:"上一页"}).click();
+  await panel.getByRole("searchbox").fill("故事 3");
+  await expect(panel.locator(".list-pager")).toHaveCount(0);
+  await expect(panel.locator(".list-item")).toHaveCount(1);
+  const line = panel.getByRole('button',{name:/我的故事 3/});
+  await line.focus();
+  await line.press('Enter');
+  await expect(page.locator('.modal-body')).toContainText('我的故事 3');
+  await page.keyboard.press("Escape");
+  await expect(line).toBeFocused();
 });

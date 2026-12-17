@@ -1,7 +1,7 @@
 /** Renderer projection of committed settings plus the player's uncommitted edits. */
-import type { AvatarMeta, GeneralConfig, LlmConfig, PersistedState, Settings, SettingsReceipt } from "./types";
-import { avatarRegistration, defaults, DEFAULT_SETTINGS, normalize, SPEAKER_NAME } from "./settingsSchema";
-import type { SettingsPatch } from "../../../contracts/settings";
+import type { GeneralConfig, LlmConfig, PersistedState, Settings, SettingsReceipt } from "./types";
+import { defaults, DEFAULT_SETTINGS, normalize, SPEAKER_NAME } from "./settingsSchema";
+import { isPortrait, type PortraitId } from "../../../contracts/portraits";
 import { changesSince, rebase } from "./settingsDraft";
 import { fetchState, patchState, putState, type StateSnapshot } from "../services/stateClient";
 
@@ -38,7 +38,6 @@ function startupState(): PersistedState {
 
 let state = startupState();
 let importingLegacy = false;
-let installedAvatars: SettingsPatch = {};
 let committed = state;
 let revision: number | null = null;
 let latestEvent = -1;
@@ -73,19 +72,20 @@ function project(next: PersistedState) {
   publish(merged);
 }
 
+/** Older standalone servers replace the whole document. Preserve opaque sections
+ * without writing a retired character catalog back into the profile. */
+function extraFields(raw: Partial<PersistedState>): Record<string, unknown> {
+  const fields: Record<string, unknown> = { ...raw };
+  delete fields.settings;
+  delete fields.avatarId;
+  delete fields.avatars;
+  return fields;
+}
+
 function accept(snapshot: StateSnapshot) {
   revision = snapshot.revision;
-  if (revision === null) {
-    // Older standalone servers replace the whole document. Preserve opaque sections there.
-    const { settings, avatarId, avatars, ...other } = snapshot.state;
-    passthrough = other;
-  }
-  // Chat tools may select an installed avatar but do not manage its local ZIP catalog.
-  const raw = settingsTurnDone && revision === null
-    ? { ...snapshot.state, avatars: committed.avatars }
-    : snapshot.state;
-  installedAvatars = revision === null ? {} : avatarRegistration(raw);
-  project(normalize(raw));
+  if (revision === null) passthrough = extraFields(snapshot.state);
+  project(normalize(snapshot.state));
   needsRefresh = false;
 }
 
@@ -102,7 +102,6 @@ async function refresh(signal?: AbortSignal): Promise<boolean> {
 /** A local acknowledgment only clears the values that were actually submitted. */
 function acknowledge(snapshot: PersistedState) {
   committed = snapshot;
-  installedAvatars = {};
   if (importingLegacy) {
     importingLegacy = false;
     cacheLocale(state.settings.general.lang);
@@ -120,9 +119,7 @@ async function saveSnapshot(): Promise<boolean> {
     if (revision === null) {
       if (!await putState({ ...passthrough, ...snapshot })) return false;
     } else {
-      // Computed from the most recent raw revision. A conflict must re-evaluate
-      // the default and any concurrent import before retrying registration.
-      const patch = { ...installedAvatars, ...changesSince(committed, snapshot) };
+      const patch = changesSince(committed, snapshot);
       if (Object.keys(patch).length) {
         const result = await patchState(revision, patch);
         if (result === null) {
@@ -183,7 +180,7 @@ export async function bootPersist(): Promise<void> {
   accept(snapshot);
   // Retain only the startup locale. Model keys and MCP headers belong to the core.
   if (!importingLegacy) cacheLocale(state.settings.general.lang);
-  if (importingLegacy || installedAvatars.avatars) {
+  if (importingLegacy) {
     saveInFlight = saveSnapshot();
     await saveInFlight;
   } else if (Object.keys(pending).length || revision === null) remoteSave();
@@ -250,12 +247,11 @@ export async function beginChatSettings() {
   }
 
   async function apply({ patch, extensionsChanged }: SettingsReceipt) {
-    const { settings, avatars } = committed;
-    const selected = avatars.find(avatar => avatar.id === patch.avatarId);
+    const { settings } = committed;
     project({
       ...committed,
       settings: { ...settings, general: { ...settings.general, ...patch.general } },
-      avatarId: selected?.id ?? committed.avatarId,
+      avatarId: isPortrait(patch.avatarId) ? patch.avatarId : committed.avatarId,
     });
     if (extensionsChanged) await reconcile();
     else if (revision !== null) needsRefresh = true;
@@ -265,7 +261,7 @@ export async function beginChatSettings() {
 }
 
 /** Complete the current edit before taking a backup or replacing a profile.
- * A successful restore stays paused until reload, discarding late calibration writes. */
+ * A successful restore stays paused until reload, discarding late writes. */
 export async function pausePersistence(): Promise<() => void> {
   while (settingsTurnDone) await settingsTurnDone;
   persistencePaused++;
@@ -294,8 +290,8 @@ export async function saveModelConnection(llm: LlmConfig, signal: AbortSignal) {
   try {
     const latest = await fetchState(signal);
     if (!latest || signal.aborted) throw new Error("Could not read settings");
-    const settings = { ...normalize(latest.state).settings, llm };
-    const next = { ...latest.state, settings };
+    const profile = normalize(latest.state);
+    const next = { ...extraFields(latest.state), ...profile, settings: { ...profile.settings, llm } };
     if (latest.revision !== null) {
       const result = await patchState(latest.revision, { llm: { ...llm } }, signal);
       if (typeof result !== "number") throw new Error("Could not save model");
@@ -312,10 +308,12 @@ export async function saveModelConnection(llm: LlmConfig, signal: AbortSignal) {
 export function getState(): PersistedState { return state; }
 export function getSettings(): Settings { return state.settings; }
 export function speakerName(): string { return SPEAKER_NAME; }
-export function getAvatars(): AvatarMeta[] { return state.avatars; }
-export function getAvatarId(): string { return state.avatarId; }
+export function getAvatarId(): PortraitId { return state.avatarId; }
 
 export function update(patch: Partial<PersistedState>): void {
+  if ("avatars" in patch || ("avatarId" in patch && !isPortrait(patch.avatarId))) {
+    throw new Error("Invalid character selection");
+  }
   if (patch.settings && !persistencePaused && inBrowser()) {
     let changed = false;
     for (const key of Object.keys(DEFAULT_SETTINGS.general) as (keyof GeneralConfig)[]) {

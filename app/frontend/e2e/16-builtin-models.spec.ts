@@ -36,7 +36,7 @@ async function models(page:Page){
 }
 test('the two model entries open details, thinking persists, four rows align, and unknown providers disable thinking',async({page}, info)=>{
   const pane=await models(page);
-  await expect(pane.locator('.config-model-row .icon-btn')).toHaveCount(2);
+  await expect(pane.locator('button.config-model-row')).toHaveCount(2);
   await expect(pane).not.toContainText('Embedding');
   await pane.getByRole('button',{name:'配置模型'}).click();
   await expect(page.locator('[data-intro=llm] .opt-row')).toHaveCount(4);
@@ -64,7 +64,7 @@ test('model details stay aligned and within a narrow stage in all interface lang
     await call('/api/state','PUT',state);
     await page.reload();
     await page.getByRole('button',{name:label,exact:true}).click();
-    await page.locator('#config-models .config-model-row').filter({hasText:'LLM'}).getByRole('button').click();
+    await page.locator('#config-models .config-model-row').filter({hasText:'LLM'}).click();
     const sw=page.getByRole('switch',{name:thinking,exact:true});
     await sw.scrollIntoViewIfNeeded();
     await expect(sw).toBeInViewport();
@@ -78,7 +78,7 @@ test('missing recall resources explain the fallback without reintroducing config
   await page.route('**/api/resources/status',route=>route.fulfill({json:{asr:{ready:false},embedding:{state:'missing'},index:{state:'pending'}}}));
   await models(page);
   await expect(page.locator('.builtin-resource-notice')).toContainText('当前使用文字匹配');
-  await expect(page.locator('#config-models .config-model-row .icon-btn')).toHaveCount(2);
+  await expect(page.locator('#config-models button.config-model-row')).toHaveCount(2);
 });
 
 test('clicking the microphone twice during connection cancels pending activation',async({page})=>{

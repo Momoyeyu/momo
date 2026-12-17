@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
+from ..contracts.portraits import DEFAULT_AVATAR, PORTRAITS
 from . import runtime_link
 
 # Serialize configuration replacement with intro validation/Boot admission.
@@ -34,20 +35,6 @@ DATA_DIR = Path(
 )
 STATE_PATH = DATA_DIR / "momo.yaml"
 
-# 内置形象仅占位；实际资源与语义由前端加载、校准并随请求提供。
-_BUILTIN_AVATAR: dict[str, Any] = {
-    "id": "builtin",
-    "builtin": True,
-    "name": "Hiyori",
-    "fileName": "",
-    "manifest": "Hiyori.model3.json",
-    "size": 0,
-    "addedAt": "",
-    "resources": {"expressions": [], "motions": []},
-}
-
-# 缺省 state：仅覆盖后端消费的字段（settings/persona/avatars），
-# 其余前端字段由 PUT body 透传。
 DEFAULT_STATE: dict[str, Any] = {
     "settings": {
         "general": {
@@ -70,8 +57,7 @@ DEFAULT_STATE: dict[str, Any] = {
         # MCP 拓展清单（{name,transport,enabled} + stdio{command,args,env} / http{endpoint,headers}）
         "extensions": [],
     },
-    "avatars": [_BUILTIN_AVATAR],
-    "avatarId": "builtin",
+    "avatarId": DEFAULT_AVATAR,
 }
 
 
@@ -82,6 +68,18 @@ def _fill_defaults(target: dict, defaults: dict) -> None:
             target[key] = copy.deepcopy(default)
         elif isinstance(default, dict) and isinstance(value, dict):
             _fill_defaults(value, default)
+
+
+def _profile(raw: dict[str, Any]) -> dict[str, Any]:
+    """Project old profiles without modifying the source document on read."""
+    invalid = "avatarId" in raw and raw["avatarId"] not in PORTRAITS
+    if not invalid and "avatars" not in raw:
+        return raw
+    profile = raw.copy()
+    profile.pop("avatars", None)
+    if invalid:
+        profile["avatarId"] = DEFAULT_AVATAR
+    return profile
 
 
 def _retire_remote_services(state: dict[str, Any]) -> dict[str, Any]:
@@ -101,7 +99,7 @@ def normalize_state(state: dict[str, Any] | None) -> State:
     （services/turn、services/compress、memory、services/prompt）直接下标访问即可，
     不需要 `(state.get("settings") or {}).get(...) or {}` 那层防御。
     """
-    merged = _retire_remote_services(state or {})
+    merged = _retire_remote_services(_profile(state) if isinstance(state, dict) else {})
     _fill_defaults(merged, DEFAULT_STATE)
     settings = merged.get("settings")
     if not isinstance(settings, dict):
@@ -109,14 +107,6 @@ def normalize_state(state: dict[str, Any] | None) -> State:
     if not isinstance(settings.get("llm"), dict):
         settings["llm"] = copy.deepcopy(DEFAULT_STATE["settings"]["llm"])
     settings["llm"]["thinking"] = settings["llm"].get("thinking") is True
-    # 内置形象条目恒存在（avatars 是整体替换的数组，深合并补不了成员缺失）。
-    avatars = merged.get("avatars")
-    if not isinstance(avatars, list):
-        merged["avatars"] = [copy.deepcopy(_BUILTIN_AVATAR)]
-    elif not any(
-        isinstance(a, dict) and a.get("id") == "builtin" for a in avatars
-    ):
-        avatars.insert(0, copy.deepcopy(_BUILTIN_AVATAR))
     return merged
 
 
@@ -129,7 +119,8 @@ def _parse_snapshot(contents: str):
         # Explicit YAML scalar tags can raise plain Python constructor errors.
         return None, None
     if isinstance(raw, dict):
-        return raw, normalize_state(raw)
+        profile = _profile(raw)
+        return profile, normalize_state(profile)
     return None, None
 
 
@@ -271,13 +262,13 @@ def load() -> State:
 
 
 def section(name: Literal["general", "llm", "tts", "extensions"]) -> Any:
-    """Read just one independent section, avoiding copies of unrelated Live2D catalogs."""
+    """Read one section without copying unrelated settings."""
     _, normalized = _snapshot()
     return copy.deepcopy((normalized if normalized is not None else DEFAULT_STATE)["settings"][name])
 
 
 def read_state() -> dict[str, Any] | None:
-    """Read the raw document, including opaque fields used by older versions."""
+    """Read the application profile including unrelated opaque fields."""
     raw, _ = _snapshot()
     return copy.deepcopy(raw)
 
@@ -285,6 +276,8 @@ def read_state() -> dict[str, Any] | None:
 def write_state(state: dict[str, Any]) -> None:
     """Replace the document through the active storage adapter."""
     with configuration_lock:
+        if "avatars" in state or ("avatarId" in state and state["avatarId"] not in PORTRAITS):
+            raise ValueError("Invalid character selection")
         clean = _retire_remote_services(state)
         if runtime_link.managed():
             _commit("settings.commit", state=clean)
@@ -316,7 +309,7 @@ def patch_state(changes: dict[str, Any]) -> int:
                 current["settings"]["general"].update(value)
             elif name in {"llm", "tts", "extensions"}:
                 current["settings"][name] = value
-            elif name in {"avatars", "avatarId"}:
+            elif name == "avatarId" and value in PORTRAITS:
                 current[name] = value
             else:
                 raise ValueError("Unknown settings field")
@@ -328,8 +321,17 @@ def export_yaml() -> bytes:
     """Project the current committed document into the original portable format."""
     with configuration_lock:
         if not runtime_link.managed() and STATE_PATH.exists():
-            return STATE_PATH.read_bytes()
-        raw = read_state()
+            # Preserve comments and formatting in editable, up-to-date profiles.
+            contents = STATE_PATH.read_bytes()
+            try:
+                source = yaml.safe_load(contents)
+            except (yaml.YAMLError, ValueError, TypeError, KeyError):
+                return contents
+            raw = _profile(source) if isinstance(source, dict) else source
+            if raw is source:
+                return contents
+        else:
+            raw = read_state()
         return yaml.safe_dump(raw if raw is not None else DEFAULT_STATE, allow_unicode=True).encode("utf-8")
 
 

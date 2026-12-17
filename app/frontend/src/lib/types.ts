@@ -1,3 +1,5 @@
+import type { PortraitId } from "../../../contracts/portraits";
+
 // 全局共享类型——各模块契约的单一来源。
 
 /** OpenAI 兼容 LLM 端点（url 可为 base 或完整 /chat/completions 地址）。 */
@@ -126,45 +128,6 @@ export interface Settings {
   extensions: McpExtension[];
 }
 
-/** 记忆条目（backend /api/memories 返回；pinned=true 即初始记忆 pin）。 */
-/** 立绘与 Live2D 共用的演出语义层：稳定 ID、展示名称、实际表现与使用语境。 */
-export interface AvatarResource {
-  enabled?: boolean;
-  /** 立绘用固定的提示 ID，Live2D 用表情名或相对模型目录的动作路径。 */
-  name: string;
-  /** 可观察的实际表现；不要把使用场景混入这里。 */
-  desc: string;
-  /** 展示名称，与稳定资源 ID 分离。 */
-  label?: string;
-  /** 适用语境与避免的场景，不代替实际动作描述。 */
-  context?: string;
-}
-
-/** 模型的表情/动作资源清单：导入时从 manifest 解析，desc 在设置页编辑。 */
-export interface AvatarResources {
-  expressions: AvatarResource[];
-  motions: AvatarResource[];
-}
-
-/** 角色元信息。导入模型 zip 本体存 IndexedDB（key=id）；
- *  内置模型（builtin=true）无 zip，仅占位携带资源清单。 */
-export interface AvatarMeta {
-  id: string;
-  /** 内置模型标记（不可删除，idb 无 blob）。 */
-  builtin?: boolean;
-  /** 显示名（manifest Name 或 zip 文件名）。 */
-  name: string;
-  /** 原始 zip 文件名。 */
-  fileName: string;
-  /** 内置立绘的主图，或模型 zip 内选定的 model3.json 路径。 */
-  manifest: string;
-  /** zip 体积（字节）。 */
-  size: number;
-  addedAt: string;
-  /** 表情/动作资源清单 + 语义描述；缺省 = 尚未从 manifest 解析。 */
-  resources?: AvatarResources;
-}
-
 export interface ChatMessage {
   id: string;
   eventId?: string;
@@ -189,10 +152,7 @@ export type ChatStatus = "idle" | "listening" | "thinking" | "speaking";
  *  初始记忆（pin）与会话历史在 momo.db，不在此 schema。 */
 export interface PersistedState {
   settings: Settings;
-  /** 形象清单（含内置条目；导入模型 blob 在 IndexedDB）。 */
-  avatars: AvatarMeta[];
-  /** 当前形象：avatars[].id。 */
-  avatarId: string;
+  avatarId: PortraitId;
 }
 
 export const CHAT_SETTING_KEYS = [
@@ -203,7 +163,7 @@ export type SettingsReceipt = {
   t: "settings_changed";
   patch: {
     general?: Partial<Pick<GeneralConfig, typeof CHAT_SETTING_KEYS[number]>>;
-    avatarId?: string;
+    avatarId?: PortraitId;
   };
   extensionsChanged?: boolean;
 };

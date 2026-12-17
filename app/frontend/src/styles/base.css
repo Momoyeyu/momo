@@ -211,7 +211,7 @@ body {
   pointer-events: none;
 }
 
-/* 对话房间底图 + Live2D：不随路由重挂载 */
+/* 对话房间底图 + 立绘：不随路由重挂载 */
 .chat-layer {
   position: absolute;
   inset: 0;

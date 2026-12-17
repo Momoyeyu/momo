@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="项目代码：MIT 许可"></a>
 </p>
 
-当前桌面源码提供连续滚动的中、英、日文设置。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft，也可以导入本地音乐和背景包。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+当前桌面源码提供连续滚动的中、英、日文设置。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft，也可以安装本地音乐、背景和[立绘模组](docs/development/portraits.md)。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
 
 ## 从一句「今天过得怎么样」开始
 
@@ -34,7 +34,7 @@ momo 有一份稳定的核心人格，也为共同经历留出空间。我们希
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/">在官网观看真实无声演示，翻一翻相处片刻</a></p>
 
-<sub>画面录自开发版，使用 K1 和示例对白。公开版 v0.3.2 的默认形象为 Hiyori。 [素材来源与说明](site/docs/public/media/asset-notice.txt)。</sub>
+<sub>画面录自开发版，使用 K1 和示例对白。公开版 v0.3.2 的画面有所不同。 [素材来源与说明](site/docs/public/media/asset-notice.txt)。</sub>
 
 ## 现在，可以怎样相处
 
@@ -42,10 +42,10 @@ momo 有一份稳定的核心人格，也为共同经历留出空间。我们希
 | --- | --- |
 | **初次见面** | 主动打招呼、询问称呼，之后继续自己的对话。 |
 | **文字或麦克风** | 打字，也可以直接说话；语音识别随应用提供。 |
-| **有表情的回应** | Live2D 形象、表情与动作；可选接入 GPT-SoVITS，听见语音回复并打断、继续。 |
+| **有表情的回应** | 她会侧耳听、脸红，还能举起手里的信。连接语音服务后，可以听她说话。 |
 | **记忆由你决定** | 查看、编辑或删除记忆，修正记错的小事。 |
 | **留下与带走** | 对话回顾、存读档和数据导出 / 导入，保留可恢复的相处记录。 |
-| **你的相处方式** | 更换形象、配置动作，在中文 / English / 日本語间切换，连接可信的拓展工具。 |
+| **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
 | **一起玩 Minecraft** | macOS 上授权后，momo 可以用你已有的 Minecraft Java 1.21.1 Fabric 角色探索、采集和建造。全屏时也能看到桌宠。 |
 
 [在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录六首完整的原创器乐曲。
@@ -85,6 +85,6 @@ Minecraft 陪玩的实机验收范围为 macOS。
 
 ## 致谢与许可
 
-感谢 [AIRI](https://github.com/moeru-ai/airi) 等开源项目为 AI 角色与陪伴体验提供启发。开发版默认使用原创形象 K1，也可切换 K2。可选的 Hiyori 模型由 Live2D Inc. 提供。字体、语音识别、检索模型与语音服务都建立在各自的上游工作之上。
+感谢 [AIRI](https://github.com/moeru-ai/airi) 等开源项目为 AI 角色与陪伴体验提供启发。开发版默认使用原创形象 K1，也可切换 K2。字体、语音识别、检索模型与语音服务都建立在各自的上游工作之上。
 
-项目代码按 [MIT 许可](LICENSE.md) 提供。第三方模型、Cubism Core、字体、依赖与展示素材遵守各自条款，仓库的 MIT 许可不替代它们。来源、许可与再分发注意事项见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+项目代码按 [MIT 许可](LICENSE.md) 提供。第三方模型、字体、依赖与展示素材遵守各自条款，仓库的 MIT 许可不替代它们。来源、许可与再分发注意事项见 [第三方声明](THIRD_PARTY_NOTICES.md)。

@@ -1,6 +1,19 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+// Ship only the two model families understood by the resource manifest.
+// Old build products in a developer checkout must never reach a release.
+async function copyModels(sourceRoot, destinationRoot) {
+  for (const name of ["asr", "embedding", "resource-manifest.json"]) {
+    await fs.cp(
+      path.join(sourceRoot, "models", name),
+      path.join(destinationRoot, "models", name),
+      { recursive: true },
+    );
+  }
+}
+exports.copyModels = copyModels;
+
 const resourceNames = [
   "backend",
   "models",

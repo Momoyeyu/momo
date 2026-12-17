@@ -18,6 +18,7 @@ export interface PermissionGuideCopy {
   revealLabel?: string;
 }
 export interface DesktopBridge extends RuntimeBridge {
+  quit(): Promise<void>;
   chooseMinecraftInstance(): Promise<string | null>;
   requestSystemPermission(kind: DesktopPermissionKind): Promise<void>;
   openPermissionGuide(
@@ -45,6 +46,7 @@ export interface DesktopBridge extends RuntimeBridge {
 
 // Inlined by tsc so the sandboxed preload never has to load a local module.
 export const enum DesktopChannel {
+  Quit = "momo:quit",
   ChooseMinecraftInstance = "momo:choose-minecraft-instance",
   RequestSystemPermission = "momo:request-system-permission",
   OpenPermissionGuide = "momo:open-permission-guide",
@@ -70,6 +72,7 @@ export const enum DesktopChannel {
 type Method<K extends keyof DesktopBridge> = DesktopBridge[K];
 
 export interface DesktopRequests {
+  [DesktopChannel.Quit]: Method<"quit">;
   [DesktopChannel.ChooseMinecraftInstance]: Method<"chooseMinecraftInstance">;
   [DesktopChannel.RequestSystemPermission]: Method<"requestSystemPermission">;
   [DesktopChannel.OpenPermissionGuide]: Method<"openPermissionGuide">;

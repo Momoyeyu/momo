@@ -42,6 +42,7 @@ test("desktop CSP exposes no network service or loopback endpoint", () => {
   const csp = contentSecurityPolicy();
   assert.match(csp, /connect-src 'self' blob:;/);
   assert.doesNotMatch(csp, /localhost|127[.]0[.]0[.]1|https?:|wss?:/);
+  assert.doesNotMatch(csp, /unsafe-eval/);
   assert.match(csp, /object-src 'none'/);
 });
 

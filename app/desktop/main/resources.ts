@@ -18,7 +18,6 @@ export function resourcePaths(root: string) {
       ? [path.join(root, "helpers/momo-native-control")]
       : []),
     path.join(models, "resource-manifest.json"),
-    path.join(models, "live2d/live2dcubismcore.min.js"),
   ];
   if (required.some((file) => !existsSync(file)))
     throw new Error(

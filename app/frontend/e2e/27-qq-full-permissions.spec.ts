@@ -85,7 +85,7 @@ test('group and contact allowlists keep all 200 entries behind independent compa
     await groupInput.fill('');
     expect(writes).toHaveLength(1);
 
-    const next=contactNav.getByRole('button',{name:'›'});
+    const next=contactNav.getByRole('button',{name:'下一页'});
     for(let pageIndex=1;pageIndex<34;pageIndex++)await next.click();
     await expect(next).toBeDisabled();
     await expect(contactNav).toContainText('34 / 34');
@@ -103,7 +103,7 @@ test('group and contact allowlists keep all 200 entries behind independent compa
     await allowSwitch.click();
     await expect(contactInput).toBeDisabled();
     await expect(contactsList.getByRole('button').last()).toBeDisabled();
-    await contactNav.getByRole('button',{name:'‹'}).click();
+    await contactNav.getByRole('button',{name:'上一页'}).click();
     await expect(contactNav).toContainText('33 / 34');
     await allowSwitch.click();await next.click();
     for(const id of ['30199','30198'])await contactsList.getByRole('button',{name:`移除 QQ 号 ${id}`,exact:true}).click();

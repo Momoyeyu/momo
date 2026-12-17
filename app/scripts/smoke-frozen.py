@@ -21,8 +21,8 @@ if args.require_offline:
         print('PASS operating system denies external networking')
 root = args.resources.resolve()
 assert (root / 'backend/_internal/resources/soul.md').read_text(encoding='utf-8').strip(), 'Bundled fixed soul is missing'
-assert b'Live2DCubismCore' in (root / 'models/live2d/live2dcubismcore.min.js').read_bytes(), 'Bundled Core is missing'
-print('PASS bundled fixed soul and Cubism Core')
+assert not (root / 'models/live2d').exists(), 'Retired renderer included in installation'
+print('PASS bundled fixed soul and model resources')
 assert not (root / "node").exists(), "A second Node runtime was packaged"
 with tempfile.TemporaryDirectory(prefix="momo frozen 中文 ") as data:
     driver = Path(__file__).resolve().with_name("frozen-core.mjs")

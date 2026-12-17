@@ -116,6 +116,10 @@ class SentenceStream:
             if isinstance(token, str):
                 out.extend(self._consume_boundaries(self._boundaries.push(token)) if self._boundaries else self._feed(token))
             else:
+                # An ACT tag terminates any held fragment (e.g. the name
+                # "momo"). Its letters precede the cue even in a byte stream.
+                if self._boundaries:
+                    out.extend(self._consume_boundaries(self._boundaries.push("", final=True)))
                 self._cues.append(Cue(offset=len(self._acc), payload=token))
         return out
 

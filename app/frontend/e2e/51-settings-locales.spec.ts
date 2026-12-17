@@ -60,14 +60,17 @@ for (const width of [640, 960, 1280]) {
         {zh:'定制',en:'Customize',ja:'カスタム'}[lang]!,
       );
       const library = customize.locator('.customize-library');
-      await expect(library.getByRole('button')).toHaveCount(2);
-      const [avatar, manageMods] = await library.getByRole('button').all();
+      const gallery = customize.locator('.portrait-picker');
+      const cards = gallery.getByRole('button');
+      await expect(cards).toHaveCount(2);
+      const manageMods = library.locator('button.settings-entry');
       await expect(library).not.toContainText(/QQ|Minecraft/);
-      for (const button of [avatar, manageMods]) {
-        await expect(button).toHaveText('');
-        await expect(button).toHaveAccessibleName(/\S/);
-        await expect(button).toHaveAttribute('data-tip', /\S/);
-        await expect(button.locator('svg')).toBeVisible();
+      await expect(manageMods).toHaveAccessibleName(/\S/);
+      await expect(manageMods.locator('svg')).toBeVisible();
+      for (const button of await cards.all()) {
+        await expect(button).toHaveAccessibleName(/K[12]/);
+        await expect(button.locator("img").first()).toBeVisible();
+        expect(await button.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       }
       const dialogue = page.locator('#config-dialogue > .config-card');
       const switches = dialogue.locator('.dialogue-switches').getByRole('switch');
@@ -84,20 +87,19 @@ for (const width of [640, 960, 1280]) {
       }
       await expect(dialogue.locator('.config-preview')).toBeVisible();
       await expect(dialogue.getByRole('button')).toHaveCount(0);
-      const avatarBox = (await avatar.boundingBox())!;
+      const left = (await cards.first().boundingBox())!;
+      const right = (await cards.last().boundingBox())!;
       const modBox = (await manageMods.boundingBox())!;
-      const mcp = customize.locator('.mcp-heading');
-      const addBox = (await mcp.getByRole('button').last().boundingBox())!;
-      expect(avatarBox.x).toBeCloseTo(modBox.x, 0);
-      expect(avatarBox.width).toBeCloseTo(modBox.width, 0);
-      expect(avatarBox.width).toBeCloseTo(addBox.width, 0);
-      expect(avatarBox.height).toBeCloseTo(addBox.height, 0);
+      expect(left.width).toBeCloseTo(right.width, 0);
+      expect(left.y).toBeCloseTo(right.y, 0);
+      expect(left.x + left.width).toBeLessThan(right.x);
+      expect(modBox.height).toBeGreaterThanOrEqual(44);
       if (width >= 960) {
-        expect(avatarBox.y).toBeCloseTo(addBox.y, 0);
-        expect(avatarBox.x + avatarBox.width).toBeLessThan(addBox.x);
+        expect(right.x + right.width).toBeLessThan(modBox.x);
+        expect((await gallery.boundingBox())!.y).toBeCloseTo(modBox.y, 0);
       } else {
-        expect(avatarBox.x).toBeCloseTo(addBox.x, 0);
-        expect(modBox.y + modBox.height).toBeLessThan(addBox.y);
+        expect(left.x).toBeCloseTo(modBox.x, 0);
+        expect(left.y + left.height).toBeLessThan(modBox.y);
       }
       await page.evaluate(() => document.fonts.ready);
       const languageFields = page.locator('#config-language .sel-face');
@@ -115,7 +117,7 @@ for (const width of [640, 960, 1280]) {
       await expect(operations.getByRole('switch')).toHaveCount(2);
       await expect(operations.locator('.sel-face')).toHaveCount(0);
 
-      const dataRows = page.locator('#config-data > .config-card > .opt-row');
+      const dataRows = page.locator('#config-data > .config-card > :is(.settings-entry,.opt-row)');
       await expect(dataRows).toHaveCount(2);
       await expect(dataRows.first().locator('.opt-label')).toHaveText({zh:'记忆',en:'Memory',ja:'記憶'}[lang]!);
       const transferActions = dataRows.last().getByRole('button');
@@ -130,11 +132,17 @@ for (const width of [640, 960, 1280]) {
       expect(exportBox!.x + exportBox!.width).toBeLessThan(importBox!.x);
 
       const actions = page.locator([
-        '#config-models .config-model-row > button',
         '#config-data .opt-ctl > button',
         '#config-sound .opt-ctl > button:not(.sel-face, [role="switch"])',
       ].join(', '));
-      await expect(actions).toHaveCount(11);
+      await expect(actions).toHaveCount(8);
+      const entries = page.locator('button.settings-entry');
+      await expect(entries).toHaveCount(4);
+      for (const entry of await entries.all()) {
+        await expect(entry).toHaveAccessibleName(/\S/);
+        await expect(entry).toHaveAttribute("aria-haspopup","dialog");
+        expect(await entry.evaluate(el=>el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      }
       for (const action of await actions.all()) {
         await expect(action).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
       }

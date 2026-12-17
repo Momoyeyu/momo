@@ -75,7 +75,7 @@ test('QQ contributes static current-turn context without exposing account or mes
   assert.equal(result.pluginId, 'momo-qq'); assert.equal(result.source, 'qq'); assert.equal(result.scope, 'current_turn');
   assert.equal(result.sections.length, 1); assert.equal(result.sections[0].id, 'qq-private-chat');
   assert.match(result.sections[0].content, /QQ/); assert.match(result.sections[0].content, /automatically/);
-  assert.match(result.sections[0].content, /plain text/i); assert.match(result.sections[0].content, /Live2D/);
+  assert.match(result.sections[0].content, /plain text/i); assert.match(result.sections[0].content, /presentation cues/);
   const serialized = JSON.stringify(result);
   for (const secret of ['123456', '456789', 'qq-main', 'UNTRUSTED_CONFIG_PROMPT', 'UNTRUSTED_INBOUND_TEXT']) assert.ok(!serialized.includes(secret));
   assert.equal(host.commands.size, 0, 'reading context does not accept an execution command');

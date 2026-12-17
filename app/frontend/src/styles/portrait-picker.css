@@ -1,0 +1,132 @@
+/* Two paper photographs share one fold. Leave the room behind the book visible. */
+.portrait-picker {
+  min-width: 0;
+  padding-block: 0 18px;
+}
+
+.portrait-picker header {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.portrait-picker [role=status] {font-size: 12px; color: var(--ink-yellow);}
+.portrait-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 2cqw, 22px);
+}
+button.portrait-choice {
+  --paper: var(--ink-paper);
+  --ink: var(--ink-umber);
+  --tint: var(--ink-rose);
+  position: relative;
+  display: block;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 6px 0;
+  border: none;
+  border-radius: 2px;
+  line-height: 1.3;
+  color: var(--ink-base);
+  background: var(--sky-grain), var(--paper);
+  background-blend-mode: multiply;
+  box-shadow: 0 3px 1px var(--ink-carbon), 0 6px 13px var(--ink-carbon);
+}
+button.portrait-choice[data-appearance=momo-k2] {
+  --paper: color-mix(in srgb, var(--ink-pale) 68%, var(--ink-mint));
+  --ink: var(--ink-teal);
+  --tint: var(--ink-mint);
+}
+button.portrait-choice[aria-pressed=true] {
+  outline: 2px solid var(--ink-yellow);
+  outline-offset: 3px;
+}
+button.portrait-choice:focus-visible {outline: 2px dashed var(--ink-mint); outline-offset: 5px;}
+.portrait-print {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  height: clamp(159px, 27cqw, 238px);
+  background:
+    var(--sky-grain),
+    radial-gradient(ellipse 60% 70% at 50% 56%, var(--paper) 63%, transparent 64%),
+    var(--tint);
+  background-blend-mode: multiply, normal, normal;
+}
+.portrait-print::before {
+  content: "";
+  position: absolute;
+  inset: 8px 7px -50%;
+  border: 1px solid var(--ink);
+  border-radius: 50% 50% 0 0 / 28% 28% 0 0;
+  opacity: .55;
+}
+.portrait-print img {
+  position: absolute;
+  inset: 0;
+  margin-inline: auto;
+  width: 100%;
+  height: 100%;
+  scale: 1.46;
+  transform-origin: center top;
+  object-fit: cover;
+  object-position: center top;
+  pointer-events: none;
+}
+.portrait-greeting {opacity: 0;}
+@media (prefers-reduced-motion: no-preference) {
+.portrait-choice:hover .portrait-greeting[data-ready] {opacity: 1;}
+.portrait-choice:hover .portrait-print:has(.portrait-greeting[data-ready]) img:first-child {opacity: 0;}
+}
+.portrait-stub {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: auto 1fr;
+  min-height: 42px;
+  padding: 4px 6px 5px;
+  font-size: 13px;
+  letter-spacing: .02em;
+  text-align: start;
+}
+.portrait-stub b {
+  color: var(--ink);
+  border-right: 1px dashed currentColor;
+  padding-right: 10px;
+  font: 700 15px ui-monospace, monospace;
+}
+.portrait-seal {
+  position: absolute;
+  right: 2px;
+  bottom: 49px;
+  padding: 4px 9px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  background: var(--sky-grain), var(--ink-yellow);
+  background-blend-mode: multiply;
+  clip-path: var(--ink-tab-clip);
+  font-size: 12px;
+  letter-spacing: .04em;
+  transform: rotate(-3deg);
+}
+[data-failed=true] .portrait-seal {background-color: var(--ink-rose);}
+@media (prefers-reduced-motion: no-preference) {
+  button.portrait-choice {transition: translate .22s var(--print-ease);}
+  button.portrait-choice:hover {translate: 0 -3px;}
+  .portrait-seal {animation: press-seal .24s var(--print-ease) both;}
+}
+@keyframes press-seal {
+  from {transform: translateY(-4px) rotate(5deg) scale(1.12); opacity: 0;}
+}
+@container (max-width: 570px) {
+  .portrait-print {height: clamp(125px, 30cqw, 180px);}
+  .portrait-print img {scale: 1.19; object-position: center top;}
+}
+@container (max-width: 360px) {
+  .portrait-stub {font-size: 12px; gap: 6px; padding-inline: 2px;}
+  .portrait-stub b {font-size: 13px; padding-right: 5px;}
+}

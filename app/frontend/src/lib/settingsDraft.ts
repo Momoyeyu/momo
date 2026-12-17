@@ -1,4 +1,3 @@
-import { DEFAULT_AVATAR } from "../portraits/cast";
 import type { SettingsPatch } from "../../../contracts/settings";
 import type { GeneralConfig, McpExtension, PersistedState } from "./types";
 
@@ -54,7 +53,6 @@ export function changesSince(base: PersistedState, current: PersistedState): Set
   if (!same(before.llm, after.llm)) changes.llm = { ...after.llm };
   if (!same(before.tts, after.tts)) changes.tts = { ...after.tts };
   if (!same(before.extensions, after.extensions)) changes.extensions = after.extensions;
-  if (!same(base.avatars, current.avatars)) changes.avatars = current.avatars;
   if (base.avatarId !== current.avatarId) changes.avatarId = current.avatarId;
   return changes;
 }
@@ -71,7 +69,6 @@ export function rebase(
   const settings = local.settings;
   const general = { ...remote.settings.general, ...edits.general, ...pending };
   const extensions = mergeExtensionChanges(base.settings.extensions, settings.extensions, remote.settings.extensions);
-  const avatars = edits.avatars || same(local.avatars, remote.avatars) ? local.avatars : remote.avatars;
   const avatarId = edits.avatarId ?? remote.avatarId;
   const next = {
     general: same(general, settings.general) ? settings.general : general,
@@ -81,10 +78,9 @@ export function rebase(
   };
   const unchanged = next.general === settings.general && next.llm === settings.llm
     && next.tts === settings.tts && next.extensions === settings.extensions;
-  if (unchanged && avatars === local.avatars && avatarId === local.avatarId) return local;
+  if (unchanged && avatarId === local.avatarId) return local;
   return {
     settings: unchanged ? settings : next,
-    avatars,
-    avatarId: avatars.some(avatar => avatar.id === avatarId) ? avatarId : DEFAULT_AVATAR,
+    avatarId,
   };
 }

@@ -101,6 +101,8 @@ test("the private command boundary validates settings and never acknowledges fai
     { general: { musicMuted: "yes" } },
     { extensions: "ignored" },
     { illegal: 1 },
+    { avatarId: "retired" },
+    { avatars: [] },
     { general: null },
   ]) {
     assert.throws(() =>
@@ -124,4 +126,72 @@ test("the private command boundary validates settings and never acknowledges fai
     db.close();
   }
   assert.deepEqual(changes, []);
+});
+
+test("legacy choices cannot override the built-in cast or discard unrelated profile sections", (t) => {
+  const { service, changes } = setup(t);
+  const unrelated = {
+    settings: { llm: { key: "test" } },
+    future: { value: 3 },
+  };
+  const old = {
+    ...unrelated,
+    avatarId: "old-skin",
+    avatars: [{ id: "old-skin" }],
+  };
+  const migrated = service.open(old);
+  assert.deepEqual(migrated.state, { ...unrelated, avatarId: "momo-k1" });
+  assert.equal(old.avatarId, "old-skin");
+  for (const state of [old, { avatarId: "missing" }, { avatars: [] }]) {
+    assert.throws(() =>
+      service.handle("settings.commit", {
+        baseRevision: migrated.revision,
+        state,
+      }),
+    );
+  }
+  assert.deepEqual(changes, []);
+  assert.equal(
+    service.patch(migrated.revision, { avatarId: "momo-k2" }).state?.avatarId,
+    "momo-k2",
+  );
+});
+
+test("an old SQLite profile keeps a saved built-in selection, never exposes its edited catalog", (t) => {
+  const { service, profile, changes } = setup(t);
+  service.open(null);
+  service.close();
+  const old = {
+    avatarId: "momo-k2",
+    avatars: [{ id: "momo-k2", name: "modified" }],
+    unrelated: 12,
+  };
+  const file = join(profile, "settings.sqlite");
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("UPDATE settings SET revision=17, document=?").run(
+      JSON.stringify(old),
+    );
+    const current = service.open(null);
+    assert.deepEqual(current, {
+      revision: 17,
+      state: { avatarId: "momo-k2", unrelated: 12 },
+    });
+    assert.deepEqual(
+      JSON.parse(new TextDecoder().decode(service.view()?.body)),
+      current.state,
+    );
+    assert.deepEqual(changes, [{ revision: 17 }]);
+    const read = () =>
+      JSON.parse(
+        String(db.prepare("SELECT document FROM settings").get()?.document),
+      );
+    assert.deepEqual(read(), old);
+    const saved = service.patch(17, { general: { lang: "en" } });
+    assert.deepEqual(read(), saved.state);
+    assert.equal(saved.state?.avatars, undefined);
+    assert.equal(saved.state?.avatarId, "momo-k2");
+  } finally {
+    db.close();
+  }
 });

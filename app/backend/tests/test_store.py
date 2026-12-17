@@ -58,7 +58,7 @@ def test_put_state_roundtrip():
     s = r.json()
     assert s["settings"]["general"]["lang"] == "en"
     assert s["settings"]["general"]["dialogOpacity"] == 66
-    assert s["avatars"][0]["id"] == "builtin"
+    assert s["avatarId"] == "momo-k1" and "avatars" not in s
 
 
 def test_get_state_endpoint_empty():
@@ -132,7 +132,7 @@ def test_read_state_non_mapping_returns_none():
 
 
 def test_state_snapshot_isolated_and_tracks_external_replacements(monkeypatch):
-    store.write_state({"settings": {"general": {"lang": "en"}}, "avatars": []})
+    store.write_state({"settings": {"general": {"lang": "en"}}, "avatarId": "momo-k2"})
     parse = yaml.safe_load
     calls = []
 
@@ -142,11 +142,11 @@ def test_state_snapshot_isolated_and_tracks_external_replacements(monkeypatch):
 
     monkeypatch.setattr(yaml, "safe_load", count_parse)
     store.load()["settings"]["general"]["lang"] = "fr"
-    store.get_state()["avatars"].clear()
-    store.read_state()["avatars"].append({"id": "draft"})
+    store.get_state()["avatarId"] = "momo-k1"
+    store.read_state()["avatarId"] = "draft"
     assert store.get_state()["settings"]["general"]["lang"] == "en"
-    assert store.load()["avatars"][0]["id"] == "builtin"
-    assert store.read_state()["avatars"] == []
+    assert store.load()["avatarId"] == "momo-k2"
+    assert store.read_state()["avatarId"] == "momo-k2"
     assert len(calls) == 1
     replacement = store.STATE_PATH.with_suffix(".tmp")
     replacement.write_text(store.STATE_PATH.read_text().replace("lang: en", "lang: ja"))
@@ -226,3 +226,32 @@ def test_startup_retires_legacy_service_secrets_from_existing_yaml():
         assert 'retired-vector-key' not in persisted
         assert store.load()['settings']['llm']['key'] == 'keep-key'
         assert store.load()['settings']['general']['voiceInput'] is False
+
+def test_legacy_appearance_is_projected_without_mutating_the_original():
+    store.STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    for selected in ("builtin", "custom", None, {}, "momo-k2"):
+        legacy = {"avatarId": selected, "avatars": [{"id": "custom"}], "future": {"value": 4}}
+        store.STATE_PATH.write_text(yaml.safe_dump(legacy), encoding="utf-8")
+        expected = "momo-k2" if selected == "momo-k2" else "momo-k1"
+        assert store.read_state() == {"avatarId": expected, "future": {"value": 4}}
+        assert store.get_state()["avatarId"] == expected
+        assert yaml.safe_load(store.export_yaml()) == store.read_state()
+        assert yaml.safe_load(store.STATE_PATH.read_text()) == legacy
+        store.patch_state({"general": {"lang": "en"}})
+        saved = yaml.safe_load(store.STATE_PATH.read_text())
+        assert saved["avatarId"] == expected and "avatars" not in saved
+        assert saved["future"] == legacy["future"]
+
+
+def test_profile_writes_reject_unknown_ids_and_removed_catalogs_atomically():
+    client = TestClient(app)
+    store.write_state({"future": {"value": 12}, "avatarId": "momo-k2"})
+    before = client.get("/api/state")
+    headers = {"If-Match": before.headers["x-momo-settings-revision"]}
+    for invalid in ({"avatarId": "old-import"}, {"avatarId": "builtin"}, {"avatars": []}):
+        assert client.put("/api/state", json=invalid).status_code == 400
+        patch = {"general": {"lang": "ja"}, **invalid}
+        assert client.patch("/api/state", headers=headers, json=patch).status_code == 422
+    assert client.get("/api/state").json() == before.json()
+    assert client.patch("/api/state", headers=headers, json={"avatarId": "momo-k1"}).status_code == 204
+    assert store.load()["avatarId"] == "momo-k1"

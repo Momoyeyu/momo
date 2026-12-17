@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from ..services import memory, turn, onboarding, vision
 from ..models import SseEvent
+from ..contracts.portraits import Face, PortraitId
 from ..services.coordinator import runtime, CoordinationError, current_run
 
 async def _closing_stream(iterator):
@@ -45,26 +46,16 @@ class ChatStreamingResponse(StreamingResponse):
 router = APIRouter()
 
 
-class ControlIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=256)
-    desc: str = Field(default="", max_length=500)
-    label: str | None = Field(default=None, max_length=80)
-    context: str | None = Field(default=None, max_length=500)
-    duration: float | None = Field(default=None, gt=0, le=3600, allow_inf_nan=False)
-
-
 class FaceIn(BaseModel):
-    name: str | None = Field(default=None, max_length=128)
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: Face | None = None
     intensity: float = Field(default=0, ge=0, le=1, allow_inf_nan=False)
 
 
 class PresentationIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    avatarId: str = Field(max_length=128)
-    revision: str = Field(max_length=128)
-    expressions: list[ControlIn] = Field(max_length=128)
-    motions: list[ControlIn] = Field(max_length=256)
+    model_config = ConfigDict(extra="forbid", strict=True)
+    avatarId: PortraitId
+    revision: str = Field(min_length=1, max_length=128)
     expressionState: FaceIn = Field(default_factory=FaceIn)
 
 

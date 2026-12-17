@@ -1,4 +1,4 @@
-import type { StageFrame } from "../live2d/actor";
+import type { StageFrame } from "../stage/actor";
 
 export const PAGE_WIDTH = 1024;
 export const PAGE_HEIGHT = 1536;
@@ -19,19 +19,18 @@ export function fullShot(height: number) {
   return { clearance, center };
 }
 
-export function composition({ width, height, closeUp, preview, pet }: StageFrame): Composition {
+export function composition({ width, height, closeUp, pet }: StageFrame): Composition {
   const usableWidth = Math.max(1, width - (pet ? 56 : 0));
-  const isolated = preview || pet;
-  const maxScale = usableWidth * (isolated ? 1 : .81) / 744;
+  const maxScale = usableWidth * (pet ? 1 : .81) / 744;
   if (closeUp) {
-    const target = isolated ? height * 1.82 : Math.min(height * 1.79, Math.max(height * 1.3, (height - 186) * 2.18));
+    const target = pet ? height * 1.82 : Math.min(height * 1.79, Math.max(height * 1.3, (height - 186) * 2.18));
     const scale = Math.min(target / PAGE_HEIGHT, maxScale);
-    return { left: (usableWidth - PAGE_WIDTH * scale) / 2, top: height * (isolated ? .022 : .137), scale, ground: false };
+    return { left: (usableWidth - PAGE_WIDTH * scale) / 2, top: height * (pet ? .022 : .137), scale, ground: false };
   }
   const {clearance, center} = fullShot(height);
-  const foot = isolated ? height * .982 : height - clearance;
-  const top = height * (isolated ? .022 : .09 + .04 * center);
+  const foot = pet ? height * .982 : height - clearance;
+  const top = height * (pet ? .022 : .09 + .04 * center);
   const scale = Math.min(Math.max(0, foot - top) / PAGE_HEIGHT, maxScale);
-  const anchor = isolated ? .5 : .18 + .32 * center;
-  return { left: usableWidth * anchor - PAGE_WIDTH * scale / 2, top: foot - PAGE_HEIGHT * scale, scale, ground: !isolated };
+  const anchor = pet ? .5 : .18 + .32 * center;
+  return { left: usableWidth * anchor - PAGE_WIDTH * scale / 2, top: foot - PAGE_HEIGHT * scale, scale, ground: !pet };
 }

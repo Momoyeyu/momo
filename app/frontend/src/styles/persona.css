@@ -1,7 +1,5 @@
 /* 颜色与控件基线全部走 base.css 变量，这里只管排版。 */
 
-/* 面板纵向版式：标题行 / 工具条 / 列表 / 翻页器 之间的间距一致。
-   左 Live2D 与右 MCP 共用它，两栏才会真正对齐。 */
 .panel-stack {
   display: flex;
   flex-direction: column;
@@ -17,14 +15,6 @@
   font-size: 13px;
   line-height: 1.6;
 }
-
-/* 「基本信息」是通栏面板、内部再分两列（每列约 630px），标签列沿用
-   controls.css 里 .opt-label 的默认宽度 —— 与设置页其它 tab 完全一致，
-   不给本页单独开宽度档。行距由 .opt-row 自身的 padding 与分隔线提供，
-   故列内 gap 归零（原来是竖排字段之间的 18px）。 */
-
-/* 注：原来的 .field / .field-label（标签在上的竖排字段）已随「基本信息」
-   改用 ui/FieldRow 而移除 —— 全站表单项统一为「左标签 + 右控件」。 */
 
 .panel-stack textarea,
 .list-search {
@@ -47,10 +37,37 @@ button.danger:hover {
 
 /* ---- 记忆区 ---- */
 
-/* 记忆 tab：单栏面板铺满内容区高度。 */
-.mem-panel {
-  min-height: min(560px, 72cqh);
+/* Reserve space for a full page only while paging through a long list. */
+.mem-panel:has(.list-foot) .col-grow {
+  min-height: min(390px, 53cqh);
 }
+.mem-panel .memory-leaf:last-child .list-item {margin-bottom: 0;}
+.mem-panel button.list-main {
+  position: static;
+  align-items: stretch;
+  text-align: start;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  font-weight: 400;
+  letter-spacing: inherit;
+}
+.mem-panel button.list-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.mem-panel .list-ops {position: relative;}
+.mem-panel button.list-main:active {transform: none;}
+.mem-panel .list-item:has(.list-main:focus-visible) {
+  outline: 2px dashed var(--ink-mint);
+  outline-offset: 1px;
+}
+.mem-panel button.list-main:focus-visible {outline: none;}
+.mem-panel .list-edit textarea {min-height: 82px;}
 
 /* 卡片右上角图钉钮：pinned=实心金 / unpinned=金色描边；hover 出说明浮窗。 */
 .mem-pinicon {
