@@ -142,6 +142,7 @@ def _run_turn(
                 messages, ext_tools, state, gen, at, presentation, source=source,
                 observation_only=observation is not None and not game_event, game_event=game_event,
                 validate_event=validate_event, player_text=bool(model_text.strip()), player_images=bool(image_ids),
+                naming=expects_name and observation is None and onboarding.pending_name(at),
             ):
                 if event['t'] == 'sentence' and event.get('text'):
                     spoken = True
@@ -190,7 +191,7 @@ def react(
     at: str,
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
-    player_text=False, player_images=False,
+    player_text=False, player_images=False, naming=False,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
     import copy
@@ -211,8 +212,16 @@ def react(
     direct_owner = source == "meeting" and audience == "owner" and not (observation_only or game_event)
     local_preferences = direct_owner and player_text
 
+    # The first greeting has already staged its own name record. Keep a
+    # second writer from duplicating or mutating it before the display ACK.
+    base_tools = TOOLS
+    if naming:
+        base_tools = [tool for tool in TOOLS if tool["function"]["name"] not in {
+            "memory_add", "memory_update", "memory_delete",
+        }]
+
     def declarations():
-        return capability.declarations(ext_tools, source=source, base=TOOLS, restricted=intro.restricted(),
+        return capability.declarations(ext_tools, source=source, base=base_tools, restricted=intro.restricted(),
                                        game_event=game_event, observation_only=observation_only,
                                        local_settings=local_preferences and runtime.owns_local_run(rid))
 

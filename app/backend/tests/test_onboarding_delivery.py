@@ -193,3 +193,21 @@ def test_failed_restore_preserves_previous_onboarding_progress(first_meeting, mo
         archive.import_data(saved)
     assert checkpoint.generation() > gen
     assert onboarding.status()['stage'] == 'clarifying'
+
+
+def test_name_acknowledgement_does_not_offer_a_second_memory_writer(first_meeting, monkeypatch):
+    first_meeting('name', '小羽', '叫我小羽')
+    catalogs = []
+
+    def model(_cfg, _messages, tools, **kwargs):
+        catalogs.append({entry["function"]["name"] for entry in tools})
+        yield {"type": "text", "delta": "你好，小羽。"}
+
+    monkeypatch.setattr(llm, 'chat_stream', model)
+    writes = {"memory_add", "memory_update", "memory_delete"}
+    assert ack(list(turn.run_turn("叫我小羽", first_meeting=True)))
+    assert writes.isdisjoint(catalogs[0])
+    assert "memory_search" in catalogs[0]
+    assert len(memory.list_memories()) == 1
+    assert ack(list(turn.run_turn("请记住我喜欢的书。")))
+    assert writes <= catalogs[1]

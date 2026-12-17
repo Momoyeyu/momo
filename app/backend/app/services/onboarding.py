@@ -321,7 +321,7 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                 instruction = (
                     "The preferred name is now durably saved as an editable memory: "
                     + json.dumps(name, ensure_ascii=False)
-                    + (". Acknowledge warmly using that name in one short sentence, then briefly invite the player to see this new memory in settings. Do not invite more conversation or call memory_add again." if restricted else ". Acknowledge warmly using that name, then invite natural conversation. Do not call memory_add for this fact again.")
+                    + (". Acknowledge warmly using that name in one short sentence, then briefly invite the player to see this new memory in settings. Do not invite more conversation or call memory_add again." if restricted else ". Greet the player by that exact name in one warm, spoken sentence. The app handles this memory. No tool call is needed for the greeting.")
                 )
             elif (action == "skip" or stage == "clarifying") and not restricted:
                 outcome["stage"] = "skipped"
@@ -363,6 +363,13 @@ def interrupt_player(user, seen, run_id=None):
                 return
         checkpoint.interrupt_turn(user, seen, run_id=run_id)
         rebind_after_interrupt()
+
+
+def pending_name(at: str) -> bool:
+    """Only the display receipt can commit this turn's tentative name."""
+    with db._lock:
+        pending = (progress.read(db.conn()) or {}).get("pendingReply")
+        return bool(pending and pending["at"] == at and pending.get("memoryId"))
 
 
 def settle_reply(at):

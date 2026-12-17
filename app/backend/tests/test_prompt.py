@@ -150,3 +150,22 @@ def test_runtime_expression_catalog_is_injected():
 def test_no_performance_section_when_no_runtime_resources():
     p = _prompt('zh', avatarId='av_x', avatars=[{'id':'av_x'}])
     assert '# Performance direction' not in p
+
+
+def test_performance_examples_use_only_available_props_and_never_default_to_the_first_face():
+    controls = {
+        'expressions': [{'name': 'shy', 'desc': '脸红'}],
+        'motions': [{'name': 'hold-gamepad', 'desc': '拿起手柄'}, {'name': 'show-letter'}],
+    }
+    for lang in ('zh', 'en', 'ja'):
+        text = prompt.build_system_prompt(_state(lang), [], controls)
+        assert '<|ACT {"motion":"hold-gamepad"}|>' in text
+        assert '<|ACT {"motion":"show-letter"}|>' in text
+        assert 'open-journal' not in text
+        assert 'motion IDs are file paths' not in text
+        assert '"expression": {"name": "shy"' not in text
+    controls['motions'] = [{'name': 'motions/custom.motion3.json'}]
+    for compact in (True, False):
+        text = prompt.build_system_prompt(_state('en'), [], controls, compact_performance=compact)
+        assert 'motions/custom.motion3.json' in text
+        assert 'hold-gamepad' not in text and 'show-letter' not in text
