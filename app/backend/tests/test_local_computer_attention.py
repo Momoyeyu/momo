@@ -746,3 +746,32 @@ def test_invalid_request_cannot_resume_a_retired_resize_transform(window):
     again = window.read(view="region",version=original["version"],x=15,y=20,width=100,height=50)
     assert again["code"] == "STALE_OBSERVATION" and len(window.calls)==1
     assert window.project() is None
+
+
+def test_owner_can_finish_a_scoped_read_only_inspection_without_claiming_input(window,monkeypatch):
+    window.native.grant["capabilities"] = ["observe"]
+    window.native.can_locate = True
+    def script(results):
+        if "status" not in results:
+            return [_window_call("status", view="status")]
+        for name,match in (("duplicate","ambiguous"),("absent","missing"),("label","unique")):
+            if name not in results:
+                window.override={"match":match}
+                return [_window_call(name,view="locate",query=name)]
+        window.override={}
+        if "overview" not in results:
+            return [_window_call("overview", view="overview")]
+        if "same" not in results:
+            return [_window_call("same",view="changes",version=results["overview"]["version"])]
+        if "patch" not in results:
+            window.delta={"x":128,"y":64,"width":256,"height":256}
+            return [_window_call("patch",view="changes",version=results["same"]["version"])]
+        if "detail" not in results:
+            return [_window_call("detail",view="region",version=results["patch"]["version"],
+                                 x=5,y=7,width=80,height=90)]
+    requests=_window_turn(monkeypatch,script)
+    assert len(requests)==9
+    assert [len(images) for _,images in requests]==[0,0,0,0,1,1,0,1,1]
+    assert requests[-1][1]==[(80,90)]
+    assert all(call["action"]=="observe" for call in window.calls)
+    assert "computer_action" not in [item["function"]["name"] for item in computer_tools.declarations()]

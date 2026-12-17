@@ -16,6 +16,8 @@ from .run_context import CoordinationError, current_run
 from .request_budget import CONTEXT_CAPACITY_ERRORS, RequestBudget
 
 MAX_ROUNDS = 5
+INSPECTION_ROUNDS = 12
+INTERACTION_ROUNDS = 24
 
 
 def _event_revoked(validate_event, *, refresh=False):
@@ -288,11 +290,14 @@ def react(
         # A successful tool request can bind a window midway through this turn.
         # Extend the existing budget once, never restart the counter or infer a
         # grant from provider text. Execution still checks every live capability.
-        if source == "meeting" and not observation_only:
-            if minecraft.binding and "game.modify" in minecraft.permissions:
-                round_limit = max(round_limit, 12)
-            elif native_control.target and "interact" in (native_control.grant or {}).get("capabilities", []):
-                round_limit = max(round_limit, 24)
+        if source == "meeting" and audience == "owner" and not observation_only:
+            if minecraft.binding and "game.observe" in minecraft.permissions:
+                round_limit = max(round_limit, INSPECTION_ROUNDS)
+            elif native_control.target:
+                granted = (native_control.grant or {}).get("capabilities", ())
+                if "observe" in granted:
+                    ceiling = INTERACTION_ROUNDS if "interact" in granted else INSPECTION_ROUNDS
+                    round_limit = max(round_limit, ceiling)
         if prepared_count >= round_limit:
             if game_event:
                 return {"stop":True}
