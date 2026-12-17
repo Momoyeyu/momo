@@ -15,6 +15,53 @@ import net.minecraft.util.math.BlockPos;
 /** API-only ownership. Discovery/mining scans and arbitrary Baritone commands are not exposed. */
 public final class BaritoneNavigator {
  private IBaritone baritone;
+ private final RouteView routeView = new RouteView();
+ private BlockPos heading;
+
+ // Start pathfinding immediately. The first visual turn runs in parallel
+ // with planning, then converges on the actual path through the first bend.
+ void prepareHeading(BlockPos target) {
+  if (ViewMotion.configuredMode() != ViewMotion.Mode.SHADOW) heading = target;
+ }
+
+ void updateView() {
+  if (heading == null || !started) return;
+  var player=MinecraftClient.getInstance().player;
+  double dx=heading.getX()+.5-player.getX(), dz=heading.getZ()+.5-player.getZ();
+  double initial=dx*dx+dz*dz>=.25 && !arrived() ? Math.toDegrees(Math.atan2(-dx,dz)) : player.getYaw();
+  double desired=pathBearing(player.getX(),player.getZ(),initial);
+  boolean walking=Math.hypot(player.getX()-player.prevX,player.getZ()-player.prevZ)>=.05;
+  routeView.track(player.getId(),player.age,player.getYaw(),player.getPitch(),desired,walking,System.nanoTime());
+ }
+
+ private double pathBearing(double x, double z, double fallback) {
+  var current = baritone.getPathingBehavior().getCurrent();
+  if (current == null) return fallback;
+  var points = current.getPath().positions();
+  int index = Math.max(current.getPosition(), 0);
+  int limit = Math.min(index + 4, points.size());
+  for (int i=index+1; i<limit; i++) {
+   var point = points.get(i);
+   double dx=point.getX()+.5-x, dz=point.getZ()+.5-z;
+   if (dx*dx+dz*dz >= 2.25) return Math.toDegrees(Math.atan2(-dx,dz));
+  }
+  return fallback;
+ }
+
+ void completeApproach() {
+  var client=MinecraftClient.getInstance();
+  var player=client.player;
+  var pose=player==null?null:routeView.handoff(player.getId(),player.age,System.nanoTime());
+  stop();
+  if (pose!=null && player==client.player && client.getCameraEntity()==player &&
+      client.options.getPerspective().isFirstPerson() && client.isWindowFocused() &&
+      !player.hasVehicle() && !player.isSpectator() && !player.isSleeping() && player.isAlive() &&
+      client.currentScreen==null && !dev.momo.CompanionClient.physicalTakeoverPending()) {
+   player.setYaw(pose.yaw());
+   player.setPitch(pose.pitch());
+  }
+ }
+
  private Goal goal;
  private int warmup,pendingTicks;
  private boolean started,pending,preserve;
@@ -33,6 +80,8 @@ public final class BaritoneNavigator {
  public void start(int x,int y,int z,boolean surface,boolean precise,boolean adaptTerrain){
   startGoal(surface?GameSurfaceGoals.create(x,z):new GoalNear(new BlockPos(x,y,z),precise?0:1),adaptTerrain);
  }
+ // Follow a moving companion without asking for a route into their occupied cell.
+ public void startFollow(BlockPos target){startGoal(new GoalNear(target,2),false);}
  public void startInteraction(BlockPos target){startGoal(interactionGoal(target),false);}
  private Goal interactionGoal(BlockPos target){
   var c=MinecraftClient.getInstance();var world=c.world;var player=c.player;
@@ -69,6 +118,13 @@ public final class BaritoneNavigator {
   override(config.chatControl,false);override(config.chatControlAnyway,false);override(config.prefixControl,false);
   override(config.freeLook,false);override(config.renderPath,false);override(config.renderGoal,false);
   override(config.chunkCaching,false);
+  if (heading!=null) {
+   if (heading.getY() < MinecraftClient.getInstance().player.getBlockY())
+    override(config.allowSprint,false);
+   override(config.randomLooking,0.);
+   override(config.randomLooking113,0.);
+   override(config.smoothLook,false);
+  }
   override(config.primaryTimeoutMS,Math.min(1000L,Math.max(1L,config.primaryTimeoutMS.value)));
   override(config.failureTimeoutMS,Math.min(3000L,Math.max(1L,config.failureTimeoutMS.value)));
   override(config.planAheadPrimaryTimeoutMS,Math.min(500L,Math.max(1L,config.planAheadPrimaryTimeoutMS.value)));
@@ -78,8 +134,18 @@ public final class BaritoneNavigator {
   pendingTicks=0;started=false;pending=baritone.getPathingBehavior().getInProgress().isPresent();
   if(!pending)begin();
  }
- private void begin(){baritone.getCustomGoalProcess().setGoalAndPath(goal);NavigationUseGuard.CURRENT.begin(this,preserve);started=true;pending=false;warmup=4;}
+ private void begin(){
+  if (heading!=null) {
+   var player=MinecraftClient.getInstance().player;
+   routeView.start(player.getYaw(),player.getPitch());
+  }
+  baritone.getCustomGoalProcess().setGoalAndPath(goal);
+  NavigationUseGuard.CURRENT.begin(this,preserve);
+  started=true;pending=false;warmup=4;
+ }
  public void stop(){
+  heading=null;
+  routeView.stop();
   NavigationUseGuard.CURRENT.end(this);
   if(baritone!=null&&goal!=null&&started){baritone.getCustomGoalProcess().setGoal(null);baritone.getPathingBehavior().cancelEverything();baritone.getInputOverrideHandler().clearAllKeys();releasedByUs=baritone;}
   goal=null;pending=started=false;
@@ -91,6 +157,7 @@ public final class BaritoneNavigator {
  }
  public boolean failed(){
   if(pending){if(++pendingTicks>20)return true;if(!baritone.getPathingBehavior().getInProgress().isPresent()&&!baritone.getPathingBehavior().isPathing()&&!baritone.getCustomGoalProcess().isActive())begin();return false;}
+  if(!started)return false;
   if(warmup-->0)return false;
   return baritone!=null&&!baritone.getCustomGoalProcess().isActive()&&!baritone.getPathingBehavior().isPathing();
  }

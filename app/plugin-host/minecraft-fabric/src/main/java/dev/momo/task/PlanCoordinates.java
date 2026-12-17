@@ -8,7 +8,7 @@ public final class PlanCoordinates {
   var result=args.getAsJsonArray("steps").deepCopy();
   if(!args.has("origin"))return result;var origin=args.getAsJsonObject("origin");
   for(var value:result){var step=value.getAsJsonObject();var a=step.getAsJsonObject("args");String skill=step.get("skill").getAsString();
-   if(Set.of("navigate","mine","place","interactBlock").contains(skill))point(a,origin);
+   if(Set.of("navigate","mine","place","interactBlock","lookAt").contains(skill))point(a,origin);
    if(skill.equals("build")){
     if(a.has("cells")&&a.get("cells").isJsonArray())for(var cell:a.getAsJsonArray("cells"))if(cell.isJsonObject())point(cell.getAsJsonObject(),origin);
     if(a.has("box")&&a.get("box").isJsonObject())point(a.getAsJsonObject("box"),origin);

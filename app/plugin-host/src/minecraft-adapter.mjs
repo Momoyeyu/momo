@@ -5,6 +5,33 @@ const publicCodes=new Set(['MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_REVOKE
 // Preserve known pre-dispatch rejection without exposing arbitrary transport diagnostics.
 export const minecraftErrorCode=error=>publicCodes.has(error?.code)?error.code:'MINECRAFT_UNKNOWN';
 export const minecraftErrorValidation=error=>error instanceof SkillInputError&&error.code==='MINECRAFT_INPUT'?error.validation:undefined;
+const MAX_CENTER_EDGE = 768;
+const PNG_PREFIX = 'data:image/png;base64,';
+const PNG_HEADER = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
+
+function frameSize(frame) {
+  if (typeof frame !== 'string' || !frame.startsWith(PNG_PREFIX) || frame.length > 5_400_000) return null;
+  // Decode just the PNG signature and IHDR dimensions. Python decodes the actual pixels.
+  const header = Buffer.from(frame.slice(PNG_PREFIX.length, PNG_PREFIX.length + 32), 'base64');
+  if (header.length !== 24 || !header.subarray(0, 16).equals(PNG_HEADER)) return null;
+  const width = header.readUInt32BE(16), height = header.readUInt32BE(20);
+  return width && height ? {width, height} : null;
+}
+
+function validCenterFrame({frame, frameRegion: region, pixelsCaptured}, maxEdge) {
+  const size = frameSize(frame);
+  if (pixelsCaptured !== true || !region || Object.keys(region).length !== 8 || !size) return false;
+  const {sourceWidth, sourceHeight} = region;
+  if (![sourceWidth, sourceHeight].every(n => Number.isSafeInteger(n) && n > 0 && n <= 16384)) return false;
+  const width = Math.max(1, Math.floor(sourceWidth / 2)), height = Math.max(1, Math.floor(sourceHeight / 2));
+  const longest = Math.max(width, height), edge = Math.min(longest, maxEdge);
+  const scale = size => Math.max(1, Math.floor(size * edge / longest));
+  return region.x === Math.floor((sourceWidth - width) / 2) && region.y === Math.floor((sourceHeight - height) / 2)
+    && region.width === width && region.height === height
+    && region.encodedWidth === scale(width) && region.encodedHeight === scale(height)
+    && size.width === region.encodedWidth && size.height === region.encodedHeight;
+}
+
 /** Bounded Fabric transport adapter. No inference, login, downloads, or code execution. */
 export function createMinecraftAdapter({ transport, authorize, now = Date.now } = {}) {
   let epoch = ++bridgeEpoch;
@@ -87,13 +114,28 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if(type==='follow'&&result?.task?.taskId)ownedTasks.add(result.task.taskId);
       if (type === 'capabilities') {
         if (result.taskProtocol !== 1 || !Array.isArray(result.skills) || result.skills.some(skill => typeof skill !== 'string')) throw new Error('Unsupported Minecraft task protocol');
-        capabilities = {world: permission.world, account: permission.account, skills: [...result.skills]};
+        capabilities = {world: permission.world, account: permission.account, skills: [...result.skills],
+          centerFrame: result.centerFrameProtocol === 1, focusedReads: result.observationProtocol === 1};
       }
       if (type === 'observe') {
         if (!Number.isFinite(result.observedAt) || now() - result.observedAt > 2000 || result.observedAt > now()) throw new Error('Stale Minecraft observation');
-        observation = { ...result, source: 'minecraft-fabric', untrusted: true };
+        if (args.centerMaxEdge !== undefined && !validCenterFrame(result, args.centerMaxEdge))
+          throw new Error('Invalid Minecraft center frame');
+        if (args.frame && args.centerMaxEdge === undefined && result.frameRegion !== undefined)
+          throw new Error('Unexpected Minecraft crop');
+        if (result.focus !== args.focus || (args.focus !== undefined && result.pixelsCaptured !== args.frame))
+          throw new Error('Minecraft observation focus mismatch');
+        if (args.sceneMaxEdge !== undefined) {
+          const size = frameSize(result.frame);
+          if (result.pixelsCaptured !== true || !size || Math.max(size.width, size.height) > args.sceneMaxEdge)
+            throw new Error('Invalid Minecraft scene size');
+        }
+        const {frame, ...facts} = result;
+        if (!args.frame) delete facts.frameRegion;
+        // A later aim can use visible block facts, never a cached screenshot.
+        observation = { ...facts, source: 'minecraft-fabric', untrusted: true };
         aimAvailable = true;
-        return observation;
+        return args.frame && frame !== undefined ? {...observation, frame} : observation;
       }
       if (type === 'play' || type === 'follow') aimAvailable = false;
       return result;
@@ -136,9 +178,31 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if (!validId(taskId)) return Promise.reject(problem('Invalid task identifier'));
       return execute('cancel', {taskId}, permission);
     },
-    observe(permission,frame=true) {
-      if(typeof frame!=='boolean')return Promise.reject(problem('Invalid observation frame mode'));
-      return execute('observe',{frame},permission);
+    observe(permission, frame = true, centerMaxEdge, {focus, sceneMaxEdge} = {}) {
+      if (typeof frame !== 'boolean') return Promise.reject(problem('Invalid observation frame mode'));
+      const matched = capabilities && capabilities.world === permission?.world && capabilities.account === permission?.account;
+      const command = {frame};
+      if (centerMaxEdge !== undefined) {
+        if (!frame || !Number.isSafeInteger(centerMaxEdge) || centerMaxEdge < 1 || centerMaxEdge > MAX_CENTER_EDGE)
+          return Promise.reject(problem('Invalid center frame limit'));
+        if (!matched || !capabilities.centerFrame) return Promise.reject(problem('Unsupported center frame'));
+        command.centerMaxEdge = centerMaxEdge;
+      }
+      if (focus !== undefined || sceneMaxEdge !== undefined) {
+        if (!matched || !capabilities.focusedReads) return Promise.reject(problem('Unsupported observation protocol'));
+        if (focus !== undefined) {
+          const allowed = typeof focus === 'string' && /^(?:vitals|inventory|slot:[0-9]{1,3}|terrain|entities|station|chat|center)$/u.test(focus);
+          if (!allowed || (focus === 'center' ? centerMaxEdge === undefined : frame))
+            return Promise.reject(problem('Invalid observation focus'));
+          command.focus = focus;
+        }
+        if (sceneMaxEdge !== undefined) {
+          if (!frame || centerMaxEdge !== undefined || ![512, 768, 960].includes(sceneMaxEdge))
+            return Promise.reject(problem('Invalid scene frame limit'));
+          command.sceneMaxEdge = sceneMaxEdge;
+        }
+      }
+      return execute('observe', command, permission);
     },
     chat(text, permission) {
       if (typeof text !== 'string' || !text.trim() || text.length > 256 || /[\r\n\x00-\x1f]/u.test(text) || /^[/#]/u.test(text.trimStart())) return Promise.reject(problem('Only bounded plain Minecraft chat is allowed'));

@@ -16,10 +16,17 @@ def validate_distribution(artifact, *, lock=None):
     """Developer world setup must never become an installed game capability."""
     with zipfile.ZipFile(artifact) as archive:
         for name in archive.namelist():
-            if name.startswith('dev/momo/fixture/') or 'acceptance-fixture' in name.lower():
+            if name.startswith(('dev/momo/fixture/', 'dev/momo/qa/')) or 'acceptance-fixture' in name.lower():
                 raise ValueError('Development fixture content cannot enter the companion distribution')
         metadata=json.loads(archive.read('fabric.mod.json'))
-        if metadata.get('id')!='momo_companion':raise ValueError('Expected the production companion mod')
+        if (metadata.get('id') != 'momo_companion' or metadata.get('version') != '0.2.0'
+                or metadata.get('entrypoints', {}).get('client') != ['dev.momo.CompanionClient']):
+            raise ValueError('Expected the production companion mod')
+        policy = archive.read('momo/turn-pose-v1.txt')
+        if hashlib.sha256(policy).hexdigest() != 'd5d29132aeea55e8446464e73eb95f595791d8502c91a9cd5d5142a25cc0ee5b':
+            raise ValueError('Invalid turn policy digest')
+        if 'lookAt' not in json.loads(archive.read('momo-skills.json')):
+            raise ValueError('Missing view skill')
         lock=lock or dependency_lock()
         nested='META-INF/jars/'+lock['file']
         if metadata.get('jars')!=[{'file':nested}]:raise ValueError('Unpinned nested dependency')
@@ -60,7 +67,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/'scripts/prepare-minecraft-runtime.py'),'--offline'],check=True)
     cwd = ROOT/'plugin-host/minecraft-fabric'
     subprocess.run([gradle,'--no-daemon','--gradle-user-home',str(args.cache.resolve()),'build'],cwd=cwd,check=True)
-    artifact = cwd/'build/libs/momo-fabric-companion-0.1.0.jar'
+    artifact = cwd/'build/libs/momo-fabric-companion-0.2.0.jar'
     revision = subprocess.check_output(
         ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
     ).strip()

@@ -1,30 +1,62 @@
 # Minecraft Fabric companion
 
-This is the game-specific component of momo's Minecraft integration. It attaches to the player's existing Fabric client and account; momo neither provisions another client nor signs into Minecraft.
+Use your existing Java Edition world with [momo](https://github.com/Momoyeyu/momo). The desktop conversation chooses goals and checks results. The Fabric client owns movement and timing, so a message can arrive while momo walks.
 
-Pinned build: Minecraft Java 1.21.1, Yarn 1.21.1+build.3, Fabric Loader 0.16.14, Fabric API 0.116.4+1.21.1, Java 21, Loom 1.7.4, Gradle 8.10.2. Run `gradle --no-daemon build`; `check` includes the bounded-path smoke test. The release JAR is `build/libs/momo-fabric-companion-0.1.0.jar`. Desktop packaging copies it to `plugin-host/resources/minecraft/` outside asar.
+## Setup and first use
 
-The user explicitly selects an existing instance to install the JAR, then restarts that client. The mod generates a per-process token, binds a random loopback port, and publishes an owner-only discovery file under `~/.momo/minecraft-bridge/`. Stopping the game removes that file. momo rechecks PID, token, world and account before attaching; no public management port or model-provided script is exposed.
+1. Use Minecraft Java 1.21.1, Java 21, Fabric Loader 0.16.14 and Fabric API 0.116.4+1.21.1. Install [Baritone API Fabric 1.11.3](https://github.com/cabaletta/baritone/releases/tag/v1.11.3) in that instance.
+2. Import the signed Minecraft `.momomod` into momo and enable it. Select the instance and confirm the companion installation. Restart Minecraft and enter the world.
+3. Choose the running world in momo. Enable gameplay for movement. For observation alone, leave it off.
+4. Ask who is nearby, then ask momo to look at a visible villager without walking. Try following for five seconds and ask how much food is left while moving.
 
-All game access runs on the game thread. Actions require the current Boot lease, verified visual model, application permissions and shared attention. Observation returns a bounded first-person screenshot and visible state. Chat rejects slash commands. Following uses bounded local path search and short movement leases, releasing keys when the target/world disappears, a menu opens, the player dies or the lease expires. It does not guarantee navigation through arbitrary terrain. Stop and permission revocation release controls; they do not terminate the player's client.
+After upgrading the desktop plugin, repeat the companion installation in the same instance. The installer keeps the managed filename `momo-fabric-companion-0.1.0.jar` across updates so it replaces one file in place. Check `fabric.mod.json` for the actual version, currently 0.2.0. The desktop negotiates older companions and only offers supported skills. Do not add a second copy of the build JAR.
 
-AIRI's Mineflayer approach informed the extension boundary; this Fabric bridge is original code, not an AIRI port. Build/transport smoke results do not substitute for acceptance in the user's selected game world. Windows discovery and permissions remain separately unverified.
+Stop returns control and leaves the game open. Local input takes priority. Resuming after a handoff needs fresh player input. While the window lacks focus or a player menu is open, automated work cannot continue normally. Use a test world to check the setup before attempting tasks in a valued save.
 
-Gameplay uses the independent `game.modify` grant. The `play` command holds a bounded
-input lease (1–10000 ms) and supports combined movement, camera, attack/mining,
-use/place/eat, hotbar, inventory, container slots, offhand swap, drop and respawn.
-Inventory slot IDs come from observation, including crafting output and equipment.
-Normalized screen coordinates and limited screen text/navigation cover in-game
-interfaces such as recipe books, trading and signs. Slash commands remain rejected.
+## Tool contract
 
-The Python coordinator waits for the lease outside its dispatch lock. Home, focus,
-plugin disable and Stop can revoke during that wait. A gameplay observation expires
-after 30 seconds to allow model latency, and every action still checks world/account
-and revocation epoch. Observation also reports position, view, hunger, inventory,
-cursor stack and targeted block. The per-minute action budget recovers automatically.
+The existing `minecraft_action` accepts a small family of operations. A connected client advertises its skills and argument schemas. The default observe call still returns an image.
 
-The November 12 live test used the player's existing survival test world and ordinary
-inputs to collect dirt, pillar with blocks, harvest an oak log, craft planks, craft
-a crafting table, place it and open the 3×3 interface. This verifies the bridge.
-Autonomous model planning, combat, food, respawn and the additional interface inputs
-need their own end-to-end checks before claiming complete gameplay coverage.
+| Intent | Operation | Result |
+| --- | --- | --- |
+| Inspect without capturing pixels | `observe` with `query` set to `vitals`, `state`, `entities`, `terrain`, `inventory`, `station`, `slot:36` or `chat` | Bounded facts, including real entity or slot IDs |
+| Inspect visually | `observe` with `scene`, `center` or `details` | Full scene, central half of each dimension, or expanded facts with an image |
+| Aim without moving | `submit` with `skill=lookAt` | Two consecutive hits on one visible entity or block |
+| Follow | `submit` with `skill=follow` | Elapsed game ticks and measured end distance when visible |
+| Check a result | `task` with the original activity and task IDs | Recorded receipt. Queued and running remain pending |
+
+Use `vitals` for food, health and location. `state` includes the wider world and inventory. With `observationProtocol=1`, narrower reads skip unrelated game samplers. A single slot distinguishes a missing address (`slotExists=false`) from an empty slot. Only a full read clears the scene-change barrier. Older clients can still return full facts for local filtering.
+
+A `center` image covers the central half of each axis. With a stable first-person camera, `centerBlock` can identify an unobstructed block within reach along the displayed direction. It may be absent. The body can face another way during a turn. Do not use a crop as full-screen input coordinates. Scene images use 512, 768 or 960 pixels on the long edge according to context and recent performance. A center crop tops out at 768. The game still reads the framebuffer when pixels are requested.
+
+For example, following an entity already identified by a fresh observation takes one tool call. Use a new task ID for new work.
+
+```json
+{"action":"submit","taskId":"follow-1","skill":"follow","args":{"entityId":7,"ticks":100}}
+```
+
+`lookAt` takes either `{"entityId":7}` or a complete `{"x":5,"y":64,"z":-2}`. Within a plan, `origin` offsets only coordinates. A task ID with an unknown outcome must be reconciled before requesting another effect. An expired follow that has lost sight of the target ends with `target_lost`. A successful timed follow can still report `nearby=false`.
+
+For an exact ladder cell, `navigate` can hold position for `holdTicks` (8–200, default 20). The receipt records the actual consecutive stable ticks. Grip releases on completion, stop, lease expiry, pause or takeover. To remain at the destination, choose a standable landing. Using `holdTicks` on level ground is rejected.
+
+### Runtime boundaries
+
+The bridge discovers a running instance on loopback. Each session is bound to its process, world, account and lease. Game reads and world mutations run on the game thread. Image encoding runs off-thread. `centerFrameProtocol=1` permits a bounded native crop before PNG encoding. Capture still reads the game framebuffer. An older client can be cropped by the desktop after transfer.
+
+The first-person render camera interpolates between ticks while an owned skill runs. Path planning starts concurrently. Navigation can look ahead along a bend while the movement controller turns the avatar. `camera` records a differing visual heading. The avatar's actual view is checked before a targeted interaction. Menus, takeover and world changes invalidate previous input. Baritone settings are restored when its work stops. A follow waits near a visible path edge to avoid repeatedly planning into a fence. Possible targets are limited to the loaded scene. Resource collection checks real inventory gain and rechecks visible leaves before clearing them.
+
+## Local model
+
+The package contains one 7,343-byte turn profile. A shallow network predicts how much of a requested yaw and pitch change to cover at each tick. Only target geometry and whether the player is moving enter the five inputs. Each axis has twenty non-negative fractions. The controller checks visibility and angle on every step. Sharp changes discard previous predictions. The policy cannot press keys, choose a destination or authorize an interaction.
+
+The standard mode uses the model for turns of 4–80 degrees and up to 65 degrees of pitch. Larger turns and unsupported inputs use a smooth curve. A missing or damaged model also selects the curve. Two consecutive predictions of at least 1 ms suspend learned predictions for 30 seconds across skills. These decisions run locally. There is no model service, Python install, GPU or runtime download requirement for the movement layer. A visual language model is still needed for the conversation.
+
+For QA only, `-Dmomo.turnMode=smooth` disables the model. `-Dmomo.turnMode=shadow` retains the bounded old angle increments, measures model disagreement and disables camera interpolation. The full historical code must be used for end-to-end baseline comparisons because the shadow mode retains current validation and task behavior.
+
+The weights come from supervised imitation of [OpenAI VPT contractor demonstrations](https://github.com/openai/Video-Pre-Training#contractor-demonstrations). Fourteen public action recordings supplied 83,216 ticks and 2,164 qualifying turns. No recording or upstream checkpoint ships. [Training sources and reproduction](https://github.com/Momoyeyu/momo-plugin/tree/master/minecraft/training)
+
+## Build and verify
+
+Use Gradle 8.10.2, Loom 1.7.4 and Yarn 1.21.1+build.3 with the Java 21 toolchain. Follow the repository build instructions to stage the pinned dependency. Run `gradle --no-daemon clean build` here. The checks include target visibility contracts, timing, camera ownership, landing, receipts, lease handoff and crop geometry.
+
+The intermediate JAR in `build/libs/momo-fabric-companion-0.2.0.jar` embeds Baritone for build validation. The signed plugin distributes a thin companion with Baritone as a separate, pinned dependency. The fixture source set stays outside the production artifact. AIRI's Mineflayer extension informed the integration boundary.

@@ -15,12 +15,18 @@ final class BuilderSkill implements TaskRuntime.Work {
  private final MinecraftClient c=MinecraftClient.getInstance();private final SparseBuild plan;
  private final Map<SparseBuild.Cell,BlockState> wanted=new LinkedHashMap<>();private final Map<SparseBuild.Cell,Map<String,Object>> verified=new LinkedHashMap<>();
  private final Map<Settings.Setting<?>,Runnable> settings=new LinkedHashMap<>();private IBaritone baritone;private net.minecraft.client.world.ClientWorld world;
+ private final Object frameOwner=new Object();
+ private float lastYaw,lastPitch;
+ private boolean smoothFrames,finishing;
+ private int settleTicks;
  private long boundary;private int ticks,existing;private boolean started;private final BuildSettlement settlement=new BuildSettlement(20);private final BuildProgress movement=new BuildProgress(200,600);
  private List<Map<String,Object>> blockedCells=List.of(),observedEmptyCells=List.of(),missingMaterials=List.of();
  BuilderSkill(JsonObject args){plan=SparseBuild.from(args);}
  private <T> void borrow(Settings.Setting<T> setting,T value){T previous=setting.value;settings.putIfAbsent(setting,()->setting.value=previous);setting.value=value;}
  private BlockPos position(SparseBuild.Cell cell){return new BlockPos(cell.x(),cell.y(),cell.z());}
  public void start(){
+  finishing=false;
+  settleTicks=0;
   blockedCells=observedEmptyCells=missingMaterials=List.of();
   if(c.player==null||c.world==null)throw new TaskRuntime.Rejected("world_unavailable");if(c.currentScreen!=null)throw new TaskRuntime.Rejected("close_station_first");world=c.world;boundary=BlockReceipts.CURRENT.cursor();
   var needed=new HashMap<net.minecraft.item.Item,Integer>();var clearing=new LinkedHashSet<net.minecraft.block.Block>();
@@ -63,6 +69,9 @@ final class BuilderSkill implements TaskRuntime.Work {
   // come from normal placement; a default isolated fence is not a material type.
   borrow(s.buildIgnoreDirection,true);borrow(s.buildIgnoreProperties,wanted.values().stream().flatMap(state->state.getProperties().stream()).map(property->property.getName()).distinct().toList());
   borrow(s.schematicOrientationX,false);borrow(s.schematicOrientationY,false);borrow(s.schematicOrientationZ,false);borrow(s.startAtLayer,0);
+  smoothFrames=ViewMotion.configuredMode()!=ViewMotion.Mode.SHADOW;
+  lastYaw=c.player.getYaw();
+  lastPitch=c.player.getPitch();
   started=true;
   baritone.getBuilderProcess().build("momo",new ISchematic(){
    public int widthX(){return plan.width();}public int heightY(){return plan.height();}public int lengthZ(){return plan.length();}
@@ -73,6 +82,13 @@ final class BuilderSkill implements TaskRuntime.Work {
  private Map<String,Object> proof(SparseBuild.Cell cell,String state,long seq){var value=new LinkedHashMap<String,Object>();value.put("x",cell.x());value.put("y",cell.y());value.put("z",cell.z());value.put("block",state);if(seq>0)value.put("serverBlockSeq",seq);else value.put("observedExisting",true);return Map.copyOf(value);}
  public TaskRuntime.Step tick(){
   if(c.world!=world||c.player==null||!c.player.isAlive())return TaskRuntime.Step.failed("world_unavailable");ticks++;
+  if(smoothFrames && started){
+   var p=c.player;
+   if(c.currentScreen==null)TurnFrames.CURRENT.publish(frameOwner,p.getId(),p.age,
+       lastYaw,lastPitch,p.getYaw(),p.getPitch(),System.nanoTime());
+   lastYaw=p.getYaw();
+   lastPitch=p.getPitch();
+  }
   String account=c.player.getUuidAsString();
   for(var entry:wanted.entrySet()){
    var cell=entry.getKey();var actual=world.getBlockState(position(cell));if(!actual.isOf(entry.getValue().getBlock())){verified.remove(cell);continue;}
@@ -83,7 +99,25 @@ final class BuilderSkill implements TaskRuntime.Work {
     verified.put(cell,proof(cell,receipt.state(),receipt.seq()));
    }
   }
-  if(verified.size()==wanted.size())return TaskRuntime.Step.done(Map.of("engine","baritone","confirmedCells",List.copyOf(verified.values()),"observedExisting",existing));
+  if(verified.size()==wanted.size()){
+   // Server block receipts can arrive in mid-jump, before the builder has
+   // yielded its current path. Never let the next step inherit that motion.
+   if(started){
+    stop();
+    finishing=true;
+   }
+   if(finishing){
+    boolean moving=baritone.getPathingBehavior().isPathing()
+        ||baritone.getPathingBehavior().getInProgress().isPresent();
+    boolean supported=c.player.isOnGround()||c.player.isTouchingWater()||c.player.isClimbing();
+    if(!BuildSettlement.canHandOff(moving,supported,++settleTicks)){
+     if(settleTicks>24)return TaskRuntime.Step.failed("build_not_settled");
+     return TaskRuntime.Step.running();
+    }
+   }
+   return TaskRuntime.Step.done(Map.of("engine","baritone","confirmedCells",List.copyOf(verified.values()),"observedExisting",existing));
+  }
+  if(finishing)return TaskRuntime.Step.failed("build_state_changed");
   if(baritone==null)return TaskRuntime.Step.failed("build_state_changed");
   if(ticks>2400)return TaskRuntime.Step.failed("build_timeout");
   if(settlement.missingReceiptExpired(baritone.getBuilderProcess().isActive()&&!baritone.getBuilderProcess().isPaused()))return TaskRuntime.Step.failed("build_incomplete");
@@ -91,9 +125,9 @@ final class BuilderSkill implements TaskRuntime.Work {
   return TaskRuntime.Step.running();
  }
  private void releaseKeys(){c.options.forwardKey.setPressed(false);c.options.backKey.setPressed(false);c.options.leftKey.setPressed(false);c.options.rightKey.setPressed(false);c.options.jumpKey.setPressed(false);c.options.sneakKey.setPressed(false);c.options.sprintKey.setPressed(false);c.options.attackKey.setPressed(false);c.options.useKey.setPressed(false);}
- public void pause(){if(started){baritone.getBuilderProcess().pause();borrow(BaritoneAPI.getSettings().allowInventory,false);baritone.getInputOverrideHandler().clearAllKeys();releaseKeys();}}
- public void resume(){if(started){borrow(BaritoneAPI.getSettings().allowInventory,true);baritone.getBuilderProcess().resume();}}
- public void stop(){try{if(started){baritone.getBuilderProcess().onLostControl();baritone.getPathingBehavior().cancelEverything();baritone.getInputOverrideHandler().clearAllKeys();releaseKeys();if(baritone.getBuilderProcess().isActive())throw new IllegalStateException("Builder stop unconfirmed");started=false;}}finally{settings.values().forEach(Runnable::run);settings.clear();}}
+ public void pause(){TurnFrames.CURRENT.clear(frameOwner);if(started){baritone.getBuilderProcess().pause();borrow(BaritoneAPI.getSettings().allowInventory,false);baritone.getInputOverrideHandler().clearAllKeys();releaseKeys();}}
+ public void resume(){if(started){if(c.player!=null){lastYaw=c.player.getYaw();lastPitch=c.player.getPitch();}borrow(BaritoneAPI.getSettings().allowInventory,true);baritone.getBuilderProcess().resume();}}
+ public void stop(){TurnFrames.CURRENT.clear(frameOwner);try{if(started){baritone.getBuilderProcess().onLostControl();baritone.getPathingBehavior().cancelEverything();baritone.getInputOverrideHandler().clearAllKeys();releaseKeys();if(baritone.getBuilderProcess().isActive())throw new IllegalStateException("Builder stop unconfirmed");started=false;}}finally{settings.values().forEach(Runnable::run);settings.clear();}}
  public boolean acceptsScreen(Object screen){return started&&screen instanceof InventoryScreen;}
  public Map<String,Object> progress(){return Map.of("skill","build","engine","baritone","confirmed",verified.size(),"requested",wanted.size(),"ticks",ticks);}
  public Map<String,Object> partialEvidence(){return Map.of("confirmedCells",List.copyOf(verified.values()),"remainingCells",plan.cells().stream().filter(cell->!verified.containsKey(cell)).map(cell->Map.of("x",cell.x(),"y",cell.y(),"z",cell.z(),"block",cell.block())).toList(),"blockedCells",blockedCells,"observedEmptyCells",observedEmptyCells,"missingMaterials",missingMaterials);}

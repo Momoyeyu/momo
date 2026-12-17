@@ -1,5 +1,9 @@
 plugins { id 'fabric-loom' version '1.7.4' }
-version = '0.1.0'
+version = '0.2.0'
+tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach {
+ preserveFileTimestamps = false
+ reproducibleFileOrder = true
+}
 group = 'dev.momo'
 repositories { mavenCentral() }
 dependencies {

@@ -15,6 +15,13 @@ public final class PauseBarrierSmoke {
   current=barrier.revision();if(barrier.resume(299)||barrier.revision()!=current)throw new AssertionError("denied resume cannot change the handoff fence");
   if(!barrier.resume(301)||barrier.revision()<=current)throw new AssertionError("fresh resume permits new decisions, never the old claim");
   current=barrier.revision();barrier.reset();if(barrier.revision()<=current)throw new AssertionError("session reset cannot recycle a control revision");
+  current=barrier.revision();
+  barrier.observeLife(true);barrier.observeLife(true);
+  if(barrier.revision()!=current)throw new AssertionError("A healthy player invalidated a claim");
+  barrier.observeLife(false);barrier.observeLife(false);barrier.observeLife(true);
+  if(barrier.revision()!=current+2)throw new AssertionError("Death and respawn must each invalidate old claims");
+  barrier.pause(400);current=barrier.revision();barrier.changeScene();barrier.observeLife(true);
+  if(!barrier.isPaused()||barrier.resume(400)||barrier.revision()!=current+1)throw new AssertionError("Changing worlds must not reset a manual handoff");
   System.out.println("PASS player pause wins over late model commands");
  }
 }

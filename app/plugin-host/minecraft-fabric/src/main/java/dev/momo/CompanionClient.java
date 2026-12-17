@@ -6,6 +6,8 @@ import dev.momo.task.TaskRuntime;
 import dev.momo.task.BaritoneNavigator;
 import dev.momo.task.GameSkills;
 import dev.momo.task.GameObservation;
+import dev.momo.task.ObservationFrame;
+import dev.momo.task.ObservationRequest;
 import dev.momo.task.SurvivalController;
 import dev.momo.task.SurvivalPolicy;
 import com.sun.net.httpserver.HttpServer;
@@ -60,7 +62,7 @@ public final class CompanionClient implements ClientModInitializer {
    binding.setPressed(c.isWindowFocused()&&physicalKeys.pressed(kind,key.getCode()));
   }
  }
- private void retireScene(MinecraftClient c){release(c);tasks.notice("scene_changed");taskWorldInstance=null;taskWorld=taskAccount=null;sceneObservationRequired=true;}
+ private void retireScene(MinecraftClient c){pauseBarrier.changeScene();release(c);tasks.notice("scene_changed");taskWorldInstance=null;taskWorld=taskAccount=null;sceneObservationRequired=true;}
  private static CompanionClient instance;
  private boolean mining,using,attacking,drivingInput;
  private int useTicks;
@@ -69,9 +71,10 @@ public final class CompanionClient implements ClientModInitializer {
  private HttpServer server;
  private ExecutorService executor;
  private final Gson gson = new Gson();
- private record CapturedReply(JsonObject body,net.minecraft.client.texture.NativeImage frame){}
+ private record CapturedReply(JsonObject body,ObservationFrame frame){}
  public void onInitializeClient() {
   instance=this;
+  GameSkills.turnPolicy(); // Verify the tiny local model before the first in-world action.
   String token = System.getProperty("momo.bridge.token", "");
   if (token.length() < 32) token = java.util.UUID.randomUUID().toString()+java.util.UUID.randomUUID();
   final String sessionToken = token;
@@ -91,7 +94,7 @@ public final class CompanionClient implements ClientModInitializer {
      long expires = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
      CompletableFuture<CapturedReply> result = new CompletableFuture<>();
      MinecraftClient.getInstance().execute(() -> {
-      var frame=new java.util.concurrent.atomic.AtomicReference<net.minecraft.client.texture.NativeImage>();
+      var frame=new java.util.concurrent.atomic.AtomicReference<ObservationFrame>();
       try {
        if (System.nanoTime() > expires || result.isCancelled()) throw new IllegalStateException("Expired");
        var bodyResult=command(command,frame::set);
@@ -101,15 +104,8 @@ public final class CompanionClient implements ClientModInitializer {
      CapturedReply reply;
      try{reply=result.get(2500,TimeUnit.MILLISECONDS);}catch(Exception error){result.cancel(false);throw error;}
      // GL capture stays on the client thread; scaling/PNG encoding never blocks its ticks.
-     try(var raw=reply.frame()){
-      if(raw!=null){
-       int width=Math.min(960,raw.getWidth()),height=Math.max(1,raw.getHeight()*width/raw.getWidth());
-       try(var scaled=new net.minecraft.client.texture.NativeImage(width,height,false)){
-        raw.resizeSubRectTo(0,0,raw.getWidth(),raw.getHeight(),scaled);
-        byte[] png=scaled.getBytes();if(png.length>4000000)throw new IllegalStateException("Frame too large");
-        reply.body().addProperty("frame","data:image/png;base64,"+java.util.Base64.getEncoder().encodeToString(png));
-       }
-      }
+     try(var image=reply.frame()){
+      if(image!=null)image.appendTo(reply.body(),gson);
       response=gson.toJson(reply.body()).getBytes(StandardCharsets.UTF_8);
      }
     } catch (Exception error) { code = 400; response = "{\"error\":\"Command rejected\"}".getBytes(StandardCharsets.UTF_8); }
@@ -171,7 +167,7 @@ public final class CompanionClient implements ClientModInitializer {
   }
   return server;
  }
- private JsonObject command(JsonObject command,java.util.function.Consumer<net.minecraft.client.texture.NativeImage> capture) throws Exception {
+ private JsonObject command(JsonObject command,java.util.function.Consumer<ObservationFrame> capture) throws Exception {
   MinecraftClient client = MinecraftClient.getInstance();
   String type = command.get("type").getAsString();
   if ("ping".equals(type)) { JsonObject ready = new JsonObject(); ready.addProperty("ready", true); ready.addProperty("protocol", 1);
@@ -198,6 +194,7 @@ public final class CompanionClient implements ClientModInitializer {
   result.addProperty("world", world);result.addProperty("dimension",client.world.getRegistryKey().getValue().toString()); result.addProperty("account", account);
   if(physicalTakeover)takeover(client);
   if(taskWorldInstance!=null&&taskWorldInstance!=client.world)retireScene(client);
+  pauseBarrier.observeLife(client.player.isAlive());
   rememberScreen(client);
   pauseBarrier.observeSuspension(suspended(client));
   result.addProperty("controlRevision",pauseBarrier.revision());
@@ -210,6 +207,9 @@ public final class CompanionClient implements ClientModInitializer {
     result.addProperty("protocol",1);result.addProperty("taskProtocol",1);result.addProperty("craftStationPreparation",true);
     result.addProperty("craftStationPlacement",true);
     result.addProperty("decisionProtocol",1);
+    result.addProperty("centerFrameProtocol",1);
+    result.addProperty("observationProtocol",1);
+    result.addProperty("turnPolicy",GameSkills.turnPolicy());
     result.addProperty("navigation",BaritoneNavigator.available());result.addProperty("navigationBackend","baritone-1.11.3");
     result.add("skills",gson.toJsonTree(GameSkills.NAMES));result.add("skillDefinitions",dev.momo.task.SkillArguments.contract());
    }
@@ -256,79 +256,19 @@ public final class CompanionClient implements ClientModInitializer {
     if(!tasks.active()){survival.stop();releaseLegacy(client);}
    }
    case "observe" -> {
-    sceneObservationRequired=false;
+    var request=ObservationRequest.parse(command);
+    boolean settled=!sceneObservationRequired && !pauseBarrier.isPaused() && !physicalTakeover;
+    if(request.frame()){
+     var raw=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(client.getFramebuffer());
+     capture.accept(new ObservationFrame(raw,request));
+    }
+    GameObservation.append(client,result,request,settled);
+    result.add("survival",gson.toJsonTree(survival.progress()));
+    result.addProperty("observedAt",System.currentTimeMillis());
+    // A narrow lookup must not stand in for observing a newly entered world.
+    if(request.focus()==null)sceneObservationRequired=false;
+    else if(sceneObservationRequired)result.addProperty("sceneObservationRequired",true);
     taskWorld=world;taskAccount=account;taskWorldInstance=client.world;
-    boolean pixels=!command.has("frame")||command.get("frame").getAsBoolean();
-    if(pixels)capture.accept(net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(client.getFramebuffer()));
-    result.addProperty("pixelsCaptured",pixels);
-    GameObservation.append(client,result);
-    result.add("survival",new Gson().toJsonTree(survival.progress()));result.addProperty("gameTick",client.world.getTime());
-    result.addProperty("clientFps",client.getCurrentFps());
-    result.addProperty("observedAt", System.currentTimeMillis());
-    result.addProperty("playerName",client.player.getName().getString());
-    result.addProperty("x",client.player.getX()); result.addProperty("y",client.player.getY()); result.addProperty("z",client.player.getZ());
-    result.addProperty("yaw",client.player.getYaw()); result.addProperty("pitch",client.player.getPitch());
-    result.addProperty("screen",client.currentScreen==null?"world":
-     client.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen?"pause":
-     client.currentScreen instanceof net.minecraft.client.gui.screen.ingame.InventoryScreen?"inventory":
-     client.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen<?>?"container":
-     client.currentScreen instanceof net.minecraft.client.gui.screen.DeathScreen?"death":"menu");
-    JsonObject cursor=new JsonObject();
-    var stack=client.player.currentScreenHandler.getCursorStack();
-    cursor.addProperty("item",net.minecraft.registry.Registries.ITEM.getId(stack.getItem()).toString());
-    cursor.addProperty("count",stack.getCount()); result.add("cursor",cursor);
-    result.addProperty("food",client.player.getHungerManager().getFoodLevel());
-    result.addProperty("gameMode",client.interactionManager.getCurrentGameMode().getName());
-    JsonArray drops=new JsonArray();
-    var nearby=client.world.getEntitiesByClass(net.minecraft.entity.ItemEntity.class,client.player.getBoundingBox().expand(6),item->client.player.canSee(item)&&!item.getStack().isEmpty() && item.squaredDistanceTo(client.player)<=36);
-    nearby.sort(java.util.Comparator.comparingDouble(item->item.squaredDistanceTo(client.player)));
-    for(var item:nearby.subList(0,Math.min(8,nearby.size()))) {
-     JsonObject drop=new JsonObject();drop.addProperty("item",net.minecraft.registry.Registries.ITEM.getId(item.getStack().getItem()).toString());drop.addProperty("count",item.getStack().getCount());
-     drop.addProperty("x",Math.round(item.getX()*100)/100.0);drop.addProperty("y",Math.round(item.getY()*100)/100.0);drop.addProperty("z",Math.round(item.getZ()*100)/100.0);drop.addProperty("visible",true);drops.add(drop);
-    }
-    result.add("nearbyDrops",drops);
-    JsonArray slots=new JsonArray(),emptySlots=new JsonArray();
-    for(var slot:client.player.currentScreenHandler.slots){
-     if(slot.getStack().isEmpty()){emptySlots.add(slot.id);continue;}
-     JsonObject item=GameObservation.stack(slot.getStack()); item.addProperty("id",slot.id);slots.add(item);
-    }
-    result.add("slots",slots);
-    result.add("emptySlots",emptySlots);
-    result.addProperty("selectedHotbar", client.player.getInventory().selectedSlot);
-    if(client.crosshairTarget instanceof net.minecraft.util.hit.BlockHitResult hit && hit.getType()==net.minecraft.util.hit.HitResult.Type.BLOCK) {
-     result.addProperty("targetBlock",net.minecraft.registry.Registries.BLOCK.getId(client.world.getBlockState(hit.getBlockPos()).getBlock()).toString());
-    }
-    // Local visible geometry, like AIRI's block observations. Never expose
-    // unloaded terrain or resources hidden behind another solid block.
-    var eye=client.player.getEyePos();
-    var candidates=new java.util.ArrayList<net.minecraft.util.math.BlockPos>();
-    var origin=client.player.getBlockPos();
-    for(var pos:net.minecraft.util.math.BlockPos.iterate(origin.add(-5,-3,-5),origin.add(5,4,5))) {
-     if(!client.world.isChunkLoaded(pos) || client.world.getBlockState(pos).isAir())continue;
-     var center=pos.toCenterPos();
-     if(eye.squaredDistanceTo(center)>36)continue;
-     var ray=client.world.raycast(new net.minecraft.world.RaycastContext(eye,center,net.minecraft.world.RaycastContext.ShapeType.OUTLINE,net.minecraft.world.RaycastContext.FluidHandling.NONE,client.player));
-     if(ray.getType()==net.minecraft.util.hit.HitResult.Type.BLOCK && ray.getBlockPos().equals(pos))candidates.add(pos.toImmutable());
-    }
-    candidates.sort(java.util.Comparator.<net.minecraft.util.math.BlockPos>comparingInt(pos->{var block=client.world.getBlockState(pos);return block.isIn(net.minecraft.registry.tag.BlockTags.LOGS)?0:block.isIn(net.minecraft.registry.tag.BlockTags.LEAVES)||block.isOf(net.minecraft.block.Blocks.CRAFTING_TABLE)||block.hasBlockEntity()?1:2;}).thenComparingDouble(pos->eye.squaredDistanceTo(pos.toCenterPos())));
-    JsonArray visible=new JsonArray();
-    var selected=new java.util.LinkedHashSet<net.minecraft.util.math.BlockPos>();
-    candidates.stream().filter(pos->{var state=client.world.getBlockState(pos);return !state.isIn(net.minecraft.registry.tag.BlockTags.LEAVES)&&!state.isIn(net.minecraft.registry.tag.BlockTags.LOGS);}).sorted(java.util.Comparator.comparingDouble(pos->eye.squaredDistanceTo(pos.toCenterPos()))).limit(2).forEach(selected::add);
-    for(var pos:candidates){if(selected.size()>=8)break;selected.add(pos);}
-    for(var pos:selected) {
-     var offset=pos.toCenterPos().subtract(eye);JsonObject block=new JsonObject();
-     block.addProperty("block",net.minecraft.registry.Registries.BLOCK.getId(client.world.getBlockState(pos).getBlock()).toString());
-     block.addProperty("x",pos.getX());block.addProperty("y",pos.getY());block.addProperty("z",pos.getZ());
-     block.addProperty("distance",Math.round(offset.length()*100)/100.0);
-     block.addProperty("lookYaw",Math.round(net.minecraft.util.math.MathHelper.wrapDegrees(Math.toDegrees(Math.atan2(-offset.x,offset.z))-client.player.getYaw())*10)/10.0);
-     block.addProperty("lookPitch",Math.round((Math.toDegrees(-Math.atan2(offset.y,Math.sqrt(offset.x*offset.x+offset.z*offset.z)))-client.player.getPitch())*10)/10.0);
-     visible.add(block);
-    }
-    result.add("visibleBlocks",visible);
-    result.addProperty("health", client.player.getHealth());
-    JsonArray players = new JsonArray();
-    for (var player : client.world.getPlayers()) if (player != client.player && client.player.canSee(player) && client.player.squaredDistanceTo(player) <= 1024) players.add(player.getName().getString());
-    result.add("visiblePlayers", players);
    }
    case "play" -> {play(client, command, world, account);if(client.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen<?>)ownedScreen=client.currentScreen;else if(client.currentScreen==null)ownedScreen=null;}
    case "chat" -> {
@@ -340,7 +280,7 @@ public final class CompanionClient implements ClientModInitializer {
     if(controlLease.primitive())throw new IllegalStateException("Another action owns the body");
     String name=command.get("player").getAsString();
     if(!name.matches("[A-Za-z0-9_]{1,16}"))throw new IllegalArgumentException("Invalid player");
-    var player=client.world.getPlayers().stream().filter(p->p!=client.player&&p.getName().getString().equals(name)&&client.player.canSee(p)).findFirst().orElseThrow(()->new IllegalArgumentException("Player is not visible"));
+    var player=client.world.getPlayers().stream().filter(p->p!=client.player&&!p.isInvisibleTo(client.player)&&p.getName().getString().equals(name)&&p.squaredDistanceTo(client.player)<=1024&&client.player.canSee(p)).findFirst().orElseThrow(()->new IllegalArgumentException("Player is not visible"));
     var args=new JsonObject();args.addProperty("entityId",player.getId());args.addProperty("ticks",dev.momo.task.SkillArguments.legacyFollowTicks(command.has("durationMs")?command.get("durationMs").getAsInt():500));String id="follow-"+java.util.UUID.randomUUID();
     tasks.submit(id,"follow",args.toString(),client.world.getRegistryKey().getValue().toString(),GameSkills.create("follow",args),System.nanoTime()/1000000,10000);
     taskWorld=world;taskAccount=account;taskWorldInstance=client.world;
@@ -447,6 +387,7 @@ public final class CompanionClient implements ClientModInitializer {
   pauseBarrier.observeSuspension(suspended(client));
   if(physicalTakeover){takeover(client);return;}
   if(taskWorldInstance!=null&&client.world!=taskWorldInstance){retireScene(client);return;}
+  if(client.player!=null)pauseBarrier.observeLife(client.player.isAlive());
   rememberScreen(client);
   long localNow=System.nanoTime()/1000000;
   if(tasks.releasePending()){survival.stop();tasks.stop("stop_unconfirmed");if(pauseBarrier.isPaused()&&!controlLease.armed())restorePhysicalKeys(client);return;}

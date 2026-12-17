@@ -10,13 +10,15 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Add the placement stance to vanilla input without toggling a player's key binding. */
+/** Apply a bounded climbing or placement stance without toggling player bindings. */
 @Mixin(KeyboardInput.class)
 public abstract class PlacementInputMixin extends Input {
  @Inject(method="tick",at=@At("RETURN"))
  private void momo$placementSneak(boolean slowDown,float factor,CallbackInfo ci){
   var client=MinecraftClient.getInstance();
-  if(CompanionClient.controlling()&&GameSkills.sneaksForPlacement()&&client.isWindowFocused()&&client.currentScreen==null)
-   sneaking=true;
+  if(!CompanionClient.controlling()||CompanionClient.physicalTakeoverPending()||
+     !client.isWindowFocused()||client.currentScreen!=null)return;
+  if(GameSkills.sneaksForPlacement())sneaking=true;
+  GameSkills.holdRung(this);
  }
 }

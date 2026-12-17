@@ -1,7 +1,16 @@
 package dev.momo.task;
 public final class NavigationBoundsSmoke {
  public static void main(String[] args){
+  TurnMotionSmoke.main(args);
+  CenterFrameSmoke.main(args);
+  LadderArrivalSmoke.main(args);
   SurfaceGoalsSmoke.main(args);
+  if(!NavigationBounds.canRecenter(true,true,0,1) || NavigationBounds.canRecenter(false,true,0,1)
+       || NavigationBounds.canRecenter(true,false,0,1) || NavigationBounds.canRecenter(true,true,1,1)
+       || NavigationBounds.canRecenter(true,true,0,5))throw new AssertionError("Bounded landing correction");
+  if(BuildSettlement.canHandOff(false,true,1) || BuildSettlement.canHandOff(true,true,9)
+       || BuildSettlement.canHandOff(false,false,7) || !BuildSettlement.canHandOff(false,true,2))
+   throw new AssertionError("Do not start a route before the builder settles");
   NavigationUseSmoke.main(args);
   FollowDurationSmoke.main(args);
   WaterApproachSmoke.main(args);

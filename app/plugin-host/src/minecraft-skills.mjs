@@ -55,7 +55,7 @@ export function planSteps(args,path='args'){
  };
  for(const [index,step] of steps.entries()){
   const a=step.args,where=`${path}.steps[${index}].args`;
-  if(['navigate','mine','place','interactBlock'].includes(step.skill))point(a,where);
+  if(['navigate','mine','place','interactBlock','lookAt'].includes(step.skill))point(a,where);
   if(step.skill==='build'){
    if(Array.isArray(a.cells))a.cells.forEach((cell,i)=>point(cell,`${where}.cells[${i}]`));
    if(Object.hasOwn(a,'box'))point(a.box,`${where}.box`);

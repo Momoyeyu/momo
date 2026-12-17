@@ -10,6 +10,14 @@ public final class SkillArgumentsSmoke {
   BuildClearanceSmoke.main(args);
   ConditionWaitSmoke.main(args);
   PlanCoordinatesSmoke.run();
+  validate("navigate","{\"x\":4,\"y\":66,\"z\":-15,\"holdTicks\":60}");
+  reject("navigate","{\"x\":4,\"y\":66,\"z\":-15,\"holdTicks\":201}");
+  validate("lookAt","{\"entityId\":7}");
+  validate("lookAt","{\"x\":-3,\"y\":64,\"z\":7}");
+  validate("plan","{\"origin\":{\"x\":-10,\"y\":64,\"z\":20},\"steps\":[{\"skill\":\"lookAt\",\"args\":{\"x\":1,\"y\":-1,\"z\":0}},{\"skill\":\"lookAt\",\"args\":{\"entityId\":7}}]}");
+  for(String invalid:new String[]{"{}","{\"x\":1,\"y\":0}","{\"x\":1,\"y\":64,\"z\":0,\"entityId\":1}",
+    "{\"entityId\":0}","{\"entityId\":-1}","{\"entityId\":1.5}","{\"entityId\":1,\"yaw\":30}",
+    "{\"x\":-1,\"y\":3000,\"z\":2}"})reject("lookAt",invalid);
   validate("plan","{\"origin\":{\"x\":-10,\"y\":64,\"z\":20},\"mode\":\"preview\",\"steps\":[{\"skill\":\"mine\",\"args\":{\"x\":1,\"y\":0,\"z\":1}}]}");
   validate("waitUntil","{\"condition\":\"daylight\",\"ticks\":12000}");
   validate("waitUntil","{\"condition\":\"health\",\"minimum\":18,\"ticks\":400}");
