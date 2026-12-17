@@ -11,6 +11,7 @@ import { fromWire, toWire } from "./wire.ts";
 import { qqPageContext } from "./extensions/qq.ts";
 import { LocalOutput } from "./extensions/local-output.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
+import { ToolCallIds } from "./tool-call-ids.ts";
 
 function durable(message) {
   if (message.role !== "assistant") return message;
@@ -106,14 +107,15 @@ export class AgentSession extends SessionHooks {
     this.store = new SqliteSessionStore(params.dbPath, params.scope);
     this.manager = new SqliteSessionManager(this.store);
     const model = modelFor(params.config);
+    const callIds = new ToolCallIds(params.messages);
     this.agent = new Agent({
       initialState: { model },
       identity: { attribution: null },
       streamFn: (_model, _context, options) => {
         const { config, callbackModel, messages, tools } = this.prepared;
         return callbackModel
-          ? callbackStream(modelFor(config), rpc, { messages, tools, round: this.round - 1 })
-          : providerStream(config, messages, tools, options.signal);
+          ? callbackStream(modelFor(config), rpc, { messages, tools, round: this.round - 1 }, callIds)
+          : providerStream(config, messages, tools, options.signal, undefined, callIds);
       },
       prepareNextTurnWithContext: (_turn, signal) => signal?.throwIfAborted(),
       prepareRequest: async ({ context }) => {

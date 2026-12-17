@@ -260,3 +260,53 @@ test("stream chunks and Pi history apply one public text policy, including tool-
     }
   }
 });
+
+for (const callbackModel of [true, false]) {
+  test("each tool result keeps a distinct call ID when a provider reuses one " +
+    (callbackModel ? "(callback)" : "(SSE)"), async t => {
+    const params = { ...start(), callbackModel };
+    const requests = [], actual = [];
+    const decision = round => round < 2
+      ? {tool_calls:Array.from({length:2}, (_, index) => ({
+          id:"call_0", index, type:"function",
+          function:{name:"observe",arguments:JSON.stringify({value:`${round}-${index}`})},
+        }))}
+      : {content:"Done."};
+    if (!callbackModel) t.mock.method(globalThis,"fetch",async (_url, options) => {
+      requests.push(JSON.parse(options.body).messages);
+      const delta=decision(requests.length-1);
+      const data=JSON.stringify({
+        id:"test", model:"test", object:"chat.completion.chunk", created:1,
+        choices:[{index:0,delta:{role:"assistant",...delta},finish_reason:delta.tool_calls?"tool_calls":"stop"}],
+      });
+      return new Response("data: "+data+"\n\ndata: [DONE]\n\n",{headers:{"content-type":"text/event-stream"}});
+    });
+    const rpc=async (method, packet, push) => {
+      if (method==="prepare") return packet.round
+        ? {messages: packet.messages, tools:[tool], bindings:params.bindings, callbackModel}
+        : {initialMessages:true, initialCatalog:true, callbackModel};
+      if (method==="tool") {
+        actual.push(packet.call.id);
+        return {role:"tool",tool_call_id:packet.call.id,
+          content:JSON.parse(packet.call.function.arguments).value};
+      }
+      assert.equal(method,"model");
+      requests.push(packet.messages);
+      const {tool_calls,content}=decision(packet.round);
+      push(tool_calls ? {type:"tool_calls",calls:tool_calls} : {type:"text",delta:content});
+      return {};
+    };
+    const session=new AgentSession(params,rpc,()=>{},new AbortController().signal);
+    assert.equal(await session.run(),"stop");
+    assert.equal(requests.length,3);
+    assert.equal(actual.length,4);
+    assert.equal(actual[0],"call_0");
+    assert.equal(new Set(actual).size,4);
+    const messages=requests.at(-1);
+    const pairs=new Map(messages.filter(row=>row.role==="tool").map(row=>[row.tool_call_id,row.content]));
+    assert.equal(pairs.size,4);
+    for (const call of messages.flatMap(row=>row.tool_calls ?? [])) {
+      assert.equal(pairs.get(call.id),JSON.parse(call.function.arguments).value);
+    }
+  });
+}

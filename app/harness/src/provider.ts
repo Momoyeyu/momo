@@ -1,6 +1,7 @@
 import { stream } from "../vendor/pi/packages/ai/src/api/openai-completions.ts";
 import { AssistantMessageEventStream } from "./pi-ai.ts";
 import { emptyUsage } from "./wire.ts";
+import { ToolCallIds } from "./tool-call-ids.ts";
 import { completionsFetch } from "./completions-fetch.ts";
 
 export function modelFor(config) {
@@ -18,7 +19,7 @@ export function modelFor(config) {
   };
 }
 
-export function providerStream(config, messages, tools, signal, completion = undefined) {
+export function providerStream(config, messages, tools, signal, completion = undefined, callIds?: ToolCallIds) {
   const endpoint = new URL(config.url);
   if (!["https:", "http:"].includes(endpoint.protocol)) throw new Error("Unsupported model URL");
   const isDeepSeek = endpoint.hostname === "api.deepseek.com";
@@ -41,6 +42,7 @@ export function providerStream(config, messages, tools, signal, completion = und
       cacheRetention: "none",
       identity: { attribution: null },
       headers: config.key ? {} : { Authorization: null },
+      onProviderStreamEvent: callIds?.stream(),
       onPayload: () => ({
         model: model.id,
         stream: true,
@@ -82,7 +84,7 @@ export function providerStream(config, messages, tools, signal, completion = und
 
 // A deterministic, credential-free stream adapter for contract tests. Production
 // streams are always decoded by the pinned pi-ai provider.
-export function callbackStream(model, rpc, params) {
+export function callbackStream(model, rpc, params, callIds: ToolCallIds) {
   const events = new AssistantMessageEventStream();
   const message = {
     role: "assistant",
@@ -129,7 +131,7 @@ export function callbackStream(model, rpc, params) {
         } catch {
           throw new Error("Invalid streamed tool arguments");
         }
-        const part = { type: "toolCall", id: call.id, name: call.function.name, arguments: args };
+        const part = { type: "toolCall", id: callIds.claim(call.id), name: call.function.name, arguments: args };
         message.content.push(part);
         const i = message.content.length - 1;
         events.push({ type: "toolcall_start", contentIndex: i, partial: message });
