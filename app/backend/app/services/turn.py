@@ -143,7 +143,7 @@ def _run_turn(
             for event in react(
                 messages, ext_tools, state, gen, at, presentation, source=source,
                 observation_only=observation is not None and not game_event, game_event=game_event,
-                validate_event=validate_event, player_text=bool(model_text.strip()), player_images=bool(image_ids),
+                validate_event=validate_event, player_text=model_text.strip() if local_chat else "", player_images=bool(image_ids),
                 naming=expects_name and observation is None and onboarding.pending_name(at),
             ):
                 if event['t'] == 'sentence' and event.get('text'):
@@ -193,7 +193,7 @@ def react(
     at: str,
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
-    player_text=False, player_images=False, naming=False,
+    player_text="", player_images=False, naming=False,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
     import copy
@@ -201,7 +201,7 @@ def react(
     import logging
     import uuid
     from ..core import state as state_store
-    from . import capability, computer_tools, preferences_tools, state as settings
+    from . import capability, computer_tools, minecraft_targets, preferences_tools, state as settings
     from .context_policy import fingerprint
     from .coordinator import runtime
     from .minecraft import minecraft
@@ -212,7 +212,7 @@ def react(
     audience = checkpoint.audience()
     rid = checkpoint.current_run(gen, at)
     direct_owner = source == "meeting" and audience == "owner" and not (observation_only or game_event)
-    local_preferences = direct_owner and player_text
+    local_preferences = direct_owner and bool(player_text)
 
     # The first greeting has already staged its own name record. Keep a
     # second writer from duplicating or mutating it before the display ACK.
@@ -228,6 +228,8 @@ def react(
                                        local_settings=local_preferences and runtime.owns_local_run(rid))
 
     tools = declarations()
+    targets = (minecraft.entity_targets(player_text if direct_owner else "")
+               if any(t["function"]["name"] == "minecraft_action" for t in tools) else None)
     scope = {"runId": rid or uuid.uuid4().hex, "generation": gen, "audience": audience,
              "configId": fingerprint({"llm": cfg, "tools": tools})}
     if source == "qq" and rid and db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
@@ -382,6 +384,12 @@ def react(
         round_text = ""
         budget.measured = copy.deepcopy(list(messages))
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=pending_observation)
+        if targets is not None:
+            # A budget recovery may have recaptured the event after Pi replay.
+            # Only that fresh event can replace the retired tool observation.
+            event_live = game_event and not getattr(messages, "game_observation_retired", False)
+            targets.publish(projection, None if event_live else latest_game_read,
+                            computer_tools.GAME_EVENT_PREFIX if event_live else None)
         if latest_window_source == "computer_observe":
             # Only an actual tool receipt in the provider projection can unlock
             # text-only focus/key handling. Never trust a guessed next version.
@@ -451,6 +459,7 @@ def react(
             raise llm.LlmError("Mismatched Pi extension binding")
         with (memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
+              minecraft_targets.projected_targets(targets),
               preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append,
                                            session=runtime, notify=settings.notify)):
             result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)

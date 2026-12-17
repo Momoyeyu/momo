@@ -161,6 +161,9 @@ def build_messages(
             body += " changes.fields compares consecutive observations."
         if protocol or not minecraft.capabilities:
             body += " Only for past goals and receipts use action=task, query='journal'."
+        if protocol and 'game.modify' in minecraft.permissions and ('lookAt' in features or 'follow' in features):
+            body += (" Match the requested type against visible entities first. "
+                     "If missing or ambiguous, report that and stop. Never substitute another entity.")
         if runtime.focus:
             body = "Game controls are unavailable during focus. Only stop can release the shared avatar."
         messages.append({"role":"system","content":body})

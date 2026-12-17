@@ -19,7 +19,7 @@ def validate_distribution(artifact, *, lock=None):
             if name.startswith(('dev/momo/fixture/', 'dev/momo/qa/')) or 'acceptance-fixture' in name.lower():
                 raise ValueError('Development fixture content cannot enter the companion distribution')
         metadata=json.loads(archive.read('fabric.mod.json'))
-        if (metadata.get('id') != 'momo_companion' or metadata.get('version') != '0.2.0'
+        if (metadata.get('id') != 'momo_companion' or metadata.get('version') != '0.2.1'
                 or metadata.get('entrypoints', {}).get('client') != ['dev.momo.CompanionClient']):
             raise ValueError('Expected the production companion mod')
         policy = archive.read('momo/turn-pose-v1.txt')
@@ -67,7 +67,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/'scripts/prepare-minecraft-runtime.py'),'--offline'],check=True)
     cwd = ROOT/'plugin-host/minecraft-fabric'
     subprocess.run([gradle,'--no-daemon','--gradle-user-home',str(args.cache.resolve()),'build'],cwd=cwd,check=True)
-    artifact = cwd/'build/libs/momo-fabric-companion-0.2.0.jar'
+    artifact = cwd/'build/libs/momo-fabric-companion-0.2.1.jar'
     revision = subprocess.check_output(
         ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
     ).strip()

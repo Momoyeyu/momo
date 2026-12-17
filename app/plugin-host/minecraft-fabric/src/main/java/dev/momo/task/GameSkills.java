@@ -51,8 +51,14 @@ public final class GameSkills {
  static TaskRuntime.Work rawMine(JsonObject args,boolean protectedSupport,Vec3d observedPoint){var work=new Skill("mine",args.deepCopy());work.protectSupport=protectedSupport;work.observedPoint=observedPoint;return work;}
  static TaskRuntime.Work gatherMine(JsonObject args,Vec3d observedPoint){SkillArguments.validate("mine",args);return PreparedMineSkill.create(args,true,observedPoint);}
  public static TaskRuntime.Work create(String skill,JsonObject args){
+  // Internal and legacy name-based actions already resolved a live target.
+  return create(skill,args,id->new EntitySight.Pin<>(MinecraftClient.getInstance().world.getEntityById(id)));
+ }
+ public static TaskRuntime.Work create(String skill,JsonObject args,
+                                        java.util.function.IntFunction<EntitySight.Pin<Entity>> bind){
   SkillArguments.validate(skill,args);
-  if(skill.equals("lookAt"))return new LookAtSkill(args);
+  if(skill.equals("lookAt"))return new LookAtSkill(args,args.has("entityId")?bind.apply(args.get("entityId").getAsInt()):null);
+  if(skill.equals("follow"))return new Skill(skill,args.deepCopy(),bind.apply(args.get("entityId").getAsInt()));
   if(skill.equals("gather"))return new GatherSkill(args);
   if(skill.equals("mine"))return PreparedMineSkill.create(args,false);
   if(skill.equals("eat"))return new EatSkill();
@@ -61,7 +67,7 @@ public final class GameSkills {
   if(skill.equals("placeNearby"))return new NearbyPlacementSkill(args);
   if(skill.equals("build"))return BuildScene.create(args);
   if(skill.equals("waitUntil"))return GameConditionWait.create(args);
-  if(skill.equals("plan"))return PlanAssembly.create(args,GameSkills::create,condition->{
+  if(skill.equals("plan"))return PlanAssembly.create(args,(name,step)->create(name,step,bind),condition->{
      var client=MinecraftClient.getInstance();int count=0;
      if(client.player==null)return false;
      String expected=SkillArguments.resourceId(condition.get("item").getAsString());
@@ -100,7 +106,11 @@ public final class GameSkills {
   net.minecraft.client.world.ClientWorld proofWorld;int proofHandler;long slotBoundary;SlotProof slotProof;
   Map<String,Object> verifiedGain=Map.of(),verifiedSlots=Map.of();
   InteractionOutcome interaction;SeenTarget<BlockPos> seenTarget;Vec3d observedPoint;
-  Skill(String skill,JsonObject args){this.skill=skill;this.args=args;ownedScreen=c.currentScreen;}
+  final EntitySight.Pin<Entity> followTarget;
+  Skill(String skill,JsonObject args){this(skill,args,null);}
+  Skill(String skill,JsonObject args,EntitySight.Pin<Entity> target){
+   this.skill=skill;this.args=args;ownedScreen=c.currentScreen;followTarget=target;
+  }
   public void start(){
    if(c.player==null||c.world==null||c.interactionManager==null)throw new TaskRuntime.Rejected("world_unavailable");
    resetMotion();ticks=0;phase=0;interaction=null;predictedChangeTick=0;inventoryBefore=inventoryState();startFood=c.player.getHungerManager().getFoodLevel();startHealth=c.player.getHealth();
@@ -122,6 +132,7 @@ public final class GameSkills {
    }
    if(Set.of("follow","interactEntity","attack").contains(skill)){
     entity=c.world.getEntityById(args.get("entityId").getAsInt());
+    if(skill.equals("follow"))followTarget.require(entity);
     if(entity==null||!c.player.canSee(entity)||entity.squaredDistanceTo(c.player)>1024)
      throw new TaskRuntime.Rejected("target_not_visible");
     if((skill.equals("follow")||skill.equals("interactEntity")) &&

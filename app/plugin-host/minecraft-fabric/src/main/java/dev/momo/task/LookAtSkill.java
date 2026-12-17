@@ -14,12 +14,14 @@ final class LookAtSkill implements TaskRuntime.Work {
     private final TargetView view=new TargetView();
     private final BlockPos point;
     private final int id;
+    private final EntitySight.Pin<Entity> target;
     private Entity entity;
     private net.minecraft.block.Block block;
     private net.minecraft.client.world.ClientWorld world;
     private int ticks;
 
-    LookAtSkill(JsonObject args) {
+    LookAtSkill(JsonObject args, EntitySight.Pin<Entity> target) {
+        this.target=target;
         id=args.has("entityId")?args.get("entityId").getAsInt():-1;
         point=id<0?new BlockPos(args.get("x").getAsInt(),args.get("y").getAsInt(),args.get("z").getAsInt()):null;
     }
@@ -31,7 +33,7 @@ final class LookAtSkill implements TaskRuntime.Work {
         if (world==null || client.player==null || client.currentScreen!=null)
             throw new TaskRuntime.Rejected("world_unavailable");
         if (id>=0) {
-            entity=world.getEntityById(id);
+            entity=target.require(world.getEntityById(id));
             if(!visibleEntity()) throw new TaskRuntime.Rejected("target_not_visible");
         } else {
             if(client.player.getEyePos().squaredDistanceTo(point.toCenterPos())>1024 || !world.isChunkLoaded(point) || BlockSight.hit(client,point)==null)

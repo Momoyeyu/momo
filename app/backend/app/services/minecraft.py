@@ -3,7 +3,7 @@ import math
 import threading
 import time
 import uuid
-from . import activity_lifecycle, mods
+from . import activity_lifecycle, minecraft_targets, mods
 from ..core import runtime_link, state
 from .coordinator import runtime
 from . import vision
@@ -221,6 +221,9 @@ class Minecraft:
                         raise MinecraftError('Journal reads use the current world binding', code='MINECRAFT_INPUT')
                     return {'historical': True, 'journal': self.goal_context()}
                 if (self.paused or self.suspended) and action in {'submit','play','follow','chat'}:raise MinecraftError('Minecraft gameplay paused',code='MINECRAFT_PAUSED')
+                if ((action == 'submit' and not minecraft_targets.permits_submission(arguments, self._decision_scope()))
+                        or (action == 'follow' and not minecraft_targets.permits_player(arguments.get('player'), self._decision_scope()))):
+                    raise MinecraftError('No matching observed entity', code='MINECRAFT_TARGET_UNCONFIRMED')
                 if action in {'observe','chat','play','follow'} and time.monotonic() - self.budget_window >= 60:
                     self.actions = 0
                     self.budget_window = time.monotonic()
@@ -252,7 +255,12 @@ class Minecraft:
                 except ValueError as error:raise MinecraftError(str(error),code='MINECRAFT_INPUT') from error
             if action == 'observe':
                 started = time.monotonic()
-            try:result = runtime.host.request('minecraft.' + action, {**arguments, 'permission': permission})
+            packet = {**arguments, 'permission': permission}
+            if action == 'submit' and self.capabilities.get("entityObservationProtocol") == 1:
+                view = minecraft_targets.submission_view(arguments)
+                if view is not None:
+                    packet['entityView'] = view
+            try:result = runtime.host.request('minecraft.' + action, packet)
             except Exception as error:
                 from ..core.plugin_host import HostError
                 if action=='submit':journal.dispatch_failed(task_binding,task_activity,arguments['taskId'],rejected=isinstance(error,HostError) and str(error) in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'},reason='submission_rejected' if str(error) in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'} else 'dispatch_unconfirmed')
@@ -304,6 +312,7 @@ class Minecraft:
                 now = time.monotonic()
                 with self.lock:
                     if generation == self.generation and self.binding:
+                        minecraft_targets.record_read(result, self._decision_scope())
                         self.capture_quality.observe(
                             now=now, fps=result.get("clientFps"),
                             frame_seconds=now-started if arguments.get("frame") else None,
@@ -329,6 +338,9 @@ class Minecraft:
                 if action=='task':result={**result,'history':[{key:row[key] for key in ('activityId','taskId','skill','state','reason','dispatch') if key in row} for row in journal.history(task_binding,task_id=arguments.get('taskId'))]}
             if action in {'pause','resume'}:
                 with self.lock:
+                    native = result.get("controlRevision")
+                    if type(native) is int and native >= 0 and native != self.body_revision:
+                        self._eligibility(body_revision=native)
                     self._eligibility(paused=action=='pause')
                     if self.paused:self.decision_needed=False
                     else:self.decision_needed=True;self._eligibility(autonomous='game.modify' in self.permissions)
@@ -478,6 +490,11 @@ class Minecraft:
         return (self.generation, self.decision_revision, self.activity_id, self.body_revision,
                 binding.get('world'), binding.get('account'))
 
+    def entity_targets(self, request):
+        with self.lock:
+            scope = self._decision_scope()
+        return minecraft_targets.EntityTargets(scope, minecraft_targets.requested_kind(request))
+
     def observation_request(self, view):
         with self.lock:
             return observation_command(view, self.capabilities, self.capture_quality.edge)
@@ -568,7 +585,7 @@ class Minecraft:
         frame=value.get('frame')
         core={'world','account','playerName','epoch','observedAt','dimension','worldAgeTicks','daylight','x','y','z','yaw','pitch','health','food','air','onFire','inWater','screen','screenHandler','screenRevision','selectedHotbar','cursor','experience','gameMode','difficulty','biome','riding','sleeping','perspective','camera','survival','recipeQueryAvailable','shieldBlockCount'}
         core.update(("sceneObservationRequired", "focus"))
-        groups={'vitals':set(), 'center':{'centerBlock'}, 'inventory':{'slots','emptySlots','slotExists'},'terrain':{'visibleBlocks','visibleLandmarks','targetBlock'},'entities':{'visibleEntities','visiblePlayers','nearbyDrops'},'station':{'station'},'chat':{'recentChat'}}
+        groups={'vitals':set(), 'center':{'centerBlock'}, 'inventory':{'slots','emptySlots','slotExists'},'terrain':{'visibleBlocks','visibleLandmarks','targetBlock'},'entities':{'visibleEntities','visiblePlayers','nearbyDrops','entityView','entitiesTruncated'},'station':{'station'},'chat':{'recentChat'}}
         slot=re.fullmatch(r'slot:(\d{1,3})',query)
         fields=groups.get(query,set().union(*groups.values()))
         if slot:fields=groups['inventory']
@@ -581,6 +598,9 @@ class Minecraft:
                      "air", "onFire", "inWater", "riding", "sleeping", "experience", "gameMode"}
         selected_fields = core | fields
         data = copy.deepcopy({k:v for k,v in value.items() if k in selected_fields})
+        if query == 'entities':
+            data['visibleTypes'] = []
+            data['notice'] = "Use only a visible ID that matches the request. Do not substitute another type."
         if extra:data.update(extra)
         if data.get("sceneObservationRequired") is True:
             data["notice"] = "Scene changed. Read state or scene before further control."
@@ -599,7 +619,12 @@ class Minecraft:
                     message['text']=message['text'][:240];message['truncated']=True
         for field in ('x','y','z','yaw','pitch'):
             if isinstance(data.get(field),float):data[field]=round(data[field],2)
-        for field in ('visibleEntities','visibleLandmarks','nearbyDrops','visiblePlayers'):
+        entities = data.get('visibleEntities', [])
+        entity_limit = 24 if query == 'entities' else 8
+        if isinstance(entities, list) and len(entities) > entity_limit:
+            data['visibleEntities'] = entities[:entity_limit]
+            data['entitiesTruncated'] = True
+        for field in ('visibleLandmarks','nearbyDrops','visiblePlayers'):
             if isinstance(data.get(field),list):data[field]=data[field][:8]
         for field in ('visibleEntities','visibleLandmarks','nearbyDrops','visibleBlocks'):
             for row in data.get(field,[]):
@@ -608,13 +633,31 @@ class Minecraft:
                         if isinstance(row.get(key),float):row[key]=round(row[key],2)
         # Leave room inside the capture reservation for the tool envelope and
         # the pixelsFollow flag added after this read-only projection.
-        size=lambda:len(json.dumps(data,ensure_ascii=False,separators=(',',':')).encode())+256
+        def size():
+            # Keep the index in sync when an oversized view loses rows.
+            if query == 'entities':
+                data['visibleTypes'] = minecraft_targets.visible_types(data.get('visibleEntities', []))
+            return len(json.dumps(data,ensure_ascii=False,separators=(',',':')).encode())+256
+        if query == 'entities' and size() > MODEL_OBSERVATION_BYTES:
+            # Keep ID, type and position ahead of custom names and stack details.
+            for row in data.get('visibleEntities', []):
+                if isinstance(row, dict):
+                    row.pop('stack', None)
+                    if len(str(row.get('name', ''))) > 32:
+                        row.pop('name', None)
+            data['entityDetailsOmitted'] = True
+            if size() > MODEL_OBSERVATION_BYTES:
+                data.pop('nearbyDrops', None)
+                data.pop('visiblePlayers', None)
         if size()>MODEL_OBSERVATION_BYTES:
             for row in data.get('slots',[]):
                 if row.pop('components',None):row['componentsAvailable']=True
                 row.pop('name',None)
         if size()>MODEL_OBSERVATION_BYTES:
-            for field in ('visibleEntities','visibleLandmarks','nearbyDrops','visiblePlayers'):
+            if len(data.get('visibleEntities', [])) > 4:
+                data['entitiesTruncated'] = True
+                data['visibleEntities'] = data['visibleEntities'][:4]
+            for field in ('visibleLandmarks','nearbyDrops','visiblePlayers'):
                 if field in data:data[field]=data[field][:4]
             if isinstance(data.get('station'),dict) and 'options' in data['station']:data['station'].pop('options')
         # Long Unicode messages can otherwise displace an entire inventory or
@@ -633,6 +676,8 @@ class Minecraft:
             index=next((i for i in range(len(rows)-1,-1,-1) if rows[i]['id'] not in {selected,45}),len(rows)-1)
             data.setdefault('omittedSlotIds',[]).append(rows.pop(index)['id'])
         if size()>MODEL_OBSERVATION_BYTES:
+            if data.get('visibleEntities'):
+                data['entitiesTruncated'] = True
             for field in ('visibleEntities','visibleLandmarks','nearbyDrops','visiblePlayers','station'):
                 data.pop(field,None)
         if size()>MODEL_OBSERVATION_BYTES:raise MinecraftError('Observation details exceed the bounded view; query one slot')

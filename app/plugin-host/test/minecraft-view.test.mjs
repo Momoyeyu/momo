@@ -48,3 +48,60 @@ test('an old companion without lookAt never receives an invented action',async()
   assert.deepEqual(methods,['capabilities']);
   await adapter.stop();
 });
+
+test('an entity task or a plan must bind the view that supplied each runtime ID', async () => {
+  const sent = [];
+  const permission = {world:'fixture', account:'local'};
+  let view = 0;
+  const adapter = createMinecraftAdapter({
+    authorize:async () => true,
+    transport:{async request(command) {
+      const packet={world:command.world,account:command.account,epoch:command.epoch};
+      if (command.type === 'capabilities') return {...packet, skills:['lookAt','follow','plan'], taskProtocol:1,
+        observationProtocol:1, entityObservationProtocol:1};
+      if (command.type === 'observe') return {...packet, pixelsCaptured:false, focus:command.focus,
+        entityView:++view, visibleEntities:[{entityId:7,type:view === 1?'minecraft:villager':'minecraft:cow'}],
+        observedAt:Date.now()};
+      if (command.type === 'stop') return {...packet,stopped:true,heldControls:0};
+      sent.push(command);
+      return {...packet,accepted:true};
+    }},
+  });
+  const stare = {skill:'lookAt',args:{entityId:7}};
+  const follow = {skill:'follow',args:{entityId:7,ticks:40}};
+  const plan = {skill:'plan',args:{steps:[stare,follow]}};
+  const submit = request => adapter.submit({taskId:'t'+sent.length,...request},permission);
+  const stale = request => assert.rejects(submit(request), {code:'MINECRAFT_STALE'});
+  await adapter.capabilities(permission);
+  await stale(stare);
+  await adapter.observe(permission,false,undefined,{focus:'entities'});
+  await stale({...follow,args:{entityId:8,ticks:40}});
+  await stale({...plan,entityView:0});
+  await submit({...stare,entityView:1});
+  await submit(plan);
+  await adapter.observe(permission,false,undefined,{focus:'entities'});
+  await stale({...stare,entityView:1});
+  await stale({...plan,entityView:1});
+  await submit({...follow,entityView:2});
+  await submit({skill:'lookAt',args:{x:1,y:64,z:5}});
+  assert.deepEqual(sent.map(r=>r.entityView),[1,1,2,undefined]);
+  assert(sent.every(r=>!Object.hasOwn(r.args,'entityView')));
+  await adapter.stop();
+});
+
+test('a companion without entity view negotiation receives the original command',async()=>{
+  const perm={world:'world',account:'local'};
+  let received;
+  const adapter=createMinecraftAdapter({authorize:async()=>true,transport:{async request(c){
+    const packet={world:c.world,account:c.account,epoch:c.epoch};
+    if(c.type==='capabilities')return {...packet,skills:['lookAt'],taskProtocol:1};
+    if(c.type==='stop')return {...packet,stopped:true,heldControls:0};
+    received=c;
+    return {...packet,accepted:true};
+  }}});
+  await adapter.capabilities(perm);
+  await adapter.submit({taskId:'legacy',skill:'lookAt',args:{entityId:7}},perm);
+  assert.equal(received.type,'submit');
+  assert(!Object.hasOwn(received,'entityView'));
+  await adapter.stop();
+});

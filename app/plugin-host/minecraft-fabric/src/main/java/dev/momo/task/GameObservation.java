@@ -67,7 +67,8 @@ public final class GameObservation {
   }
   return recipes;
  }
- public static void append(MinecraftClient c, JsonObject result, ObservationRequest request, boolean settled) {
+ public static void append(MinecraftClient c, JsonObject result, ObservationRequest request, boolean settled,
+                           EntitySight<net.minecraft.entity.Entity> sight, long revision) {
   result.addProperty("pixelsCaptured",request.frame());
   if (request.focus()!=null) result.addProperty("focus",request.focus());
   player(c,result);
@@ -75,7 +76,7 @@ public final class GameObservation {
    switch (section) {
     case DAYLIGHT -> result.add("daylight",JSON.toJsonTree(daylight(c)));
     case CHAT -> result.add("recentChat",JSON.toJsonTree(GameChat.CURRENT.snapshot(c.world)));
-    case ENTITIES -> entities(c,result);
+    case ENTITIES -> entities(c,result,sight,revision);
     case TERRAIN -> terrain(c,result);
     case RECIPES -> recipePreview(c,result);
     case CURSOR -> cursor(c,result);
@@ -169,12 +170,21 @@ public final class GameObservation {
   }
  }
 
- private static void entities(MinecraftClient c, JsonObject result) {
+ private static void entities(MinecraftClient c, JsonObject result,
+                              EntitySight<net.minecraft.entity.Entity> sight, long revision) {
   var p=c.player;
   var entities=new JsonArray();
   var nearby=c.world.getOtherEntities(p,p.getBoundingBox().expand(32),
       e->!e.isInvisibleTo(p) && e.squaredDistanceTo(p)<=1024 && p.canSee(e));
-  for (var e:nearby.stream().sorted(Comparator.comparingDouble(e->e.squaredDistanceTo(p))).limit(24).toList()) {
+  result.addProperty("entityView",sight.begin(revision));
+  if (nearby.size() > EntitySight.LIMIT) result.addProperty("entitiesTruncated",true);
+  // In a crowd, dropped stacks already have a dedicated nearbyDrops view.
+  // Keep visible actors ahead of them when the entity list would overflow.
+  Comparator<net.minecraft.entity.Entity> order=Comparator.comparingDouble(e->e.squaredDistanceTo(p));
+  if (nearby.size() > EntitySight.LIMIT && result.has("focus"))
+   order=Comparator.comparing((net.minecraft.entity.Entity e)->!(e instanceof net.minecraft.entity.LivingEntity)).thenComparing(order);
+  for (var e:nearby.stream().sorted(order).limit(EntitySight.LIMIT).toList()) {
+   sight.remember(e.getId(),e);
    var row=new JsonObject();
    row.addProperty("entityId",e.getId());
    row.addProperty("type",Registries.ENTITY_TYPE.getId(e.getType()).toString());

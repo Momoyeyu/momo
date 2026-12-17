@@ -25,6 +25,7 @@ public final class CompanionClient implements ClientModInitializer {
  private long epoch = -1;
  private String boundWorld, boundAccount;
  private final TaskRuntime tasks=new TaskRuntime();
+ private final dev.momo.task.EntitySight<net.minecraft.entity.Entity> sight=new dev.momo.task.EntitySight<>();
  private final dev.momo.task.ControlLifetime controlLease=new dev.momo.task.ControlLifetime();
  private final dev.momo.task.PhysicalInputState physicalKeys=new dev.momo.task.PhysicalInputState();
  private final SurvivalController survival=new SurvivalController();
@@ -138,6 +139,7 @@ public final class CompanionClient implements ClientModInitializer {
   release(client,false);
  }
  private void release(MinecraftClient client,boolean preserveScreen) {
+  sight.begin(-1);
   boolean owned=ownsScreen(client);inventoryRequest=null;
   survival.stop(preserveScreen);tasks.stop("control_released");controlLease.revoke();focusResumeDeadline=0;
   releaseLegacy(client);
@@ -209,6 +211,7 @@ public final class CompanionClient implements ClientModInitializer {
     result.addProperty("decisionProtocol",1);
     result.addProperty("centerFrameProtocol",1);
     result.addProperty("observationProtocol",1);
+    result.addProperty("entityObservationProtocol",1);
     result.addProperty("turnPolicy",GameSkills.turnPolicy());
     result.addProperty("navigation",BaritoneNavigator.available());result.addProperty("navigationBackend","baritone-1.11.3");
     result.add("skills",gson.toJsonTree(GameSkills.NAMES));result.add("skillDefinitions",dev.momo.task.SkillArguments.contract());
@@ -226,7 +229,17 @@ public final class CompanionClient implements ClientModInitializer {
     JsonObject args=command.has("args")?command.getAsJsonObject("args"):new JsonObject();
     if(skill.equals("navigate")&&!command.has("args"))for(String key:new String[]{"x","y","z"})args.add(key,command.get(key));
     boolean accepted;
-    try{var work=GameSkills.create(skill,args);accepted=tasks.submit(id,skill,args.toString(),client.world.getRegistryKey().getValue().toString(),work,System.nanoTime()/1000000,command.get("leaseMs").getAsLong());}
+    try{
+     long view=command.has("entityView")?command.get("entityView").getAsLong():-1;
+     var work=GameSkills.create(skill,args,entityId->sight.bind(entityId,view,pauseBarrier.revision()));
+     accepted=tasks.submit(id,skill,args.toString(),client.world.getRegistryKey().getValue().toString(),work,
+                           System.nanoTime()/1000000,command.get("leaseMs").getAsLong());
+    }
+    catch(TaskRuntime.Rejected error){
+     result.addProperty("accepted",false);
+     result.addProperty("error",error.reason.equals("target_not_observed")?"SCENE_OBSERVATION_REQUIRED":"TASK_REJECTED");
+     return result;
+    }
     catch(IllegalArgumentException|IllegalStateException error){result.addProperty("accepted",false);result.addProperty("error","TASK_REJECTED");return result;}
     taskWorld=world;taskAccount=account;taskWorldInstance=client.world;controlLease.arm(System.nanoTime()/1000000,command.get("leaseMs").getAsLong());
     result.addProperty("accepted",accepted);result.add("task",gson.toJsonTree(tasks.snapshot(id)));
@@ -262,7 +275,7 @@ public final class CompanionClient implements ClientModInitializer {
      var raw=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(client.getFramebuffer());
      capture.accept(new ObservationFrame(raw,request));
     }
-    GameObservation.append(client,result,request,settled);
+    GameObservation.append(client,result,request,settled,sight,pauseBarrier.revision());
     result.add("survival",gson.toJsonTree(survival.progress()));
     result.addProperty("observedAt",System.currentTimeMillis());
     // A narrow lookup must not stand in for observing a newly entered world.

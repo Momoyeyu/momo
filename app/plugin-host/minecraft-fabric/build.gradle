@@ -1,5 +1,5 @@
 plugins { id 'fabric-loom' version '1.7.4' }
-version = '0.2.0'
+version = '0.2.1'
 tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach {
  preserveFileTimestamps = false
  reproducibleFileOrder = true
@@ -36,6 +36,13 @@ tasks.register('taskPlanSmoke', JavaExec) {
  mainClass = 'dev.momo.task.TaskPlanSmoke'
 }
 check.dependsOn taskPlanSmoke
+
+tasks.register('entitySightSmoke', JavaExec) {
+ dependsOn testClasses
+ classpath = sourceSets.test.runtimeClasspath
+ mainClass = 'dev.momo.task.EntitySightSmoke'
+}
+check.dependsOn entitySightSmoke
 
 tasks.named('processResources') {
  from('../src/minecraft-skills.json') { rename { 'momo-skills.json' } }

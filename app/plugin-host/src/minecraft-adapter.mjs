@@ -115,7 +115,8 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if (type === 'capabilities') {
         if (result.taskProtocol !== 1 || !Array.isArray(result.skills) || result.skills.some(skill => typeof skill !== 'string')) throw new Error('Unsupported Minecraft task protocol');
         capabilities = {world: permission.world, account: permission.account, skills: [...result.skills],
-          centerFrame: result.centerFrameProtocol === 1, focusedReads: result.observationProtocol === 1};
+          centerFrame: result.centerFrameProtocol === 1, focusedReads: result.observationProtocol === 1,
+          entityViews: result.entityObservationProtocol === 1};
       }
       if (type === 'observe') {
         if (!Number.isFinite(result.observedAt) || now() - result.observedAt > 2000 || result.observedAt > now()) throw new Error('Stale Minecraft observation');
@@ -153,12 +154,27 @@ export function createMinecraftAdapter({ transport, authorize, now = Date.now } 
       if(typeof query !== 'string' || query.length > 64 || /[\x00-\x1f]/u.test(query))return Promise.reject(problem('Invalid recipe query'));
       return execute('recipes',{query},permission);
     },
-    submit({ taskId, skill, args = {} }, permission) {
+    submit({ taskId, skill, args = {}, entityView }, permission) {
       if (!capabilities || capabilities.world !== permission?.world || capabilities.account !== permission?.account || !capabilities.skills.includes(skill))
         return Promise.reject(problem('Unsupported Minecraft skill; query capabilities first'));
       if (!validId(taskId)) return Promise.reject(problem('Invalid Minecraft task'));
       try {validateSkill(skill,args);} catch(error) {if(error instanceof SkillInputError){error.code='MINECRAFT_INPUT';return Promise.reject(error);}return Promise.reject(problem('Invalid skill arguments'));}
-      return execute('submit', {taskId, skill, args, ...(skill === 'navigate' ? args : {})}, permission);
+      const command = {taskId, skill, args, ...(skill === 'navigate' ? args : {})};
+      if (capabilities.entityViews) {
+        const steps = skill === 'plan' ? (args.mode === 'preview' ? [] : args.steps) : [command];
+        const ids = steps.filter(step => (step.skill === 'follow' || step.skill === 'lookAt')
+          && step.args.entityId !== undefined).map(step => step.args.entityId);
+        if (ids.length) {
+          // An adapter client can use its last read. The Pi broker supplies
+          // the exact view its model saw, even after another observer read.
+          const view = entityView === undefined ? observation?.entityView : entityView;
+          if (!Number.isSafeInteger(view) || view <= 0 || view !== observation?.entityView
+            || !ids.every(id => observation.visibleEntities?.some(row => row.entityId === id)))
+            return Promise.reject(problem('Refresh the visible entity list', 'MINECRAFT_STALE'));
+          command.entityView = view;
+        }
+      }
+      return execute('submit', command, permission);
     },
     task(taskId, permission) {
       if (taskId !== null && !validId(taskId)) return Promise.reject(problem('Invalid task identifier'));

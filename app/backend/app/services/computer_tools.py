@@ -562,16 +562,6 @@ def execute(name,args):
             raw=None
             if parsed.action=='observe':
                 raw,region=take_frame(result,parsed.query,command)
-                if (parsed.query == 'entities' and 'game.modify' in minecraft.permissions
-                        and minecraft.capabilities.get('taskProtocol') == 1 and not minecraft.paused
-                        and not minecraft.suspended and not result.get("sceneObservationRequired")):
-                    definitions = minecraft.capabilities.get("skillDefinitions", {})
-                    actions = {name:fields for name,fields in (
-                        ("lookAt", ["entityId"]), ("follow", ["entityId","ticks"])
-                    ) if name in definitions}
-                    if actions:
-                        region["next"] = {"tool":"minecraft_action","action":"submit",
-                                          "required":["taskId","skill","args"],"skillArgs":actions}
                 result=minecraft.model_observation(result,compact=True,query=parsed.query,
                     extra={**region,'view':parsed.query or 'scene','pixelsFollow':raw is not None})
             else:result.pop('frame',None)
@@ -602,6 +592,7 @@ def execute(name,args):
                 'MINECRAFT_TASK_REJECTED':'The body did not accept this task. Read a fresh observation and query capabilities with skill for its exact contract. Keep action, taskId and skill outside args; args contains only that skill’s parameters. No task started from this rejection.',
                 'MINECRAFT_INPUT':'Arguments were rejected before dispatch; nothing ran. submit requires action="submit", taskId, skill, args. For a plan use skill="plan", args={"steps":[{"skill":"wait","args":{"ticks":20}}]}. Query capabilities with skill for its exact schema.',
                 'MINECRAFT_HISTORY_READ_ONLY':'activityId is only for action="task" to read an original intent/receipt. Omit activityId from submit, cancel, resume and other actions; it is not a new task or goal ID. This request was rejected before dispatch; nothing ran.',
+                'MINECRAFT_TARGET_UNCONFIRMED':'No action sent. Use only a matching ID from your latest visible entities. If absent, stop and tell the player. Do not substitute another target.',
                 'MINECRAFT_STALE':'Read a fresh game observation before another action; do not infer completion from this rejection.',
             }
             if code in recovery:

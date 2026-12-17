@@ -9,7 +9,7 @@ Use your existing Java Edition world with [momo](https://github.com/Momoyeyu/mom
 3. Choose the running world in momo. Enable gameplay for movement. For observation alone, leave it off.
 4. Ask who is nearby, then ask momo to look at a visible villager without walking. Try following for five seconds and ask how much food is left while moving.
 
-After upgrading the desktop plugin, repeat the companion installation in the same instance. The installer keeps the managed filename `momo-fabric-companion-0.1.0.jar` across updates so it replaces one file in place. Check `fabric.mod.json` for the actual version, currently 0.2.0. The desktop negotiates older companions and only offers supported skills. Do not add a second copy of the build JAR.
+After upgrading the desktop plugin, repeat the companion installation in the same instance. The installer keeps the managed filename `momo-fabric-companion-0.1.0.jar` across updates so it replaces one file in place. Check `fabric.mod.json` for the actual version, currently 0.2.1. The desktop negotiates older companions and only offers supported skills. Do not add a second copy of the build JAR.
 
 Stop returns control and leaves the game open. Local input takes priority. Resuming after a handoff needs fresh player input. While the window lacks focus or a player menu is open, automated work cannot continue normally. Use a test world to check the setup before attempting tasks in a valued save.
 
@@ -37,6 +37,8 @@ For example, following an entity already identified by a fresh observation takes
 
 `lookAt` takes either `{"entityId":7}` or a complete `{"x":5,"y":64,"z":-2}`. Within a plan, `origin` offsets only coordinates. A task ID with an unknown outcome must be reconciled before requesting another effect. An expired follow that has lost sight of the target ends with `target_lost`. A successful timed follow can still report `nearby=false`.
 
+Use a fresh `entities` or `state` read to identify a visible mob before `follow` or an entity `lookAt`. With `entityObservationProtocol=1` the adapter binds the observation automatically. A stale or superseded sighting requires another read. The companion pins the observed entity for each queued step, so an ID reused for a different mob ends that step with `target_lost`. Block looks and plan previews need no entity binding. If `entitiesTruncated` is true, an unlisted entity may still be present.
+
 For an exact ladder cell, `navigate` can hold position for `holdTicks` (8–200, default 20). The receipt records the actual consecutive stable ticks. Grip releases on completion, stop, lease expiry, pause or takeover. To remain at the destination, choose a standable landing. Using `holdTicks` on level ground is rejected.
 
 ### Runtime boundaries
@@ -59,4 +61,4 @@ The weights come from supervised imitation of [OpenAI VPT contractor demonstrati
 
 Use Gradle 8.10.2, Loom 1.7.4 and Yarn 1.21.1+build.3 with the Java 21 toolchain. Follow the repository build instructions to stage the pinned dependency. Run `gradle --no-daemon clean build` here. The checks include target visibility contracts, timing, camera ownership, landing, receipts, lease handoff and crop geometry.
 
-The intermediate JAR in `build/libs/momo-fabric-companion-0.2.0.jar` embeds Baritone for build validation. The signed plugin distributes a thin companion with Baritone as a separate, pinned dependency. The fixture source set stays outside the production artifact. AIRI's Mineflayer extension informed the integration boundary.
+The intermediate JAR in `build/libs/momo-fabric-companion-0.2.1.jar` embeds Baritone for build validation. The signed plugin distributes a thin companion with Baritone as a separate, pinned dependency. The fixture source set stays outside the production artifact. AIRI's Mineflayer extension informed the integration boundary.
