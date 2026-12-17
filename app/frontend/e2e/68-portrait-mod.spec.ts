@@ -13,8 +13,14 @@ const packName = "Paper costume";
 const restore = useStateRestore();
 
 test.beforeEach(async ({ page, request }) => {
+  // Earlier phone tests deliberately preserve an open drawer. The
+  // character cases start in dialogue and exercise opening it themselves.
   const saved = await readState(request);
-  await writeState(request, { ...saved, avatarId: "momo-k1" });
+  const settings = saved.settings as PersistedState["settings"];
+  await writeState(request, {
+    ...saved, avatarId: "momo-k1",
+    settings: {...settings, general: {...settings.general, phonePresentation: "closed"}},
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
@@ -84,6 +90,7 @@ test("a local costume repaints the picker and stage; disabling restores the same
   await page.route("**/api/memories", route => route.fulfill({json: [
     {id: "journal", content: "等下次晴天一起看海。", createdAt: "2026-10-21T12:00:00Z", pinned: true},
   ]}));
+  await expect(page.locator(".phone-toggle")).toHaveAttribute("aria-expanded","false");
   await page.locator(".phone-toggle").click();
   await page.locator(".phone-app[data-app=notebook]").click();
   await expect(actor).toHaveAttribute("data-plate", "notes");
@@ -190,6 +197,7 @@ test("settings_update and ACT share a live performance while the next costume lo
     const original = await presentation(page);
     const node = await actor.elementHandle();
     await page.locator(".input-row input").fill("帮我换成 K2，然后笑一笑。");
+    await expect(page.locator(".input-row input")).toHaveValue("帮我换成 K2，然后笑一笑。");
     await page.getByLabel("发送", {exact: true}).click();
     await expect.poll(() => requested).toBe(true);
     await expect(actor).toHaveAttribute("data-plate", "shy");

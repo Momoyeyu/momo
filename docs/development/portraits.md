@@ -49,4 +49,4 @@ app/backend/.venv/bin/python app/scripts/pack-portraits.py example \
 
 包中 `manifest.json` 位于根目录，`kind` 为 `content`，每项资源声明 `type: portrait` 和相对路径，例如 `portraits/k1/listen.webp`。文件清单使用 SHA-256，解压后整个内容包最多 64 MiB。同一个槽位在同一包只能声明一次。多个已启用模组提供同一张图片时，按模组 ID 字典序取最后一个，缺图使用内置稿。停用后恢复下一份可用资源。
 
-在「定制 → 模组库 → 获取模组」导入文件，切到「已安装」启用。检查选角、聊天、重启、停用和卸载。验收用例见 [舞台](../../app/frontend/e2e/64-portrait-stage.spec.ts)、[演出](../../app/frontend/e2e/65-portrait-reactions.spec.ts) 和 [模组](../../app/frontend/e2e/66-portrait-mod.spec.ts)。
+在「定制 → 模组库 → 获取模组」导入文件，切到「已安装」启用。检查选角、聊天、重启、停用和卸载。验收用例见 [舞台](../../app/frontend/e2e/64-portrait-stage.spec.ts)、[演出](../../app/frontend/e2e/65-portrait-reactions.spec.ts) 和 [模组](../../app/frontend/e2e/68-portrait-mod.spec.ts)。
