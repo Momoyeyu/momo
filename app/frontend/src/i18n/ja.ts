@@ -298,6 +298,8 @@ export const ja: Dict = {
     'connectionError': '接続を保存できませんでした。URL、モデル名とバックエンドを確認して、もう一度お試しください。',
   },
   performance: {
+    loadFailed: "読み込み失敗",
+    retryItem: "再生ボタンで再試行",
     label: "名前",
     desc: "実際の動き",
     context: "使用場面",
@@ -568,6 +570,8 @@ export const ja: Dict = {
 
   },
   memory: {
+    bookmarkSaved: "記憶を固定しました",
+    bookmarkFound: "固定した記憶が見つかりました",
     pinTip: "PIN した記憶は常にプロンプトへ注入されます。忘れたり書き換えられたりしません。",
     newTitle: "記憶を追加",
     searchPh: "記憶を検索…",
@@ -576,6 +580,8 @@ export const ja: Dict = {
     loadFailed: "記憶の読み込みに失敗しました（サービス未起動？）",
   },
   avatar: {
+    temporary: "一時使用中",
+    retry: "{name} を再読み込み",
     "momo-k1": "細いペン線と琥珀の瞳",
     "momo-k2": "丸い瞳と金の縫い目",
     useName: "{name} を使う",

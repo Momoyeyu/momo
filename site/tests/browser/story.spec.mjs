@@ -26,7 +26,7 @@ test('desktop: stars follow the opening pointer and the landed photo follows a s
   await expect.poll(() => card.evaluate((el) => parseFloat(getComputedStyle(el).translate))).toBeLessThan(0)
   await page.mouse.up()
   await expect(card).toHaveCSS('translate', 'none')
-  await expect(page.getByTestId('deck-status')).toHaveText('初次见面的房间')
+  await expect(page.getByTestId('deck-status')).toHaveText('周六的约定')
 })
 
 for (const [code, width, section, phrase] of [

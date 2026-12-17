@@ -30,6 +30,7 @@ export interface StageActor {
   stop(): void;
   release(): void;
   playback(): PreviewPlayback | null;
+  visibleExpression?(): PerformanceController["state"];
   voiceChanged?(): void;
   setScene?(event: SceneEvent, active: boolean): void;
   tap?(x: number, y: number): void;

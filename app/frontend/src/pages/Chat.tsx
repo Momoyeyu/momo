@@ -34,6 +34,7 @@ import FirstMeeting from "../components/FirstMeeting";
 import DialogBox from "../components/DialogBox";
 import "../styles/chat.css";
 import ReplyLight from "../art/ReplyLight";
+import MemoryBookmark from "../art/MemoryBookmark";
 import {controlAttention,type AttentionState} from '../services/meetingClient';
 import {warmCapture} from '../effects/captureStage';
 import TerminalPrompt from '../ui/TerminalPrompt';
@@ -104,7 +105,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     return () => { cancelled = true; };
   }, [active]);
   const interactive = active && entered;
-  useScene('listening', interactive && status === 'listening');
   useScene('welcome', interactive && (intro.data?.phase === 'naming' || intro.data?.phase === 'celebration'));
   const errTimer = useRef<number | null>(null);
   useEffect(() => {
@@ -215,6 +215,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           typing={busy&&streamActive}
           // 状态并进对话框（铭牌右侧），不再是页面左上角的浮标
           status={<>
+            {interactive && !introActive && !phoneOpen && desktopWindow.mode !== "pet" &&
+              <MemoryBookmark key={leaseId}/>}
             {phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.qq')}</div> : showStatus ? (
               <div className={`chat-status status-${status}`}>
                 <span className="dot" />

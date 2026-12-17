@@ -8,12 +8,14 @@ on:
     paths:
       - 'site/**'
       - 'app/frontend/src/art/**'
+      - 'app/frontend/public/stage/**'
       - 'docs/**'
       - '.github/workflows/ci-site.yml'
   pull_request:
     paths:
       - 'site/**'
       - 'app/frontend/src/art/**'
+      - 'app/frontend/public/stage/**'
       - 'docs/**'
       - '.github/workflows/ci-site.yml'
 

@@ -34,7 +34,7 @@ const sceneVisible = ref(true)
 const pageHidden = ref(false)
 const sceneProgress = ref(0)
 const sceneCopy = computed(() => ({
-  zh: { skip: '直接看真实对话', scroll: '向下，走近一点', title: '先从一句「你好」开始。', body: '打字，或打开麦克风。她用表情和动作回应，聊过的小事，也可以留到下次。' },
+  zh: { skip: '直接看对话示例', scroll: '向下，走近一点', title: '先从一句「你好」开始。', body: '打字，或打开麦克风。她用表情和动作回应，聊过的小事，也可以留到下次。' },
   en: { skip: 'Go to the conversation', scroll: 'Scroll a little closer', title: 'Start with a simple hello.', body: 'Type, or speak into your microphone. See her respond through expressions and motion. Keep little things for your next conversation.' },
   ja: { skip: '会話を見る', scroll: 'スクロールして、もう少し近くへ', title: 'まずは、「こんにちは」から。', body: '文字でも、マイクでも。表情や動きで返事が届き、話した小さなことを、次の会話へ残せます。' },
 }[locale.value]))
@@ -131,7 +131,10 @@ const video = ref<HTMLVideoElement>()
 const dragging = ref(false)
 const playing = ref(false)
 const hasSource = ref(false)
-const wantsPlayback = ref(false)
+// Only a deliberate visit to the animated landing can auto-play. On
+// static layouts the poster may be visible before the first interaction.
+const playback = ref<'automatic' | 'play' | 'pause'>('automatic')
+const wantsPlayback = computed(() => playback.value === 'play' || (playback.value === 'automatic' && animated.value))
 const currentTheme = computed(() => themes.value[active.value])
 let visible = false
 let mounted = false
@@ -194,7 +197,7 @@ async function syncPlayback() {
   }
   try { await element.play() } catch {
     // A pause/cut to another card invalidates older play promises, not the player’s intent.
-    if (attempt === playbackAttempt && mounted && visible && !document.hidden && active.value === 0) wantsPlayback.value = false
+    if (attempt === playbackAttempt && mounted && visible && !document.hidden && active.value === 0) playback.value = 'pause'
   }
 }
 function toggleVideo() {
@@ -202,21 +205,20 @@ function toggleVideo() {
   // An explicit play request brings the real surface fully into view. A sliver
   // of the controls can be clickable while the visibility gate still pauses it.
   if (shouldPlay && animated.value) jumpToConversation(undefined, false)
-  wantsPlayback.value = shouldPlay
+  playback.value = shouldPlay ? 'play' : 'pause'
   void syncPlayback()
 }
 function respectPreferences() {
-  if (motion?.matches || connection?.saveData) wantsPlayback.value = false
+  if (motion?.matches || connection?.saveData) playback.value = 'pause'
   scenePreferences()
   void syncPlayback()
 }
-watch(active, () => { void syncPlayback() })
+watch([active, animated], () => { void syncPlayback() })
 onMounted(() => {
   mounted = true
   pageHidden.value = document.hidden
   motion = window.matchMedia('(prefers-reduced-motion: reduce)')
   connection = (navigator as Navigator & { connection?: typeof connection }).connection
-  wantsPlayback.value = !motion.matches && !connection?.saveData
   observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     void syncPlayback()
@@ -224,7 +226,19 @@ onMounted(() => {
   if (video.value) observer.observe(video.value)
   scenePreferences()
   // Initial hash navigation waits for Vue to apply the motion layout. Later resizes only repaint.
-  hashRequest = requestAnimationFrame(() => { hashRequest = 0; hashScene() })
+  const startHash = location.hash
+  // The router measures deep links before the scroll runway and chapter
+  // holds expand. Resolve the initial jump after its own animation frame.
+  // A saved, precise history offset always takes precedence.
+  if (startHash) hashRequest = requestAnimationFrame(() => {
+    hashRequest = requestAnimationFrame(() => {
+      hashRequest = 0
+      if (location.hash !== startHash || history.state?.scrollPosition != null) return
+      const target = document.getElementById(startHash.slice(1))
+      if (startHash === '#moments') hashScene()
+      else if (target?.tagName === 'SECTION') target.scrollIntoView({ behavior: 'instant' as ScrollBehavior })
+    })
+  })
   sceneObserver = new IntersectionObserver(([entry]) => {
     sceneVisible.value = entry.isIntersecting
     if (entry.isIntersecting) refreshScene()
@@ -276,7 +290,7 @@ onBeforeUnmount(() => {
       <div class="conversation-chapter" :aria-hidden="!animated || sceneProgress < .75 ? true : undefined" :inert="!animated || sceneProgress < .75" @focusin="ensureConversationFocus"><h2>{{ sceneCopy.title }}</h2><p>{{ sceneCopy.body }}</p><UiLink class="text-link" href="#start">{{ t.meet }}</UiLink></div>
       <div class="keepsakes" @focusin="ensureConversationFocus">
         <div ref="deck" :class="{ 'is-dragging': dragging }" class="moment-deck" data-testid="moment-deck" role="region" :aria-roledescription="t.carouselRole" :aria-label="t.carousel" aria-describedby="deck-instructions" tabindex="0" @keydown="keyboard" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp" @pointercancel="cancelPointer" @lostpointercapture="cancelPointer">
-          <article class="keepsake-card room-card" data-testid="moment-card" :data-position="position(0)" :aria-hidden="active !== 0" :inert="active !== 0" :aria-label="themes[0]"><div class="photo-mount"><video ref="video" data-testid="hero-video" :poster="withBase('/media/first-meeting.png')" preload="none" muted loop playsinline :aria-label="t.video" @play="playing = true" @pause="playing = false" @error="wantsPlayback = false; playing = false"></video><span class="photo-corner top-left" aria-hidden="true"></span><span class="photo-corner bottom-right" aria-hidden="true"></span><UiButton variant="bare" class="video-toggle" data-testid="video-toggle" type="button" :aria-label="playing ? t.pause : t.play" @click="toggleVideo"><span aria-hidden="true">{{ playing ? 'Ⅱ' : '▷' }}</span>{{ playing ? t.paused : t.play }}</UiButton></div><div class="photo-caption"><span>{{ t.caption }}</span><span class="caption-star" aria-hidden="true">✧</span></div></article>
+          <article class="keepsake-card room-card" data-testid="moment-card" :data-position="position(0)" :aria-hidden="active !== 0" :inert="active !== 0" :aria-label="themes[0]"><div class="photo-mount"><video ref="video" data-testid="hero-video" :poster="withBase('/media/first-meeting.png')" preload="none" muted loop playsinline :aria-label="t.video" @play="playing = true" @pause="playing = false" @error="playback = 'pause'; playing = false"></video><span class="photo-corner top-left" aria-hidden="true"></span><span class="photo-corner bottom-right" aria-hidden="true"></span><UiButton variant="bare" class="video-toggle" data-testid="video-toggle" type="button" :aria-label="playing ? t.pause : t.play" @click="toggleVideo"><span aria-hidden="true">{{ playing ? 'Ⅱ' : '▷' }}</span>{{ playing ? t.paused : t.play }}</UiButton></div><div class="photo-caption"><span>{{ t.caption }}</span><span class="caption-star" aria-hidden="true">✧</span></div></article>
           <article class="keepsake-card memory-card" data-testid="moment-card" :data-position="position(1)" :aria-hidden="active !== 1" :inert="active !== 1" :aria-label="themes[1]"><div class="binding" aria-hidden="true"></div><div class="paper-content"><span class="paper-motif" aria-hidden="true">✧</span><p class="handwritten-note">{{ t.memoryCard[0] }}<br>{{ t.memoryCard[1] }}</p><div class="memory-lines"><span v-for="label in t.memoryLabels" :key="label">{{ label }}</span></div><p class="paper-description">{{ t.memoryDescription[0] }}<br>{{ t.memoryDescription[1] }}</p><UiLink class="text-link" :href="helpHref('data')">{{ t.memoryLink }}</UiLink></div><span class="paper-stamp" aria-hidden="true">momo<br>✧</span></article>
           <article class="keepsake-card choices-card" data-testid="moment-card" :data-position="position(2)" :aria-hidden="active !== 2" :inert="active !== 2" :aria-label="themes[2]"><div class="choice-orbit" aria-hidden="true">✦</div><div class="paper-content"><span class="paper-motif" aria-hidden="true">✧</span><p class="handwritten-note">{{ t.choicesCard[0] }}<br>{{ t.choicesCard[1] }}</p><ul class="choice-list"><li v-for="choice in t.choices" :key="choice[0]"><span>{{ choice[0] }}</span>{{ choice[1] }}</li></ul><UiLink class="text-link" :href="helpHref('start')">{{ t.choicesLink }}</UiLink></div><span class="paper-stamp" aria-hidden="true">{{ t.stamp[0] }}<br>{{ t.stamp[1] }}</span></article>
         </div>

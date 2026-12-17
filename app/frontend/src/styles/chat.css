@@ -130,13 +130,14 @@
 }
 
 .dialog-box {
+  --dialog-padding-top: 12px;
   --font-terminal: ui-monospace, "SFMono-Regular", Menlo, Consolas, var(--font-ui);
   position: relative;
   width: var(--content-width);
   min-height: 148px;
   display: flex;
   flex-direction: column;
-  padding: 12px 24px;
+  padding: var(--dialog-padding-top) 24px 12px;
   border: 1px solid rgba(208,198,219,.24);
   border-radius: 6px;
   background: rgba(20,18,27,var(--dialog-alpha,.66));
@@ -148,9 +149,10 @@
 
 /* 名称和真实状态内收为终端首行，与抽屉边缘独立。 */
 .nameplate-row {
+  --nameplate-gap: 14px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--nameplate-gap);
   min-width: 0;
   min-height: 22px;
   padding-bottom: 6px;
@@ -329,7 +331,7 @@
 }
 
 @container (max-height: 560px) {
-  .dialog-box { padding: 20px 20px 14px; }
+  .dialog-box { --dialog-padding-top: 20px; padding: var(--dialog-padding-top) 20px 14px; }
   .subtitle { font-size: 16px; }
 }
 

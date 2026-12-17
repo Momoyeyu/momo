@@ -1,5 +1,6 @@
 import {test, expect, type Page} from './fixtures';
-import {bootChat, openTab, readState} from './helpers';
+import {bootChat, openTab, readState, waitForChatReady} from './helpers';
+import {IsolatedMeeting} from './helpers/meeting';
 
 const note = {id:'ferry', content:'约好星期六坐轮渡去看海。',createdAt:'2026-11-06T09:00:00Z',pinned:false};
 async function showPaper(page: Page, state: Record<string, unknown>) {
@@ -30,6 +31,10 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
     await route.fulfill({json:record});
   });
   await bootChat(page);
+  const mark=page.locator('.nameplate-row .memory-bookmark');
+  const dot=page.locator('.nameplate-row .dot');
+  const resting=await dot.boundingBox();
+  await expect(mark).toHaveCount(0);
   const checkNote=async (pinned:boolean) => {
     await page.locator('.phone-toggle').click();
     await page.locator('.phone-app[data-app=notebook]').click();
@@ -50,7 +55,7 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
     await page.keyboard.press('Escape');
     await expect(page.locator('.mem-panel')).toHaveCount(0);
     await page.locator('[data-intro=settings-back]').click();
-    await expect(page.locator('.chat-page')).toBeVisible();
+    await waitForChatReady(page);
   };
   const leaf=page.locator('.memory-leaf').filter({hasText:note.content});
   const pin=leaf.getByRole('button',{name:'PIN'});
@@ -64,7 +69,15 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
   await page.waitForTimeout(410);
   await page.screenshot({path:info.outputPath('pinned-in-settings.png')});
   await back();
+  await expect(mark).toHaveAttribute('data-bookmark','saved');
+  await expect(mark).toHaveAccessibleName('已置顶记忆');
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveText('');
+  expect(await dot.boundingBox()).toEqual(resting);
+  await page.waitForTimeout(580);
+  await page.screenshot({path:info.outputPath('pinned-in-chat.png')});
   await checkNote(true);
+  await expect(mark).toHaveCount(0);
   await memory();
   await pin.click();
   await expect(leaf).toHaveAttribute('data-pinned','false');
@@ -74,7 +87,48 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
   expect(record.pinned).toBe(false);
   await expect(page.locator('.memory-leaf[data-pinned=true]')).toHaveCount(0);
   await back();
+  await expect(mark).toHaveCount(0);
   await checkNote(false);
+});
+
+test('a real Pi search finds a pin in the next meeting without reloading the notebook', async({page},info)=>{
+  const meeting=new IsolatedMeeting();
+  try {
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await meeting.attach(page,{legacy:true,searchQuery:'轮渡'});
+    await bootChat(page);
+    await openTab(page,'数据');
+    await page.locator('#config-data').getByRole('button',{name:'查看记忆',exact:true}).click();
+    await page.getByRole('button',{name:'添加记忆',exact:true}).click();
+    await page.locator('.add-field').fill(note.content);
+    await page.locator('.mem-pinopt .mem-pinicon').click();
+    await page.locator('.modal-foot').getByText('保存').click();
+    await expect(page.locator('.memory-leaf[data-pinned=true]')).toContainText(note.content);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-intro=settings-back]').click();
+    await expect(page.getByRole('img',{name:'已置顶记忆'})).toBeVisible();
+    await page.locator('[data-intro=chat-back]').click();
+    await bootChat(page);
+    await page.setViewportSize({width:640,height:360});
+    await expect(page.locator('.memory-bookmark')).toHaveCount(0);
+    let reads=0;
+    page.on('request',r=>{if (new URL(r.url()).pathname==='/api/memories') reads++;});
+    const input=page.locator('.input-row input');
+    await input.fill('还记得坐轮渡吗？');
+    const reply=page.waitForResponse('**/api/chat');
+    await input.press('Enter');
+    expect(await (await reply).text()).not.toContain(note.content);
+    await expect(page.locator('.subtitle')).toHaveText('周六见。');
+    const found=page.getByRole('img',{name:'检索到置顶记忆'});
+    await expect(found).toBeVisible();
+    await expect(found).toHaveCSS('animation-name','none');
+    expect((await found.boundingBox())!.y).toBe((await page.locator('.dialog-box').boundingBox())!.y);
+    await page.screenshot({path:info.outputPath('pinned-retrieval.png')});
+    await expect(found).toHaveCount(0);
+    expect(reads).toBe(0);
+  } finally {
+    await meeting.close(page);
+  }
 });
 
 test('room letters change direction with the visible reply and stop on interruption',async({page,request},info)=>{

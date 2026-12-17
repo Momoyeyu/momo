@@ -25,7 +25,8 @@ import { deleteBlob, getBlob, putBlob } from "../../lib/idb";
 import { checkManifest, listManifests } from "../../live2d/avatarZip";
 import { DEFAULT_AVATAR, isPortrait, portraitUrl } from "../../portraits/cast";
 import { getStage } from "../../live2d/stage";
-import { useT } from "../../i18n";
+import { useT, currentLang } from "../../i18n";
+import { localizedResource } from "../../portraits/labels";
 import Button from "../../ui/Button";
 import DialogBackButton from "../../ui/DialogBackButton";
 import IconButton from "../../ui/IconButton";
@@ -98,6 +99,9 @@ export default function AvatarPanel() {
   const t = useT();
   const avatars = useSyncExternalStore(subscribe, getAvatars);
   const activeId = useSyncExternalStore(subscribe, getAvatarId);
+  const stage = getStage();
+  const { id: displayed, loading } = useSyncExternalStore(stage.observeDisplay, stage.getDisplay);
+  const retryId = !loading && displayed !== activeId ? activeId : null;
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const importTrigger = useRef<HTMLButtonElement | null>(null);
@@ -152,8 +156,7 @@ export default function AvatarPanel() {
   const resAvatar = resId ? (avatars.find((a) => a.id === resId) ?? null) : null;
 
   const activate = (id: string): void => {
-    if (id === activeId) return;
-    update({ avatarId: id });
+    if (id !== activeId) update({ avatarId: id });
     reloadStage();
   };
 
@@ -326,7 +329,7 @@ export default function AvatarPanel() {
     kind: keyof AvatarResources,
     label: string,
   ): React.ReactNode => {
-    const items = avatar.resources?.[kind] ?? [];
+    const items = avatar.resources?.[kind].map(r => localizedResource(avatar.id, r, currentLang())) ?? [];
     if (!items.length) return null;
     return (
       <div className="avatar-res-group">
@@ -422,7 +425,7 @@ export default function AvatarPanel() {
             key={a.id}
             data-appearance={a.id}
             className={`list-item list-open${
-              a.id === activeId ? " avatar-current" : ""
+              a.id === displayed ? " avatar-current" : ""
             }`}
             onClick={() => setResId(a.id)}
           >
@@ -450,11 +453,12 @@ export default function AvatarPanel() {
                   {a.builtin && (
                     <span className="badge">{t("avatar.builtin")}</span>
                   )}
-                  {a.id === activeId && (
+                  {a.id === displayed && (
                     <span className="badge badge-active">
-                      {t("avatar.inUse")}
+                      {t(retryId ? "avatar.temporary" : "avatar.inUse")}
                     </span>
                   )}
+                  {a.id === retryId && <span className="badge" role="status">{t("performance.loadFailed")}</span>}
                 </div>
                 <div className="avatar-meta muted">
                   {isPortrait(a.id) ? t("avatar." + a.id) : a.builtin ? "Live2D · Cubism" : a.manifest}
@@ -465,11 +469,11 @@ export default function AvatarPanel() {
             <div className="list-ops">
 {/* 「使用」常驻并按激活态点亮：按钮消失会让后面的删除钮左移 */}
               <IconButton
-                icon="check"
+                icon={a.id === retryId ? "retry" : "check"}
                 size="sm"
-                label={t("avatar.useName", { name: a.name })}
-                tip={t("avatar.use")}
-                active={a.id === activeId}
+                label={t(a.id === retryId ? "avatar.retry" : "avatar.useName", { name: a.name })}
+                tip={t(a.id === retryId ? "meeting.retry" : "avatar.use")}
+                active={a.id === displayed && a.id === activeId}
                 onClick={(e) => {
                   e.stopPropagation();
                   activate(a.id);
@@ -580,7 +584,7 @@ export default function AvatarPanel() {
             <p className="muted">{t("avatar.resEmpty")}</p>
           )}
           </section>
-          <ResourcePreview key={resAvatar.id} avatarId={resAvatar.id} selection={selection} onReady={onPreviewReady} />
+          <ResourcePreview key={resAvatar.id} avatarId={resAvatar.id} selection={selection} onReady={onPreviewReady} onReset={() => setSelection(null)} />
           </div>
         </Modal>
       )}

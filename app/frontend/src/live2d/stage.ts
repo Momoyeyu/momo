@@ -1,4 +1,7 @@
-import { getAvatarId, getAvatars } from "../lib/store";
+import { fullShot } from "../portraits/framing";
+import { getAvatarId, getAvatars, getSettings } from "../lib/store";
+import { localizedResource } from "../portraits/labels";
+import { currentLang, resolveChatLang } from "../i18n";
 import { DEFAULT_AVATAR, isPortrait } from "../portraits/cast";
 import { PortraitActor } from "../portraits/portraitActor";
 import type { Acting, PreviewMode, SceneEvent, StageActor } from "./actor";
@@ -20,6 +23,20 @@ async function loadActor(id: string, acting: Acting, signal: AbortSignal): Promi
 export class AvatarStage implements Acting {
   private actor: StageActor | null = null;
   private actualId = "";
+  // Resource previews borrow the actor. They must not change the library's active badge.
+  private display = { id: "", loading: true };
+  private readonly observers = new Set<() => void>();
+  getDisplay = () => this.display;
+  observeDisplay = (notify: () => void) => {
+    this.observers.add(notify);
+    return () => { this.observers.delete(notify); };
+  };
+  private publishDisplay() {
+    const loading = !!this.loading;
+    if (this.preview || (this.display.id === this.actualId && this.display.loading === loading)) return;
+    this.display = { id: this.actualId, loading };
+    for (const notify of this.observers) notify();
+  }
   private epoch = 0;
   private loading?: { id: string; abort: AbortController; ready: Promise<void> };
   private chatHost: HTMLElement | null = null;
@@ -45,8 +62,12 @@ export class AvatarStage implements Acting {
   private fit = () => {
     const host = this.host;
     if (!host || !host.clientHeight || !host.clientWidth) return;
+    const height = host.clientHeight;
+    if (!this.preview && this.actor?.canvas.dataset.renderer === "portrait") {
+      host.closest<HTMLElement>(".app-stage")?.style.setProperty("--shot-center", String(fullShot(height).center));
+    }
     this.actor?.fit({
-      width: host.clientWidth, height: host.clientHeight, closeUp: this.getCloseUp(),
+      width: host.clientWidth, height, closeUp: this.getCloseUp(),
       preview: this.preview, pet: !this.preview && document.documentElement.classList.contains("desktop-pet"),
     });
   };
@@ -105,17 +126,27 @@ export class AvatarStage implements Acting {
   loadAvatar(id = this.previewId ?? getAvatarId()): Promise<void> {
     if (!this.host) return Promise.resolve();
     if (this.loading?.id === id) return this.loading.ready;
-    if (!this.loading && this.actualId === id) return Promise.resolve();
+    if (!this.loading && this.actualId === id) {
+      this.publishDisplay();
+      return Promise.resolve();
+    }
     this.loading?.abort.abort();
     this.loading = undefined;
     this.epoch++;
     this.cancelPerformance();
-    if (this.actualId === id) return Promise.resolve();
+    if (this.actualId === id) {
+      this.publishDisplay();
+      return Promise.resolve();
+    }
     const abort = new AbortController();
     const ready = this.replaceActor(id, abort.signal).finally(() => {
-      if (this.loading?.abort === abort) this.loading = undefined;
+      if (this.loading?.abort === abort) {
+        this.loading = undefined;
+        this.publishDisplay();
+      }
     });
     this.loading = { id, abort, ready };
+    this.publishDisplay();
     return ready;
   }
 
@@ -190,12 +221,14 @@ export class AvatarStage implements Acting {
     const { catalog, controller } = this.actor;
     const resources = getAvatars().find((a) => a.id === this.actualId)?.resources;
     const merged = reconcileResources(catalog, resources);
+    const lang = this.preview ? currentLang() : resolveChatLang(getSettings().general);
     const entries = (kind: "expressions" | "motions") => merged[kind]
       .filter(r => includeDisabled || r.enabled !== false)
+      .map(r => localizedResource(this.actualId, r, lang))
       .map(r => ({ name: r.name, desc: r.desc, label: r.label, context: r.context,
         ...(kind === "motions" ? { duration: catalog.motions.find(m => m.name === r.name)?.duration } : {}) }));
     const expressions = entries("expressions");
-    const state = controller.state;
+    const state = this.actor.visibleExpression?.() ?? controller.state;
     return { avatarId: this.actualId, revision: String(this.epoch), expressions, motions: entries("motions"),
       expressionState: expressions.some((e) => e.name === state.name) ? { ...state } : { name: null, intensity: 0 } };
   }
@@ -245,11 +278,13 @@ export class AvatarStage implements Acting {
     this.actor?.stop();
   }
   getPreviewPlayback(): PreviewPlayback | null {
+    const rendered = this.actor?.playback();
+    if (rendered) return rendered;
     if (this.expressionStarted !== undefined) {
       const progress = Math.min(1, Math.max(0, (performance.now() - this.expressionStarted) / 250));
       return { phase: progress === 1 ? "finished" : "playing", progress };
     }
-    return this.actor?.playback() ?? null;
+    return null;
   }
   getPerformanceTrace() { return this.actor?.controller.trace ?? []; }
   cancelPerformance() {
@@ -279,6 +314,7 @@ export class AvatarStage implements Acting {
     this.viewport?.disconnect();
     this.previewHost = this.chatHost = this.previewId = null;
     this.events.clear();
+    this.display = { id: "", loading: true };
     document.removeEventListener("visibilitychange", this.visibility);
   }
 }

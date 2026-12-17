@@ -298,6 +298,8 @@ export const en: Dict = {
     'connectionError': 'Could not save the connection. Check the URL, model name and backend, then try again.',
   },
   performance: {
+    loadFailed: "Could not load",
+    retryItem: "Press play to retry",
     label: "Name",
     desc: "Appearance",
     context: "Use when",
@@ -568,6 +570,8 @@ export const en: Dict = {
 
   },
   memory: {
+    bookmarkSaved: "Memory pinned",
+    bookmarkFound: "Found a pinned memory",
     pinTip: "Pinned memories stay in the prompt — always remembered, never rewritten.",
     newTitle: "Add memory",
     searchPh: "Search memories…",
@@ -576,6 +580,8 @@ export const en: Dict = {
     loadFailed: "Failed to load memories (service not running?)",
   },
   avatar: {
+    temporary: "Temporary",
+    retry: "Reload {name}",
     "momo-k1": "Fine ink · Amber eye",
     "momo-k2": "Round eyes · Gold stitches",
     useName: "Use {name}",

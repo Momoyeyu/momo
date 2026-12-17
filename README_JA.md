@@ -30,11 +30,11 @@
 momoには一貫した核となる性格があり、一緒に過ごした経験のための余白もあります。会話を振り返り、セーブを残し、設定を変え、何を覚えていてほしいかを選べる。ゆっくりと馴染んでいけるゲームを目指しています。
 
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/ja/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="momoでの実際の初対面の画面。暖かい部屋の中央にひよりが立ち、どのように呼べばよいか尋ねています。"></a>
+  <a href="https://momoyeyu.github.io/momo/ja/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="夜の部屋で、土曜日に海を見に行く約束を思い出した momo。"></a>
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/ja/">実際の無音デモ映像を見て、一緒のひとときをめくってみよう</a></p>
 
-<sub>画面には隔離したデモデータとHiyoriサンプルモデルを使用し、個人の会話や設定は含みません。[素材の出典と説明](site/docs/public/media/asset-notice.txt)。</sub>
+<sub>開発版の K1 を使ったサンプル会話です。公開版 v0.3.2 の標準の姿は Hiyori です。 [素材の出典と説明](site/docs/public/media/asset-notice.txt)。</sub>
 
 ## いま、一緒にできること
 
@@ -87,6 +87,6 @@ Minecraft の同伴プレイは macOS で実機確認済みです。
 
 ## 謝辞とライセンス
 
-AIキャラクターや一緒に過ごす体験に取り組む[AIRI](https://github.com/moeru-ai/airi)などのオープンソースプロジェクトに感謝します。標準のHiyoriモデルはLive2D Inc.によるものです。フォント、音声認識、検索モデル、音声サービスも、それぞれの上流プロジェクトの成果を利用しています。
+AIキャラクターや一緒に過ごす体験に取り組む[AIRI](https://github.com/moeru-ai/airi)などのオープンソースプロジェクトに感謝します。開発版ではオリジナルの K1 が標準で、K2 にも切り替えられます。選択できる Hiyori モデルは Live2D Inc. の作品です。フォント、音声認識、検索モデル、音声サービスも、それぞれの上流プロジェクトの成果を利用しています。
 
 プロジェクトのコードは[MITライセンス](LICENSE.md)で提供します。外部のモデル、Cubism Core、フォント、依存関係、紹介素材には、それぞれの利用条件が適用されます。リポジトリのMITライセンスで置き換わるものではありません。出典、ライセンス、再配布に関する注意事項は[第三者ライセンスの説明](THIRD_PARTY_NOTICES.md)をご覧ください。

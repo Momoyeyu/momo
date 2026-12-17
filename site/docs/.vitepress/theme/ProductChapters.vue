@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link as UiLink } from '@momoyeyu/momo-ui/vue'
+import { Link as UiLink, Button as UiButton } from '@momoyeyu/momo-ui/vue'
 import { withBase } from 'vitepress'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { copy } from './product-copy.mjs'
@@ -9,7 +9,7 @@ import { archiveGlyph, phase } from './chapter-motion.mjs'
 import { createScrollFollow } from './scroll-follow.mjs'
 import { sceneProgress } from './scroll-beats.mjs'
 import './chapters.css'
-import NightSky from './NightSky.vue'
+import PortraitWindow from './PortraitWindow.vue'
 import ChoiceOrbit from './ChoiceOrbit.vue'
 import EchoScene from './EchoScene.vue'
 
@@ -21,25 +21,36 @@ const labels = computed(
       zh: {
         index: '在这里，慢慢展开',
         sections: ['熟悉的她', '记忆与存档', '字句与回应', '你的相处方式'],
-        imprint: '留下经历，仍是她自己。',
+        portrait: '开发版里的 momo K1，别着金色发夹，站在窗前。',
+        sample: '示例手记', pin: '置顶这条手记', pinned: '已置顶',
+        note: '约好周六一起坐船去看海。',
+        question: '还记得周六的约定吗？', answer: '当然啦，周六一起去看海。',
         memory: ['记忆', '存档', '备份'],
       },
       en: {
         index: 'A little more to discover',
         sections: ['A familiar presence', 'Memories & saves', 'Words & responses', 'Your own way'],
-        imprint: 'More shared days. Still herself.',
+        portrait: 'momo K1 in the preview build, standing by the window with a golden hairpin.',
+        sample: 'Sample note', pin: 'Pin this note', pinned: 'Pinned',
+        note: 'We’ll take the ferry to see the sea on Saturday.',
+        question: 'Remember our plans for Saturday?', answer: 'Of course! We’re going to the sea.',
         memory: ['Memories', 'Saves', 'Backups'],
       },
       ja: {
         index: 'ここから、少しずつ',
         sections: ['いつもの彼女', '記憶とセーブ', '言葉と返事', 'あなたらしく'],
-        imprint: '思い出が増えても、彼女らしく。',
+        portrait: '金色の髪留めをつけて窓辺に立つ、開発版の momo K1。',
+        sample: '手記の例', pin: 'このメモを固定', pinned: '固定中',
+        note: '土曜日、一緒に船に乗って海を見に行く約束。',
+        question: '土曜日の約束、覚えてる？', answer: 'もちろん、一緒に海を見に行くんだよね。',
         memory: ['記憶', 'セーブ', 'バックアップ'],
       },
     })[props.locale],
 )
 const ids = ['together', 'memory', 'voice', 'extensions']
 const beats = ['soul', 'memory', 'echo', 'paths']
+// Local demonstration only. Removing a bookmark does not erase the note.
+const pinned = ref(true)
 const container = ref<HTMLElement>()
 const enhanced = ref(false)
 const echoEnhanced = ref(false)
@@ -89,7 +100,7 @@ function useStaticEcho() {
 }
 function preferences() {
   allowMotion.value = !media?.matches && !connection?.saveData
-  echoEnhanced.value = echoAvailable.value && allowMotion.value && innerHeight > 600
+  echoEnhanced.value = echoAvailable.value && allowMotion.value && innerHeight > 600 && (innerWidth > 480 || innerHeight >= 755)
   enhanced.value = allowMotion.value && innerWidth > 1000 && innerHeight > 740
   for (let index = 0; index < clocks.length; index++) {
     if ((index === 2 ? echoEnhanced.value : enhanced.value) && !document.hidden)
@@ -175,63 +186,17 @@ onBeforeUnmount(() => {
     >
       <div class="chapter-stage">
         <div class="chapter-copy">
+          <div class="soul-signature" aria-hidden="true">
+            <img class="signature-echo echo-a" :src="withBase('/brand/momo-wordmark.svg')" alt="" />
+            <img class="signature-echo echo-b" :src="withBase('/brand/momo-wordmark.svg')" alt="" />
+            <img class="signature-fixed" :src="withBase('/brand/momo-wordmark.svg')" alt="" />
+          </div>
           <h2 id="relationship-title">{{ t.relationship.title[0] }}<br />{{ t.relationship.title[1] }}</h2>
           <p class="chapter-lead">{{ t.relationship.lead }}</p>
           <p>{{ t.relationship.body }}</p>
           <p class="chapter-aside">{{ t.relationship.closing }}</p>
         </div>
-        <div class="soul-impression" aria-hidden="true">
-          <NightSky />
-          <figure class="momo-character-proof">
-            <img :src="withBase('/media/momo-k1-signed.svg')" alt="momo K1，右下角有 Momoyeyu 签名" loading="lazy" />
-          </figure>
-          <div class="ink-register">
-            <img
-              v-for="n in 3"
-              :key="n"
-              :class="`ink-plate plate-${n}`"
-              :src="withBase('/brand/momo-presence-v2.webp')"
-              alt=""
-              loading="lazy"
-            />
-          </div>
-          <svg class="soul-threads" viewBox="0 0 640 650" fill="none">
-            <path d="M55 192C-16 415 263 606 464 506S707 188 462 100" />
-            <path d="M134 523C403 674 663 351 554 157S168 12 84 304" />
-            <path
-              class="thread-gold"
-              pathLength="1"
-              :stroke-dashoffset="1 - soul"
-              d="M40 420C110 114 463 33 553 223S410 609 132 484"
-            />
-            <g class="orbit-pin" :transform="`translate(320 325) rotate(${-124 + soul * 196})`">
-              <circle cx="0" cy="-240" r="5" fill="currentColor" />
-              <circle cx="0" cy="-240" r="13" stroke="currentColor" opacity=".45" />
-            </g>
-            <circle cx="320" cy="325" r="240" stroke="currentColor" opacity=".36" stroke-dasharray="1 9" />
-            <g
-              v-for="n in 28"
-              :key="n"
-              :transform="`translate(${72 + ((n * 73) % 496)} ${76 + ((n * 137) % 489)})`"
-              :opacity="0.12 + Math.sin(n) * 0.07"
-            >
-              <path d="M-2 0h4M0-2v4" />
-            </g>
-          </svg>
-          <div class="soul-signature">
-            <img class="signature-echo echo-a" :src="withBase('/brand/momo-wordmark.svg')" alt="" /><img
-              class="signature-echo echo-b"
-              :src="withBase('/brand/momo-wordmark.svg')"
-              alt=""
-            /><img class="signature-fixed" :src="withBase('/brand/momo-wordmark.svg')" alt="" />
-            <p>{{ labels.imprint }}</p>
-          </div>
-          <div class="soul-witnesses">
-            <span v-for="(line, index) in t.relationship.paper" :key="line" :class="`witness-${index}`"
-              ><i></i>{{ line }}</span
-            >
-          </div>
-        </div>
+        <PortraitWindow :progress="soul" :moving="enhanced" :description="labels.portrait" />
         <p class="chapter-footnote soul-footnote">{{ t.relationship.aside }}</p>
       </div>
     </section>
@@ -248,14 +213,23 @@ onBeforeUnmount(() => {
           <h2 id="memory-title">{{ t.memory.title[0] }}<br />{{ t.memory.title[1] }}</h2>
           <p class="chapter-lead">{{ t.memory.lead }}</p>
           <UiLink class="text-link" :href="helpHref('data')">{{ t.memory.link }}</UiLink>
-          <div class="archive-source" aria-hidden="true">
-            <span v-for="label in t.memoryLabels" :key="label">{{ label }}</span
-            ><svg viewBox="0 0 320 160" fill="none">
-              <path d="M2 35C230 190 298-43 310 45M2 84C180-15 259 215 310 98M2 125C127 178 212 39 310 130" />
-            </svg>
+          <div class="ferry-ticket" :data-pinned="pinned">
+            <div class="ticket-note">
+              <span>{{ labels.sample }}</span>
+              <p>{{ labels.note }}</p>
+            </div>
+            <UiButton
+              variant="bare" type="button" class="ticket-pin" :aria-label="labels.pin"
+              :aria-pressed="pinned" aria-controls="sample-answer" @click="pinned = !pinned"
+            >
+              <svg width="16" height="21" viewBox="0 0 16 21" fill="none" aria-hidden="true">
+                <path d="M1 1h14v18l-7-5-7 5z" stroke="currentColor" stroke-width="1.5"/>
+              </svg>
+              {{ pinned ? labels.pinned : labels.pin }}
+            </UiButton>
           </div>
         </div>
-        <div class="archive-papers">
+        <div class="archive-papers" :data-pinned="pinned">
           <div class="archive-shadow shadow-a" aria-hidden="true"></div>
           <div class="archive-shadow shadow-b" aria-hidden="true"></div>
           <div class="archive-binding" aria-hidden="true"><i v-for="ring in 6" :key="ring" /></div>
@@ -318,6 +292,9 @@ onBeforeUnmount(() => {
           <UiLink class="text-link" :href="helpHref('voice')">{{ t.voice.link }}</UiLink>
         </div>
         <EchoScene
+          :pinned="pinned"
+          :question="labels.question"
+          :answer="labels.answer"
           @unavailable="useStaticEcho"
           :progress="progress[2]"
           :enhanced="echoEnhanced"

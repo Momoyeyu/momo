@@ -10,6 +10,7 @@ export default defineConfig({
   vite: { server: { fs: { allow: [
     fileURLToPath(new URL('../..',import.meta.url)),
     fileURLToPath(new URL('../../../app/frontend/src/art',import.meta.url)),
+    fileURLToPath(new URL('../../../app/frontend/public/stage',import.meta.url)),
   ] } } },
   title: copy.zh.title,
   description: copy.zh.description,

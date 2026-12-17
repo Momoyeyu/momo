@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { avatarRegistration, defaults, normalize } from "../lib/settingsSchema";
 import { facePlate, gesturePlate, portraitMeta, portraitUrl, PORTRAITS, type Plate } from "./cast";
-import { selectPlate } from "./direction";
+import { selectPlate, reactionMs } from "./direction";
+import { localizedResource } from "./labels";
 import { composition, PAGE_HEIGHT, PAGE_WIDTH } from "./framing";
 import { marks } from "./ink";
 
@@ -54,6 +55,21 @@ it("selection, edits and disabled expressions are independent and can never redi
   expect(normalize({...state, avatarId:"bad-id"}).avatarId).toBe("momo-k1");
 });
 
+it("localizes inherited fields without translating edits or imported avatars", () => {
+  const source = portraitMeta("momo-k1").resources!;
+  for (const lang of ["en", "ja"] as const) {
+    for (const item of [...source.expressions, ...source.motions]) {
+      const local = localizedResource("momo-k1", item, lang);
+      expect(local.label).not.toBe(item.label);
+      expect(local.desc).not.toBe(item.desc);
+      expect(local.context).not.toBe(item.context);
+      expect(localizedResource("mine", item, lang)).toBe(item);
+      const custom = {...item, label:"私の呼び名", context:"", enabled:false};
+      expect(localizedResource("momo-k1", custom, lang)).toEqual({...custom, desc:local.desc});
+    }
+  }
+});
+
 describe.each(PORTRAITS)("%s installed plates", id=>{
   it("resolves every cue to a local transparent plate of the expected dimensions", ()=>{
     const all = new Set<Plate>(["listen", ...Object.values(facePlate), ...Object.values(gesturePlate)]);
@@ -91,7 +107,13 @@ it("keeps the model's earnest reactions ahead of a prop, isolates the preview an
   expect(selectPlate({...idle,preview:true})).toBe("listen");
   expect(selectPlate({...idle,gesture:"show-letter",face:"concern"})).toBe("quiet");
   expect(selectPlate({...idle,gesture:"show-letter",face:"pout"})).toBe("pout");
-  expect(selectPlate({...idle,gesture:"show-letter",face:"pout",preview:true})).toBe("letter");
+  for (const preview of [false, true]) {
+    const direction = {...idle, gesture:"hold-gamepad" as const, face:"shy" as const, preview};
+    expect(selectPlate(direction, true)).toBe("shy");
+    expect(selectPlate(direction, false)).toBe("play");
+  }
+  expect(reactionMs("shy", .1)).toBeLessThan(reactionMs("shy", 1));
+  expect(reactionMs("concern", 1)).toBeGreaterThan(reactionMs("happy", 1));
 });
 
 it.each([[640,360],[800,450],[1280,720],[1600,900],[1920,1080],[320,620],[256,302]])(

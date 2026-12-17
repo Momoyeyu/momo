@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {getChatEngine, loadTranscript} from '../chat/engineInstance';
 import {synchronizeMeetingHistory, type MeetingHistoryProjection} from '../features/meeting/history';
+import {openBookmarks} from '../features/meeting/bookmarks';
 import {useMinecraftDecisions} from '../features/minecraft/useMinecraftDecisions';
 import {desktopWindowAvailable, setDesktopMode, type DesktopWindowState} from '../services/desktopWindow';
 import {useActivities} from '../services/extensionActivities';
@@ -26,6 +27,7 @@ export function useMeetingSession(route: Route, ready: boolean, desktopMode: Des
   const [historyFailed,setHistoryFailed]=useState(false);
   const [historyRetry,setHistoryRetry]=useState(0);
   const activeLease=meeting.state === "active" ? meeting.lease?.leaseId ?? null : null;
+  useLayoutEffect(() => activeLease ? openBookmarks() : undefined, [activeLease]);
   const historyReady=activeLease!==null && syncedLease===activeLease;
   const attentionFault=meeting.state==='active' && meeting.attention.activation==='fault';
   const meetingReady = route !== "chat" || meeting.state === "active" && historyReady && !attentionFault;

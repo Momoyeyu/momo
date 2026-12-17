@@ -1,7 +1,7 @@
 /* One scroll clock, four stages. Text remains readable at both ends. */
 .product-chapters {
   --ink: #d0c6d4;
-  --paper: #302835;
+  --paper: #f4dfbb;
   --rose: #e2a7ad;
 }
 .chapter-index {
@@ -138,176 +138,94 @@
   font-size: clamp(27px, 2.7vw, 43px);
 }
 
-/* The three impressions converge inside the same orbit as the opening. */
-.soul-impression {
-  position: relative;
-  height: clamp(490px, 44vw, 640px);
-  isolation: isolate;
-  min-width: 0;
-  color: var(--accent);
-  background: radial-gradient(ellipse at 50% 43%, #7f5c463d 1%, #43344740 42%, transparent 70%);
-}
-.ink-register {
-  position: absolute;
-  inset: -6% -5%;
-  overflow: hidden;
-  z-index: -1;
-  mask-image: radial-gradient(ellipse closest-side, #000 60%, transparent);
-}
-.ink-plate {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: 50% 14%;
-  pointer-events: none;
-}
-.plate-1 {
-  opacity: calc(0.18 + 0.12 * var(--soul-lock));
-  transform: translate(calc(var(--soul-drift) * -26px), calc(var(--soul-drift) * -12px));
-}
-.plate-2 {
-  transform: translate(calc(var(--soul-drift) * 32px), calc(var(--soul-drift) * 9px));
-  opacity: calc(var(--soul-drift) * 0.12);
-}
-.plate-3 {
-  transform: translate(calc(var(--soul-drift) * 10px), calc(var(--soul-drift) * -22px));
-  opacity: calc(var(--soul-drift) * 0.09);
-}
-.soul-impression .night-sky {
-  transform: scale(calc(1 - var(--soul-drift) * 0.18)) rotate(calc(var(--soul-drift) * -22deg));
-  opacity: 0.78;
-}
-.soul-threads {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  transform: rotate(calc(var(--soul-drift) * 32deg));
-}
-.soul-threads path {
-  stroke: #e7be7748;
-  stroke-width: 1;
-}
-.soul-threads .thread-gold {
-  stroke: var(--accent);
-  stroke-dasharray: 1;
-  stroke-width: 1.5;
-}
-.orbit-pin {
-  filter: drop-shadow(0 0 7px #e7be77);
-}
+/* Two displaced impressions register on the text page. The facing
+   illustration is reserved for the character and the artist's signature. */
 .soul-signature {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 48%;
-  max-width: 300px;
+  position: relative;
+  width: 105px;
+  margin: 0 0 24px 5px;
 }
-.soul-signature img {
-  display: block;
-  width: 100%;
-}
+.soul-signature img {display: block; width: 100%}
 .signature-echo {
   position: absolute;
   top: 0;
-  opacity: calc(var(--soul-drift) * 0.24);
+  opacity: calc(var(--soul-drift) * .34);
 }
 .echo-a {
-  transform: translate(calc(var(--soul-drift) * -38px), calc(var(--soul-drift) * -28px));
+  filter: sepia(1) saturate(7);
+  transform: translate(calc(var(--soul-drift) * -8px), calc(var(--soul-drift) * -4px));
 }
 .echo-b {
-  transform: translate(calc(var(--soul-drift) * 41px), calc(var(--soul-drift) * 32px));
-}
-.soul-signature p {
-  font-size: 13px;
-  color: var(--text);
-  margin-top: 17px;
-  text-align: center;
-  letter-spacing: 0.05em;
-  text-wrap: balance;
-}
-.soul-witnesses > span {
-  position: absolute;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font-size: 13px;
-  white-space: nowrap;
-  color: var(--ink);
-  text-shadow:
-    0 0 6px var(--bg),
-    0 0 9px var(--bg);
-  transform: translateY(calc(var(--soul-drift) * var(--distance)));
-  opacity: calc(1 - var(--soul-drift) * 0.55);
-}
-.soul-witnesses i {
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
-  transform: rotate(45deg);
-  box-shadow: 0 0 14px #f5cb8580;
-}
-.witness-0 {
-  top: 10%;
-  left: 54%;
-  --distance: 50px;
-}
-.witness-1 {
-  top: 73%;
-  left: 4%;
-  --distance: -68px;
-}
-.witness-2 {
-  top: 84%;
-  right: 5%;
-  --distance: -35px;
+  filter: sepia(1) saturate(6) hue-rotate(118deg);
+  transform: translate(calc(var(--soul-drift) * 8px), calc(var(--soul-drift) * 4px));
 }
 
-/* A stitched notebook. The covers turn first, then the ink reaches each entry. */
-.archive-source {
-  margin-top: 55px;
+/* A removable ferry ticket on the facing page. */
+.ferry-ticket {
   position: relative;
-  min-height: 135px;
-  font-size: 14px;
-  color: var(--secondary);
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 425px;
+  padding: 15px 14px 15px 20px;
+  margin: clamp(24px,4vw,56px) 0 0;
+  transform: rotate(calc(-2.5deg + var(--archive-open) * 1.5deg));
+  color: var(--ink-paper);
 }
-.archive-source > span {
-  display: block;
-  width: max-content;
-  max-width: 100%;
-  margin: 12px 0;
-  padding-bottom: 4px;
-  border-bottom: 1px dashed #e7be7757;
-  transform: rotate(-4deg);
-}
-.archive-source > span:nth-child(2) {
-  margin-left: 48px;
-  transform: rotate(3deg);
-}
-.archive-source > span:nth-child(3) {
-  margin-left: 13px;
-  transform: rotate(-1deg);
-}
-.archive-source svg {
+.ferry-ticket::before {
+  content: '';
   position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  stroke: #e7be7744;
-  stroke-dasharray: 2 8;
+  inset: 0;
   z-index: -1;
+  background: var(--sky-grain), #294d50;
+  background-blend-mode: soft-light;
+  clip-path: var(--ink-tab-clip);
+  mask: radial-gradient(circle at 0 50%,transparent 6px,black 6.5px) left / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, transparent 6px,black 6.5px) right / 51% 100% no-repeat;
 }
+.ticket-note {
+  flex: 1;
+  padding: 0 13px 0 0;
+  border-right: 1px dashed #f5e3c380;
+}
+.ticket-note span {
+  font-size: 12px;
+  color: var(--ink-mint);
+}
+.ticket-note p {font-size: 15px; line-height: 1.65; margin-top: 5px}
+.ferry-ticket .ticket-pin {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border: 0;
+  appearance: none;
+  width: 82px;
+  min-height: 54px;
+  font-size: 12px;
+  color: var(--ink-paper);
+  gap: 7px;
+  padding: 3px 2px;
+  background: transparent;
+}
+.ticket-pin[aria-pressed=true] {color: var(--sky-gold)}
+.ticket-pin:hover {color: white}
+.ticket-pin[aria-pressed=true] svg {fill: currentColor}
+.ticket-pin svg {transition: transform .32s var(--print-ease)}
+.ticket-pin:is(:hover,:focus-visible) svg {transform: translateY(-3px)}
+.ticket-pin[aria-pressed=true]:is(:hover,:focus-visible) svg {transform: translateY(3px)}
+
+/* Bound graph paper, using the same ink and grain as the in-game notebook. */
 .archive-papers {
   position: relative;
   isolation: isolate;
   z-index: 1;
   margin: 0 10px 0 34px;
+  color: var(--ink-base);
   padding: 20px clamp(25px, 3.4vw, 52px) 20px clamp(50px, 5vw, 76px);
-  border-radius: 6px 18px 18px 6px;
+  border-radius: 4px 10px 12px 4px;
   box-shadow: 0 24px 72px #09050b6b;
   transform: perspective(1500px) rotateY(calc((1 - var(--archive-open)) * -11deg))
     rotate(calc((1 - var(--archive-open)) * 3deg));
@@ -323,20 +241,28 @@
 }
 .archive-papers::before {
   background:
-    linear-gradient(90deg, #1d1821, #443844 4px, #231d29 20px, transparent 60px),
-    linear-gradient(140deg, #382d38, transparent 65%), var(--paper);
+    var(--sky-grain),
+    linear-gradient(90deg, #754e2da3, transparent 20px, #b7875430 29px,transparent 41px),
+    linear-gradient(90deg,#78847624 1px,transparent 1px) center / 19px 19px,
+    linear-gradient(#78847624 1px,transparent 1px) center / 19px 19px,
+    linear-gradient(140deg, #fff4df6b, transparent 65%), var(--paper);
+  background-blend-mode: multiply;
+  clip-path: var(--ink-tab-clip);
   z-index: -1;
 }
 .archive-shadow {
   z-index: -2;
-  background: #211c26;
+  background: var(--sky-grain), #2b5154;
+  background-blend-mode: soft-light;
 }
 .shadow-a {
-  transform: translate(-8px, 8px) rotate(calc((1 - var(--archive-open)) * -5deg - 1deg));
+  background: var(--sky-grain), #d3b388;
+  box-shadow: 1px 2px #755945, 2px 3px #cba77e, 4px 6px 10px #140a2580;
+  transform: translate(-4px, 5px) rotate(calc((1 - var(--archive-open)) * -5deg - 1deg));
 }
 .shadow-b {
   z-index: -3;
-  transform: translate(-17px, 16px) rotate(calc((1 - var(--archive-open)) * -7deg - 2deg));
+  transform: translate(-15px, 16px) rotate(calc((1 - var(--archive-open)) * -7deg - 2deg));
 }
 .archive-binding {
   position: absolute;
@@ -362,17 +288,22 @@
   width: 34px;
   height: 57px;
   text-align: center;
-  background: linear-gradient(90deg, #b68759, #f0c78a 47%, #c89e69);
-  color: #322433;
   padding: 8px 0;
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
   transform-origin: top;
-  transform: scaleY(calc(0.58 + var(--archive-open) * 0.42));
+  transform: scaleY(calc(.62 + var(--archive-open) * .38));
+  transition: scale .4s var(--print-ease);
+  background: var(--sky-grain), var(--ink-teal);
+  background-blend-mode: soft-light;
+  color: var(--ink-yellow);
+}
+.archive-papers[data-pinned=false] .ribbon {
+  scale: 1 0;
 }
 .archive-entry {
   position: relative;
   padding: 24px 0;
-  border-bottom: 1px solid #e7be7726;
+  border-bottom: 1px dashed #7a453757;
 }
 .archive-entry:last-child {
   border: 0;
@@ -384,23 +315,27 @@
 }
 .archive-entry p {
   font-size: 14px;
-  color: var(--ink);
+  color: #433740;
   margin-top: 8px;
   line-height: 1.85;
 }
 .entry-tab {
-  display: block;
+  display: inline-block;
   font-size: 12px;
-  color: var(--accent);
+  padding: 2px 9px;
+  clip-path: var(--ink-tab-clip);
+  background: var(--sky-grain), #acd7c9;
+  background-blend-mode: multiply;
+  color: var(--ink-base);
   letter-spacing: 0.08em;
   margin-bottom: 6px;
 }
 .entry-seal {
   position: absolute;
   right: 0;
-  top: 49px;
+  top: 55px;
   width: 21px;
-  color: var(--accent);
+  color: var(--ink-umber);
   opacity: calc(0.3 + var(--arrive) * 0.7);
   transform: rotate(calc((1 - var(--arrive)) * -26deg)) scale(calc(0.7 + var(--arrive) * 0.3));
 }
@@ -413,7 +348,7 @@
   height: 1px;
   transform-origin: left;
   transform: scaleX(var(--arrive));
-  background: linear-gradient(90deg, #e7be77ad, transparent);
+  background: linear-gradient(90deg, #7a4537bf, transparent);
 }
 .archive-fragments {
   position: absolute;
@@ -481,6 +416,11 @@
     top: 46px;
   }
 }
+@media (min-width: 1001px) and (min-height: 741px) and (max-height: 880px) {
+  .archive-entry {padding-block: 14px}
+  .entry-seal {top: 46px}
+  .archive-entry p {margin-top: 5px; line-height: 1.7}
+}
 @media (max-width: 1000px), (max-height: 740px) {
   .chapter-stage {
     padding: 76px 0;
@@ -495,9 +435,6 @@
   .archive-fragments,
   .chapter-index > span {
     display: none;
-  }
-  .archive-source {
-    margin-top: 30px;
   }
   .chapter-index > div {
     width: 100%;
@@ -539,20 +476,8 @@
   .chapter-copy > .chapter-aside {
     font-size: 13px;
   }
-  .soul-impression {
-    height: clamp(306px, 84vw, 480px);
-    max-width: 530px;
-    width: 100%;
-    justify-self: center;
-  }
-  .soul-witnesses > span,
-  .soul-signature p,
-  .chapter-footnote {
-    font-size: 12px;
-  }
-  .archive-source {
-    display: none;
-  }
+  .chapter-footnote {font-size: 12px}
+  .soul-signature {width: 80px; margin-bottom: 14px}
   .archive-papers {
     margin: 8px 4px 22px 29px;
     padding: 14px 24px 14px 40px;
@@ -575,13 +500,9 @@
   .chapter-index > div a {
     font-size: 12px;
   }
-  .soul-signature p,
-  .soul-witnesses > span {
-    font-size: 11px;
-  }
-  .witness-0 {
-    left: 42%;
-  }
+  .ticket-note p {font-size: 13px}
+  .ticket-note {padding-right: 9px}
+  .ferry-ticket {padding: 11px 10px 11px 15px; gap: 4px}
   .archive-papers {
     margin-left: 22px;
     padding: 7px 15px 8px 28px;
@@ -632,18 +553,69 @@
   background: radial-gradient(ellipse at center, #c2828821, transparent 68%);
   min-width: 0;
   isolation: isolate;
-  padding: 15px 0 50px;
+  padding: 15px 0 26px;
   --echo-question: 1;
 }
 .echo-canvas {
   display: block;
   width: 100%;
-  height: 490px;
+  height: clamp(290px, 40svh, 430px);
   pointer-events: none;
   mask-image: linear-gradient(90deg, transparent, #000 8%, #000 94%, transparent);
 }
+.echo-in, .echo-out {
+  position: relative;
+  width: fit-content;
+  max-width: 95%;
+  line-height: 1.6;
+  font-size: clamp(16px, 1.35vw, 21px);
+  text-wrap: balance;
+}
+.echo-in {
+  color: var(--sky-player);
+  padding-left: 6%;
+}
+.echo-in::before {
+  content: '>';
+  display: inline-block;
+  margin-right: 12px;
+}
+.echo-out {
+  margin-left: auto;
+  margin-right: 5%;
+  padding: 14px 32px 16px;
+  background: var(--sky-grain), var(--ink-paper);
+  background-blend-mode: multiply;
+  clip-path: var(--ink-tab-clip);
+  color: var(--ink-base);
+  opacity: var(--echo-reply);
+  transform: translateY(calc((1 - var(--echo-reply)) * -15px));
+}
+.echo-out::before {
+  content: '';
+  position: absolute;
+  inset: 5px auto 5px 7px;
+  width: 7px;
+  background: var(--ink-holes) left center / 7px 8px repeat-y;
+  opacity: .6;
+}
+.echo-out span {
+  display: block;
+  font: 800 15px 'Nunito', sans-serif;
+  color: var(--ink-teal);
+  margin-bottom: 3px;
+}
+.reply-bookmark {
+  position: absolute;
+  top: 0;
+  right: 9%;
+  width: 20px;
+  height: 28px;
+  background: var(--sky-grain), var(--ink-teal);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+}
 .echo-question {
-  margin-top: 10px;
+  margin-top: 18px;
   padding-left: 14%;
   font-size: clamp(14px, 1.3vw, 18px);
   font-weight: 400;
@@ -699,13 +671,22 @@
     line-height: 1.7;
   }
   .echo-scene {
-    padding: 0 0 15px;
+    padding: 0;
   }
   .echo-canvas {
-    height: 330px;
+    height: clamp(160px, calc(100svh - 550px), 300px);
+  }
+  .echo-in, .echo-out {
+    font-size: 14px;
+  }
+  .echo-out {
+    padding: 9px 20px 10px 25px;
+  }
+  .echo-out span {
+    font-size: 13px;
   }
   .echo-question {
-    margin-top: 0;
+    margin-top: 6px;
     font-size: 14px;
     padding-left: 10%;
   }
@@ -713,8 +694,20 @@
 /* Fit the held composition to short, narrow desktop windows, including translated copy. */
 @media (max-width: 800px) and (min-height: 601px) and (max-height: 740px) {
   .echo-enhanced .echo-canvas {
-    height: clamp(160px, calc(100svh - 440px), 300px);
+    height: clamp(95px, calc(100svh - 520px), 200px);
   }
+  .echo-enhanced .response-chapter .chapter-stage {gap: 6px}
+}
+@media (min-width: 801px) and (max-height: 740px) {
+  .echo-enhanced .response-chapter .chapter-stage {
+    padding-block: 25px;
+    row-gap: 10px;
+    align-content: center;
+  }
+  .echo-enhanced .echo-canvas {
+    height: min(280px, 100svh - 315px);
+  }
+  .response-chapter .chapter-copy > p {margin-top: 14px}
 }
 @media (max-height: 600px) {
   .echo-enhanced .response-chapter {
@@ -742,33 +735,4 @@
   min-height: 0;
   padding-top: 80px;
   padding-bottom: 80px;
-}
-
-/* The website uses a signed export of the selected K1 direction. The game
-   keeps its runtime plates clean, while the public plate carries provenance. */
-.momo-character-proof {
-  position: absolute;
-  inset: 4% 8% 6%;
-  z-index: -1;
-  margin: 0;
-  display: grid;
-  place-items: center;
-  transform: rotate(-2deg) translateY(calc(var(--soul-drift) * 26px));
-  opacity: calc(.16 + var(--soul-lock) * .42);
-  filter: saturate(.82) contrast(1.04);
-  pointer-events: none;
-}
-.momo-character-proof img {
-  width: min(100%, 355px);
-  height: 100%;
-  object-fit: contain;
-  object-position: center;
-  mix-blend-mode: screen;
-}
-@media (max-width: 800px) {
-  .momo-character-proof { inset: 0 7% 0; opacity: calc(.2 + var(--soul-lock) * .34); }
-  .momo-character-proof img { width: min(100%, 320px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .momo-character-proof { transform: rotate(-2deg); }
 }

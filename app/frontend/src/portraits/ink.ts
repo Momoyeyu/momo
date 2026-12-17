@@ -1,3 +1,4 @@
+import { signature } from "../art/signal";
 import type { Plate, PortraitId } from "./cast";
 
 type Point = [x: number, y: number];
@@ -148,5 +149,45 @@ export function pinLight(pen: Pen, id: PortraitId, plate: Plate, progress: numbe
   pen.scale(glow, glow);
   pen.fillStyle = "#fffae1";
   pen.fill(new Path2D("M0-16Q1-1 13 0Q1 1 0 16Q-1 1-13 0Q-1-1 0-16Z"));
+  pen.restore();
+}
+
+// A folded ticket under the shoes carries the same four bytes as the
+// nameplate. Draw behind the figure so that both feet cover the fold.
+export function paperStand(pen: Pen) {
+  pen.save();
+  pen.translate(512, 1506);
+  pen.fillStyle = "#2119266e";
+  pen.beginPath();
+  pen.ellipse(0, 24, 328, 29, 0, 0, Math.PI * 2);
+  pen.fill();
+
+  pen.lineJoin = "round";
+  pen.lineWidth = 4;
+  pen.strokeStyle = "#2d2435";
+  const fold = new Path2D("M-312 8L-291 35 284 35 312 8Z");
+  pen.fillStyle = "#946239";
+  pen.fill(fold);
+  pen.stroke(fold);
+  const card = new Path2D("M-312 8L-240-37 -139-38 238-37 312 8 180 11 -96 9Z");
+  pen.fillStyle = "#efc17c";
+  pen.fill(card);
+  pen.stroke(card);
+  pen.strokeStyle = "#996332";
+  pen.lineWidth = 2;
+  pen.setLineDash([9, 5]);
+  pen.beginPath();
+  pen.moveTo(-236, -27);
+  pen.lineTo(236, -27);
+  pen.stroke();
+  pen.fillStyle = "#442f3a";
+  for (let i = 0; i < signature.length; i++) {
+    const x = -252 + 15 * i + 13 * Math.floor(i / 8);
+    pen.fillRect(x, signature[i] === "1" ? 15 : 23, 6, 5);
+  }
+  pen.fillStyle = "#3d24378f";
+  pen.beginPath();
+  pen.ellipse(0, -1, 160, 15, 0, 0, Math.PI * 2);
+  pen.fill();
   pen.restore();
 }

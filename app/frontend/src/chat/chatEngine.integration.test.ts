@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSettings, update } from "../lib/store";
 import { ChatEngine } from "./chatEngine";
+import { meetingBookmarks, openBookmarks } from "../features/meeting/bookmarks";
 import { enterMeeting, leaveMeeting, resetMeetingClient } from "../services/meetingClient";
 
 const sentence = (no: number, text: string) => ({
@@ -91,6 +92,33 @@ afterEach(() => {
 });
 
 describe("引擎消费真实 SSE（不 mock chatClient）", () => {
+  it("marks only the first visible character of the matched sentence, never the prefetched one", async () => {
+    vi.useFakeTimers();
+    const close = openBookmarks();
+    const show = vi.fn();
+    meetingBookmarks()!.watch(show);
+    frames = [sentence(0,"先听我说。"), {...sentence(1,"记起来了。"), recalledPin:true}, {t:"done"}];
+    stubFetch();
+    const {engine} = makeEngine();
+    try {
+      engine.sendText("问问");
+      await vi.advanceTimersByTimeAsync(70);
+      expect(engine.display).toBe("先听我说。");
+      expect(show).not.toHaveBeenCalledWith("found");
+      engine.setSceneActive(false);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(show).not.toHaveBeenCalledWith("found");
+      engine.setSceneActive(true);
+      await vi.advanceTimersByTimeAsync(800);
+      expect(engine.display).toBe("记起来了。");
+      expect(show.mock.calls.filter(([value]) => value === "found")).toHaveLength(1);
+      expect(engine.history.some(m => "recalledPin" in m)).toBe(false);
+    } finally {
+      engine.dispose();
+      close();
+      vi.useRealTimers();
+    }
+  });
   it("一个回合的多句全部送达引擎 —— P0 回归守卫", async () => {
     stubFetch();
     const { engine, sentences } = makeEngine();

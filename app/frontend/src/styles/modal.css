@@ -95,3 +95,18 @@
   background: var(--danger-bg);
   filter: brightness(1.12);
 }
+
+/* Keep the sheet edge outside the scrollable controls and their focus rings. */
+body:has(.config-document) .modal-box:not(.image-lightbox) {
+  border-radius: var(--r-sm);
+  border-color: var(--sky-rim);
+  background: var(--sky-grain,none), var(--panel-solid);
+  background-blend-mode: soft-light;
+  box-shadow: 2px 3px var(--ink-inset), 3px 4px var(--sky-rim), 0 15px 32px var(--sky-shadow);
+}
+body:has(.config-document) .settings-dialog-heading {
+  border-bottom: 1px dashed var(--line-strong);
+}
+body:has(.config-document) .settings-dialog-heading :is(h2,h3) {color: var(--ink-paper)}
+body:has(.config-document) .mod-library-rows .opt-row {border-bottom: none}
+body:has(.config-document) .mod-library-views {border-bottom: none}

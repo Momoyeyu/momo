@@ -1,10 +1,22 @@
-momo print-room demonstration, 2026-12-15
+momo / A promise for Saturday / 2026-12-17
 
-first-meeting.png and momo-moments.webm are captures of the momo game renderer in a disposable browser profile. The bundled Hiyori sample character, the room, the subtitle renderer, gestures and lights are real. Fixed dialogue and a fictional visitor called 旅人 drive this example. No private conversation, credentials, client configuration or voice recording was used.
+first-meeting.png and momo-moments.webm show the development build with momo K1.
+A disposable profile supplies a fictional weekend trip and scripted dialogue,
+including a sample bookmark receipt and pose cues. The game renders the text,
+character, theatre lights, notebook and clock. No personal data, microphone
+recordings or API credentials were used. The timing is illustrative.
 
-The silent 14-second clip is edited for pacing, 1600 x 900, VP9, 24 fps. This is a preview of the development build. The appearance may differ from downloadable releases. Responses and their timing do not represent a service benchmark.
+The silent VP9 clip runs for 20.25 seconds at 1280 × 720, 24 fps.
+The poster, video and transparent momo-k1-signed.webp have a Momoyeyu
+autograph baked into the pixels for this site. The app uses unsigned art.
 
-The night room uses app/frontend/public/stage/room-night.webp. The roof scene and handmade signal are shared with app/frontend/src/art/. Room and rooftop art was developed for momo using ImageGen. The campaign silhouette is the project's existing momo-presence-v2 artwork. No candidate designs or third-party reference boards ship in this demo.
+K1 and K2 are original characters created for momo. Their drawings, the window
+room and the night rooftops were developed with ImageGen. The game and
+site share the print textures and paper heart in app/frontend/src/art.
+The first screen retains the project's momo-presence-v2 silhouette.
 
-Hiyori model: copyright Live2D Inc. See hiyori-notice.txt and hiyori-license.md. This content uses sample data owned and copyrighted by Live2D Inc. The sample data are utilized in accordance with terms and conditions set by Live2D Inc. This content itself is created at the author’s sole discretion.
-Fonts: used from app/frontend/public/fonts, Noto Sans SC / JP and Nunito. SIL Open Font License notices are preserved alongside the files. Font URLs use the GitHub Pages /momo/ base.
+Hiyori is an optional Live2D sample in this development build and the default
+in v0.3.2. The sample belongs to Live2D Inc. See hiyori-notice.txt and
+hiyori-license.md for the sample terms. It is not in the new K1 footage.
+Fonts include Noto Sans SC, Noto Sans JP and Nunito. SIL Open Font License
+notices are preserved in the font directory.

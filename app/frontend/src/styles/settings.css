@@ -469,3 +469,21 @@ button.probe-btn[data-probe-state="running"] svg {animation: model-probe-spin .8
 .game-goal strong{font-weight:500;overflow-wrap:anywhere;}
 .game-task{display:flex;align-items:center;gap:.6rem;min-width:0;}
 .game-task>span:first-child{flex:1;}
+
+.resource-preview .resource-preview-viewport:has([data-renderer=portrait]) {
+  background:
+    linear-gradient(var(--sky-film), var(--input-bg)),
+    var(--ink-stage) url('/stage/room-night.webp') 19% center/cover;
+  border-radius: var(--r-xs);
+  border-color: var(--sky-rim);
+  box-shadow: 2px 2px var(--backdrop);
+}
+.resource-preview-controls button[aria-pressed=true] {
+  color: var(--ink-base);
+  background: var(--sky-grain,none), var(--ink-yellow);
+  background-blend-mode:multiply;
+  border-radius:var(--r-xs);
+}
+@media(prefers-reduced-data:reduce) {
+  .resource-preview .resource-preview-viewport:has([data-renderer=portrait]) {background-image:none}
+}

@@ -15,6 +15,7 @@ type Profile = {
   pristine?: boolean;
   tts?: boolean;
   delayedReply?: boolean;
+  searchQuery?: string;
 };
 
 const backend = resolve(process.cwd(), '../backend');

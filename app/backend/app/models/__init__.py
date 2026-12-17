@@ -291,6 +291,7 @@ class SentenceEvent(TypedDict):
     cues: list[PerformanceCue]
     at: str
     startsSegment: NotRequired[bool]
+    recalledPin: NotRequired[bool]
 
 
 class ReplyBoundaryFallback(TypedDict):

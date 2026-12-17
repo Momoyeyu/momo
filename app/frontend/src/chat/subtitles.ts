@@ -6,6 +6,7 @@ import {charsPerSec} from "./pacing";
 export const FRAME_MS = 40;
 
 export interface Subtitle {
+  recalledPin?: boolean;
   text: string;
   start: number;
   length: number;
@@ -59,6 +60,7 @@ export function appendSubtitle(turn: Subtitles, text: string, cues: PerformanceC
     at: new Date().toISOString(),
   } : null;
   turn.sentences.push({
+    recalledPin: identity.recalledPin,
     text, cues, offsets, message, start: turn.text.length,
     length: offsets ? offsets.length - 1 : text.length,
     cueIdx: 0,

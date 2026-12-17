@@ -208,3 +208,32 @@ test("missing and delayed plates cannot block chat or replace a later appearance
   await expect(page.locator("#startup")).toHaveCount(0);
 });
 
+
+test("the full figure and dialogue agree across fractional window heights", async ({page}, info) => {
+  await fixture(page);
+  await bootChat(page);
+  await page.locator(".chat-toolbar .tb-framing").click();
+  await expect(actor(page)).toHaveAttribute("data-shot","full");
+  let lastX = 0;
+  for(const [width,height] of [[1104,620],[1103,621],[1104,621],[1104,620],[640,360],[1280,720],[1440,810]]){
+    await page.setViewportSize({width,height});
+    await expect.poll(()=>actor(page).evaluate((c:HTMLCanvasElement)=>c.height)).toBe(Math.round(Math.min(height,width*9/16)));
+    const box = await actor(page).evaluate((canvas:HTMLCanvasElement)=>{
+      const {width:w,height:h}=canvas;
+      const data=canvas.getContext("2d")!.getImageData(0,0,w,h).data;
+      let left=w,right=0,bottom=0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        if(data[(y*w+x)*4+3]>155){left=Math.min(x,left);right=Math.max(x,right);bottom=y;}
+      }
+      const pos=canvas.getBoundingClientRect();
+      const dialog=document.querySelector(".dialog-box")!.getBoundingClientRect();
+      return {x:(left+right)/2, gap:Math.max(dialog.top-pos.top-bottom,dialog.left-pos.left-right)};
+    });
+    expect(box.gap).toBeGreaterThan(0);
+    if(height===620||height===621){
+      if(lastX) expect(Math.abs(box.x-lastX)).toBeLessThan(5);
+      lastX=box.x;
+    }
+    await page.screenshot({path:info.outputPath("full-"+width+"x"+height+".png")});
+  }
+});

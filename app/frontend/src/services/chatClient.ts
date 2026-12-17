@@ -64,6 +64,7 @@ import type {
 import type { SettingsReceipt } from "../lib/types";
 
 export interface SentenceIdentity {
+  recalledPin?: boolean;
   runId?: string;
   eventId?: string;
   seq?: number;
@@ -170,6 +171,7 @@ function parseEvent(data: string): ChatEvent | null {
       generation?: unknown;
       runId?: unknown;
       eventId?: unknown;
+      recalledPin?: unknown;
       seq?: unknown;
       userEventId?: unknown;
       userSeq?: unknown;
@@ -187,6 +189,7 @@ function parseEvent(data: string): ChatEvent | null {
         t: "sentence",
         ...(typeof j.runId === "string" ? { runId: j.runId } : {}),
         ...(typeof j.eventId === "string" ? { eventId: j.eventId } : {}),
+        ...(j.recalledPin === true ? { recalledPin: true } : {}),
         ...(typeof j.seq === "number" ? { seq: j.seq } : {}),
         ...(typeof j.userEventId === "string"
           ? { userEventId: j.userEventId }

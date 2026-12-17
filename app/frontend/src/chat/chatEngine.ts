@@ -7,6 +7,7 @@ import {getStage, type AvatarStage} from "../live2d/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
+import {meetingBookmarks} from "../features/meeting/bookmarks";
 import {AudioOutput} from "./audioOutput";
 import {dueCues} from "./cueScheduler";
 import {DisplayClock} from "./displayClock";
@@ -37,6 +38,7 @@ type Input =
   | {kind: "screen" | "game"; generation: number};
 
 interface Turn extends TurnRequest, DisplayedTurn {
+  showPinMatch?: () => void;
   imageResult?: ImageResult;
   owner: ReturnType<typeof meetingIdentity>;
   generation: number | null;
@@ -87,10 +89,21 @@ export class ChatEngine {
     },
   });
   private readonly replay = new HistoryReplay(this.player);
+  private listeningPose?: ReturnType<typeof setTimeout>;
   private readonly microphone = new Microphone({
-    speechStarted: () => { if (this.phase !== "idle") this.interrupt(); },
+    speechStarted: () => {
+      if (this.phase !== "idle") this.interrupt();
+      if (this.paused) return;
+      // VAD reports onset, but a discarded utterance has no transcript.
+      clearTimeout(this.listeningPose);
+      withStage(stage => stage.setScene("listening", true));
+      this.listeningPose = setTimeout(() => this.finishListeningPose(), 2200);
+    },
     transcript: text => this.sendText(text),
-    statusChanged: () => this.emitStatus(),
+    statusChanged: () => {
+      if (!this.listening) this.finishListeningPose();
+      this.emitStatus();
+    },
     error: reason => this.events.onError(toError(reason)),
   });
 
@@ -145,6 +158,13 @@ export class ChatEngine {
   get display() { return this.lastDisplay; }
   get history() { return this.ledger.messages; }
 
+  private finishListeningPose() {
+    if (this.listeningPose === undefined) return;
+    clearTimeout(this.listeningPose);
+    this.listeningPose = undefined;
+    withStage(stage => stage.setScene("listening", false));
+  }
+
   async startListening() { if (!this.disposed) await this.microphone.start(); }
   stopListening() { this.microphone.stop(); }
   suspendMic() { this.microphone.suspend(); }
@@ -183,6 +203,7 @@ export class ChatEngine {
   sendText(text: string, images: ImageRef[] = [], imageResult?: ImageResult) {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
+    this.finishListeningPose();
     this.enqueue({kind: "message", text: trimmed, images, imageResult});
   }
 
@@ -235,6 +256,7 @@ export class ChatEngine {
       presentation: null,
       presentationToken: null,
       owner: meetingIdentity(),
+      showPinMatch: user ? meetingBookmarks()?.beginReply() : undefined,
       generation: meetingGeneration(),
       opening: input.kind === "opening",
       userText: user?.text ?? "",
@@ -336,6 +358,7 @@ export class ChatEngine {
 
   private applyVisibility() {
     const hidden = !this.sceneActive || documentHidden();
+    if (hidden) this.finishListeningPose();
     const turn = this.turn;
     if (turn && typeof turn.screenGeneration === "object" && (hidden || turn.silentGame)) {
       this.silenceGame(turn);
@@ -498,6 +521,10 @@ export class ChatEngine {
     const {textSpeed, sentenceSpeed} = getSettings().general;
     const shown = revealFrame(disp, item, textSpeed, now, firstFrame);
     if (shown !== undefined) {
+      if (shown && item.recalledPin) {
+        turn.showPinMatch?.();
+        turn.showPinMatch = undefined;
+      }
       this.lastDisplay = shown;
       this.events.onDisplay(shown);
       this.ledger.publish(turn);

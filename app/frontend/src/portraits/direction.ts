@@ -9,10 +9,16 @@ export interface Direction {
   tapped: boolean;
 }
 
-/** One hand-drawn cel owns the whole silhouette. Never combine mismatched limbs.
- * Preview ignores scene events. During a turn, an earnest response outranks a prop. */
-export function selectPlate({ face, gesture, events, preview, tapped }: Direction): Plate {
-  if (!preview && (face === "concern" || face === "pout")) return facePlate[face];
+// Hold a reaction for one beat before the prop enters. The beat lives
+// inside the authored gesture duration and never delays the next cue.
+export function reactionMs(face: Face | null, intensity: number) {
+  if (!face) return 0;
+  const earnest = face === "concern" || face === "pout";
+  return (earnest ? 690 : 320) + Math.round(intensity * 340);
+}
+
+export function selectPlate({ face, gesture, events, preview, tapped }: Direction, reaction = !!face): Plate {
+  if (face && reaction) return facePlate[face];
   if (gesture) return gesturePlate[gesture];
   if (face) return facePlate[face];
   if (!preview) {

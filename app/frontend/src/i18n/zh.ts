@@ -299,6 +299,8 @@ export const zh = {
   },
 
   performance: {
+    loadFailed: "加载失败",
+    retryItem: "点播放键重试",
     label: "名称",
     desc: "实际表现",
     context: "适用语境",
@@ -570,6 +572,8 @@ export const zh = {
 
   },
   memory: {
+    bookmarkSaved: "已置顶记忆",
+    bookmarkFound: "检索到置顶记忆",
     pinTip: "PIN 的记忆常驻注入对话：始终记得，不会被遗忘或改写。",
     newTitle: "添加记忆",
     searchPh: "检索记忆…",
@@ -578,6 +582,8 @@ export const zh = {
     loadFailed: "记忆加载失败（服务未启动？）",
   },
   avatar: {
+    temporary: "临时使用",
+    retry: "重新加载 {name}",
     "momo-k1": "细线立绘 · 琥珀眼",
     "momo-k2": "圆眼立绘 · 金色缝线",
     useName: "使用 {name}",

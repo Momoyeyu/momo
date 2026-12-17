@@ -194,7 +194,7 @@ test('desktop: an unavailable silhouette falls back to the real conversation and
   await page.keyboard.press('ArrowRight')
   await expect(page.getByTestId('deck-status')).toHaveText('慢慢积累的记忆')
   await page.keyboard.press('Home')
-  await expect(page.getByTestId('deck-status')).toHaveText('初次见面的房间')
+  await expect(page.getByTestId('deck-status')).toHaveText('周六的约定')
 })
 
 test('desktop: resizing after a skipped meeting preserves the lower reading position and keyboard focus',async({page})=>{

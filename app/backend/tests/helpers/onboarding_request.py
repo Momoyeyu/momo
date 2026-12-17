@@ -47,6 +47,12 @@ if not state.STATE_PATH.exists():
 if not request.get('real'):
     from app.services import pi_transport
     pi_transport.callback_model = lambda: True
+    if request.get('searchQuery'):
+        # Exercise the normal Pi tool dispatcher and lexical retrieval, with no model downloads.
+        from app.core import embed
+        from app.services import memory
+        embed.embed = lambda *a, **k: None
+        memory.schedule_index = lambda: None
     def classify(*a, **k):
         if request.get('intro') and k.get('tools',[{}])[0].get('function',{}).get('name')=='intro_connection_check':
             return {'tool_calls':[{'function':{'name':'intro_connection_check','arguments':'{"ok":true}'}}]}
@@ -56,6 +62,14 @@ if not request.get('real'):
         return {'tool_calls': [{'function': {'name': 'first_meeting_result', 'arguments': json.dumps({'action': action, 'name': text[2:] if action == 'name' else '', 'quote': text if action == 'name' else ''})}}]}
     def stream(*a, **k):
         messages = a[1]
+        query = request.get('searchQuery')
+        if query:
+            if not any(row['role'] == 'tool' for row in messages):
+                yield {'type':'tool_calls', 'calls':[{'id':'lookup','type':'function','function':{
+                    'name':'memory_search', 'arguments':json.dumps({'query':query})}}]}
+            else:
+                yield {'type':'text', 'delta':'周六见。'}
+            return
         saved = next((r['content'] for r in db.query('SELECT content FROM memories')), '')
         text = ('小星，我记住啦。你现在想聊什么？' if saved else '没关系，我们先聊聊吧。')
         if request.get('intro'):

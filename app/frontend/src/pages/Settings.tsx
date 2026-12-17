@@ -11,6 +11,7 @@ import DialogBackButton from '../ui/DialogBackButton';
 import GridBackdrop, {type GridBackdropApi} from '../components/GridBackdrop';
 import BuiltinResourcesNotice from '../components/BuiltinResourcesNotice';
 import AvatarPanel from './panels/Avatar';
+import {getStage} from '../live2d/stage';
 import MemoryPanel from './panels/Memory';
 import ConfigAction from './settings/ConfigAction';
 import DataTransfer from './settings/DataTransfer';
@@ -32,6 +33,12 @@ export default function Settings() {
   const t = useT();
   const {data: intro} = useIntro();
   const state = useSyncExternalStore(subscribe, getState);
+  const stage = getStage();
+  const displayed = useSyncExternalStore(stage.observeDisplay, stage.getDisplay);
+  const displayName = state.avatars.find(a => a.id === displayed.id)?.name;
+  const appearance = displayed.loading ? t('performance.loading')
+    : !displayName ? t('performance.loadFailed')
+    : displayed.id === state.avatarId ? displayName : displayName + ' · ' + t('avatar.temporary');
   const scroll = useRef<HTMLDivElement>(null);
   const grid = useRef<GridBackdropApi>(null);
   const [active, setActive] = useState<Chapter>('language');
@@ -100,7 +107,7 @@ export default function Settings() {
     customize: <div className="config-split config-split-stack">
       <div className="customize-library">
         <ConfigAction label={t('config.avatar')} action={t('config.avatarAction')}
-          value={state.avatars.find(a => a.id === state.avatarId)?.name}>
+          value={appearance}>
           <AvatarPanel/>
         </ConfigAction>
         <ModsPanel/>

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 import uuid
 from typing import Iterator
@@ -17,7 +18,7 @@ from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from anyio import CancelScope
 from pydantic import BaseModel, Field, ConfigDict
 
-from ..services import turn, onboarding, vision
+from ..services import memory, turn, onboarding, vision
 from ..models import SseEvent
 from ..services.coordinator import runtime, CoordinationError, current_run
 
@@ -157,6 +158,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
         raise HTTPException(409, str(error)) from error
 
     def stream() -> Iterator[str]:
+        pin_search = memory.PinSearch() if observation is None else None
         errored = False
         iterator = None
         presentation_token = None
@@ -193,7 +195,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                     # for each sentence. Bind only while executing one next().
                     token = current_run.set(inbox["run_id"])
                     try:
-                        ev = next(iterator)
+                        with pin_search.observe() if pin_search else nullcontext():
+                            ev = next(iterator)
                     except StopIteration:
                         break
                     finally:
@@ -212,6 +215,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                     if ev["t"] == "error":
                         errored = True
                     if ev["t"] == "sentence" and ev.get("text"):
+                        if pin_search and ev["text"].strip() and pin_search.consume():
+                            ev = {**ev, "recalledPin": True}
                         generation = ev["generation"]
                         presentation_token = runtime.present(inbox["run_id"], generation)
                         if presentation_token:

@@ -48,9 +48,10 @@ vi.mock("../audio/player", () => ({
     }
   },
 }));
+const setScene = vi.fn();
 vi.mock("../live2d/stage", () => ({
   getStage: () => ({
-    setMouthOpen() {},
+    setMouthOpen() {}, setScene,
     cancelPerformance() {}, beginPerformance() {}, endPerformance() {}, applyCue() {},
     getPresentation() { return { avatarId: "runtime-model", revision: "r1", expressions: [{name: "happy", desc: "开心"}], motions: [], expressionState: {name: null, intensity: 0} }; },
   }),
@@ -291,6 +292,29 @@ describe("interrupt → send 顺序", () => {
 });
 
 describe("麦克风开关语义", () => {
+  it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
+    vi.useFakeTimers();
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      expect(setScene).not.toHaveBeenCalled();
+      input.onSpeechStarted?.();
+      expect(setScene).toHaveBeenCalledWith("listening", true);
+      await vi.advanceTimersByTimeAsync(2300);
+      expect(setScene).toHaveBeenLastCalledWith("listening", false);
+      expect(eng.listening).toBe(true);
+      input.onSpeechStarted?.();
+      eng.suspendMic();
+      expect(setScene).toHaveBeenLastCalledWith("listening", false);
+      input.onSpeechStarted?.();
+      expect(setScene).toHaveBeenCalledTimes(4);
+    } finally {
+      eng.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores late recognizer callbacks when the microphone is reopened", async () => {
     const { eng } = makeEngine();
     try {

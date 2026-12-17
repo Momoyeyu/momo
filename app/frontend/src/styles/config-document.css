@@ -267,3 +267,27 @@ body:has(.config-document) :is(.extension-modal, .social-modal) .icon-btn:hover:
 
 .mod-row-actions {flex: none;}
 .mod-row-actions > button {flex-shrink: 0;}
+
+/* The switches, reading tab and preview share the stationery of the room. */
+.config-document .sel-face {
+  border-radius: var(--r-xs);
+  background: var(--sky-grain,none), var(--input-bg);
+  background-blend-mode: soft-light;
+}
+.config-document .config-index .active {color:var(--ink-base)}
+.config-preview .dialog-preview {
+  position:relative;
+  isolation:isolate;
+  background: var(--ink-stage) url('/stage/room-night.webp') center 46% / cover;
+  border-radius:var(--r-sm);
+}
+.config-preview .dialog-preview .dialog-box {
+  padding-inline: 22px;
+  color: var(--ink-pale);
+  text-shadow: 0 1px 3px var(--ink-carbon);
+}
+.config-preview .nameplate {text-shadow:none}
+.config-preview .dialog-box .subtitle {min-height:3.85em}
+@media (prefers-reduced-data:reduce) {
+  .config-preview .dialog-preview {background-image:none}
+}

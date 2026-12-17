@@ -11,17 +11,17 @@ const selected = ref(0)
 const paths = ['M145 220C254 220 220 74 339 74', 'M145 220H370', 'M145 220C254 220 220 366 339 366']
 const tips = {
   zh: [
-    '在「定制」里换一个形象，试试她微笑和挥手的样子。',
+    '在「定制」里换一个形象，试试她大笑和翻开手记的样子。',
     '界面选日文，对话用中文。两种语言可以分开设。',
     '在「定制」里接入 MCP 服务，或到模组库挑选 QQ、Minecraft。',
   ],
   en: [
-    'Change the avatar in Customize, then preview a smile or a wave.',
+    'Switch avatars in Customize. Preview her laughing or opening her notebook.',
     'Use Japanese menus and chat in English. Set the two languages independently.',
     'Connect an MCP service in Customize, or choose QQ and Minecraft from the mod library.',
   ],
   ja: [
-    'カスタマイズで姿を変えて、笑顔や手を振る動きを試せます。',
+    'カスタマイズで姿を変えて、笑顔やノートを開くしぐさを試せます。',
     'メニューは日本語、会話は中国語。表示と会話の言語は別々に設定できます。',
     'カスタマイズで MCP を接続したり、MOD ライブラリで QQ や Minecraft を選べます。',
   ],

@@ -30,11 +30,11 @@ You do not need a perfect question. Tell momo about your day, hear what she has 
 momo has a consistent core personality, with room for shared experiences. We want to make a game you can settle into: revisit conversations, keep saves, change your settings, and decide what is worth remembering.
 
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/en/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="An actual first meeting in momo: Hiyori stands in a warmly lit room and asks what to call you."></a>
+  <a href="https://momoyeyu.github.io/momo/en/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="In her room at night, momo remembers a promise to see the sea on Saturday."></a>
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch real silent footage and turn through a few moments together</a></p>
 
-<sub>The scene uses isolated demo data and the Hiyori sample model, with no private conversations or settings. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
+<sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release opens with Hiyori. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
 
 ## What you can do together today
 
@@ -87,6 +87,6 @@ Code is one way to help. A specific experience report, a more natural translatio
 
 ## Thanks and licenses
 
-Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The default Hiyori model is by Live2D Inc.; the fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
+Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The development build opens with the original K1 portrait. K2 is also available. The optional Hiyori model is by Live2D Inc.; the fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
 
 Project code is available under the [MIT license](LICENSE.md). Third-party models, Cubism Core, fonts, dependencies, and showcase materials retain their own terms; the repository’s MIT license does not replace them. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources, licenses, and redistribution considerations.

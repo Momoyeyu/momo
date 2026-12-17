@@ -57,6 +57,14 @@ async function failureOf(signal?: AbortSignal): Promise<unknown> {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("chat 的 SSE 消费", () => {
+  it("admits only a boolean search receipt, never memory IDs or text", async () => {
+    const first = sentence(0, "想起来了。");
+    const next = sentence(1, "走吧。");
+    expect(await drain(sse([
+      frame({...first, recalledPin:true, memoryId:"private", memory:"private"}),
+      frame({...next, recalledPin:"true"}),
+    ]))).toEqual([{...first, recalledPin:true}, next]);
+  });
   it("cancels the unread stream when its consumer stops after one event", async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({

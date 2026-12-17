@@ -1,0 +1,33 @@
+/* The same little cut in the margin of the notebook, the memory list and the
+   conversation. The ribbon fits inside the gap without displacing text. */
+.memory-leaf .list-head::after,
+.phone-notes p[data-pinned=true]::before,
+.memory-bookmark {
+  background:var(--sky-grain),var(--ink-yellow);
+  background-blend-mode:multiply;
+  clip-path:polygon(0 0,100% 0,96% 100%,49% 79%,1% 98%);
+}
+.memory-leaf .list-head::after,
+.phone-notes p[data-pinned=true]::before {content:"";position:absolute}
+.memory-bookmark {
+  --ribbon-width: 10px;
+  pointer-events:none;
+  flex:0 0 var(--ribbon-width);
+  margin-inline:calc((var(--nameplate-gap) + var(--ribbon-width)) / -2);
+  margin-top:calc(-1px - var(--dialog-padding-top));
+  align-self:flex-start;
+  height:calc(var(--dialog-padding-top) + 16px);
+  transform-origin:top;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .memory-bookmark {animation:bookmark-land .54s var(--print-ease) both,bookmark-lift .32s 3.68s ease-in forwards}
+}
+@keyframes bookmark-land {
+  0% {transform:scaleY(0) rotate(-8deg)}
+  63% {transform:scaleY(1.1) rotate(3deg)}
+  100% {transform:scaleY(1)}
+}
+@keyframes bookmark-lift {
+  from {transform:scaleY(1)}
+  to {transform:scaleY(0)}
+}

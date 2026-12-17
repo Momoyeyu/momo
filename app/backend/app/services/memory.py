@@ -50,6 +50,35 @@ class MemoryError(Exception):
 
 
 _audience: ContextVar[str] = ContextVar("memory_audience", default="owner")
+_pin_search: ContextVar[PinSearch | None] = ContextVar("pin_search", default=None)
+
+
+class PinSearch:
+    """One retrieval receipt for local dialogue. Keep record IDs inside the service."""
+
+    def __init__(self):
+        self._hit: str | None = None
+        self._reported = False
+
+    @contextmanager
+    def observe(self):
+        # A streaming response may change contexts between two next() calls.
+        token = _pin_search.set(self)
+        try:
+            yield
+        finally:
+            _pin_search.reset(token)
+
+    def note(self, mem_id: str) -> None:
+        if not self._reported:
+            self._hit = mem_id
+
+    def consume(self) -> bool:
+        hit, self._hit = self._hit, None
+        if hit is None or not is_pinned(hit):
+            return False
+        self._reported = True
+        return True
 
 
 @contextmanager
@@ -282,7 +311,15 @@ def search_memories(query: str) -> list[MemoryRef]:
     if not query or not candidates:
         return []
     ranked = semantic_rank(query, candidates)
-    return ranked if ranked is not None else lexical_rank(query, candidates)
+    results = ranked if ranked is not None else lexical_rank(query, candidates)
+    receipt = _pin_search.get()
+    if receipt is not None and results and _audience.get() == "owner":
+        # Only the top match counts. A pin merely present in the prompt
+        # or among loose neighbours says nothing about the current search.
+        first = results[0]["id"]
+        if any(m["id"] == first and m["pinned"] for m in candidates):
+            receipt.note(first)
+    return results
 
 
 def update_memory(mem_id: str, content: str) -> Memory:
