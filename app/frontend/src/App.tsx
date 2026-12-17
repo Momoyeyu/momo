@@ -25,7 +25,7 @@ import GlassReturn from "./effects/GlassReturn";
 import {captureStage,prepareTitle} from "./effects/captureStage";
 import { blobForward, chatBurnClips } from "./lib/blobMask";
 import { setRopeFrom } from "./lib/ropeAngle";
-import { consumeBoot,navigate,useRoute, type Route } from "./router";
+import { consumeBoot,currentRoute,navigate,useRoute, type Route } from "./router";
 import { getSettings, subscribe } from "./lib/store";
 
 // Boot uses ink/ASCII; chat's Home fractures the captured scene. Subpages keep RoPE.
@@ -119,20 +119,27 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
 
   useEffect(()=>()=>{captureToken.current++;},[]);
   useEffect(()=>()=>{if(exitFrame){exitFrame.width=0;exitFrame.height=0;}},[exitFrame]);
+  // A newer hash is visible before hashchange updates React's committed route.
+  const stillInChat = () => curRef.current === "chat" && currentRoute() === "chat";
   const home=async()=>{
-    if(curRef.current!=='chat'||capturePending.current)return;
+    if(!stillInChat()||capturePending.current)return;
     if(matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden||!stageRef.current){navigate('title');return;}
     const token=++captureToken.current;capturePending.current=true;setCapturing(true);
     setExitScene({seed:crypto.getRandomValues(new Uint32Array(1))[0],start:performance.now()});
     // The intact pane can crack immediately while its texture/title decode.
     const title=prepareTitle();
     const frame=await captureStage(stageRef.current);
-    if(token!==captureToken.current||curRef.current!=='chat'){
-      if(frame){frame.width=0;frame.height=0;}return;
-    }
     // Decoding is only a visual optimization; unavailable art cannot block Home.
-    await Promise.race([title,new Promise(resolve=>setTimeout(resolve,120))]);
-    if(token!==captureToken.current||curRef.current!=='chat'){if(frame){frame.width=0;frame.height=0;}return;}
+    if(token===captureToken.current && stillInChat()){
+      await Promise.race([title,new Promise(resolve=>setTimeout(resolve,120))]);
+    }
+    if(token!==captureToken.current || !stillInChat()){
+      if(frame){frame.width=0;frame.height=0;}
+      if(token===captureToken.current){
+        capturePending.current=false;setCapturing(false);setExitScene(null);
+      }
+      return;
+    }
     capturePending.current=false;setCapturing(false);setExitFrame(frame);if(!frame)setExitScene(null);navigate('title');
   };
 
@@ -292,7 +299,10 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
 
       {exitScene&&(route==='chat'||route==='title')&&<GlassReturn frame={exitFrame} seed={exitScene.seed} start={exitScene.start} onComplete={()=>{
         setExitFrame(null);setExitScene(null);
-        if(capturePending.current){captureToken.current++;capturePending.current=false;setCapturing(false);navigate('title');}
+        if(capturePending.current){
+          captureToken.current++;capturePending.current=false;setCapturing(false);
+          if(stillInChat())navigate('title');
+        }
       }}/>}
 
       {route === 'chat' && (!meetingReady || historyFailed) &&
