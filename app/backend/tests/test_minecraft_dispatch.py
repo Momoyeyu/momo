@@ -121,3 +121,42 @@ def test_missing_task_receipt_is_unknown_and_revokes_instead_of_empty_success():
   with pytest.raises(MinecraftError) as missing:m.execute('submit',command,0,'owner','lease')
  assert missing.value.code=='MINECRAFT_RESULT_UNKNOWN' and m.binding is None
  assert journal.history(binding)[0]['state']=='unknown'
+
+
+@pytest.mark.parametrize('change',[
+ {'taskId':'a-different-task'}, {'skill':'wait'}, {'state':'invented'},
+ {'state':'succeeded','evidence':{}}, {'state':'succeeded','evidence':'not a receipt'},
+])
+def test_mismatched_or_missing_proof_is_unknown_and_never_marks_goal_progress(change):
+ m,rt,command=setup();binding=dict(m.binding)
+ journal.set_goal(binding,{'title':'wood','reason':'build','source':'progress','expected':'four logs','status':'active'})
+ task={'taskId':'stable-id','skill':'gather','state':'succeeded',
+       'evidence':{'item':'minecraft:oak_log','countBefore':0,'countAfter':4},**change}
+ rt.host.request.side_effect=[{'accepted':True,'task':task},{'stopVerified':True}]
+ with patch('app.services.minecraft.runtime',rt),patch.object(m,'gate',return_value='cfg'):
+  with pytest.raises(MinecraftError) as result:m.execute('submit',command,0,'owner','lease')
+ assert result.value.code=='MINECRAFT_RESULT_UNKNOWN'
+ assert not m.binding and not m.autonomous and journal.progress(binding)==[]
+ receipt,=journal.history(binding)
+ assert receipt['taskId']=='stable-id' and receipt['state']=='unknown'
+ assert [call.args[0] for call in rt.host.request.call_args_list]==['minecraft.submit','minecraft.stop']
+
+
+def test_unrelated_stop_snapshot_cannot_supply_proof_for_the_intended_skill():
+ m,rt,command=setup();binding=dict(m.binding)
+ wrong={'taskId':command['taskId'],'skill':'lookAt','state':'succeeded','evidence':{'entityId':1}}
+ rt.host.request.side_effect=[{'accepted':True,'task':wrong},{'stopVerified':True,'retiredTasks':[wrong]}]
+ with patch('app.services.minecraft.runtime',rt),patch.object(m,'gate',return_value='cfg'):
+  with pytest.raises(MinecraftError):m.execute('submit',command,0,'owner','lease')
+ original,=journal.history(binding)
+ assert original['state']=='unknown' and original['skill']=='gather' and original['evidence']=={}
+
+
+def test_terminal_task_does_not_change_when_another_terminal_reply_arrives():
+ m,_,command=setup()
+ first={'taskId':command['taskId'],'skill':'gather','state':'failed','reason':'gather_timeout','evidence':{}}
+ conflicting={**first,'state':'succeeded','evidence':{'item':'minecraft:oak_log','countBefore':0,'countAfter':4}}
+ journal.prepare_dispatch(m.binding,m.activity_id,command)
+ journal.record(m.binding,m.activity_id,[first])
+ assert journal.record(m.binding,m.activity_id,[conflicting])==[]
+ assert journal.recent(m.binding)==[first]

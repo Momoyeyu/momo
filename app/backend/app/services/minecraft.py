@@ -1,17 +1,28 @@
 """Authorized Fabric execution in the existing coordinator, without a reasoning loop."""
+import math
 import threading
 import time
 import uuid
 from . import activity_lifecycle, mods
-from ..core import state
+from ..core import runtime_link, state
 from .coordinator import runtime
 from . import vision
+from .minecraft_observation import (
+    CaptureQuality, DecisionSample, observation_command, take_frame, task_receipt,
+)
 MODEL_OBSERVATION_BYTES = 6000
+HEARTBEAT_SECONDS = 2.0
+ACTIVE_EVENTS_SECONDS = 0.25
+DECISION_INTERVAL = 2.0
 
-def observation_has_pixels(query=''):
-    """Focused facts are fresh reads; the default view supplies visual evidence."""
-    import re
-    return query not in {'inventory','terrain','entities','station','chat'} and re.fullmatch(r'slot:\d{1,3}',query) is None
+
+def _blocked(task):
+    """Only an explicit body blockage counts. A goal note or ordinary pause is not a signal."""
+    progress = task.get('progress')
+    return task.get('state') in {'running', 'paused'} and (
+        task.get('reason') == 'blocked' or isinstance(progress, dict) and progress.get('phase') == 'blocked'
+    )
+
 
 class MinecraftError(ValueError):
     def __init__(self,message,*,code='MINECRAFT_STATE'):
@@ -42,7 +53,14 @@ class Minecraft:
         self.decision_needed = False
         self.decision_revision = 0
         self.body_revision = None
+        self.capture_quality = CaptureQuality()
+        self.decision_sample = None
+        self.pending_look = None
         self.monitor_stop = threading.Event()
+        self.monitor_changed = threading.Condition(self.lock)
+        self.event_revisions = None
+        self.control_pending = False
+        self.wake_revision = 0
 
     def _eligibility(self, **changes):
         # The activity generation survives a menu/pause; an already claimed
@@ -50,18 +68,26 @@ class Minecraft:
         with self.lock:
             if any(getattr(self,key)!=value for key,value in changes.items()):
                 self.decision_revision += 1
+                self.pending_look = None
+                self.monitor_changed.notify_all()
             for key,value in changes.items():setattr(self,key,value)
 
     def stop(self, reason='stopped', notify=True):
         with self.lock:
             binding,activity_id=self.binding,self.activity_id
             self.monitor_stop.set()
+            self.monitor_changed.notify_all()
+            self.event_revisions = None
+            self.control_pending = False
             self.autonomous = self.decision_needed = self.suspended = False
             self.capabilities = {}
+            self.capture_quality = CaptureQuality()
             self.owner = None
             self.generation += 1
             self.permissions.clear()
             self.binding = None
+            self.decision_sample = None
+            self.pending_look = None
             self.session_id = None
             self.tasks = {}
             self.paused = False
@@ -80,15 +106,18 @@ class Minecraft:
         result = runtime.host.request('minecraft.status') if runtime.host else {'available': False}
         # Binding authority is separate from the adapter's last action/stop state.
         with self.lock:
+            now = time.monotonic()
+            due = self._decision_due(now)
             return {**result, 'active': self.binding is not None, 'generation': self.generation,
                     'sessionId': self.session_id if self.binding else None,
                     'permissions': sorted(self.permissions), 'managedProvisioningAvailable': False,
                     'tasks': list(self.tasks.values())[-5:], 'paused': self.paused or self.suspended,
-                    'autonomous': self.autonomous, 'decisionNeeded': self._decision_due(time.monotonic()),
+                    'autonomous': self.autonomous, 'decisionNeeded': due, 'wakeRevision': self.wake_revision,
+                    'decisionDelayMs': max(0, math.ceil((self.last_decision + DECISION_INTERVAL - now) * 1000)) if due else 0,
                     'goal': self.current_goal() if self.binding else None,'goalEvidence':self.goal_evidence()}
 
     def _decision_due(self, now):
-        if not self.binding or not self.autonomous or self.paused or self.suspended:return False
+        if not self.binding or not self.autonomous or self.paused or self.suspended or self.control_pending:return False
         if self.decision_needed:return True
         # A healthy body already has purposeful work. Time alone must not wake
         # the model to poll it or enqueue duplicate waiting/navigation tasks.
@@ -115,8 +144,12 @@ class Minecraft:
         with runtime.host.control:
             fingerprint = self.gate(client, lease)
             self.stop()
+            with self.lock:
+                generation = self.generation
             runtime.host.request('minecraft.configure', {'port': port, 'token': token, 'pid': pid})
             with self.lock:
+                if generation != self.generation:
+                    raise MinecraftError('Minecraft grant revoked during connection')
                 self.binding = {'world': world, 'account': account}
                 self.session_id = str(pid) if type(pid) is int and pid > 0 else None
                 self.activity_id = 'game-' + uuid.uuid4().hex
@@ -135,6 +168,8 @@ class Minecraft:
             try:
                 capabilities = runtime.host.request('minecraft.capabilities', {'permission':permission})
                 body_revision=capabilities.get('controlRevision')
+                if generation != self.generation:
+                    raise MinecraftError('Minecraft grant revoked during connection')
                 if capabilities.get('taskProtocol')==1 and 'game.modify' in self.permissions:
                     resumed=runtime.host.request('minecraft.resume',{'permission':permission,'issuedAt':int(time.time()*1000)})
                     if resumed.get('error'):raise MinecraftError('Game declined the new activity')
@@ -142,14 +177,30 @@ class Minecraft:
                     if type(body_revision) is not int or body_revision<0:raise MinecraftError('Update the Minecraft connection mod: control revision unavailable',code='MINECRAFT_PROTOCOL')
             except Exception:
                 # No half-attached authority may survive failed negotiation.
-                self.stop('connect_failed')
+                if generation == self.generation:
+                    self.stop('connect_failed')
                 raise
             with self.lock:
+                if generation != self.generation or not self.binding:
+                    raise MinecraftError('Minecraft grant revoked during connection')
                 self.capabilities = capabilities
+                self.capture_quality = CaptureQuality()
                 self.body_revision=body_revision
                 self.autonomous = 'game.modify' in self.permissions and capabilities.get('taskProtocol') == 1
                 self.decision_needed = self.autonomous
                 self.last_decision = 0
+            if self.autonomous and capabilities.get('decisionProtocol') == 1:
+                # Resume reports the revision from before the focus transition.
+                # Establish the post-resume baseline once, outside any model turn.
+                try:
+                    self.poll_tasks(generation)
+                except Exception:
+                    if generation == self.generation:
+                        self.stop('connect_failed')
+                    raise
+            with self.lock:
+                if generation != self.generation or not self.binding:
+                    raise MinecraftError('Minecraft grant revoked during connection')
                 if capabilities.get('taskProtocol') == 1:
                     self.monitor_stop = threading.Event()
                     threading.Thread(target=self._monitor, args=(self.generation,self.monitor_stop), name='momo-game-body', daemon=True).start()
@@ -199,17 +250,20 @@ class Minecraft:
                 except journal.RejectedDispatchConflict as error:raise MinecraftError(str(error),code='MINECRAFT_REJECTED_ID') from error
                 except journal.DispatchConflict as error:raise MinecraftError(str(error),code='MINECRAFT_RESULT_UNKNOWN') from error
                 except ValueError as error:raise MinecraftError(str(error),code='MINECRAFT_INPUT') from error
+            if action == 'observe':
+                started = time.monotonic()
             try:result = runtime.host.request('minecraft.' + action, {**arguments, 'permission': permission})
             except Exception as error:
                 from ..core.plugin_host import HostError
                 if action=='submit':journal.dispatch_failed(task_binding,task_activity,arguments['taskId'],rejected=isinstance(error,HostError) and str(error) in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'},reason='submission_rejected' if str(error) in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'} else 'dispatch_unconfirmed')
-                if isinstance(error,HostError) and str(error) not in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'}:
+                if (isinstance(error,HostError) and str(error) not in {'MINECRAFT_INPUT','MINECRAFT_STALE','MINECRAFT_BUSY'}
+                        and generation == self.generation and self.activity_id == task_activity):
                     # Unknown transport outcomes require a fresh human binding; never replay.
                     try:self.stop('game_result_unknown')
                     except HostError:pass
                 raise
             if action=='submit':
-                if result.get('task'):
+                if journal.matches_submission(result.get('task'),arguments):
                     # Facts belong to the original command even after its grant
                     # has ended. They cannot acquire the replacement activity.
                     with self.lock:
@@ -218,11 +272,23 @@ class Minecraft:
                             journal.record(task_binding,task_activity,[result['task']])
                             journal.reconcile(task_binding,activity=task_activity)
                 else:
-                    journal.dispatch_failed(task_binding,task_activity,arguments['taskId'],rejected=bool(result.get('error')),reason='submission_rejected' if result.get('error') else 'dispatch_unconfirmed')
-                    if not result.get('error'):
-                        try:self.stop('game_result_unknown')
-                        except Exception:pass
-                        raise MinecraftError('Missing task receipt; inspect original activity without replay',code='MINECRAFT_RESULT_UNKNOWN')
+                    rejected=bool(result.get('error')) and not result.get('task')
+                    journal.dispatch_failed(task_binding,task_activity,arguments['taskId'],rejected=rejected,
+                                            reason='submission_rejected' if rejected else 'dispatch_unconfirmed')
+                    if not rejected:
+                        if generation==self.generation and task_activity==self.activity_id:
+                            try:self.stop('game_result_unknown')
+                            except Exception:pass
+                        raise MinecraftError('Missing or mismatched task receipt; inspect original activity without replay',code='MINECRAFT_RESULT_UNKNOWN')
+            # A stop can race any in-flight call, not just a submission.
+            # Received terminals still belong to the original journal, but no
+            # late reply can pause, resume or otherwise mutate a replacement.
+            with self.lock:
+                if generation != self.generation or self.activity_id != task_activity or self.binding != task_binding:
+                    if action in {'task', 'cancel', 'follow'}:
+                        rows = [result['task']] if result.get('task') else result.get('tasks', [])
+                        journal.settle_retired(task_binding, task_activity, rows)
+                    raise MinecraftError('Late Minecraft result discarded')
             if result.get('error') in {'BODY_PAUSED','NEW_PLAYER_INPUT_REQUIRED'}:
                 with self.lock:self._eligibility(paused=True,autonomous=False);self.decision_needed=False
                 raise MinecraftError('Fresh player input is required to resume Minecraft',code='MINECRAFT_PAUSED')
@@ -234,10 +300,17 @@ class Minecraft:
             if rejection=='BODY_BUSY':raise MinecraftError('The current body action must settle first',code='MINECRAFT_BUSY')
             if rejection=='DEAD_REPLAN':raise MinecraftError('The character has died; inspect the scene before choosing whether to respawn',code='MINECRAFT_DEAD')
             if rejection=='TASK_REJECTED':raise MinecraftError('No task was accepted; inspect the current scene and skill contract',code='MINECRAFT_TASK_REJECTED')
-            if action=='observe':
-                from . import minecraft_journal as journal
+            if action == 'observe':
+                now = time.monotonic()
                 with self.lock:
-                    if generation==self.generation and self.binding:journal.observe_visit(self.binding,result)
+                    if generation == self.generation and self.binding:
+                        self.capture_quality.observe(
+                            now=now, fps=result.get("clientFps"),
+                            frame_seconds=now-started if arguments.get("frame") else None,
+                        )
+                        # A partial read did not inspect the surrounding terrain.
+                        if arguments.get('focus') in (None, 'terrain'):
+                            journal.observe_visit(self.binding, result)
             if action=='capabilities' and 'skillDefinitions' in result:
                 result=dict(result)
                 definitions=result.pop('skillDefinitions')
@@ -323,25 +396,56 @@ class Minecraft:
 
     def record_tasks(self, tasks, generation):
         from . import minecraft_journal as journal
+        wake = None
         with self.lock:
             if not self.binding or generation != self.generation:return
+            tasks = [t for t in tasks if not isinstance(t, dict) or t.get('activityId', self.activity_id) == self.activity_id]
+            if not tasks:return
             changed=journal.record(self.binding,self.activity_id,tasks)
+            signal = False
             for task in changed:
+                # Keep the latest receipt visible even if an older queued task
+                # finishes after other tasks have arrived.
+                previous = self.tasks.pop(task['taskId'], None)
                 self.tasks[task['taskId']]=task
-                if task['state'] in {'succeeded','failed','cancelled'}:self.decision_needed=self.autonomous
+                if task['state'] in {'succeeded','failed','cancelled'} or (_blocked(task) and not _blocked(previous or {})):
+                    signal = True
+                    self.decision_needed = self.autonomous
+                if (task['state']=='succeeded' and task.get('skill')=='lookAt'
+                        and self.autonomous and not self.paused and not self.suspended):
+                    self.pending_look=self._decision_scope()
+                if (task['state']=='cancelled' and task.get('reason') in
+                        {'scene_changed','scene_or_life_changed','identity_or_life_changed'}):
+                    # An older companion can report a lost scene without a new
+                    # control revision, including death in an otherwise focused game.
+                    self.decision_revision += 1
+                    self.decision_sample = None
+                    self.pending_look = None
                 if task['state']=='cancelled' and task.get('reason')=='manual_takeover':
                     self._eligibility(autonomous=False,paused=True)
                     self.decision_needed=False
             while len(self.tasks)>64:self.tasks.pop(next(iter(self.tasks)))
+            if changed:
+                self.monitor_changed.notify_all()
+            # Inspect the whole committed batch. A later takeover cancels an
+            # earlier completion, including a pending request for new pixels.
+            if signal and self.decision_needed and self.autonomous and not (self.paused or self.suspended or self.control_pending):
+                self.wake_revision += 1
+                wake = {'generation': generation, 'revision': self.wake_revision}
+        if wake:
+            try:
+                runtime_link.publish('minecraft.decision', wake)
+            except (OSError, RuntimeError, ValueError):
+                pass  # The renderer also polls. A lost notification cannot revoke the body.
 
     def claim_decision(self, generation, client, lease):
         self.gate(client,lease)
         from . import intro
         with self.lock:
             now=time.monotonic()
-            if (generation!=self.generation or not self._decision_due(now)
+            if (generation!=self.generation or self.owner!=(client,lease) or not self._decision_due(now)
                     or runtime.active or runtime.presentation or runtime.queue or runtime.interrupt_hold or intro.restricted()
-                    or now-self.last_decision<2):
+                    or now-self.last_decision<DECISION_INTERVAL):
                 return None
             self.last_decision=now
             self.decision_needed=False
@@ -355,31 +459,86 @@ class Minecraft:
         with self.lock:
             owner=runtime.owner or {}
             if (generation!=self.generation or revision!=self.decision_revision or not self.binding
-                    or not self.autonomous or self.paused or self.suspended or self.epoch!=runtime.epoch
+                    or not self.autonomous or self.paused or self.suspended or self.control_pending or self.epoch!=runtime.epoch
                     or fingerprint!=self.fingerprint or not {'game.observe','game.modify'}<=self.permissions
                     or self.owner!=(owner.get('clientId'),owner.get('leaseId')) or owner.get('expiresAt',0)<=time.monotonic()):
                 raise MinecraftError('Game decision revoked',code='MINECRAFT_DECISION_REVOKED')
         if refresh:
-            self.poll_tasks(generation)
+            # Current Fabric clients stamp read-only event responses with the
+            # native revision. Older clients retain the full validation path.
+            self.poll_tasks(generation, events_only=self.event_revisions is True)
             with self.lock:
                 if type(self.body_revision) is not int or self.body_revision<0:raise MinecraftError('Minecraft control revision unavailable',code='MINECRAFT_PROTOCOL')
             self.validate_decision(generation,revision)
 
-    def stage_decision(self, generation, revision):
-        import base64
+    def _decision_scope(self):
+        # Call under self.lock. Even a pause and return to the same world
+        # invalidates the previous visual request and comparison baseline.
+        binding = self.binding or {}
+        return (self.generation, self.decision_revision, self.activity_id, self.body_revision,
+                binding.get('world'), binding.get('account'))
+
+    def observation_request(self, view):
+        with self.lock:
+            return observation_command(view, self.capabilities, self.capture_quality.edge)
+
+    def stage_decision(self, generation, revision, *, refresh_view=None):
+        """Use fresh facts, with pixels only for a scene boundary or requested view."""
         from .observation import require_local, stage
-        self.validate_decision(generation,revision,refresh=True)
-        result=self.execute('observe',{},generation,None,None)
-        self.validate_decision(generation,revision)
-        frame=result.pop('frame',None)
-        if frame:
-            prefix='data:image/png;base64,'
-            if not frame.startswith(prefix) or len(frame)>5400000:raise MinecraftError('Invalid game frame')
-            stage(require_local(runtime), base64.b64decode(frame[len(prefix):],validate=True),lambda:self.validate_decision(generation,revision))
-        return {'kind':'minecraft','source':'Minecraft','observedAt':result.get('observedAt',time.time()*1000),'generation':generation,'decisionRevision':revision,'state':self.model_observation(result,compact=True)}
+        self.validate_decision(generation, revision, refresh=True)
+        with self.lock:
+            scope = self._decision_scope()
+            previous = self.decision_sample
+            if previous and previous.scope != scope:
+                previous = None
+            # A failed attempt cannot replay an old look request later.
+            requested_look = self.pending_look == scope
+            self.pending_look = None
+
+        def validate():
+            self.validate_decision(generation, revision)
+            with self.lock:
+                if scope != self._decision_scope():
+                    raise MinecraftError('Game decision revoked', code='MINECRAFT_DECISION_REVOKED')
+
+        def read(pixels):
+            view = ('center' if refresh_view == 'center' else 'scene') if pixels else 'state'
+            command = self.observation_request(view)
+            result = dict(self.execute('observe', command, generation, None, None))
+            validate()
+            # The player can take over between the heartbeat and observe.
+            native_revision = result.get('controlRevision', self.body_revision)
+            if type(native_revision) is not int or native_revision != self.body_revision:
+                raise MinecraftError('Game decision revoked', code='MINECRAFT_DECISION_REVOKED')
+            return result, view, command
+
+        pixels = previous is None or refresh_view is not None or requested_look
+        result, view, command = read(pixels)
+        if not pixels and previous.needs_scene(result):
+            self.validate_decision(generation, revision, refresh=True)
+            result, view, command = read(True)
+        raw, region = take_frame(result, view, command)
+        # Reacquiring a zoom for Pi after compaction omits inventory and chat.
+        # Never let that sparse read replace an all-fields comparison baseline.
+        focused = command.get("focus")
+        sample = None if focused else DecisionSample.read(scope, result)
+        extra = sample.changes_from(previous) if sample else {}
+        with self.lock:
+            if self.tasks:
+                extra['taskReceipts'] = [task_receipt(self.activity_id, task) for task in list(self.tasks.values())[-2:]]
+        extra.update(region, view=view if raw is not None else 'state', pixelsFollow=raw is not None)
+        projected = self.model_observation(result, compact=True, query=focused or "", extra=extra)
+        if raw is not None:
+            stage(require_local(runtime), raw, validate)
+        validate()
+        with self.lock:
+            if sample and scope == self._decision_scope():
+                self.decision_sample = sample
+        return {'kind': 'minecraft', 'source': 'Minecraft', 'observedAt': result["observedAt"],
+                'generation': generation, 'decisionRevision': revision, 'state': projected}
 
     @staticmethod
-    def model_observation(value, *, compact=False, query=''):
+    def model_observation(value, *, compact=False, query='', extra=None):
         # Keep real slot addresses and facts, not a repeated catalogue of recipes
         # and verbose empty stacks. Full unlocked recipes remain queryable.
         result={k:v for k,v in value.items() if k!='knownRecipes'}
@@ -398,20 +557,33 @@ class Minecraft:
                     projected.pop('damage',None);projected.pop('maxDamage',None)
                 if not projected.get('components'):projected.pop('components',None)
                 result['slots'].append(projected)
-        return Minecraft._compact_observation(result,query) if compact and query!='details' else result
+        if compact and query!='details':return Minecraft._compact_observation(result,query,extra)
+        if extra:result.update(extra)
+        return result
 
     @staticmethod
-    def _compact_observation(value, query):
+    def _compact_observation(value, query, extra=None):
         """Request-local view only. Full facts stay in the host; focus queries are reads."""
         import copy,json,re
         frame=value.get('frame')
-        data=copy.deepcopy({k:v for k,v in value.items() if k!='frame'})
-        core={'world','account','playerName','epoch','observedAt','dimension','worldAgeTicks','daylight','x','y','z','yaw','pitch','health','food','air','onFire','inWater','screen','screenHandler','screenRevision','selectedHotbar','cursor','experience','gameMode','difficulty','biome','riding','sleeping','perspective','survival','recipeQueryAvailable','shieldBlockCount'}
-        groups={'inventory':{'slots','emptySlots'},'terrain':{'visibleBlocks','visibleLandmarks','targetBlock'},'entities':{'visibleEntities','visiblePlayers','nearbyDrops'},'station':{'station'},'chat':{'recentChat'}}
+        core={'world','account','playerName','epoch','observedAt','dimension','worldAgeTicks','daylight','x','y','z','yaw','pitch','health','food','air','onFire','inWater','screen','screenHandler','screenRevision','selectedHotbar','cursor','experience','gameMode','difficulty','biome','riding','sleeping','perspective','camera','survival','recipeQueryAvailable','shieldBlockCount'}
+        core.update(("sceneObservationRequired", "focus"))
+        groups={'vitals':set(), 'center':{'centerBlock'}, 'inventory':{'slots','emptySlots','slotExists'},'terrain':{'visibleBlocks','visibleLandmarks','targetBlock'},'entities':{'visibleEntities','visiblePlayers','nearbyDrops'},'station':{'station'},'chat':{'recentChat'}}
         slot=re.fullmatch(r'slot:(\d{1,3})',query)
         fields=groups.get(query,set().union(*groups.values()))
         if slot:fields=groups['inventory']
-        data={k:v for k,v in data.items() if k in core|fields}
+        if query == "entities":
+            core &= {"observedAt", "screen", "x", "y", "z", "yaw", "pitch", "camera", "health", "food",
+                     "sceneObservationRequired", "daylight"}
+        if query in ("center", "vitals"):
+            core &= {"focus", "sceneObservationRequired", "observedAt", "dimension", "screen", "screenHandler",
+                     "screenRevision", "x", "y", "z", "yaw", "pitch", "camera", "perspective", "health", "food",
+                     "air", "onFire", "inWater", "riding", "sleeping", "experience", "gameMode"}
+        selected_fields = core | fields
+        data = copy.deepcopy({k:v for k,v in value.items() if k in selected_fields})
+        if extra:data.update(extra)
+        if data.get("sceneObservationRequired") is True:
+            data["notice"] = "Scene changed. Read state or scene before further control."
         if slot:
             index=int(slot[1]);data['slots']=[s for s in data.get('slots',[]) if s.get('id')==index]
             data['emptySlots']=[s for s in data.get('emptySlots',[]) if s==index]
@@ -445,6 +617,15 @@ class Minecraft:
             for field in ('visibleEntities','visibleLandmarks','nearbyDrops','visiblePlayers'):
                 if field in data:data[field]=data[field][:4]
             if isinstance(data.get('station'),dict) and 'options' in data['station']:data['station'].pop('options')
+        # Long Unicode messages can otherwise displace an entire inventory or
+        # the receipt that triggered this decision. Prefer the latest player.
+        chat=data.get('recentChat') or {}
+        messages=chat.get('messages',[])
+        while (len(messages)>1 and size()>MODEL_OBSERVATION_BYTES
+               and len(json.dumps(messages,ensure_ascii=False).encode())>1800):
+            index=next((i for i,row in enumerate(messages) if row.get('kind')!='player'),0)
+            messages.pop(index)
+            chat['truncated']=True
         # Unusually verbose modded inventories remain readable one real slot at
         # a time. Never truncate an item ID or invent that an omitted slot is empty.
         while size()>MODEL_OBSERVATION_BYTES and len(data.get('slots',[]))>1:
@@ -463,8 +644,10 @@ class Minecraft:
         from . import minecraft_journal as journal
         with self.lock:
             if not self.binding:return ''
-            recent=list(self.tasks.values())[-4:]
             history=journal.history(self.binding,limit=64)
+            recent=[{**task,'activityId':self.activity_id} for task in list(self.tasks.values())[-4:]]
+            if not recent:
+                recent=[{**task,'historical':True} for task in history[-4:]]
             snapshot=journal.goal_snapshot(self.binding);goal=snapshot['goal']
             notes={key:goal.pop(key) for key in ('progress','next') if goal and key in goal}
             if notes:notes.update(recordedAt=snapshot['recordedAt'],historical=True)
@@ -490,7 +673,7 @@ class Minecraft:
         slot confirmation payloads here consumes the space for the next image.
         Preserve outcomes/counts and task IDs; full receipts stay queryable.
         """
-        value={key:task[key] for key in ('taskId','skill','state','reason','dimension') if key in task}
+        value={key:task[key] for key in ('activityId','taskId','skill','state','reason','dimension','historical','recordedAt') if key in task}
         if task.get('progress'):value['progress']=task['progress']
         evidence=task.get('evidence',{})
         def outcome(proof):
@@ -632,8 +815,12 @@ class Minecraft:
     @staticmethod
     def _context_facts(value, field=None):
         # Durable evidence remains intact; the live prompt contains a bounded projection.
-        if isinstance(value,dict):return {key:Minecraft._context_facts(item,key) for key,item in list(value.items())[:12]}
-        if isinstance(value,list):return [Minecraft._context_facts(item) for item in (value[:4] if field=='landmarks' else value[-4:])]
+        if isinstance(value,dict):
+            # Milestones have a fixed schema. Do not let source IDs push the
+            # bounds or a truncation warning out of a mixed plan receipt.
+            items=value.items() if field=='goalEvidence' else list(value.items())[:12]
+            return {key:Minecraft._context_facts(item,key) for key,item in items}
+        if isinstance(value,list):return [Minecraft._context_facts(item,field) for item in (value[:4] if field=='landmarks' else value[-4:])]
         limit=1800 if field=='layoutPreview' else 240
         if isinstance(value,str) and len(value)>limit:return value[:limit]+'… [details available through task]'
         return value
@@ -650,52 +837,115 @@ class Minecraft:
                 and self.owner==(owner.get('clientId'),owner.get('leaseId')) and owner.get('expiresAt',0)>time.monotonic()
                 and vision.fingerprint(state.load()['settings']['llm'])==self.fingerprint)
 
-    def poll_tasks(self, generation):
+    def _heartbeat(self, generation, binding, permission):
+        body = runtime.host.request('minecraft.heartbeat', {'permission': permission})
+        native_revision = body.get('controlRevision')
+        if native_revision is not None and (type(native_revision) is not int or native_revision < 0):
+            raise MinecraftError('Invalid Minecraft control revision', code='MINECRAFT_PROTOCOL')
+        with self.lock:
+            if generation != self.generation or binding != self.binding:
+                return False
+            scene_changed = self.control_pending or native_revision != self.body_revision
+            self.control_pending = False
+            if scene_changed:
+                self.decision_revision += 1
+                self.pending_look = None
+            self.body_revision = native_revision
+            self._eligibility(suspended=body.get('suspended', False))
+            if body.get('controlPaused'):
+                self._eligibility(paused=True, autonomous=False)
+                self.decision_needed = False
+            elif scene_changed and native_revision is not None:
+                if self.autonomous and not self.paused and not self.suspended:
+                    self.decision_needed = True
+            return True
+
+    def poll_tasks(self, generation, *, events_only=False):
         with runtime.host.control:
             if not self._background_valid(generation):
                 if generation==self.generation:self.stop('game_activity_expired')
                 return
             with self.lock:
-                binding=dict(self.binding);permission={**binding,'activityEpoch':self.epoch};cursor=self.cursor;block_cursor=self.block_cursor
-            body=runtime.host.request('minecraft.heartbeat', {'permission':permission})
-            native_revision=body.get('controlRevision')
-            if native_revision is not None and (type(native_revision) is not int or native_revision<0):raise MinecraftError('Invalid Minecraft control revision',code='MINECRAFT_PROTOCOL')
+                if generation != self.generation or not self.binding:
+                    return
+                binding = dict(self.binding)
+                activity = self.activity_id
+                permission = {**binding, 'activityEpoch':self.epoch}
+                cursor, block_cursor = self.cursor, self.block_cursor
+            if not events_only and not self._heartbeat(generation, binding, permission):
+                return
+            # Fabric's events command never calls tasks.heartbeat or renews the
+            # control lease. It reads only the bounded journal, never the framebuffer.
+            result = runtime.host.request('minecraft.events', {'after':cursor, 'permission':permission})
+            packet = result['events']
+            native = result.get('controlRevision')
+            chat = packet.get('chat', {})
+            external = chat.get('externalCursor', 0)
+            if type(external) is not int or external < 0:
+                raise MinecraftError('Invalid game chat cursor')
             with self.lock:
-                scene_changed=native_revision!=self.body_revision
-                if scene_changed:self.decision_revision+=1
-                self.body_revision=native_revision
-                self._eligibility(suspended=body.get('suspended',False))
-            if body.get('controlPaused'):
-                with self.lock:self._eligibility(paused=True,autonomous=False);self.decision_needed=False
-            elif scene_changed and native_revision is not None:
-                with self.lock:
-                    if self.autonomous and not self.paused and not self.suspended:
-                        self.decision_needed=True
-            packet=runtime.host.request('minecraft.events', {'after':cursor,'permission':permission})['events']
-            chat=packet.get('chat',{})
-            external=chat.get('externalCursor',0)
-            if type(external) is not int or external<0:raise MinecraftError('Invalid game chat cursor')
-            with self.lock:
-                if generation==self.generation:
-                    if external>self.chat_cursor and self.autonomous and not self.paused and not self.suspended:self.decision_needed=True
-                    self.chat_cursor=external
-            rows=runtime.host.request('minecraft.task', {'permission':permission}).get('tasks',[]) if packet.get('gap') else [event['task'] for event in packet.get('events',[])]
+                if generation == self.generation and self.activity_id == activity and binding == self.binding:
+                    self.event_revisions = type(native) is int and native >= 0
+                    if ((self.event_revisions and native != self.body_revision)
+                            or (events_only and not self.event_revisions)):
+                        # Invalidate old automatic claims until the next heartbeat.
+                        # A changed revision alone does not prove loss of focus.
+                        self._eligibility(control_pending=True)
+                    if external > self.chat_cursor and self.autonomous and not self.paused and not self.suspended:
+                        self.decision_needed = True
+                    self.chat_cursor = external
+            rows = [event['task'] for event in packet.get('events', [])]
             from . import minecraft_journal as journal
-            # Facts stay with the binding that requested them, including late
-            # deliveries. They cannot authorize or alter a replacement body.
-            block_cursor=journal.apply_block_facts(binding,packet.get('blockFacts',[]),after=block_cursor)
-            self.record_tasks(rows,generation)
+            # Record world facts before any task wake, also on a dropped-event
+            # snapshot. The read belongs only to the activity we started with.
+            block_cursor = journal.apply_block_facts(binding, packet.get('blockFacts', []), after=block_cursor)
+            if packet.get('gap'):
+                with self.lock:
+                    if generation != self.generation or self.activity_id != activity or binding != self.binding:
+                        journal.settle_retired(binding,activity,rows)
+                        return
+                snapshot = runtime.host.request('minecraft.task', {'permission':permission}).get('tasks', [])
+                rows = [*rows, *snapshot]
             with self.lock:
-                if generation==self.generation:self.cursor=packet['cursor'];self.block_cursor=block_cursor
+                if generation != self.generation or self.activity_id != activity or binding != self.binding:
+                    journal.settle_retired(binding,activity,rows)
+                    return
+                self.record_tasks(rows, generation)
+                self.cursor = packet['cursor']
+                self.block_cursor = block_cursor
 
     def _monitor(self, generation, stop):
-        while not stop.wait(2):
-            try:self.poll_tasks(generation)
+        heartbeat_at = time.monotonic() + HEARTBEAT_SECONDS
+        probe_at = None
+        while not stop.is_set():
+            with self.monitor_changed:
+                if stop.is_set() or generation != self.generation:
+                    return
+                now = time.monotonic()
+                active = (self.autonomous and not self.paused and not self.suspended and not self.control_pending
+                          and self.event_revisions is not False
+                          and any(t['state'] in {'queued', 'running'} for t in self.tasks.values()))
+                if not active:
+                    probe_at = None
+                elif probe_at is None:
+                    probe_at = now + ACTIVE_EVENTS_SECONDS
+                deadline = min(heartbeat_at, probe_at) if probe_at is not None else heartbeat_at
+                if now < deadline:
+                    # A newly queued task wakes an idle monitor immediately.
+                    self.monitor_changed.wait(deadline - now)
+                    continue
+                events_only = now < heartbeat_at
+            try:
+                self.poll_tasks(generation, events_only=events_only)
             except Exception:
-                if generation==self.generation:
-                    try:self.stop('game_transport_lost')
-                    except Exception:pass
+                with runtime.host.control:
+                    if generation == self.generation:
+                        try:self.stop('game_transport_lost')
+                        except Exception:pass
                 return
+            probe_at = None
+            if not events_only:
+                heartbeat_at = time.monotonic() + HEARTBEAT_SECONDS
 
 minecraft = Minecraft()
 activity_lifecycle.register("minecraft", activity_lifecycle.Controller(

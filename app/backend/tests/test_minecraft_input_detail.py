@@ -57,3 +57,31 @@ def test_model_receives_body_recovery_without_a_false_envelope_syntax_error(monk
  assert expected in result['error']
  assert 'submit requires' not in result['error'] and 'private native diagnostic' not in result['error']
  assert 'validation' not in result
+
+
+@pytest.mark.parametrize("skill,args,expected", [
+    ("lookAt", {"entityId": "7"}, {"entityId": 7}),
+    ("follow", {"entityId": "8", "ticks": "100"}, {"entityId": 8, "ticks": 100}),
+    ("follow", {"entityId": 8, "ticks": 100}, {"entityId": 8, "ticks": 100}),
+])
+def test_model_entity_args_normalized_before_intent(monkeypatch, skill, args, expected):
+    from app.services.minecraft import minecraft
+    from unittest.mock import Mock
+    execute = Mock(return_value={"accepted": True})
+    monkeypatch.setattr(computer_tools,"require_local",lambda: "turn")
+    monkeypatch.setattr(minecraft,"execute",execute)
+    original = dict(args)
+    command={"action":"submit","taskId":"id1","skill":skill,"args":args}
+    computer_tools.execute("minecraft_action",command)
+    assert execute.call_args.args[1]=={"taskId":"id1","skill":skill,"args":expected}
+    assert args==original
+
+
+@pytest.mark.parametrize("value", [True, False, 1.5, None, 0, -1, "01", " 1", "1.0", "+7", "-7",
+                                   "０１", "1e2", "1\n", "2"*1000, "2147483648"])
+def test_model_entity_id_never_guessed(monkeypatch, value):
+    from app.services.minecraft import minecraft
+    monkeypatch.setattr(computer_tools,"require_local",lambda: "turn")
+    monkeypatch.setattr(minecraft,"execute",lambda *_:pytest.fail("Rejected inputs must not be journaled or dispatched"))
+    command={"action":"submit","taskId":"id1","skill":"lookAt","args":{"entityId":value}}
+    assert json.loads(computer_tools.execute("minecraft_action",command))["code"]=="MINECRAFT_INPUT"

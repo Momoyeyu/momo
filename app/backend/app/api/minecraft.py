@@ -74,9 +74,11 @@ def action(body: Action):
             }
         )
     if body.action == "observe":
-        from ..services.minecraft import observation_has_pixels
+        from ..services.minecraft_observation import valid_view
 
-        args = {"frame": observation_has_pixels(body.query)}
+        if not valid_view(body.query):
+            raise HTTPException(422, "Unknown Minecraft view")
+        args = minecraft.observation_request(body.query)
     return invoke(minecraft.execute, body.action, args, body.generation, body.clientId, body.leaseId)
 
 

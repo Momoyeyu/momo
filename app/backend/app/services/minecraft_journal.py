@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from ..core import db
 
 STATUSES={'active','paused','completed','abandoned','blocked'}
+TASK_STATES={'queued','running','paused','succeeded','failed','cancelled'}
 class DispatchConflict(ValueError):pass
 class RejectedDispatchConflict(DispatchConflict):pass
 def scope(binding):
@@ -72,8 +73,9 @@ def history(binding, *, activity=None, task_id=None, limit=12):
     schema();where='t.scope=?';params=[scope(binding)]
     if activity is not None:where+=' AND t.activity=?';params.append(activity)
     if task_id is not None:where+=' AND t.task_id=?';params.append(task_id)
-    rows=db.query('SELECT t.activity,t.data,d.request,d.disposition FROM minecraft_tasks t LEFT JOIN minecraft_dispatches d ON d.scope=t.scope AND d.activity=t.activity AND d.task_id=t.task_id WHERE '+where+' ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?',(*params,min(64,max(1,limit))))
-    return [{**json.loads(row['data']),'activityId':row['activity'],**({'dispatch':row['disposition'],'request':json.loads(row['request'])} if row['request'] else {})} for row in reversed(rows)]
+    rows=db.query('SELECT t.activity,t.data,t.updated_at,d.request,d.disposition FROM minecraft_tasks t LEFT JOIN minecraft_dispatches d ON d.scope=t.scope AND d.activity=t.activity AND d.task_id=t.task_id WHERE '+where+' ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?',(*params,min(64,max(1,limit))))
+    return [{**json.loads(row['data']),'activityId':str(row['activity']),'recordedAt':row['updated_at'],
+             **({'dispatch':row['disposition'],'request':json.loads(row['request'])} if row['request'] else {})} for row in reversed(rows)]
 
 def plan_world_point(point, origin):
     """Project saved local coordinates only; no world read or request mutation."""
@@ -207,6 +209,7 @@ def bind_task(binding, activity, task_id):
 
 def _progress(task):
     if task.get('state') not in {'succeeded','failed','cancelled'}:return None
+    partial=task['state']!='succeeded'
     gains={};placed={};mined={};cleared={};positions=[];defeated=set();seen=set();pending=[(task.get('evidence',{}),0)];visited=0;truncated=False
     def resource(value):
         if not isinstance(value,str) or len(value)>1200:return None
@@ -217,6 +220,8 @@ def _progress(task):
         if depth>8:truncated=True;continue
         if isinstance(row,list):pending.extend((r,depth+1) for r in row);continue
         if not isinstance(row,dict):continue
+        if row.get('skipped') or row.get('partial') is True:partial=True
+        if row.get('skipped') or row.get('plannedOnly') or row.get('worldStateChecked') is False or row.get('observedExisting') is True:continue
         item=resource(row.get('item'));before,after=row.get('countBefore'),row.get('countAfter')
         if item and type(before) is int and type(after) is int and 0<=before<after:gains[item]=gains.get(item,0)+after-before
         block=resource(row.get('block'));sequence=row.get('serverBlockSeq')
@@ -229,7 +234,7 @@ def _progress(task):
         if row.get('targetAlive') is False and type(row.get('entityId')) is int:defeated.add(row['entityId'])
         pending.extend((value,depth+1) for value in row.values() if isinstance(value,(list,dict)))
     if not (gains or placed or mined or cleared or defeated):return None
-    result={'taskId':task['taskId'],'skill':task.get('skill','plan'),'partial':task['state']!='succeeded'}
+    result={'taskId':task['taskId'],'skill':task.get('skill','plan'),'state':task['state'],'partial':partial}
     dimension=task.get('dimension')
     if isinstance(dimension,str) and len(dimension)<=128 and re.fullmatch(r'[a-z0-9_.-]+:[a-z0-9_./-]+',dimension):result['dimension']=dimension
     if gains:result['gains']=[{'item':item,'count':count} for item,count in sorted(gains.items())]
@@ -248,22 +253,52 @@ def progress(binding, limit=8):
     schema();key=scope(binding)
     # The stored index selects milestones. Rebuild the bounded projection from
     # immutable receipts so older indexes cannot keep reporting placed air.
-    rows=db.query('SELECT r.data FROM minecraft_task_goals t JOIN minecraft_goal_instances g ON g.scope=t.scope AND g.goal_id=t.goal_id JOIN minecraft_tasks r ON r.scope=t.scope AND r.activity=t.activity AND r.task_id=t.task_id WHERE t.scope=? AND t.progress IS NOT NULL ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?',(key,min(8,max(1,limit))))
-    return [value for row in reversed(rows) if (value:=_progress(json.loads(row['data']))) is not None]
+    rows=db.query('SELECT r.data,r.activity,r.updated_at FROM minecraft_task_goals t JOIN minecraft_goal_instances g ON g.scope=t.scope AND g.goal_id=t.goal_id JOIN minecraft_tasks r ON r.scope=t.scope AND r.activity=t.activity AND r.task_id=t.task_id WHERE t.scope=? AND t.progress IS NOT NULL ORDER BY t.updated_at DESC,t.rowid DESC LIMIT ?',(key,min(8,max(1,limit))))
+    return [{'activityId':str(row['activity']),'recordedAt':row['updated_at'],**value}
+            for row in reversed(rows) if (value:=_progress(json.loads(row['data']))) is not None]
 
-def record(binding,activity,tasks):
+def matches_submission(task, command):
+    """A transport acknowledgement cannot stand in for this command's receipt."""
+    return (isinstance(task,dict) and task.get('taskId')==command['taskId']
+            and task.get('skill',command['skill'])==command['skill']
+            and isinstance(task.get('state'),str) and task['state'] in TASK_STATES
+            and isinstance(task.get('evidence',{}),dict)
+            and (task['state']!='succeeded' or bool(task.get('evidence'))))
+
+def settle_retired(binding, activity, tasks):
+    """Recover only known terminal results for the exact activity that requested them."""
+    terminal = [task for task in tasks if isinstance(task,dict)
+                and task.get('activityId', activity) == activity
+                and task.get('state') in ('succeeded','failed','cancelled')]
+    if terminal:
+        record(binding, activity, terminal, existing_only=True)
+
+
+def record(binding,activity,tasks,*,existing_only=False):
     if len(tasks)>4096:raise ValueError('Too many task receipts')
     schema();changed=[]
     with db.tx() as c:
         for task in tasks:
             if not isinstance(task,dict) or not isinstance(task.get('taskId'),str) or len(task['taskId'])>80:raise ValueError('Invalid task receipt')
-            if task.get('state') not in {'queued','running','paused','succeeded','failed','cancelled'}:raise ValueError('Invalid task state')
+            if task.get('state') not in TASK_STATES:raise ValueError('Invalid task state')
+            if not isinstance(task.get('evidence',{}),dict):raise ValueError('Invalid task evidence')
             if task['state']=='succeeded' and not task.get('evidence'):raise ValueError('Unverified task completion')
             data=json.dumps(task,sort_keys=True,ensure_ascii=False)
             if len(data)>64000:raise ValueError('Task evidence too large')
-            old=c.execute('SELECT data FROM minecraft_tasks WHERE scope=? AND activity=? AND task_id=?',(scope(binding),activity,task['taskId'])).fetchone()
-            if old and json.loads(old['data']).get('state') in {'succeeded','failed','cancelled'} and task['state'] in {'queued','running','paused'}:continue
-            if old and old['data']==data:continue
+            old=c.execute('''SELECT t.data,d.request FROM minecraft_tasks t
+                LEFT JOIN minecraft_dispatches d ON d.scope=t.scope AND d.activity=t.activity AND d.task_id=t.task_id
+                WHERE t.scope=? AND t.activity=? AND t.task_id=?''',(scope(binding),activity,task['taskId'])).fetchone()
+            if existing_only:
+                if not old:
+                    continue
+                saved = json.loads(old['data'])
+                if 'skill' in saved and task.get('skill',saved['skill']) != saved['skill']:
+                    continue
+            if old:
+                if old['data']==data or json.loads(old['data']).get('state') in {'succeeded','failed','cancelled'}:continue
+                # Event and stop snapshots can also arrive after a lost reply.
+                # Do not associate an unrelated skill with the saved intent.
+                if old['request'] and 'skill' in task and task['skill']!=json.loads(old['request'])['skill']:continue
             c.execute('INSERT INTO minecraft_tasks VALUES(?,?,?,?,?) ON CONFLICT(scope,activity,task_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at',(scope(binding),activity,task['taskId'],data,db.now_iso()))
             c.execute("UPDATE minecraft_dispatches SET disposition='observed',updated_at=? WHERE scope=? AND activity=? AND task_id=?",(db.now_iso(),scope(binding),activity,task['taskId']))
             milestone=_progress(task)
@@ -436,6 +471,8 @@ def _receipt_facts(task,recorded_at):
     def walk(value,depth=0):
         if depth>6:return
         if isinstance(value,dict):
+            if (value.get('plannedOnly') or value.get('skipped') or value.get('worldStateChecked') is False
+                    or value.get('observedExisting') is True):return
             server=value.get('serverBlockSeq');before=_state_name(value.get('block'));block=_state_name(value.get('after'))
             if type(server) is int and server>0 and before and block and before!=block:
                 raw={'seq':server,'source':'mined','serverBlockSeq':server,'dimension':dimension,'block':block,

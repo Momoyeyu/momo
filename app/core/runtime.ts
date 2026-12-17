@@ -82,6 +82,23 @@ export async function start(
           break;
         case "event":
           if (frame.topic === "phone.changed") publish(frame);
+          if (frame.topic === "minecraft.decision" && frame.payload) {
+            // Never replay old game hints into another renderer. Its first
+            // authorized status read covers notifications missed while absent.
+            const { generation, revision } = frame.payload;
+            if (
+              Number.isSafeInteger(generation) &&
+              generation >= 0 &&
+              Number.isSafeInteger(revision) &&
+              revision > 0
+            ) {
+              document?.notify({
+                type: "event",
+                topic: "minecraft.decision",
+                payload: { generation, revision },
+              });
+            }
+          }
           break;
         case "worker":
           // The Python import graph and Pi bundle can load concurrently.

@@ -45,6 +45,12 @@ test("desktop requests require the owner main frame, trusted origin and exact ar
 test("compiled preload exposes only named operations and removes its listeners", async () => {
   let bridge!: DesktopBridge;
   const sent: unknown[][] = [];
+  const port = {
+    start() {},
+    addEventListener() {},
+    postMessage() {},
+    onmessage: (_message: unknown) => {},
+  };
   const listeners = new Map<string, (...args: unknown[]) => void>();
   const source = readFileSync(
     path.join(__dirname, "../preload/index.js"),
@@ -72,13 +78,7 @@ test("compiled preload exposes only named operations and removes its listeners",
             sent.push(args);
             if (args[0] === DesktopChannel.GetRuntime) {
               listeners.get(DesktopChannel.RuntimePort)!({
-                ports: [
-                  {
-                    start() {},
-                    addEventListener() {},
-                    postMessage() {},
-                  },
-                ],
+                ports: [port],
               });
               return { transport: "message-port", instanceId: "current" };
             }
@@ -98,6 +98,29 @@ test("compiled preload exposes only named operations and removes its listeners",
   await bridge.setWindowMode("pet");
   assert.equal((await bridge.getRuntime()).instanceId, "current");
   await bridge.getRuntime();
+  const gameEvents: unknown[] = [];
+  const phoneEvents: unknown[] = [];
+  const hint = {
+    type: "event",
+    topic: "minecraft.decision",
+    payload: { generation: 3, revision: 9 },
+  };
+  port.onmessage({ data: hint });
+  const offPhone = bridge.onPhoneChanged((event) => phoneEvents.push(event));
+  const offGame = bridge.onMinecraftDecision!((event) =>
+    gameEvents.push(event),
+  );
+  assert.deepEqual(
+    gameEvents,
+    [],
+    "Old Minecraft events must never be replayed",
+  );
+  port.onmessage({ data: hint });
+  offGame();
+  port.onmessage({ data: hint });
+  offPhone();
+  assert.deepEqual(gameEvents, [hint.payload]);
+  assert.deepEqual(phoneEvents, []);
   const nativeEvent = { sender: "internal" };
   const state = { mode: "pet", clickThrough: false, fullscreen: false };
   const unsubscribe = bridge.onWindowStateChanged((payload) =>

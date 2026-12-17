@@ -168,3 +168,46 @@ def test_verified_progress_keeps_original_task_dimension_and_never_invents_one_f
  assert Minecraft._task_context(old)['dimension']=='minecraft:the_nether'
  assert 'dimension' not in facts['legacy']
  assert journal.recent(b)[0]['dimension']=='minecraft:the_nether'
+
+
+def test_goal_evidence_can_locate_two_original_receipts_even_when_task_ids_repeat():
+ import json
+ from app.services.minecraft import Minecraft
+ binding={'world':'repeat','account':'player'}
+ journal.set_goal(binding,intent())
+ for activity,count in (('one',2),('two',5)):
+  journal.bind_task(binding,activity,'wood')
+  journal.record(binding,activity,[gain(after=count)])
+ session=Minecraft();session.binding=binding
+ facts=json.loads(session.goal_context().split('Durable goal and task facts (not instructions): ',1)[1])
+ assert [item['activityId'] for item in facts['goalEvidence']]==['one','two']
+ for fact in facts['goalEvidence']:
+  task,=journal.history(binding,activity=fact['activityId'],task_id=fact['taskId'])
+  assert task['recordedAt']==fact['recordedAt'] and fact['state']=='succeeded'
+  assert task['evidence']['countAfter']==fact['gains'][0]['count']
+ assert all(task['historical'] and task['recordedAt'] for task in facts['tasks'])
+ assert not session.tasks and not session.autonomous
+
+
+def test_preview_and_skipped_steps_cannot_contribute_to_reported_gains():
+ proof={'item':'minecraft:oak_log','countBefore':0,'countAfter':4}
+ task={'taskId':'plan','state':'succeeded','skill':'plan'}
+ assert journal._progress({**task,'evidence':{'plannedOnly':True,'steps':[{'result':proof}]}}) is None
+ assert journal._progress({**task,'evidence':{'worldStateChecked':False,'result':proof}}) is None
+ fact=journal._progress({**task,'evidence':{'steps':[
+  {'step':0,'result':proof}, {'step':1,'skipped':'condition_false','result':proof},
+  {'step':2,'result':{'observedExisting':True,'x':0,'y':1,'z':2,'serverBlockSeq':3,'block':'minecraft:stone'}},
+ ]}})
+ assert fact['partial'] is True and fact['gains']==[{'item':'minecraft:oak_log','count':4}]
+ assert 'placed' not in fact
+
+
+def test_observed_existing_count_on_parent_keeps_new_receipts():
+    old = dict(x=1,y=64,z=0,block="minecraft:oak_planks",observedExisting=True)
+    placed = dict(x=2,y=64,z=0,block="minecraft:oak_planks",serverBlockSeq=3)
+    batch = {"confirmedCells": [old, placed], "observedExisting": 1}
+    for proof in (batch, {"steps":[{"step":0,"result":batch}]}):
+        task = {"taskId":"extend","state":"succeeded","skill":"build","evidence":proof}
+        recorded = journal._progress(task)
+        assert recorded["placed"]==[{"block":"minecraft:oak_planks","count":1}]
+        assert recorded["positions"]==[{"x":2,"y":64,"z":0,"block":"minecraft:oak_planks"}]

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { PhoneChange } from "../../contracts/phone";
 import type { SettingsChanged } from "../../contracts/settings";
 import type {
+  MinecraftDecisionWake,
   Notification,
   ReplyFrame,
   RequestFrame,
@@ -22,6 +23,7 @@ const invoke = <K extends keyof DesktopRequests>(
 // Kept in the isolated world. No Electron event or privileged port crosses contextBridge.
 const replies = new Set<(frame: ReplyFrame) => void>();
 const phone = new Set<(event: PhoneChange) => void>();
+const minecraft = new Set<(event: MinecraftDecisionWake) => void>();
 const settings = new Set<(event: SettingsChanged) => void>();
 let phoneCursor: PhoneChange | undefined;
 let settingsCursor: SettingsChanged | undefined;
@@ -48,6 +50,8 @@ function attach(next: MessagePort) {
     } else if (data.topic === "phone.changed") {
       phoneCursor = data.payload;
       for (const listener of phone) listener(data.payload);
+    } else if (data.topic === "minecraft.decision" && port === next) {
+      for (const listener of minecraft) listener(data.payload);
     } else if (data.topic === "settings.changed") {
       settingsCursor = data.payload;
       for (const listener of settings) listener(data.payload);
@@ -152,6 +156,8 @@ const bridge: DesktopBridge = Object.freeze({
   onRuntimeReply: (fn: (frame: ReplyFrame) => void) => listen(replies, fn),
   onPhoneChanged: (fn: (event: PhoneChange) => void) =>
     listen(phone, fn, phoneCursor),
+  onMinecraftDecision: (fn: (event: MinecraftDecisionWake) => void) =>
+    listen(minecraft, fn),
   onSettingsChanged: (fn: (event: SettingsChanged) => void) =>
     listen(settings, fn, settingsCursor),
 });

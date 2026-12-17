@@ -35,13 +35,24 @@ export type ReplyFrame =
   | { type: "upload" | "failed"; id: number }
   | { type: "disconnected" };
 
+/** An invalidation only. The owner must read status and claim the decision. */
+export type MinecraftDecisionWake = { generation: number; revision: number };
+
 export type Notification =
   | { type: "event"; topic: "phone.changed"; payload: PhoneChange }
+  | {
+      type: "event";
+      topic: "minecraft.decision";
+      payload: MinecraftDecisionWake;
+    }
   | { type: "event"; topic: "settings.changed"; payload: SettingsChanged };
 
 export interface RuntimeBridge {
   postRuntime(frame: RequestFrame): void;
   onRuntimeReply(listener: (frame: ReplyFrame) => void): () => void;
   onPhoneChanged(listener: (event: PhoneChange) => void): () => void;
+  onMinecraftDecision?(
+    listener: (event: MinecraftDecisionWake) => void,
+  ): () => void;
   onSettingsChanged(listener: (event: SettingsChanged) => void): () => void;
 }

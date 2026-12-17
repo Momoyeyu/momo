@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { webRequest } from "../../../contracts/commands";
 const request = vi.hoisted(() => vi.fn());
 vi.mock("./http", async (original) => ({
@@ -9,6 +9,9 @@ vi.mock("./meetingClient", () => ({ meetingIdentity: () => ({ clientId: "owner",
 beforeEach(() => {
   vi.resetModules();
   request.mockReset();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 it("refreshes after mutation instead of returning the recent cached switch state", async () => {
   const client = await import("./minecraftClient");
@@ -84,4 +87,45 @@ it("a pre-mutation in-flight response cannot overwrite the fresh state", async (
   old({ active: true });
   await stale;
   expect(client.minecraftSnapshot()?.active).toBe(false);
+});
+
+it("bounds a shared request and never publishes a late value even before the next read", async () => {
+  vi.useFakeTimers();
+  const client = await import("./minecraftClient");
+  let late!: (value: unknown) => void;
+  request.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+  const shared = client.readMinecraftStatus();
+  expect(client.readMinecraftStatus()).toBe(shared);
+  const expired = expect(shared).rejects.toMatchObject({ name: "TimeoutError" });
+  await vi.advanceTimersByTimeAsync(5000);
+  await expired;
+  expect(request.mock.calls[0][1].signal.aborted).toBe(true);
+  late({ active: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.minecraftSnapshot()).toBeNull();
+  request.mockResolvedValueOnce({ active: false });
+  expect((await client.readMinecraftStatus()).active).toBe(false);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("an older timeout cannot clear a forced refresh that is still in flight", async () => {
+  vi.useFakeTimers();
+  const client = await import("./minecraftClient");
+  let finish!: (value: unknown) => void;
+  request
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const expired = expect(client.readMinecraftStatus()).rejects.toMatchObject({ name: "TimeoutError" });
+  await vi.advanceTimersByTimeAsync(4000);
+  const fresh = client.readMinecraftStatus(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  await expired;
+  expect(client.readMinecraftStatus()).toBe(fresh);
+  expect(request.mock.calls[1][1].signal.aborted).toBe(false);
+  finish({ active: true });
+  const result = await fresh;
+  expect(await client.readMinecraftStatus()).toBe(result);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
 });
