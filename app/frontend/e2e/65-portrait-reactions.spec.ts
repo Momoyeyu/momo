@@ -64,6 +64,35 @@ for (const id of ["k1", "k2"] as const) {
   });
 }
 
+test("keyboard greetings preview a print without changing the actor, stamp or reading width", async ({page}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await library(page, "en");
+  const stamp = page.locator(".preview-stamp");
+  const print = page.locator('[data-appearance=momo-k2]');
+  await page.mouse.move(1, 1);
+  await page.keyboard.press("Tab");
+  await print.focus();
+  await expect(print.locator(".portrait-greeting")).toHaveCSS("opacity", "1");
+  await expect(print).toHaveAttribute("aria-pressed", "false");
+  await expect(stamp).toHaveAttribute("data-portrait", "momo-k1");
+  await print.press("Space");
+  await expect(stamp).toHaveAttribute("data-portrait", "momo-k2");
+  await expect(stamp.locator("img")).toHaveAttribute("src", "/portraits/k2/thumb.webp");
+  await page.locator('[aria-controls=config-dialogue]').click();
+  await expect(stamp).toBeInViewport();
+  await expect(print.locator(".portrait-greeting")).toHaveCSS("opacity", "0");
+  for (const width of [1280, 960, 840, 640]) {
+    await page.setViewportSize({ width, height: Math.round(width * 9/16) });
+    const fit = await stamp.evaluate(el => {
+      const sample = document.querySelector(".dialog-preview .subtitle")!.getBoundingClientRect();
+      const badge = el.getBoundingClientRect();
+      return { fits: !badge.width || sample.right < badge.left, shown: !!badge.width };
+    });
+    expect(fit.fits).toBe(true);
+    if (width === 640) expect(fit.shown).toBe(false);
+  }
+});
+
 test("fallback identifies the actual actor and retries the saved choice in place", async ({page}) => {
   // Simulate the real first launch. In a deep link to Settings the browser may
   // request its static print before the game begins decoding the same plate.
@@ -79,8 +108,10 @@ test("fallback identifies the actual actor and retries the saved choice in place
   await expect(page.locator('[data-appearance=momo-k2]')).toContainText("临时使用");
   await expect(current).toHaveAttribute('data-failed','true');
   expect(await activeAvatar(page)).toBe("momo-k1");
+  await expect(page.locator(".preview-stamp")).toHaveAttribute("data-portrait", "momo-k2");
   await page.getByRole("button",{name:/重新加载 K1/}).click();
   await expect(current).toContainText("使用中");
+  await expect(page.locator(".preview-stamp")).toHaveAttribute("data-portrait", "momo-k1");
   await expect(actor(page)).toHaveAttribute("data-avatar","momo-k1");
   await expect(page.locator(".portrait-picker")).not.toContainText("临时使用");
 });

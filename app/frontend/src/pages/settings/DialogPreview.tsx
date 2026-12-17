@@ -1,10 +1,26 @@
 // 设置页的对话框实时预览：多句循环，逐字上屏 + 按切句速度换句。
 // 切句用本文件旁边的 dialogPreviewSplit —— 真实对话的切句在后端。
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SentenceSplitter } from "../dialogPreviewSplit";
 import { charsPerSec, dwellMs, sentencePauseMs } from "../../chat/pacing";
 import { useT } from "../../i18n";
 import DialogBox from "../../components/DialogBox";
+import PortraitImage from "../../portraits/PortraitImage";
+import { getStage } from "../../stage/stage";
+
+// Use the portrait that has actually reached the stage. A pending selection,
+// failed swap, or late mod update must not make this sample misrepresent it.
+const PortraitStamp = memo(function PortraitStamp() {
+  const stage = getStage();
+  const { id } = useSyncExternalStore(stage.observeDisplay, stage.getDisplay);
+  if (!id) return null;
+  return <span className="preview-stamp" aria-hidden="true" data-portrait={id}>
+    <PortraitImage portrait={id} plate="thumb" alt="" decoding="async" draggable={false}
+      onLoad={e => { e.currentTarget.hidden = false; }}
+      onError={e => { e.currentTarget.hidden = true; }}/>
+  </span>;
+});
+
 /**
  * 对话框预览：与 chat 同一套节奏换算——按文字速度逐字上屏、
  * 按切句速度驻留+停顿，多句循环播放（预览无 TTS，走驻留路径）。
@@ -44,35 +60,32 @@ export default function DialogPreview({
     const tail = splitter.flush();
     if (tail) sentences.push(tail);
     if (!sentences.length) return;
-    // The sample should never run a 25 Hz timer while another chapter is open.
     if (!active) {
       setText(sentences[0]);
       return;
     }
-    let idx = 0;
-    let reveal = 0;
-    let doneAt = 0;
-    let pausedUntil = 0;
-    const timer = window.setInterval(() => {
-      const now = performance.now();
-      if (now < pausedUntil) return;
-      const cur = sentences[idx];
-      const rate = charsPerSec(textSpeed);
-      reveal =
-        rate === Infinity ? cur.length : Math.min(cur.length, reveal + rate * 0.04);
-      if (reveal >= cur.length) {
-        if (!doneAt) doneAt = now;
-        if (now - doneAt >= dwellMs(sentenceSpeed, cur.length)) {
-          idx = (idx + 1) % sentences.length;
-          reveal = 0;
-          doneAt = 0;
-          pausedUntil = now + sentencePauseMs(sentenceSpeed);
-          return; // 停顿时段保持上一句驻留，不清空
+    // Sleep through the dwell and pause. Each tick uses elapsed time so a
+    // slow frame cannot stretch the player's chosen reading speed.
+    const rate = charsPerSec(textSpeed);
+    let timer: number;
+    function show(index: number) {
+      const sentence = sentences[index];
+      const start = performance.now();
+      function reveal() {
+        const elapsed = performance.now() - start;
+        const count = rate === Infinity ? sentence.length : Math.floor(elapsed * rate / 1000);
+        if (count > 0) setText(sentence.slice(0, count));
+        if (count < sentence.length) {
+          timer = window.setTimeout(reveal, 40);
+          return;
         }
+        const delay = dwellMs(sentenceSpeed, sentence.length) + sentencePauseMs(sentenceSpeed);
+        timer = window.setTimeout(() => show((index + 1) % sentences.length), delay);
       }
-      setText(cur.slice(0, Math.floor(reveal)));
-    }, 40);
-    return () => window.clearInterval(timer);
+      reveal();
+    }
+    show(0);
+    return () => clearTimeout(timer);
   }, [active, sample, textSpeed, sentenceSpeed]);
 
   return (
@@ -80,6 +93,7 @@ export default function DialogPreview({
       ref={root} className="dialog-preview"
       style={{ "--dialog-alpha": opacity / 100 } as React.CSSProperties}
     >
+      <PortraitStamp/>
       <DialogBox
         lang={lang}
         name={name}

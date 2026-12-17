@@ -78,6 +78,7 @@ test("a local costume repaints the picker and stage; disabling restores the same
   const k1 = page.locator('.portrait-picker [data-appearance="momo-k1"] img').first();
   const k2 = page.locator('.portrait-picker [data-appearance="momo-k2"] img').first();
   await expect(k1).toHaveAttribute("src", /^blob:/);
+  await expect(page.locator(".preview-stamp img")).toHaveAttribute("src", /^blob:/);
   await expect(k2).toHaveAttribute("src", /^\/portraits\/k2\//);
   await bootChat(page);
   const actor = page.locator(".portrait-canvas");

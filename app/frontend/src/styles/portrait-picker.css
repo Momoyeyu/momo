@@ -78,8 +78,8 @@ button.portrait-choice:focus-visible {outline: 2px dashed var(--ink-mint); outli
 }
 .portrait-greeting {opacity: 0;}
 @media (prefers-reduced-motion: no-preference) {
-.portrait-choice:hover .portrait-greeting[data-ready] {opacity: 1;}
-.portrait-choice:hover .portrait-print:has(.portrait-greeting[data-ready]) img:first-child {opacity: 0;}
+.portrait-choice:is(:hover, :focus-visible) .portrait-greeting[data-ready] {opacity: 1;}
+.portrait-choice:is(:hover, :focus-visible) .portrait-print:has(.portrait-greeting[data-ready]) img:first-child {opacity: 0;}
 }
 .portrait-stub {
   display: grid;
@@ -116,7 +116,7 @@ button.portrait-choice:focus-visible {outline: 2px dashed var(--ink-mint); outli
 [data-failed=true] .portrait-seal {background-color: var(--ink-rose);}
 @media (prefers-reduced-motion: no-preference) {
   button.portrait-choice {transition: translate .22s var(--print-ease);}
-  button.portrait-choice:hover {translate: 0 -3px;}
+  button.portrait-choice:is(:hover, :focus-visible) {translate: 0 -3px;}
   .portrait-seal {animation: press-seal .24s var(--print-ease) both;}
 }
 @keyframes press-seal {

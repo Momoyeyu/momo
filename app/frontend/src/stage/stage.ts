@@ -6,7 +6,7 @@ import type { SceneEvent } from "./actor";
 import type { PerformanceCue, PresentationSnapshot } from "./performanceTypes";
 import { SpeechMouth } from "./speechMouth";
 
-interface Display {
+export interface StageDisplay {
   id: PortraitId | "";
   loading: boolean;
   failed: PortraitId | null;
@@ -16,7 +16,7 @@ interface Display {
  * A fallback never changes the player's saved selection. */
 export class AvatarStage {
   private actor: PortraitActor | null = null;
-  private display: Display = { id: "", loading: true, failed: null };
+  private display: StageDisplay = { id: "", loading: true, failed: null };
   private readonly observers = new Set<() => void>();
   // Revision identifies the active performance controller. K1 and K2 share it.
   private epoch = 0;
