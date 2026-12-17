@@ -15,6 +15,7 @@ type Profile = {
   pristine?: boolean;
   tts?: boolean;
   delayedReply?: boolean;
+  waitForHeartbeat?: boolean;
   searchQuery?: string;
 };
 
@@ -29,7 +30,8 @@ export class IsolatedMeeting {
   private readonly process = spawn(python, [join(backend, 'tests/helpers/onboarding_request.py')], {
     env: { ...process.env, MOMO_DATA_DIR: this.directory, PYTHONIOENCODING: 'utf-8', MOMO_ONBOARDING_BRIDGE: '1' },
   });
-  private readonly pending: Pending[] = [];
+  private readonly pending = new Map<number, Pending>();
+  private sequence = 0;
   private readonly closed: Promise<void>;
   private failure?: Error;
 
@@ -39,7 +41,8 @@ export class IsolatedMeeting {
     worker.stderr.resume();
     const fail = (error: Error) => {
       this.failure ??= error;
-      for (const request of this.pending.splice(0)) request.reject(this.failure);
+      for (const request of this.pending.values()) request.reject(this.failure);
+      this.pending.clear();
     };
     worker.on('error', fail);
     worker.stdin.on('error', fail);
@@ -48,18 +51,23 @@ export class IsolatedMeeting {
       resolve();
     }));
     createInterface({ input: worker.stdout }).on('line', line => {
-      const request = this.pending.shift();
-      if (!request) return;
-      try { request.resolve(JSON.parse(line)); }
-      catch { request.reject(new Error('Invalid test bridge response')); }
+      try {
+        const {requestId, ...response} = JSON.parse(line);
+        const request = this.pending.get(requestId);
+        if (!request) return fail(new Error('Unknown test bridge request'));
+        this.pending.delete(requestId);
+        if (response.failed) request.reject(new Error('Isolated request failed: ' + response.failed));
+        else request.resolve(response);
+      } catch { fail(new Error('Invalid test bridge response')); }
     });
   }
 
   call(path: string, method = 'GET', body?: unknown, profile: Profile = {}): Promise<Response> {
     if (this.failure) return Promise.reject(this.failure);
-    const line = JSON.stringify({ directory: this.directory, path, method, body, ...profile });
+    const requestId = ++this.sequence;
+    const line = JSON.stringify({ requestId, directory: this.directory, path, method, body, ...profile });
     return new Promise((resolve, reject) => {
-      this.pending.push({resolve, reject});
+      this.pending.set(requestId, {resolve, reject});
       this.process.stdin.write(line + '\n');
     });
   }

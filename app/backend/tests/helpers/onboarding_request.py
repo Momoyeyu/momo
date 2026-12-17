@@ -1,5 +1,7 @@
 """Isolated first-meeting HTTP bridge for browser tests; never writes real data."""
 import copy
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Lock
 import json
 import os
 import sys
@@ -77,19 +79,48 @@ if not request.get('real'):
         yield {'type': 'text', 'delta': text}
     llm.chat_completion = classify
     llm.chat_stream = stream
-def dispatch(request):
-    response = TestClient(app).request(request.get('method', 'GET'), request['path'], json=request.get('body'))
-    print(json.dumps({'status': response.status_code, 'body': response.text, 'contentType': response.headers.get('content-type', 'application/json'), 'headers': {'x-momo-generation':response.headers['x-momo-generation']} if 'x-momo-generation' in response.headers else {}}, ensure_ascii=False), flush=True)
+
+output = Lock()
+renewed = Event()
+
+
+def dispatch(message):
+    packet = {"requestId": message.get("requestId")}
+    try:
+        if message["path"] == "/api/chat" and request.get("waitForHeartbeat"):
+            if not renewed.wait(timeout=10):
+                raise TimeoutError("Missing heartbeat during isolated reply")
+        response = TestClient(app).request(message.get("method", "GET"), message["path"], json=message.get("body"))
+        if message["path"] == "/api/meeting/heartbeat" and response.status_code == 200:
+            renewed.set()
+        packet.update(status=response.status_code, body=response.text,
+                      contentType=response.headers.get("content-type", "application/json"),
+                      headers={k: v for k, v in response.headers.items() if k == "x-momo-generation"})
+    except Exception as error:
+        # Route a failed test request without exposing any provider data.
+        packet["failed"] = type(error).__name__
+    with output:
+        print(json.dumps(packet, ensure_ascii=False), flush=True)
+
 
 from app.services.coordinator import runtime
 from app.services.extend import configure
 runtime.start(process_channel)
 configure([])
 try:
-    dispatch(request)
-    if os.environ.get('MOMO_ONBOARDING_BRIDGE') == '1':
-        for line in sys.stdin:
-            dispatch(json.loads(line))
+    # Chat can block on a real model longer than a lease. Let the browser
+    # renew it through the same coordinator while the response is pending.
+    with ThreadPoolExecutor(max_workers=1) as replies:
+        def accept(message):
+            if message["path"] == "/api/chat":
+                replies.submit(dispatch, message)
+            else:
+                dispatch(message)
+
+        accept(request)
+        if os.environ.get("MOMO_ONBOARDING_BRIDGE") == "1":
+            for line in sys.stdin:
+                accept(json.loads(line))
 finally:
     runtime.close()
     db.reset()

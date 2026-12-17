@@ -73,7 +73,7 @@ test('refresh resumes the current question and model failure can be retried', as
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
 });
 
-test('unconfigured player sees a small connection gate and can continue', async ({page}) => {
+test('unconfigured player sees a small connection gate and can continue', async ({page},info) => {
   await meeting.attach(page, {configured: false});
   await launch(page);
   const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
@@ -88,7 +88,7 @@ test('unconfigured player sees a small connection gate and can continue', async 
   await dialog.locator('label[for="first-meeting-key"]').locator('..').locator('.hint').hover();
   await expect(page.getByRole('tooltip')).toContainText('可留空');
   await page.mouse.move(0, 0);
-  await page.screenshot({path:'/tmp/momo-005-connect.png'});
+  await page.screenshot({path:info.outputPath('connect.png')});
   await dialog.getByRole('textbox', {name:'模型 API 地址', exact:true}).fill('https://preview.test');
   await dialog.getByRole('textbox', {name:'模型名称', exact:true}).fill('test-model');
   await dialog.getByRole('button', {name:'开始相遇'}).click();
@@ -146,7 +146,7 @@ test('existing player is not redirected into a first meeting', async ({page}) =>
   expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('legacy');
 });
 
-test('real LLM first meeting forms a real editable memory', async ({page}) => {
+test('real LLM first meeting forms a real editable memory', async ({page},info) => {
   test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
   test.setTimeout(120_000);
   await meeting.attach(page, {real: true});
@@ -164,7 +164,7 @@ test('real LLM first meeting forms a real editable memory', async ({page}) => {
   const memories = JSON.parse((await meeting.call('/api/memories', 'GET', undefined, {real:true})).body);
   expect(JSON.stringify(memories)).toContain('玩家希望被称为');
   expect(JSON.stringify(memories)).toContain('小星');
-  await page.screenshot({path:'/tmp/momo-005-first-meeting.png'});
+  await page.screenshot({path:info.outputPath('first-meeting.png')});
 });
 
 
@@ -244,4 +244,21 @@ test('refresh continues an opening from its acknowledged prefix without repeatin
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？',{timeout:20000});
   await page.waitForTimeout(300);
   expect(openings).toBe(2);
+});
+
+test('a pending model reply does not block the meeting heartbeat', async ({page}) => {
+  await meeting.attach(page, {waitForHeartbeat: true});
+  await launch(page);
+  await waitForChatReady(page);
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await page.locator('.input-row input').fill('叫我小星');
+  const sending = page.waitForRequest('**/api/chat');
+  await page.locator('.input-row input').press('Enter');
+  await sending;
+  const owner = await page.evaluate(() => JSON.parse(sessionStorage.getItem('momo.meeting-owner.v1')!));
+  const beat = await meeting.call('/api/meeting/heartbeat', 'POST', owner);
+  expect(beat.status).toBe(200);
+  expect(JSON.parse(beat.body).leaseId).toBe(owner.leaseId);
+  await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
+  await expect(page.locator('.meeting-gate')).toHaveCount(0);
 });

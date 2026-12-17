@@ -1,40 +1,15 @@
 import { test, expect, type Page } from './fixtures';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import {IsolatedMeeting} from './helpers/meeting';
 import {bootChat,waitForChatReady} from './helpers';
 
-const backend = resolve(process.cwd(), '../backend');
-type Result = {status:number; body:string; contentType:string; headers?:Record<string,string>};
-let dir = '';
-let child: ReturnType<typeof spawn>;
-let queue: {resolve:(r:Result)=>void;reject:(e:Error)=>void}[] = [];
-function call(path:string, method='GET', body?:unknown, real=false):Promise<Result> {
-  return new Promise((resolve,reject) => {
-    queue.push({resolve,reject});
-    child.stdin!.write(JSON.stringify({directory:dir,path,method,body,real,legacy:true})+'\n');
-  });
+let meeting: IsolatedMeeting | undefined;
+function call(path:string, method='GET', body?:unknown, real=false) {
+  return meeting!.call(path, method, body, {real, legacy:true});
 }
 test.beforeEach(async ({page}) => {
-  dir='';
-  test.skip(test.info().title.startsWith('real model') && process.env.MOMO_REAL_LLM_E2E !== '1', 'Opt in: real provider');
-  dir=mkdtempSync(join(tmpdir(),'momo-first-meeting-'));
-  queue=[];
-  child=spawn(join(backend,'.venv',process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),[join(backend,'tests/helpers/onboarding_request.py')],{env:{...process.env,MOMO_DATA_DIR:dir,PYTHONIOENCODING:'utf-8',MOMO_ONBOARDING_BRIDGE:'1'}});
-  let buffer='', errors='';
-  child.stdout!.on('data',bytes=>{
-    buffer+=bytes;
-    let nl:number;
-    while((nl=buffer.indexOf('\n'))>=0){
-      const line=buffer.slice(0,nl); buffer=buffer.slice(nl+1);
-      const next=queue.shift();
-      try{next?.resolve(JSON.parse(line));}catch{next?.reject(new Error('Invalid test bridge result'));}
-    }
-  });
-  child.stderr!.on('data',bytes=>errors+=bytes);
-  child.on('close',()=>{for(const pending of queue.splice(0))pending.reject(new Error(errors||'Test bridge stopped'));});
   const real = test.info().title.startsWith('real model');
+  test.skip(real && process.env.MOMO_REAL_LLM_E2E !== '1', 'Opt in: real provider');
+  meeting = new IsolatedMeeting();
   await call('/api/state', 'GET', undefined, real);
   const state=JSON.parse((await call('/api/state')).body);
   if (!real) state.settings.llm={url:'https://api.deepseek.com',key:'test-only',model:'deepseek-chat',thinking:false};
@@ -43,19 +18,16 @@ test.beforeEach(async ({page}) => {
   await call('/api/state','PUT',state);
   await page.route('**/api/**',async route=>{
     const req=route.request();
-    // The JSON fixture handles one completed response at a time. The isolated
-    // browser instance owns the long-lived phone cursor stream.
+    // The isolated browser instance owns the long-lived phone cursor stream.
     if(new URL(req.url()).pathname==='/api/phone/events')return route.continue();
     const result=await call(new URL(req.url()).pathname+new URL(req.url()).search,req.method(),req.postData()?req.postDataJSON():undefined);
     if(!page.isClosed())await route.fulfill({status:result.status,body:result.body,contentType:result.contentType,headers:result.headers});
   });
 });
 test.afterEach(async ({page})=>{
-  if (!dir) return;
-  await page.close();
-  const closed=new Promise<void>(resolve=>child.once('close',()=>resolve()));
-  child.stdin!.end();await closed;
-  rmSync(dir,{recursive:true,force:true});
+  const active = meeting;
+  meeting = undefined;
+  await active?.close(page);
 });
 async function models(page:Page){
   await page.goto('/#/settings');
