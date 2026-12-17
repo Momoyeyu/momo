@@ -5,6 +5,17 @@ export interface Shard {
 export const CRACK_MS=320,BREAK_MS=210,FALL_MS=650;
 export const SHATTER_MS=CRACK_MS+BREAK_MS+FALL_MS;
 const clamp=(n:number)=>Math.max(0,Math.min(1,n));
+
+/** A synchronous first draw can run after the timestamp of the queued animation frame. */
+export function glassTimeline(start: number, textureAt: number | null) {
+  const breakAt = textureAt === null ? Infinity : Math.max(start + CRACK_MS, textureAt);
+  let elapsed = 0;
+  return (now: number) => {
+    const time = now < breakAt ? Math.min(CRACK_MS, now - start) : CRACK_MS + (now - breakAt);
+    elapsed = Math.max(elapsed, time);
+    return elapsed;
+  };
+}
 export function glassPhase(elapsed:number){return elapsed<CRACK_MS?'cracking':elapsed<CRACK_MS+BREAK_MS?'breaking':'falling';}
 
 /** Bounded seeded Voronoi: shared bisectors tile the entire pane without gaps.

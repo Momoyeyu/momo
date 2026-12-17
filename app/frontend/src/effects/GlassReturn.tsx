@@ -1,10 +1,10 @@
 import {useLayoutEffect,useRef} from 'react';
-import {glassCracks,glassPhase,glassShards,shardPose,CRACK_MS,SHATTER_MS} from '../lib/glassShatter';
+import {glassCracks,glassPhase,glassShards,glassTimeline,shardPose,CRACK_MS,SHATTER_MS} from '../lib/glassShatter';
 import './glassReturn.css';
 
 /** The live pane cracks during capture. Only the prepared pane separates/falls. */
 export default function GlassReturn({frame,seed,start,onComplete}:{frame:HTMLCanvasElement|null;seed:number;start:number;onComplete:()=>void}){
- const canvasRef=useRef<HTMLCanvasElement>(null),complete=useRef(onComplete),breakAt=useRef<number|null>(null);
+ const canvasRef=useRef<HTMLCanvasElement>(null),complete=useRef(onComplete),textureAt=useRef<number|null>(null);
  complete.current=onComplete;
  useLayoutEffect(()=>{
   const canvas=canvasRef.current;if(!canvas)return;
@@ -35,16 +35,17 @@ export default function GlassReturn({frame,seed,start,onComplete}:{frame:HTMLCan
     return {shard,index,points,path,left,top,width,height,reflection};
    });
    canvas.dataset.shards=String(shards.length);canvas.dataset.textured=String(!!frame);
-   if(frame&&breakAt.current===null)breakAt.current=Math.max(start+CRACK_MS,performance.now());
+   if(frame&&textureAt.current===null)textureAt.current=performance.now();
+   const elapsedAt=glassTimeline(start,frame?textureAt.current:null);
    const draw=(now:number)=>{
     if(stopped)return;
-    const elapsed=frame&&breakAt.current!==null&&now>=breakAt.current?CRACK_MS+now-breakAt.current:Math.min(CRACK_MS,Math.max(0,now-start));
+    const elapsed=elapsedAt(now);
     const progress=Math.max(0,Math.min(1,elapsed/SHATTER_MS)),phase=glassPhase(elapsed);
     if(progress>=1){finish();return;}
     ctx.clearRect(0,0,w,h);
     if(!frame||phase==='cracking'){
      if(frame)ctx.drawImage(frame,0,0);
-     const spread=Math.min(1,Math.max(0,(now-start)/CRACK_MS));
+     const spread=Math.min(1,elapsed/CRACK_MS);
      // Shared edges grow from the impact; the scene remains one intact pane.
      const path=new Path2D();
      for(const {a,b,order} of cracks){const t=Math.max(0,Math.min(1,(spread-order)/.2));if(!t)continue;path.moveTo(a.x*w,a.y*h);path.lineTo((a.x+(b.x-a.x)*t)*w,(a.y+(b.y-a.y)*t)*h);}

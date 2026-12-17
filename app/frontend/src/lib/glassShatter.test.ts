@@ -1,6 +1,24 @@
 import {describe,it,expect} from 'vitest';
-import {glassCracks,glassPhase,glassShards,shardPose,CRACK_MS,BREAK_MS,SHATTER_MS} from './glassShatter';
+import {glassCracks,glassPhase,glassShards,glassTimeline,shardPose,CRACK_MS,BREAK_MS,SHATTER_MS} from './glassShatter';
 describe('glass pane geometry',()=>{
+ it('never rewinds a synchronous paint when a queued frame has an earlier timestamp',()=>{
+  const start=1000, attached=start+CRACK_MS+4;
+  const tick=glassTimeline(start,attached);
+  const elapsed=[attached,attached-14,attached+1,attached+BREAK_MS,attached+BREAK_MS-9].map(tick);
+  expect(elapsed).toEqual([CRACK_MS,CRACK_MS,CRACK_MS+1,CRACK_MS+BREAK_MS,CRACK_MS+BREAK_MS]);
+  expect(elapsed.map(glassPhase)).toEqual(['breaking','breaking','breaking','falling','falling']);
+ });
+ it('waits for both the complete crack and the captured frame without shortening the fall',()=>{
+  const start=1300;
+  const loading=glassTimeline(start,null);
+  expect(loading(start+500)).toBe(CRACK_MS);
+  const early=glassTimeline(start,start+10);
+  expect(early(start+250)).toBe(250);
+  expect(early(start+SHATTER_MS)).toBe(SHATTER_MS);
+  const late=glassTimeline(start,start+600);
+  expect(late(start+600)).toBe(CRACK_MS);
+  expect(late(start+600+SHATTER_MS-CRACK_MS)).toBe(SHATTER_MS);
+ });
  it('tiles the whole pane with bounded convex fragments, reproducibly',()=>{
   const shards=glassShards(42);
   expect(shards).toEqual(glassShards(42));expect(shards).not.toEqual(glassShards(43));
