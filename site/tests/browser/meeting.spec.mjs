@@ -245,7 +245,7 @@ test('desktop: a superseded image decode cannot clear the replacement particle r
   expect(await canvas.evaluate(el=>el.toDataURL())).toBe(plate)
 })
 
-test('desktop: narrow room pixels preserve the real cover poster marker positions through handoff',async({page})=>{
+test('desktop: narrow room pixels preserve both edges of the signed film through handoff',async({page})=>{
   await page.setViewportSize({width:801,height:900})
   await page.addInitScript(()=>{HTMLMediaElement.prototype.play=function(){return Promise.reject(new DOMException('Test requires the poster to remain visible','NotAllowedError'))}})
   await page.route('**/brand/momo-presence-v2.webp',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"></svg>'}))
@@ -253,8 +253,8 @@ test('desktop: narrow room pixels preserve the real cover poster marker position
   await page.goto('./')
   await expect(page.getByTestId('meeting-pixels')).toHaveAttribute('data-ready','true')
   const video=page.getByTestId('hero-video')
-  expect(await video.evaluate(el=>el.clientWidth/el.clientHeight)).toBeLessThan(1.5)
-  expect(await video.evaluate(el=>getComputedStyle(el).objectFit)).toBe('cover')
+  expect(await video.evaluate(el=>el.clientWidth/el.clientHeight)).toBeCloseTo(16/9,1)
+  expect(await video.evaluate(el=>getComputedStyle(el).objectFit)).toBe('contain')
   async function markerColors(){
     const screenshot=(await page.screenshot()).toString('base64')
     return page.evaluate(async encoded=>{
@@ -262,12 +262,12 @@ test('desktop: narrow room pixels preserve the real cover poster marker position
       const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight
       const context=canvas.getContext('2d');context.drawImage(image,0,0)
       const rect=document.querySelector('video').getBoundingClientRect(),ratio=image.naturalWidth/innerWidth
-      return [.1,.5,.9].map(u=>Array.from(context.getImageData(Math.round((rect.left+rect.width*u)*ratio),Math.round((rect.top+rect.height*.5)*ratio),1,1).data).slice(0,3))
+      return [.06,.28,.5,.72,.94].map(u=>Array.from(context.getImageData(Math.round((rect.left+rect.width*u)*ratio),Math.round((rect.top+rect.height*.5)*ratio),1,1).data).slice(0,3))
     },screenshot)
   }
   await progress(page,.64)
-  // Cover cropping removes the outer red/magenta bands at these observed room positions.
-  const expected=[[0,255,0],[0,0,255],[255,255,0]]
+  // Both outer color bands must survive the rotation and the canvas handoff.
+  const expected=[[255,0,0],[0,255,0],[0,0,255],[255,255,0],[255,0,255]]
   expect(await markerColors()).toEqual(expected)
   await page.screenshot({path:`${evidence}/meeting-cover-pixels-801.png`,animations:'disabled'})
   await progress(page,1)
