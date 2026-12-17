@@ -280,13 +280,16 @@ def _window_call(ident, name='computer_observe', **args):
     return {'id':ident, 'type':'function', 'function':{'name':name, 'arguments':json.dumps(args)}}
 
 
-def _window_turn(monkeypatch, script):
+def _window_turn(monkeypatch, script, *, notes=None):
     """Keep Pi, tool declarations, projection and the domain executor in the loop."""
     from app.services import llm, turn
     requests = []
 
     def provider(_cfg, messages, **kwargs):
         results = {row['tool_call_id']:json.loads(row['content']) for row in messages if row['role']=='tool'}
+        if notes is not None:
+            notes.append([row['content'] for row in messages if row.get('role')=='user'
+                          and str(row.get('content')).startswith('Window observation.')])
         images = []
         for row in messages:
             if not isinstance(row.get('content'), list):
@@ -615,6 +618,47 @@ def test_no_unique_label_never_exposes_pixels_or_authorizes_any_input(window,mat
         for command in ({'action':'click','x':100,'y':110},{'action':'key','key':'enter'}):
             assert window.act(version,**command)['code']=='STALE_OBSERVATION'
     assert len(window.calls)==2 and window.native.baseline is None
+
+
+@pytest.mark.parametrize('match, cue', [
+    ('missing','confirm the visible wording'),
+    ('ambiguous','which one they mean'),
+    ('unavailable','could not verify the target'),
+])
+def test_pi_window_label_miss_explains_only_the_current_decision(window,monkeypatch,match,cue):
+    window.native.can_locate=True
+    window.override={'match':match,'recognizedText':'PRIVATE','data':'PRIVATE'}
+    observe=next(item['function'] for item in computer_tools.declarations()
+                 if item['function']['name']=='computer_observe')
+    assert 'Check the requested state separately' in observe['description']
+    assert 'inspect overview' not in observe['description']
+    notes=[]
+    def script(results):
+        if 'lookup' not in results:
+            return [_window_call('lookup',view='locate',query='Synthetic secret')]
+    requests=_window_turn(monkeypatch,script,notes=notes)
+    assert len(requests)==2 and requests[1][1]==[]
+    assert len(notes)==2 and notes[0]==[] and len(notes[1])==1
+    note=notes[1][0]
+    assert cue in note and 'Do not call another tool' in note
+    assert 'PRIVATE' not in note and 'Synthetic secret' not in note
+    assert note not in str(checkpoint.live_messages())
+    assert len(window.calls)==1 and window.native.observation is None
+
+
+def test_pi_replay_does_not_repeat_a_previous_label_miss_on_the_next_step(window,monkeypatch):
+    window.native.can_locate=True
+    window.override={'match':'missing'}
+    notes=[]
+    def script(results):
+        if 'lookup' not in results:
+            return [_window_call('lookup',view='locate',query='Archive')]
+        if 'next' not in results:
+            # Simulate an independent follow-up. This does not set a new latest_window_read.
+            return [_window_call('next','computer_targets',plugin='computer')]
+    _window_turn(monkeypatch,script,notes=notes)
+    assert [len(step) for step in notes]==[0,1,0]
+    assert window.calls==[{'action':'observe','view':'locate','query':'Archive'},'native.targets']
 
 
 @pytest.mark.parametrize('query',["",None,True,[],{},'  ','a'*65,'a\n','a\x00b','x\u200by','a\u2028b'])

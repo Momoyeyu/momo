@@ -16,6 +16,46 @@ NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
+_LABEL_MISS = {
+    "missing": "The label search found no exact match. Ask the player to confirm the visible wording.",
+    "ambiguous": "Several labels matched. Ask the player which one they mean and how to distinguish it.",
+    "unavailable": "Text recognition is unavailable. Tell the player that you could not verify the target.",
+}
+
+
+def _explain_label_miss(messages, latest_id):
+    # Pi rebuilds the request from its journal. Only a single, trailing locate
+    # may steer the next reply. Never carry this cue into a later tool step.
+    if not latest_id or len(messages) < 2:
+        return
+    assistant, reply = messages[-2:]
+    calls = assistant.get("tool_calls") or []
+    if (assistant.get("role") != "assistant" or len(calls) != 1
+            or calls[0].get("id") != latest_id or reply.get("role") != "tool"
+            or reply.get("tool_call_id") != latest_id):
+        return
+    function = calls[0].get("function", {})
+    if function.get("name") != "computer_observe":
+        return
+    try:
+        args = function.get("arguments")
+        if isinstance(args, str):
+            args = json.loads(args)
+        receipt = json.loads(reply.get("content"))
+    except (ValueError, TypeError):
+        return
+    if (not isinstance(args, dict) or args.get("view") != "locate"
+            or not isinstance(receipt, dict) or set(receipt) != {"view", "match", "pixelsFollow"}
+            or receipt["view"] != "locate" or receipt["pixelsFollow"] is not False):
+        return
+    # Only static text crosses this boundary. Neither the query nor any
+    # application-supplied text is an instruction for the model.
+    reason = _LABEL_MISS.get(receipt["match"]) if isinstance(receipt["match"], str) else None
+    if reason:
+        messages.append({"role": "user", "content": "Window observation. " + reason +
+                         " Reply in the player's language now. Do not call another tool or request another image based on this result."})
+
+
 def retire_window_reads(messages, latest_id):
     """A single staged image belongs to only one read, including within a Pi batch."""
     reads = {
@@ -35,6 +75,7 @@ def retire_window_reads(messages, latest_id):
             continue
         receipt = {key:old[key] for key in ("view","observedAt","version") if key in old}
         row["content"] = json.dumps({**receipt, "superseded":True, "pixelsFollow":False})
+    _explain_label_miss(messages, latest_id)
 
 
 def retire_game_observations(messages, *, latest_id=None):
@@ -371,9 +412,8 @@ def declarations(source='meeting'):
             if native_control.can_locate:
                 props['view']['enum'].append('locate')
                 props['query']={'type':'string','minLength':1,'maxLength':64}
-                hint+=(' To find a known label use locate + query (exact line, no secrets). A unique match '
-                       'gives a crop with labelRect in image pixels. Verify the actual control before acting. '
-                       'For missing or ambiguous matches inspect overview. Never guess a selection.')
+                hint+=(' For known text use locate + query (exact visible line, no secrets). labelRect marks text only. '
+                       'Check the requested state separately. Without a unique match, explain the result or ask for clarification before acting.')
             props['version']={'type':'integer','minimum':1}
             props.update({k:{'type':'integer','minimum':0 if k in ('x','y') else 1,'maximum':1536} for k in ('x','y','width','height')})
             hint+=(' Status may include focused control state. After acting use changes + prior observation version '

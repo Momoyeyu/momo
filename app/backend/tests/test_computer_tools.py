@@ -13,6 +13,35 @@ def pixels():
     out=io.BytesIO(); Image.new('RGB',(32,32),'red').save(out,'PNG'); return out.getvalue()
 
 
+def test_unmatched_label_guidance_is_bound_to_a_single_trailing_read_in_pi_replay():
+    import copy
+    call={'id':'find','function':{'name':'computer_observe','arguments':'{"view":"locate","query":"Save"}'}}
+    reply={'role':'tool','tool_call_id':'find','content':'{"view":"locate","match":"ambiguous","pixelsFollow":false}'}
+    batch=[{'role':'assistant','tool_calls':[call]},reply]
+    rows=copy.deepcopy(batch)
+    tools.retire_window_reads(rows,'find')
+    assert len(rows)==3 and 'Several labels matched' in rows[-1]['content']
+    assert rows[:2]==batch
+    tools.retire_window_reads(rows,'find')
+    assert len(rows)==3
+    # Pi replays the original tool history on each call. An intervening
+    # response, another tool in the batch or a release retires this notice.
+    other={'id':'next','function':{'name':'common_time','arguments':'{}'}}
+    for replay,current in [
+        (batch,'release'),
+        (batch+[{'role':'assistant','content':'Done.'}],'find'),
+        (batch+[{'role':'assistant','tool_calls':[other]},{'role':'tool','tool_call_id':'next','content':'{}'}],'find'),
+        ([{'role':'assistant','tool_calls':[other,call]},reply],'find'),
+        ([{'role':'assistant','tool_calls':[{**other,'id':'find'}]},reply],'find'),
+        ([batch[0],{**reply,'content':'{"view":"locate","match":"unique","pixelsFollow":true}'}],'find'),
+        ([batch[0],{**reply,'content':'{"view":"locate","match":"missing","pixelsFollow":false,"superseded":true}'}],'find'),
+        ([batch[0],{**reply,'content':'{"view":"status","pixelsFollow":false}'}],'find'),
+    ]:
+        rows=copy.deepcopy(replay)
+        tools.retire_window_reads(rows,current)
+        assert rows==replay
+
+
 def test_remote_and_wrong_run_cannot_use_local_tools():
     token=current_run.set('r')
     try:
