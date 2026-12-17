@@ -98,7 +98,7 @@ test('an unknown navigation field reports trusted allowed names without echoing 
  for(const field of ['points','waypoints','PRIVATE-INPUT-token']){
   assert.throws(()=>validateSkill('navigate',{height:'surface',terrain:'adapt',[field]:[{x:10,z:20}]}),error=>{
    assert.equal(error.validation.path,'args');assert.equal(error.validation.rule,'unknown_field');
-   assert.deepEqual(new Set(error.validation.choices),new Set(['x','y','z','height','terrain']));
+   assert.deepEqual(new Set(error.validation.choices),new Set(['x','y','z','height','terrain','holdTicks']));
    assert.equal(JSON.stringify(error.validation).includes(field),false);return true;
   });
  }
