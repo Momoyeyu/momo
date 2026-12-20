@@ -335,6 +335,7 @@ export const zh = {
   },
 
   common: {
+    clearSearch: "清除搜索",
     prevPage: "上一页",
     nextPage: "下一页",
     detailsName: "查看「{name}」详情",
@@ -349,6 +350,7 @@ export const zh = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    findHint: "在「获取模组」里挑选，或导入本地文件。",
     portrait: "角色立绘",
     activeCount: "已启用 {count} / {total}",
     configureName: "配置 {name}",
@@ -448,6 +450,7 @@ export const zh = {
     you: "你",
   },
   backlog: {
+    firstHint: "和 momo 说说话，第一段对话就会留在这里。",
     earlier: "更早的记录",
     loading: "正在读取…",
     loadFailed: "记录读取失败，请重试。",
@@ -602,6 +605,10 @@ export const zh = {
 
   },
   memory: {
+    first: "这里会收下你们的点滴",
+    firstHint: "聊天时，momo 会记下重要的事。也可以点右上角的「＋」写下第一条。",
+    readFailed: "暂时读不到记忆。",
+    duplicate: "已有一条相同的记忆。",
     pin: "置顶",
     bookmarkSaved: "已置顶记忆",
     bookmarkFound: "检索到置顶记忆",

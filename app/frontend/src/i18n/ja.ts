@@ -334,6 +334,7 @@ export const ja: Dict = {
   },
 
   common: {
+    clearSearch: "検索をクリア",
     prevPage: "前のページ",
     nextPage: "次のページ",
     detailsName: "「{name}」の詳細",
@@ -348,6 +349,7 @@ export const ja: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    findHint: "「MOD を入手」で選ぶか、手元のファイルを読み込めます。",
     portrait: "立ち絵",
     activeCount: "{count} / {total} 有効",
     configureName: "{name} を設定",
@@ -447,6 +449,7 @@ export const ja: Dict = {
     you: "あなた",
   },
   backlog: {
+    firstHint: "momo に話しかけると、ここに会話が残ります。",
     earlier: "以前の履歴",
     loading: "読み込み中…",
     loadFailed: "履歴を読み込めませんでした。もう一度お試しください。",
@@ -601,6 +604,10 @@ export const ja: Dict = {
 
   },
   memory: {
+    first: "ふたりの思い出をここに",
+    firstHint: "momo が会話の中で大切なことを書き留めます。右上の「＋」からも追加できます。",
+    readFailed: "記憶を読み込めませんでした。",
+    duplicate: "同じ記憶がすでにあります。",
     pin: "固定",
     bookmarkSaved: "記憶を固定しました",
     bookmarkFound: "固定した記憶が見つかりました",

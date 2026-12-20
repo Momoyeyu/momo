@@ -126,7 +126,9 @@
   display: grid;
   place-items: center;
   min-height: 90%;
-  padding-block: 30px;
+  max-width: 420px;
+  margin-inline: auto;
+  padding-block: 20px;
   text-align: center;
 }
 
@@ -208,7 +210,8 @@
 
 .bl-replay {
   min-width: 5.2em;
-  padding: 1px 10px;
+  min-height: 30px;
+  padding: 3px 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-xs);
   background: transparent;
@@ -229,7 +232,14 @@
   box-shadow: none;
 }
 
-.bl-replay:disabled:not([aria-busy=true]) {opacity: .55;}
+.bl-replay:disabled:not([aria-busy=true]) {
+  color: var(--text-dim);
+  opacity: .9;
+  border-color: var(--line);
+  border-style: dashed;
+  background: transparent;
+  cursor: help;
+}
 .bl-text {
   position: relative;
   width: fit-content;

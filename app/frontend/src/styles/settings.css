@@ -21,7 +21,14 @@
 .mcp-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 6px;}
 .mcp-heading .hint + .mcp-actions {margin-inline-start: auto;}
 .mcp-empty {padding-block: 2px 14px;}
-.mcp-empty .mcp-actions {margin-top: 16px; gap: 12px;}
+.mcp-empty .mcp-actions {gap: 10px;}
+.mcp-empty .blank-page {padding: 4px 0 8px; grid-template-columns: 50px minmax(0,1fr); column-gap: 12px;}
+.mcp-empty .blank-copy strong {color:var(--text-dim);font-weight:400;font-size:14px;}
+@container (max-width:720px) {
+  .mcp-empty .blank-page {grid-template-columns: minmax(0,1fr);}
+  .mcp-empty .blank-page > svg {display:none;}
+  .mcp-empty .blank-page .mcp-actions {grid-column: 1;}
+}
 .mcp-empty .mcp-actions button {
   display: inline-flex; gap: 7px; align-items: center; justify-content: center;
   min-height: 36px; font-size: 13px; padding-inline: 12px; border-radius: var(--r-xs);

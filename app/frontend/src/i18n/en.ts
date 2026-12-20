@@ -334,6 +334,7 @@ export const en: Dict = {
   },
 
   common: {
+    clearSearch: "Clear search",
     prevPage: "Previous page",
     nextPage: "Next page",
     detailsName: "More about {name}",
@@ -348,6 +349,7 @@ export const en: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    findHint: "Choose Get mods to browse or import a local file.",
     portrait: "Portrait",
     activeCount: "{count} of {total} active",
     configureName: "Configure {name}",
@@ -447,6 +449,7 @@ export const en: Dict = {
     you: "You",
   },
   backlog: {
+    firstHint: "Talk to momo to start your first page.",
     earlier: "Earlier messages",
     loading: "Loading…",
     loadFailed: "Couldn’t load earlier messages. Try again.",
@@ -601,6 +604,10 @@ export const en: Dict = {
 
   },
   memory: {
+    first: "A place for the little things",
+    firstHint: "momo keeps notes from your chats. Use + above to add your first memory.",
+    readFailed: "Couldn’t load memories.",
+    duplicate: "This memory already exists.",
     pin: "Pin",
     bookmarkSaved: "Memory pinned",
     bookmarkFound: "Found a pinned memory",

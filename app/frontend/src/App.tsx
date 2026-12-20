@@ -1,4 +1,5 @@
 import {getStage} from './stage/stage';
+import {RoomLighting} from "./stage/RoomLighting";
 import {desktopWindowAvailable,useDesktopWindowBridge,setDesktopMode} from './services/desktopWindow';
 import './styles/desktop-pet.css';
 import {registerPhoneApp} from './phone/registry';
@@ -248,7 +249,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   } as CSSProperties;
 
   // 全部内容锁在 16:9 舞台内（.app-stage）：窗口比例任意，画面比例恒定。
-  return (<>
+  return (<RoomLighting>
     {desktopWindowAvailable() && <DesktopStageMatte/>}
     <div className="desktop-window-titlebar" aria-hidden="true">
       <div className="desktop-window-grip"/>
@@ -318,5 +319,5 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
         <i className="tx-drop" />
       </div>
     </div>
-  </>);
+  </RoomLighting>);
 }

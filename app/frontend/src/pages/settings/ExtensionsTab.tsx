@@ -1,6 +1,7 @@
 // MCP connections use a single registry, regardless of transport.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import BlankPage from "../../art/BlankPage";
 import { useT } from "../../i18n";
 import { MCP_PAGE_SIZE, clampPage } from "../../lib/paging";
 import { getState, subscribe, update } from "../../lib/store";
@@ -157,9 +158,10 @@ export default function McpSettings() {
         </header>
         <div className="mcp-items">
           {empty ? <div className="mcp-empty">
-            <p>{t("settings.extInvite")}</p>
-            <div className="mcp-actions">{buttons}</div>
-          </div> : !extSlice.length && <p className="muted">{t("settings.extEmpty")}</p>}
+            <BlankPage kind="tools" title={t("settings.extInvite")}
+              action={<div className="mcp-actions">{buttons}</div>}/>
+          </div> : !extSlice.length && <BlankPage kind="search" title={t("settings.extEmpty")}
+            action={<Button size="sm" variant="ghost" onClick={()=>{setExtQuery("");setExtPage(0);}}>{t("common.clearSearch")}</Button>}/>}
           {extSlice.map(({ ext, i }) => (
             <div className="mcp-row ext-row" key={i}>
               <span className="mcp-identity">

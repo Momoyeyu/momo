@@ -160,3 +160,28 @@ button.danger:hover {
   .memory-leaf .list-head::after {transition:transform .36s cubic-bezier(.25,1.55,.4,1)}
   .mem-panel .memory-leaf .list-item {transition:box-shadow .22s,border-color .22s}
 }
+
+.mem-panel .list-toolbar > .memory-add {
+  color:var(--ink-base);
+  border:1px solid var(--ink-yellow);
+  background:var(--sky-grain),var(--ink-yellow);
+  background-blend-mode:multiply;
+  border-radius:var(--r-xs);
+}
+.mem-panel .list-toolbar > .memory-add:is(:hover,:focus-visible):enabled {
+  color:var(--ink-base);
+  background-color:var(--ink-pale);
+}
+.mem-panel .list-toolbar > .list-search {border-radius:var(--r-xs);}
+.mem-panel .blank-page[data-page=memory] {min-height: min(180px, 29cqh);}
+.memory-error {color:var(--danger-text);margin:0;font-size:13px;}
+.mem-panel .col-grow > .memory-error {padding-bottom:10px;}
+.mem-panel .list-toolbar > input::-webkit-search-cancel-button {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  background:
+    linear-gradient(45deg, transparent 43%, var(--text-dim) 44% 56%, transparent 57%) center / 10px 10px no-repeat,
+    linear-gradient(-45deg, transparent 43%, var(--text-dim) 44% 56%, transparent 57%) center / 10px 10px no-repeat;
+  cursor: pointer;
+}

@@ -1,3 +1,4 @@
+import BlankPage from '../../art/BlankPage';
 import {navigate} from '../../router';
 import {Cluster} from '@momoyeyu/momo-ui';
 import {useEffect,useRef,useState} from 'react';
@@ -138,7 +139,11 @@ export default function ModsPanel(){
       {view==='installed' && loading && !mods.length ? <p role="status">{t('config.loading')}</p>
       : view==='catalog' && catalogFailed ? <p role="alert">{code('catalogError')} {button('retry',()=>setCatalogRetry(n=>n+1))}</p>
       : view==='catalog' && catalog===null ? <p role="status">{t('config.loading')}</p>
-      : !matches.length && !error && <p className="muted">{code(entries.length?'noMatches':view==='installed'?'empty':'catalogEmpty')}</p>}
+      : !matches.length && !error && <BlankPage kind={entries.length ? 'search' : 'mods'}
+          title={code(entries.length ? 'noMatches' : view==='installed' ? 'empty' : 'catalogEmpty')}
+          action={entries.length ? <Button size="sm" variant="ghost" onClick={()=>{setQuery('');setPage(0);}}>{t('common.clearSearch')}</Button> : null}>
+          {!entries.length && view==='installed' ? code('findHint') : null}
+        </BlankPage>}
       <div className="mod-library-rows" aria-busy={loading}>
         {view==='installed' && !!retired.length && <FieldRow label={t('social.retiredLibrary')}>
           <span className="config-value">{t('social.retiredCount',{count: String(retired.length)})}</span>

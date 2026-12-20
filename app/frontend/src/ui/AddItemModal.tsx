@@ -8,6 +8,8 @@ import "../styles/modal.css";
 export default function AddItemModal({
   title,
   extra,
+  busy,
+  error,
   onSave,
   onCancel,
 }: {
@@ -15,6 +17,8 @@ export default function AddItemModal({
   title: string;
   /** 输入框下方的附加选项（如记忆的 PIN 开关）。 */
   extra?: ReactNode;
+  busy?: boolean;
+  error?: string;
   /** 内容已 trim，非空才会回调。 */
   onSave: (text: string) => void;
   onCancel: () => void;
@@ -22,15 +26,16 @@ export default function AddItemModal({
   const t = useT();
   const [draft, setDraft] = useState("");
   const text = draft.trim();
-  const save = () => { if (text) onSave(text); };
+  const save = () => { if (text && !busy) onSave(text); };
+  const close = () => { if (!busy) onCancel(); };
 
   return (
-    <Modal label={title} onClose={onCancel} className="add-modal">
+    <Modal label={title} onClose={close} className="add-modal">
       <div className="modal-meta muted">{title}</div>
       <textarea
         className="add-field" aria-label={title}
-        rows={4}
-        autoFocus
+        rows={4} readOnly={busy}
+        data-dialog-focus=""
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -41,11 +46,12 @@ export default function AddItemModal({
         }}
       />
       {extra}
+      {error && <p role="alert" className="memory-error">{error}</p>}
       <div className="modal-foot">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={close} disabled={busy}>
           {t("common.cancel")}
         </Button>
-        <Button onClick={save} disabled={!text}>
+        <Button onClick={save} disabled={!text || busy} aria-busy={busy}>
           {t("common.save")}
         </Button>
       </div>
