@@ -782,10 +782,14 @@ c.commit()`,
   const back = page
     .locator(".settings-page")
     .getByRole("button", { name: "返回", exact: true });
+  // Import retires the previous owner. Back must not open a revoked chat.
+  assert.equal(
+    await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+    null,
+  );
   await back.click();
-  if (await page.locator(".chat-page").isVisible())
-    await page.getByRole("button", { name: "返回标题", exact: true }).click();
   await expect(page.locator(".title-screen")).toBeVisible({ timeout: 30000 });
+  await expect(page.locator(".meeting-gate")).toHaveCount(0);
   await expect(page.locator(".portrait-canvas")).toHaveAttribute(
     "data-avatar",
     "momo-k2",

@@ -162,3 +162,30 @@ it("checks avatar hashes against the worker inventory before any browser write",
     "fixture",
   );
 });
+
+it("drops only the expired meeting after successful import, before the page reloads", async () => {
+  const storage = new Map([
+    ["momo.meeting-owner.v1", JSON.stringify({ clientId: "old", leaseId: "replaced" })],
+    ["unrelated", "kept"],
+  ]);
+  vi.stubGlobal("sessionStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    removeItem: (key: string) => storage.delete(key),
+  });
+  try {
+    const file = new File([await fixture()], "session.zip");
+    vi.mocked(allBlobs).mockResolvedValue({});
+    const valid = () => Response.json({ ok: true, verifiedAvatars: [] });
+    vi.mocked(apiFetch)
+      .mockResolvedValueOnce(valid())
+      .mockRejectedValueOnce(new Error("Import refused"))
+      .mockResolvedValueOnce(valid())
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    await expect(importData(file)).rejects.toThrow("Import refused");
+    expect(storage.has("momo.meeting-owner.v1")).toBe(true);
+    await importData(file);
+    expect([...storage.entries()]).toEqual([["unrelated", "kept"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

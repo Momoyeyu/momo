@@ -363,12 +363,13 @@ export function leaveMeeting(
   departing = operation;
   return operation;
 }
-/** Test isolation: the production singleton otherwise lives for one document. */
+/** Discard local state on profile replacement, without sending a stale leave. */
 export function resetMeetingClient(): void {
   generation++;
   pending = null;
   departing = null;
   clientId = null;
+  attentionRead++;
   clearTimers();
   write(null);
   snapshot = { state: "idle", lease: null, attention: DORMANT };

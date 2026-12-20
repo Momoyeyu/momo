@@ -2,6 +2,7 @@ import { command } from "../../../contracts/commands";
 import { loadArchive } from "../lib/archive";
 import { allBlobs, replaceBlobs } from "../lib/idb";
 import { apiFetch } from "./http";
+import { resetMeetingClient } from "./meetingClient";
 const LIMIT = 512 * 1024 * 1024;
 type Manifest = {
   format: string;
@@ -148,4 +149,7 @@ export async function importData(file: File): Promise<void> {
     await replaceBlobs(previous);
     throw error;
   }
+  // The server retired the pre-import lease. A settings reload must not
+  // enter the restored profile or retry ownership with the old credential.
+  resetMeetingClient();
 }
