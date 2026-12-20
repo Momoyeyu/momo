@@ -22,6 +22,9 @@ public final class GameSkills {
  public static final List<String> NAMES=List.copyOf(SkillArguments.contract().keySet());
  private static Skill placementSneakOwner;
  private static Skill ladderOwner;
+ public static void applyStride(net.minecraft.client.input.Input input, float scale){
+  LevelApproach.apply(input,scale);
+ }
  public static void holdRung(net.minecraft.client.input.Input input){
   var owner=ladderOwner;
   if(owner==null||owner.rung==null)return;
@@ -210,7 +213,7 @@ public final class GameSkills {
    if(++ticks>2400)return TaskRuntime.Step.failed("skill_timeout");
    if(skill.equals("respawn"))return c.player.isAlive()?done(Map.of("alive",true)):TaskRuntime.Step.running();
    if(!c.player.isAlive())return TaskRuntime.Step.failed("dead");
-   if(navigating&&!skill.equals("follow"))navigation.updateView();
+   if(navigating&&!skill.equals("follow"))navigation.tick();
    switch(skill){
     case "wait":return ticks>=args.get("ticks").getAsInt()?done(Map.of("elapsedGameTicks",ticks)):TaskRuntime.Step.running();
     case "navigate":
@@ -531,7 +534,7 @@ public final class GameSkills {
    if(phase>=4){
     haltNavigation();
     c.player.setPitch(NavigationBounds.horizonPitch(c.player.getPitch()));
-    return done(Map.of("x",c.player.getX(),"y",c.player.getY(),"z",c.player.getZ(),"arrived",true));
+    return done(movementReceipt(Map.of("x",c.player.getX(),"y",c.player.getY(),"z",c.player.getZ(),"arrived",true)));
    }
    if(arrived)crossedGoal=true;
    if(NavigationBounds.failed(arrived,navigation.failed())){
@@ -557,6 +560,15 @@ public final class GameSkills {
    return rung.expired()?TaskRuntime.Step.failed("unreachable"):TaskRuntime.Step.running();
   }
 
+  private Map<String,Object> movementReceipt(Map<String,Object> result){
+   if(navigation.strideTicks()==0)return result;
+   var facts=new LinkedHashMap<>(result);
+   facts.put("strideTicks",navigation.strideTicks());
+   facts.put("sideSteps",navigation.lateralTicks());
+   if(navigation.replanned())facts.put("replanned",true);
+   return facts;
+  }
+
   private Integer requestedFollowTicks(){
    return args.has("ticks") ? args.get("ticks").getAsInt() : null;
   }
@@ -569,11 +581,12 @@ public final class GameSkills {
         Map.of("elapsedGameTicks",ticks,"entityId",entity.getId(),"visible",false));
     double distance=entity.squaredDistanceTo(c.player);
     if(distance>4096)return TaskRuntime.Step.failed("target_lost");
-    return done(Map.of("entityId",entity.getId(),"distance",Math.sqrt(distance),
-      "elapsedGameTicks",ticks,"nearby",distance<9));
+    return done(movementReceipt(Map.of("entityId",entity.getId(),"distance",Math.sqrt(distance),
+      "elapsedGameTicks",ticks,"nearby",distance<9)));
    }
-   if(navigating)navigation.updateView();
+   if(navigating&&!navigation.steering())navigation.tick();
    if(!visible){
+    if(navigation.steering())haltNavigation();
     stopSwimming();resetMotion();
     if(++lostTicks>60)return TaskRuntime.Step.failed("target_lost");
     // Do not keep chasing a stale position once it has been reached.
@@ -585,10 +598,13 @@ public final class GameSkills {
    lostTicks=0;lastSeen=entity.getBlockPos();
    double distance=entity.squaredDistanceTo(c.player);
    if(distance>4096)return TaskRuntime.Step.failed("target_lost");
-   boolean atEdge=navigating&&distance<12.25&&navigation.arrived();
+   boolean atEdge=navigating&&!navigation.steering()&&distance<12.25&&navigation.arrived();
    if(spacing.approach(distance,atEdge)){
     if(!swimToward(entity,entity.getEyePos())){
-     if(navigating&&distance<12.25&&navigation.failed()){
+     if(navigation.steering()){
+      navigation.trackVisible(entity);
+      pathTarget=lastSeen;
+     }else if(navigating&&distance<12.25&&navigation.failed()){
       spacing.reset();
       haltNavigation();
      }else if(!navigating||distance>=12.25)approach(lastSeen,20);
@@ -636,7 +652,8 @@ public final class GameSkills {
    boolean surface=navigate&&args.has("height")&&args.get("height").getAsString().equals("surface");
    // Long water approaches use the collision-aware surface route; the short
    // visible approach handles vertical swimming once the target is nearby.
-   if(!navigate&&entity!=null&&c.player.canSee(entity)&&WaterApproach.surfaceRoute(c.player.isTouchingWater(),entity.isTouchingWater()))surface=true;
+   if(!navigate&&entity!=null&&(!skill.equals("follow")||lostTicks==0)
+       &&c.player.canSee(entity)&&WaterApproach.surfaceRoute(c.player.isTouchingWater(),entity.isTouchingWater()))surface=true;
    boolean adapt=navigate&&args.has("terrain")&&args.get("terrain").getAsString().equals("adapt");
    // Exact navigation names the feet block. Interaction approaches may stop
    // nearby, but must not make a different floor count as an exact arrival.
@@ -644,6 +661,7 @@ public final class GameSkills {
     navigation.prepareHeading(target);
    if(Set.of("mine","place","interactBlock").contains(skill))navigation.startInteraction(target);
    else if(skill.equals("follow")&&!surface&&lostTicks==0)navigation.startFollow(target);
+   else if(navigate&&!adapt&&!surface&&!args.has("holdTicks"))navigation.startWalk(target);
    else navigation.start(target.getX(),target.getY(),target.getZ(),surface,navigate||skill.equals("pickup"),adapt);
    navigating=true;pathTarget=target;
   }

@@ -158,6 +158,11 @@ public final class TaskRuntime {
  }
  public boolean acceptsScreen(Object screen){return current!=null?current.work.acceptsScreen(screen):!queue.isEmpty()&&queue.peek().work.acceptsScreen(screen);}
  public boolean active(){return uncertainStop!=null||current!=null||!queue.isEmpty();}
+ /** A pending key proposal must still belong to a live job at input time. */
+ public boolean acceptsInput(long now){
+  return !paused && uncertainStop==null && current!=null && current.state.equals("running")
+      && now<current.lease && now<current.deadline;
+ }
  public boolean releasePending(){return uncertainStop!=null;}
  public boolean controlsMining(){return current!=null&&current.state.equals("running")&&current.work.controlsMining();}
  public boolean handlesCombat(){return current!=null&&current.work!=null&&current.work.handlesCombat();}

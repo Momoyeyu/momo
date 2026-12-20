@@ -17,15 +17,62 @@ public final class BaritoneNavigator {
  private IBaritone baritone;
  private final RouteView routeView = new RouteView();
  private BlockPos heading;
+ private LevelApproach direct;
+ private int strideTicks;
+ private int lateralTicks;
+ private boolean replanned;
 
- // Start pathfinding immediately. The first visual turn runs in parallel
- // with planning, then converges on the actual path through the first bend.
+ boolean steering() {return direct!=null;}
+ int strideTicks() {return strideTicks;}
+ int lateralTicks() {return lateralTicks;}
+ boolean replanned() {return replanned;}
+ public static boolean strideAvailable(){
+  return ViewMotion.configuredMode()==ViewMotion.Mode.AUTO && StridePolicy.available();
+ }
+
+ // Level stretches can steer immediately. When the path planner takes
+ // over, turn toward its next bend while it computes the route.
  void prepareHeading(BlockPos target) {
   if (ViewMotion.configuredMode() != ViewMotion.Mode.SHADOW) heading = target;
  }
 
- void updateView() {
+ private void requireFreeRoute() {
+  if (baritone.getPathingBehavior().isPathing() || baritone.getCustomGoalProcess().isActive()
+      || baritone.getBuilderProcess().isActive() || baritone.getPathingBehavior().getInProgress().isPresent()
+      || baritone.getPathingControlManager().mostRecentInControl().filter(p->p.isActive()).isPresent())
+   throw new TaskRuntime.Rejected("body_already_owned");
+ }
+
+ private void finishStep(boolean applied) {
+  if (applied) {
+   strideTicks++;
+   if(direct.lateral())lateralTicks++;
+   return;
+  }
+  direct.stop();
+  direct=null;
+  started=false;
+  replanned=true;
+  plan(goal,false);
+ }
+
+ void trackVisible(net.minecraft.entity.Entity entity){
+  if(direct==null)return;
+  requireFreeRoute();
+  if(!heading.equals(entity.getBlockPos())){
+   heading=entity.getBlockPos();
+   goal=new GoalNear(heading,2);
+  }
+  finishStep(direct.follow(entity.getX(),entity.getY(),entity.getZ()));
+ }
+
+ void tick() {
   if (heading == null || !started) return;
+  if (direct!=null) {
+   requireFreeRoute();
+   finishStep(direct.tick());
+   return;
+  }
   var player=MinecraftClient.getInstance().player;
   double dx=heading.getX()+.5-player.getX(), dz=heading.getZ()+.5-player.getZ();
   double initial=dx*dx+dz*dz>=.25 && !arrived() ? Math.toDegrees(Math.atan2(-dx,dz)) : player.getYaw();
@@ -51,7 +98,7 @@ public final class BaritoneNavigator {
  void completeApproach() {
   var client=MinecraftClient.getInstance();
   var player=client.player;
-  var pose=player==null?null:routeView.handoff(player.getId(),player.age,System.nanoTime());
+  var pose=direct!=null||player==null?null:routeView.handoff(player.getId(),player.age,System.nanoTime());
   stop();
   if (pose!=null && player==client.player && client.getCameraEntity()==player &&
       client.options.getPerspective().isFirstPerson() && client.isWindowFocused() &&
@@ -78,11 +125,14 @@ public final class BaritoneNavigator {
   start(x,y,z,surface,precise,false);
  }
  public void start(int x,int y,int z,boolean surface,boolean precise,boolean adaptTerrain){
-  startGoal(surface?GameSurfaceGoals.create(x,z):new GoalNear(new BlockPos(x,y,z),precise?0:1),adaptTerrain);
+  startGoal(surface?GameSurfaceGoals.create(x,z):new GoalNear(new BlockPos(x,y,z),precise?0:1),adaptTerrain,false);
+ }
+ void startWalk(BlockPos target) {
+  startGoal(new GoalBlock(target),false,true);
  }
  // Follow a moving companion without asking for a route into their occupied cell.
- public void startFollow(BlockPos target){startGoal(new GoalNear(target,2),false);}
- public void startInteraction(BlockPos target){startGoal(interactionGoal(target),false);}
+ public void startFollow(BlockPos target){startGoal(new GoalNear(target,2),false,true);}
+ public void startInteraction(BlockPos target){startGoal(interactionGoal(target),false,false);}
  private Goal interactionGoal(BlockPos target){
   var c=MinecraftClient.getInstance();var world=c.world;var player=c.player;
   if(world==null||player==null)throw new TaskRuntime.Rejected("world_unavailable");
@@ -109,9 +159,26 @@ public final class BaritoneNavigator {
   if(goals.isEmpty())throw new TaskRuntime.Rejected("unreachable");
   return new GoalComposite(goals.toArray(Goal[]::new));
  }
- private void startGoal(Goal requested,boolean adaptTerrain){
+ private void startGoal(Goal requested,boolean adaptTerrain,boolean levelAllowed){
   baritone=BaritoneAPI.getProvider().getPrimaryBaritone();
-  if(baritone.getPathingBehavior().isPathing()||baritone.getCustomGoalProcess().isActive()||(baritone.getPathingBehavior().getInProgress().isPresent()&&baritone!=releasedByUs))throw new IllegalStateException("Another navigator owns control");
+  if (baritone.getPathingBehavior().isPathing() || baritone.getCustomGoalProcess().isActive() ||
+      baritone.getBuilderProcess().isActive() ||
+      (baritone.getPathingBehavior().getInProgress().isPresent() && baritone!=releasedByUs))
+   throw new TaskRuntime.Rejected("body_already_owned");
+  var config=BaritoneAPI.getSettings();
+  if (levelAllowed && heading!=null && !adaptTerrain && strideAvailable()
+          && !baritone.getPathingBehavior().getInProgress().isPresent()) {
+   requireFreeRoute();
+   direct=LevelApproach.start(heading,config.allowSprint.value);
+  }
+  if(direct!=null){
+   goal=requested;
+   started=true;
+   return;
+  }
+  plan(requested,adaptTerrain);
+ }
+ private void plan(Goal requested,boolean adaptTerrain){
   var config=BaritoneAPI.getSettings();
   override(config.allowBreak,adaptTerrain);override(config.allowPlace,adaptTerrain);
   override(config.allowParkourPlace,false);override(config.allowWaterBucketFall,false);
@@ -144,6 +211,11 @@ public final class BaritoneNavigator {
   started=true;pending=false;warmup=4;
  }
  public void stop(){
+  if (direct!=null) {
+   direct.stop();
+   direct=null;
+   started=false; // This route never asked Baritone to hold input.
+  }
   heading=null;
   routeView.stop();
   NavigationUseGuard.CURRENT.end(this);
@@ -152,10 +224,12 @@ public final class BaritoneNavigator {
   settings.values().forEach(Runnable::run);settings.clear();
  }
  public boolean arrived(){
+  if(direct!=null)return direct.settled();
   var client=MinecraftClient.getInstance();
   return goal!=null&&client.player!=null&&goal.isInGoal(client.player.getBlockPos());
  }
  public boolean failed(){
+  if(direct!=null)return false;
   if(pending){if(++pendingTicks>20)return true;if(!baritone.getPathingBehavior().getInProgress().isPresent()&&!baritone.getPathingBehavior().isPathing()&&!baritone.getCustomGoalProcess().isActive())begin();return false;}
   if(!started)return false;
   if(warmup-->0)return false;

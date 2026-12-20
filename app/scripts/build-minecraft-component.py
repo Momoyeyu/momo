@@ -19,12 +19,15 @@ def validate_distribution(artifact, *, lock=None):
             if name.startswith(('dev/momo/fixture/', 'dev/momo/qa/')) or 'acceptance-fixture' in name.lower():
                 raise ValueError('Development fixture content cannot enter the companion distribution')
         metadata=json.loads(archive.read('fabric.mod.json'))
-        if (metadata.get('id') != 'momo_companion' or metadata.get('version') != '0.2.1'
+        if (metadata.get('id') != 'momo_companion' or metadata.get('version') != '0.2.2'
                 or metadata.get('entrypoints', {}).get('client') != ['dev.momo.CompanionClient']):
             raise ValueError('Expected the production companion mod')
         policy = archive.read('momo/turn-pose-v1.txt')
         if hashlib.sha256(policy).hexdigest() != 'd5d29132aeea55e8446464e73eb95f595791d8502c91a9cd5d5142a25cc0ee5b':
             raise ValueError('Invalid turn policy digest')
+        steps = archive.read('momo/stride-q1.txt')
+        if hashlib.sha256(steps).hexdigest() != '956bd0e3d81cf4a75ac122b24e188d2ef0a994c09133aa0cfa81f29d67e2a268':
+            raise ValueError('Invalid stride policy digest')
         if 'lookAt' not in json.loads(archive.read('momo-skills.json')):
             raise ValueError('Missing view skill')
         lock=lock or dependency_lock()
@@ -67,7 +70,7 @@ def main():
     subprocess.run([sys.executable,str(ROOT/'scripts/prepare-minecraft-runtime.py'),'--offline'],check=True)
     cwd = ROOT/'plugin-host/minecraft-fabric'
     subprocess.run([gradle,'--no-daemon','--gradle-user-home',str(args.cache.resolve()),'build'],cwd=cwd,check=True)
-    artifact = cwd/'build/libs/momo-fabric-companion-0.2.1.jar'
+    artifact = cwd/'build/libs/momo-fabric-companion-0.2.2.jar'
     revision = subprocess.check_output(
         ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
     ).strip()
