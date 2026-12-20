@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="项目代码：MIT 许可"></a>
 </p>
 
-当前桌面源码提供连续滚动的中、英、日文设置。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft，也可以安装本地音乐、背景和[立绘模组](docs/development/portraits.md)。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+当前桌面源码提供连续滚动的中、英、日文设置。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft 的 Fabric 增强模组，也可以安装本地音乐、背景和[立绘模组](docs/development/portraits.md)。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
 
 ## 从一句「今天过得怎么样」开始
 
@@ -46,7 +46,7 @@ momo 有一份稳定的核心人格，也为共同经历留出空间。我们希
 | **记忆由你决定** | 查看、编辑或删除记忆，修正记错的小事。 |
 | **留下与带走** | 对话回顾、存读档和数据导出 / 导入，保留可恢复的相处记录。 |
 | **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
-| **一起玩 Minecraft** | macOS 上授权后，momo 可以用你已有的 Minecraft Java 1.21.1 Fabric 角色探索、采集和建造。全屏时也能看到桌宠。 |
+| **一起玩 Minecraft** | 在 macOS 的聊天工具栏点手柄，选中正在玩的 Minecraft Java 窗口，就能问 momo「前面有什么？」。无需装模组，默认只看。还可以单独允许她走几步、跳跃或转头。 |
 
 [在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录六首完整的原创器乐曲。
 
@@ -73,7 +73,7 @@ momo 有一份稳定的核心人格，也为共同经历留出空间。我们希
 | 记录在哪里，怎样备份与迁移 | [备份与迁移](docs/usage/data.md) |
 | 从源码开发、运行与构建 | [开发指南](docs/development/migration.md) · [运行配置](docs/development/configuration.md) |
 
-Minecraft 陪玩的实机验收范围为 macOS。
+[Minecraft 陪玩指南](docs/usage/game-observation.md) · 游戏窗口模式按需看画面，不绑定单个版本。需要持续跟随、采集或建造时，可选用 Java 1.21.1 的 Fabric 增强模式。全屏时也能看到桌宠。
 
 ## 一起把这里变得更好
 

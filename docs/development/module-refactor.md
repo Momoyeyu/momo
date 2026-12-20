@@ -42,6 +42,8 @@ Python 仍承担会面准入、渠道策略、消息事务、记忆检索、备�
 4. 在 [协议测试](../../app/core/test/transport.test.ts) 和两个入口验证正常、取消、越权、迟到以及恢复路径。跨进程数据只保留调用所需的字段。
 5. 运行 `pnpm check:architecture`、`pnpm test:shell` 及后端的 `test_layering.py`、`test_module_boundaries.py`。检查包括函数内部导入、运行时环、渲染端特权依赖、跨模块内部访问和打包入口。
 
+[Minecraft 与窗口观察](minecraft-and-window-observations.md) 记录了选窗授权、Pi 工具投影、输入中断和端侧步态模型的边界。
+
 ## 复验与回退
 
 [构建和验收步骤](migration.md)列出离线模型、桌面安装和资料回退方法。复测速度时，应对同一设备上的已签名版本使用相同输入，交替运行，分开汇报首次绘制、可交互时间、首个可见回复字符及局部读写耗时。真实服务、模拟服务与纯 CPU 基准分别记录。

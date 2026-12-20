@@ -1,5 +1,7 @@
 # Minecraft 007 desktop delivery
 
+> Historical Fabric checkpoint. See the [current player guide](../usage/game-observation.md) and [window and Fabric architecture](minecraft-and-window-observations.md) for the two supported paths.
+
 Shared business source is promoted from momo-web revision `cc130a8cf78e34131e6f018e4661c90f1e0c3141` (CI 43769836420 passed). The source ownership manifest is `app/migration/web-source.json`; shared frontend, Python coordination and Cordis/Fabric code must not fork in this repository.
 
 The companion build now requires the pinned Baritone preparer and component builder delivered by that promotion. The builder writes a companion JAR plus `.provenance.json`. Desktop `prepare-plugin-runtime.py` invokes the shared `stage_distribution` validator before copying either file: artifact hash, embedded dependency lock, nested Baritone checksum, license/source notices and shared revision must agree. A stale standalone JAR without its matching receipt cannot be packaged. The manual macOS workflow uses the same preparer/builder, and application CI runs isolated stage regressions.
