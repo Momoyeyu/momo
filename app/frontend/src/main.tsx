@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import {refreshIntro} from "./services/introClient";
 import { ttsConfigured } from "./lib/asr";
-import { bootPersist, getSettings } from "./lib/store";
+import { bootPersist, getSettings, startupLanguage } from "./lib/store";
 import { startupPresence, waitForStartupVoice } from "./startup/presence";
 import { historyPage } from "./services/lifeClient";
 import { loadTranscript } from "./chat/engineInstance";
@@ -12,7 +12,7 @@ import { warmVoice } from "./services/ttsWarmup";
 import "./styles/base.css";
 
 const startup = startupPresence();
-startup.language(getSettings().general.lang);
+startup.language(startupLanguage(navigator.language));
 let voiceStartup: Promise<void> | undefined;
 function finishStartup() {
   if (!voiceStartup) {

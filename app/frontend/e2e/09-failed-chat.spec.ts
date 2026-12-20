@@ -27,7 +27,7 @@ for (const failure of ['network', 'upstream error', 'empty stream']) {
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await response;
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Backlog', exact: true }).click();
+    await page.getByRole('button', { name: 'History', exact: true }).click();
     await expect(page.locator('.bl-text')).toHaveText(['Earlier question', 'Earlier answer']);
   });
 }

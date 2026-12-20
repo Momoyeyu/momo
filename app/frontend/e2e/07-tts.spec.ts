@@ -119,7 +119,7 @@ test("切换语音引擎后各自保留地址与密钥", async ({page, request})
   await engine.click();
   await card.getByRole("option", {name:"IndexTTS"}).click();
   await expect(endpoint).toHaveValue("");
-  await expect(card.getByPlaceholder("参考音频里说的话，可留空")).toHaveCount(0);
+  await expect(card.getByPlaceholder("音频里的话，可留空")).toHaveCount(0);
   await endpoint.fill("http://index.test");
   await key.fill("index-key");
   await engine.click();

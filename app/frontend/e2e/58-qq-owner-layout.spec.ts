@@ -59,7 +59,7 @@ test('player QQ row keeps its compact measure across login, save and edit',async
     }
   }
   await edit().click();
-  await dialog.getByRole('button',{name:'清除',exact:true}).click();
+  await dialog.getByRole('button',{name:'清除我的 QQ 号',exact:true}).click();
   await expect(dialog.getByRole('textbox',{name:'我的 QQ 号'})).toBeEmpty();
   for(const width of [1280,960]) await measure(width,'empty');
 });

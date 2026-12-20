@@ -58,7 +58,7 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
     await waitForChatReady(page);
   };
   const leaf=page.locator('.memory-leaf').filter({hasText:note.content});
-  const pin=leaf.getByRole('button',{name:'PIN'});
+  const pin=leaf.getByRole('button',{name:'置顶'});
   await memory();
   await pin.click();
   await expect.poll(()=>typeof held).toBe('function');
@@ -83,7 +83,7 @@ test('a bookmark appears only after saving and belongs to the same notebook entr
   await expect(leaf).toHaveAttribute('data-pinned','false');
   refuse=true;
   await pin.click();
-  await expect(page.locator('.mem-panel')).toContainText('记忆加载失败');
+  await expect(page.locator('.mem-panel')).toContainText('无法更新记忆，请重试。');
   expect(record.pinned).toBe(false);
   await expect(page.locator('.memory-leaf[data-pinned=true]')).toHaveCount(0);
   await back();

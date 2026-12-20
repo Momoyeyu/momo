@@ -83,7 +83,7 @@ test('settings gates vision verification, resets on model edit, and stale upload
   const row=vision.locator('.opt-row');
   await expect(row.getByRole('switch')).toBeDisabled();
   await row.getByRole('button',{name:'验证识图能力'}).click();
-  await expect(vision.getByRole('status')).toContainText('未能确认模型正确读取了图片');
+  await expect(vision.getByRole('status')).toContainText('未通过读图测试，暂无法开启识图。');
   await expect(row.getByRole('switch')).toBeDisabled();
   await editModel('deterministic');
   await expect(row.getByRole('button',{name:'验证识图能力'})).toBeEnabled();

@@ -1,6 +1,4 @@
-// 记忆面板（设置页 tab）：全部记忆统一列表——pinned 仅是 DB 字段
-// （常驻注入 prompt），前端不分栏；检索 / 弹窗添加（可选 PIN）/
-// 编辑 / 删除 / pin 切换 / 分页（每页 5 条），卡片点开详情弹窗。
+// 置顶保护记忆，momo 仍按需查找。所有记忆按创建时间显示在同一列表中。
 
 import {useIntro,refreshIntro} from "../../services/introClient";
 import { useEffect, useMemo, useState } from "react";
@@ -147,7 +145,7 @@ export default function MemoryPanel() {
       // 图钉与编辑/删除同列：都是右侧图标操作，垂直居中对齐
       actions={
         <Button
-          aria-label="PIN" data-tip={t("memory.pinTip")}
+          aria-label={t("memory.pin")} data-tip={t("memory.pinTip")}
           data-intro={m.id===intro.data?.memoryId?"name-pin":undefined}
           aria-pressed={m.pinned}
           className={`mem-pinicon${m.pinned ? " on" : ""}`}
@@ -244,6 +242,7 @@ export default function MemoryPanel() {
               {/* 与记忆卡片同款图钉：pinned=实心金 / unpinned=金色描边 */}
               <Button
                 className={`mem-pinicon${addPinned ? " on" : ""}`}
+                aria-label={t("memory.pin")}
                 aria-pressed={addPinned}
                 onClick={() => setAddPinned((v) => !v)}
               >
@@ -263,9 +262,9 @@ export default function MemoryPanel() {
                   />
                 </svg>
               </Button>
-                            <span>PIN</span>
-                            {/* 说明挂在问号上：图钉本身悬停不弹东西 */}
-                            <Hint text={t("memory.pinTip")} />
+              <span>{t("memory.pin")}</span>
+              {/* 说明挂在问号上：图钉本身悬停不弹东西 */}
+              <Hint text={t("memory.pinTip")} />
             </div>
           }
         />

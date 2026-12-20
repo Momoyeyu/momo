@@ -150,7 +150,7 @@ export default function ModsPanel(){
             {mod.runtimeError&&<IconButton icon="warning" label={t('modManager.retryStopName',{name:mod.name})}
               tip={code('runtimeError')} disabled={busy} onClick={()=>setEnabled(mod,false)}/>}
             <Switch title={mod.name} on={mod.enabled} disabled={busy} onChange={enabled=>setEnabled(mod,enabled)}/>
-            {mod.kind==='content' ? <IconButton icon="backlog" label={t('modManager.detailsName',{name:mod.name})}
+            {mod.kind==='content' ? <IconButton icon="backlog" label={t('common.detailsName',{name:mod.name})}
               tip={code('details')} disabled={busy} onClick={()=>open({id:mod.id,mode:'details'})}/>
             : <IconButton icon="gear" label={t('modManager.configureName',{name:mod.name})}
               tip={code(mod.enabled?'configure':'enableToConfigure')} disabled={busy||!mod.enabled}

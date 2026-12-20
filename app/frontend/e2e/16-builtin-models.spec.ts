@@ -77,7 +77,7 @@ test('model details stay aligned and within a narrow stage in all interface lang
 test('missing recall resources explain the fallback without reintroducing configuration',async({page})=>{
   await page.route('**/api/resources/status',route=>route.fulfill({json:{asr:{ready:false},embedding:{state:'missing'},index:{state:'pending'}}}));
   await models(page);
-  await expect(page.locator('.builtin-resource-notice')).toContainText('当前使用文字匹配');
+  await expect(page.locator('.builtin-resource-notice')).toHaveText('语义搜索暂不可用，已改用文字匹配。');
   await expect(page.locator('#config-models button.config-model-row')).toHaveCount(2);
 });
 
