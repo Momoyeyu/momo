@@ -187,3 +187,71 @@ def test_a_restored_profile_can_only_supply_known_categories():
         with db.tx() as conn:
             conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",("room.firsts.v1",value))
         assert stage.souvenirs() == expected
+
+
+def test_a_lost_completion_can_be_read_back_without_replaying_a_write(client, monkeypatch):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "memory_add", {"content": PRIVATE})
+    end = frames[-1]
+    body = {
+        **owner, "runId": end["runId"], "generation": end["generation"],
+        "token": end["presentationToken"], "outcome": "completed",
+        "requestId": "lost-response-1",
+        "text": "".join(e["text"] for e in frames if e["t"] == "sentence"),
+    }
+    def post(**patch):
+        return client.post("/api/meeting/presentation", json={**body, **patch})
+    assert post().json()["newMarks"] == ["journal"]
+    monkeypatch.setattr(stage.Proof, "confirm", lambda *args: pytest.fail("duplicate write"))
+    assert post().json()["newMarks"] == ["journal"]
+    assert len(memory.list_memories()) == 1
+    assert post(text="altered").status_code == 409
+    assert post(requestId="another-id").status_code == 409
+    assert post(leaseId="other-lease").status_code == 409
+    assert post(outcome="stopped").status_code == 409
+    assert post(generation=end["generation"] + 1).status_code == 409
+    assert client.post("/api/meeting/leave", json=owner).is_success
+    new_owner, _ = enter(client)
+    assert post(**new_owner).status_code == 409
+    assert post().status_code == 409
+
+
+def test_a_delayed_stop_receipt_cannot_pause_a_resumed_presentation(client, monkeypatch):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "common_time", {})
+    end = frames[-1]
+    def post(outcome, request_id):
+        return client.post("/api/meeting/presentation", json={
+            **owner, "runId": end["runId"], "generation": end["generation"],
+            "token": end["presentationToken"], "text": "", "outcome": outcome,
+            "requestId": request_id,
+        })
+    for _ in range(2):
+        assert post("stopped", "pause-one").is_success
+        assert client.get("/api/meeting").json()["presentation"] is None
+    for _ in range(2):
+        assert post("resume", "return-one").is_success
+    post("stopped", "pause-one")
+    assert client.get("/api/meeting").json()["presentation"]["token"] == end["presentationToken"]
+    assert post("stopped", "pause-two").is_success
+    post("resume", "return-one")
+    assert client.get("/api/meeting").json()["presentation"] is None
+    assert post("resume", "return-two").is_success
+    assert acknowledge(client, owner, frames).is_success
+
+
+def test_busy_resume_remains_recoverable_only_while_the_paused_token_exists(client, monkeypatch):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "common_time", {})
+    assert acknowledge(client, owner, frames, "stopped").is_success
+    end = frames[-1]
+    body = {**owner, "runId": end["runId"], "token": end["presentationToken"],
+            "outcome": "resume", "generation": end["generation"], "requestId": "one-resume"}
+    with monkeypatch.context() as patch:
+        patch.setattr(meeting.runtime, "active", "other-activity")
+        reply = client.post("/api/meeting/presentation", json=body)
+        assert reply.status_code == 409 and reply.json()["detail"] == "presentation_busy"
+    assert client.post("/api/meeting/presentation", json=body).is_success
+    assert acknowledge(client, owner, frames).is_success
+    stale = client.post("/api/meeting/presentation", json={**body, "requestId": "other-resume"})
+    assert stale.status_code == 409 and stale.json()["detail"] != "presentation_busy"

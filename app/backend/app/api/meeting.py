@@ -3,6 +3,8 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from ..services.coordinator import runtime, CoordinationError
+from ..services.presentation_receipts import Receipt
+from ..services.run_context import PresentationBusy
 from ..services import checkpoint, memory, pi_transport, stage_activity, tts_sessions
 
 router = APIRouter()
@@ -90,6 +92,7 @@ def control(body: AttentionIn):
 
 
 class PresentationAckIn(LeaseIn):
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
     runId: str = Field(min_length=1, max_length=128)
     token: str = Field(min_length=1, max_length=128)
     generation: int = Field(ge=0)
@@ -99,9 +102,18 @@ class PresentationAckIn(LeaseIn):
 
 @router.post("/api/meeting/presentation")
 def presentation(body: PresentationAckIn):
-    require(body.clientId, body.leaseId)
-    # Validate the owner-bound presentation before changing visible history.
+    receipt = Receipt.from_request(body) if body.requestId else None
     with runtime.condition:
+        require(body.clientId, body.leaseId)
+        if receipt:
+            try:
+                previous = runtime.presentation_receipts.lookup(body.requestId, receipt)
+            except CoordinationError as error:
+                raise HTTPException(409, str(error)) from error
+            if previous is not None:
+                if body.generation != checkpoint.generation():
+                    raise HTTPException(409, "Presentation belongs to a stale generation")
+                return {**runtime.snapshot(), "newMarks": list(previous)}
         item = runtime.presentation_item(body.token, body.outcome)
         # Discard is an idempotent retirement, not a claim that anything was
         # displayed. An absent old capability never changes another reply.
@@ -117,11 +129,15 @@ def presentation(body: PresentationAckIn):
                 raise HTTPException(409, "Presentation text belongs to a stale reply")
         try:
             result = runtime.complete_presentation(body.clientId, body.leaseId, body.runId, body.token, body.generation, body.outcome)
+        except PresentationBusy as error:
+            raise HTTPException(409, "presentation_busy" if receipt else str(error)) from error
         except CoordinationError as error:
             raise HTTPException(409, str(error)) from error
         proof = item.get("stageProof")
         if body.outcome == "completed" and body.text and proof and item.get("kind") != "replay":
             result["newMarks"] = proof.confirm(body.runId, body.generation)
+        if receipt:
+            runtime.presentation_receipts.remember(body.requestId, receipt, result.get("newMarks", []))
     memory.schedule_index()
     return result
 

@@ -2,7 +2,7 @@ import {command} from "../../../contracts/commands";
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('./runtime',()=>({runtimeFetch:vi.fn()}));
 import {runtimeFetch} from './runtime';
-import {controlAttention,enterMeeting,leaveMeeting,meetingIdentity,meetingSnapshot,refreshAttention,resetMeetingClient,watchAttention} from './meetingClient';
+import {acknowledgePresentation,controlAttention,enterMeeting,leaveMeeting,meetingIdentity,meetingSnapshot,refreshAttention,resetMeetingClient,watchAttention} from './meetingClient';
 import type {PhoneChange} from '../../../contracts/phone';
 const fetch=vi.mocked(runtimeFetch);
 beforeEach(()=>{vi.useFakeTimers();resetMeetingClient();fetch.mockReset();});
@@ -257,5 +257,56 @@ describe('meeting continuity', () => {
     await expect(controlAttention('focus_on')).rejects.toThrow();
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("presentation recovery", () => {
+  beforeEach(async () => {
+    fetch.mockResolvedValueOnce(Response.json({leaseId:"presenting", epoch:2, expiresIn:15}));
+    await enterMeeting();
+    fetch.mockClear();
+  });
+
+  it("replays only the same acknowledgement after a lost post or response stream", async () => {
+    fetch.mockRejectedValueOnce(new TypeError("connection closed"));
+    fetch.mockImplementationOnce(async()=>new Response(new ReadableStream({
+      start(c){c.error(new DOMException("body interrupted","AbortError"));}
+    })));
+    fetch.mockResolvedValueOnce(Response.json({newMarks:["journal"]}));
+    const result = acknowledgePresentation("run","token",4,"completed","一条答复。");
+    await vi.advanceTimersByTimeAsync(1000);
+    await result;
+    const bodies=fetch.mock.calls.map(([,init])=>String(init?.body));
+    expect(bodies).toHaveLength(3);
+    expect(new Set(bodies).size).toBe(1);
+    expect(JSON.parse(bodies[0]).requestId).toBeTruthy();
+    expect(meetingIdentity()?.leaseId).toBe("presenting");
+  });
+
+  it("never retries stale presentation tokens", async () => {
+    fetch.mockResolvedValueOnce(Response.json({detail:"Presentation capability is stale"},{status:409}));
+    await expect(acknowledgePresentation("run","token",4,"resume","x")).rejects.toMatchObject({status:409});
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("abandons a pending retry when the player returns home", async () => {
+    fetch.mockResolvedValueOnce(new Response(null,{status:503})).mockResolvedValueOnce(new Response(null,{status:204}));
+    const rejection = expect(acknowledgePresentation("run","token",4,"stopped","x")).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(100);
+    await leaveMeeting();
+    await vi.advanceTimersByTimeAsync(1000);
+    await rejection;
+    expect(fetch.mock.calls.map(([address])=>address)).toEqual([command("session.presentation"),command("session.leave")]);
+    expect(meetingSnapshot().state).toBe("idle");
+  });
+
+  it("offers one explicit recovery action instead of looping on a broken connection",async()=>{
+    fetch.mockRejectedValue(new TypeError("offline"));
+    const rejection = expect(acknowledgePresentation("run","token",4,"resume","a")).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(16000);
+    await rejection;
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(meetingSnapshot().reason).toBe("disconnected");
   });
 });

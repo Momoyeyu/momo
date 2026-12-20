@@ -16,8 +16,9 @@ from ..core.plugin_host import PluginHost, HostError
 from .turn_queue import WebQueue, open_queue
 from . import activity_lifecycle, channel_ingress, delivery_ledger, phone_events
 from . import plugin_commands, qq_commands
-from .run_context import CoordinationError, current_run
+from .run_context import CoordinationError, PresentationBusy, current_run
 from .plugin_session import runtime as plugin_session
+from .presentation_receipts import PresentationReceipts
 from .qq_session import GroupAuthority, HostLifetime, QQSession, SessionPorts
 
 LEASE_SECONDS = 15
@@ -51,6 +52,7 @@ class Coordinator:
         self.phone_draft = None
         self.presentation = None
         self.paused_presentations = {}
+        self.presentation_receipts = PresentationReceipts()
         self.focus = False
         self.phone_paused = False
         self.interrupt_hold = False
@@ -389,6 +391,7 @@ class Coordinator:
             self._cancel_generation()
             self.presentation = None
             self.paused_presentations.clear()
+            self.presentation_receipts.clear()
             self.condition.notify_all()
         if self.host:
             result = self.host.request("revoke", {"activityEpoch": epoch, "reason": reason}, timeout=STOP_SECONDS + 2)
@@ -792,7 +795,7 @@ class Coordinator:
                     self._release_held()
             elif outcome == "resume":
                 if self.active or self.presentation:
-                    raise CoordinationError("Another activity owns attention; retry after it settles")
+                    raise PresentationBusy("Another activity owns attention; retry after it settles")
                 from .checkpoint import generation as current_generation
                 if current_generation() != generation:
                     self.paused_presentations.pop(token, None)

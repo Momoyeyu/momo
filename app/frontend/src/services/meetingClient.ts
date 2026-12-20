@@ -1,6 +1,11 @@
-import {resetStage, markReceipt} from "./stageActivity";
+import { resetStage, markReceipt } from "./stageActivity";
 import { command } from "../../../contracts/commands";
-import { retryDelay, transientMeetingError } from "./meetingRecovery";
+import {
+  PresentationBusy,
+  retryDelay,
+  transientMeetingError,
+  waitForRecovery,
+} from "./meetingRecovery";
 import { runtimeFetch } from "./runtime";
 import { observePhoneVersion, subscribePhoneChanges } from "./phoneEvents";
 
@@ -170,6 +175,12 @@ async function post(
       detail?: unknown;
     } | null;
     const detail = typeof body?.detail === "string" ? body.detail : "";
+    if (
+      path === "presentation" &&
+      response.status === 409 &&
+      detail === "presentation_busy"
+    )
+      throw new PresentationBusy("Another activity owns attention");
     const reason = /^Another window|meeting_owned/i.test(detail)
       ? "owned"
       : path === "heartbeat" && response.status === 409
@@ -317,7 +328,7 @@ export function enterMeeting(restore = false): Promise<Lease> {
       }
       observeLeaseVersion(data);
       write(lease);
-      resetStage(lease.leaseId, (data as {roomMarks?: unknown}).roomMarks);
+      resetStage(lease.leaseId, (data as { roomMarks?: unknown }).roomMarks);
       schedule(lease, version);
       publish({ state: "active", lease, attention: attentionOf(data) });
       return lease;
@@ -427,7 +438,8 @@ export function watchAttention() {
 
   // A laptop can wake before the document's suspended timers resume.
   const checkExpiry = () => {
-    if (snapshot.lease && snapshot.lease.expiresAt <= Date.now()) fail("expired");
+    if (snapshot.lease && snapshot.lease.expiresAt <= Date.now())
+      fail("expired");
   };
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", checkExpiry);
@@ -475,21 +487,47 @@ export async function acknowledgePresentation(
   owner = meetingIdentity(),
 ): Promise<void> {
   if (!owner) throw new MeetingError("unavailable");
-  const award = outcome === "completed" ? markReceipt(owner.leaseId) : undefined;
-  const response = await post("presentation", {
+  const award =
+    outcome === "completed" ? markReceipt(owner.leaseId) : undefined;
+  // Only this one receipt can be retried. Its identity survives both a lost
+  // HTTP response and a disconnect halfway through reading the response body.
+  const body = {
     ...owner,
     runId,
     token,
     generation,
     outcome,
     text,
-  });
-  if (award && response.body) {
-    const result = await response.json().catch(() => null);
-    if (result?.newMarks && meetingIdentity()?.leaseId === owner.leaseId)
-      award(result.newMarks);
-  } else {
-    void response.body?.cancel().catch(() => {});
+    requestId: crypto.randomUUID(),
+  };
+  const current = () => meetingIdentity()?.leaseId === owner.leaseId;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await post("presentation", body);
+      if (award && response.body) {
+        const result = await response.json();
+        if (result?.newMarks && current()) award(result.newMarks);
+      } else {
+        void response.body?.cancel().catch(() => {});
+      }
+      return;
+    } catch (error) {
+      if (
+        error instanceof PresentationBusy ||
+        !current() ||
+        !snapshot.lease ||
+        !transientMeetingError(error)
+      )
+        throw error;
+      const delay = retryDelay[attempt];
+      const remaining = snapshot.lease.expiresAt - Date.now();
+      if (delay === undefined || delay >= remaining) {
+        fail("disconnected", true);
+        throw error;
+      }
+      await waitForRecovery(delay);
+      if (!current()) throw error;
+    }
   }
 }
 export async function acquireReplay(

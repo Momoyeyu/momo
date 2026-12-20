@@ -8,6 +8,10 @@ class CoordinationError(RuntimeError):
     pass
 
 
+class PresentationBusy(CoordinationError):
+    """A paused reply still belongs to this lease, but cannot resume yet."""
+
+
 current_run: ContextVar[str] = ContextVar("coordinator_run", default="")
 
 

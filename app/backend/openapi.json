@@ -1499,6 +1499,19 @@
             "title": "Outcome",
             "type": "string"
           },
+          "requestId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
+          },
           "restore": {
             "default": false,
             "title": "Restore",

@@ -1,22 +1,44 @@
 /** The stage understands a small, closed vocabulary. Never copy tool payloads
  * (including names, arguments and returned text) into a component or log. */
-export const activityKinds = ["recall", "note", "clock", "sight", "tune", "tools", "letter", "play"] as const;
-export const phases = ["started", "found", "empty", "changed", "returned", "pending", "unconfirmed", "failed"] as const;
+export const activityKinds = [
+  "recall",
+  "note",
+  "clock",
+  "sight",
+  "tune",
+  "tools",
+  "letter",
+  "play",
+] as const;
+export const phases = [
+  "started",
+  "found",
+  "empty",
+  "changed",
+  "returned",
+  "pending",
+  "unconfirmed",
+  "failed",
+] as const;
 export const flags = ["journal", "tune", "sight", "tools", "play"] as const;
-export type Flag = typeof flags[number];
-export type ActivityKind = typeof activityKinds[number];
-export type Activity = {t:"tool_activity"; kind:ActivityKind; phase:typeof phases[number]};
+export type Flag = (typeof flags)[number];
+export type ActivityKind = (typeof activityKinds)[number];
+export type Activity = {
+  t: "tool_activity";
+  kind: ActivityKind;
+  phase: (typeof phases)[number];
+};
 
 export function readActivity(row: Record<string, unknown>): Activity | null {
-  const kind = activityKinds.find(value => row.kind === value);
-  const phase = phases.find(value => row.phase === value);
-  return kind && phase ? {t: "tool_activity", kind, phase} : null;
+  const kind = activityKinds.find((value) => row.kind === value);
+  const phase = phases.find((value) => row.phase === value);
+  return kind && phase ? { t: "tool_activity", kind, phase } : null;
 }
 
 export function readMarks(value: unknown): readonly Flag[] {
   if (!Array.isArray(value)) return [];
   const subset: unknown[] = value.slice(0, flags.length);
-  return flags.filter(mark => subset.includes(mark));
+  return flags.filter((mark) => subset.includes(mark));
 }
 
 type Stage = {
@@ -25,7 +47,7 @@ type Stage = {
   activity: Activity | null;
 };
 
-const empty: Stage = {marks:[],fresh:[],activity:null};
+const empty: Stage = { marks: [], fresh: [], activity: null };
 const subscribers = new Set<() => void>();
 let current = empty;
 let lease: string | undefined;
@@ -33,10 +55,14 @@ let run: string | undefined;
 let visible = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-export function stageSnapshot() { return current; }
+export function stageSnapshot() {
+  return current;
+}
 export function subscribeStage(notify: () => void) {
   subscribers.add(notify);
-  return () => { subscribers.delete(notify); };
+  return () => {
+    subscribers.delete(notify);
+  };
 }
 
 function publish(next: Stage) {
@@ -47,14 +73,15 @@ function publish(next: Stage) {
 }
 
 function clearTransient() {
-  if (current.activity || current.fresh.length) publish({...current, activity:null, fresh:[]});
+  if (current.activity || current.fresh.length)
+    publish({ ...current, activity: null, fresh: [] });
 }
 
 export function resetStage(owner?: string, marks?: unknown) {
   lease = owner;
   run = undefined;
   visible = false;
-  publish(owner ? {...empty, marks:readMarks(marks)} : empty);
+  publish(owner ? { ...empty, marks: readMarks(marks) } : empty);
 }
 
 export function beginActivity(id: string, owner?: string) {
@@ -66,12 +93,16 @@ export function beginActivity(id: string, owner?: string) {
 
 export function showActivity(id: string, event: Activity) {
   if (id !== run) return;
-  visible = true;
   // The Pi broker serializes tool dispatch. A result without its visible start
   // belongs to a hidden, interrupted or replaced operation.
-  if (event.phase !== "started" &&
-      (current.activity?.kind !== event.kind || current.activity.phase !== "started")) return;
-  publish({...current,activity:event});
+  if (
+    event.phase !== "started" &&
+    (current.activity?.kind !== event.kind ||
+      current.activity.phase !== "started")
+  )
+    return;
+  visible = true;
+  publish({ ...current, activity: event });
   if (event.phase !== "started") timer = setTimeout(clearTransient, 1350);
 }
 
@@ -92,11 +123,18 @@ export function hideActivity() {
 export function markReceipt(owner: string) {
   const expected = run;
   return (marks: unknown) => {
-    if (lease !== owner || !expected || run !== expected || !visible) return;
-    const fresh = readMarks(marks).filter(kind => !current.marks.includes(kind));
+    if (lease !== owner || !expected || run !== expected) return;
+    const fresh = readMarks(marks).filter(
+      (kind) => !current.marks.includes(kind),
+    );
     if (!fresh.length) return;
-    const earned = flags.filter(kind => current.marks.includes(kind) || fresh.includes(kind));
-    publish({marks:earned, fresh, activity:null});
+    const earned = flags.filter(
+      (kind) => current.marks.includes(kind) || fresh.includes(kind),
+    );
+    // A full receipt can arrive while viewing settings. Keep the ink in the
+    // notebook without starting a late animation when the player returns.
+    if (!visible) return publish({ ...empty, marks: earned });
+    publish({ marks: earned, fresh, activity: null });
     timer = setTimeout(clearTransient, 2850);
   };
 }

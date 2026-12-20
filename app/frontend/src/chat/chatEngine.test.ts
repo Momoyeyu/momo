@@ -2,6 +2,7 @@
 // 麦克风挂起/恢复语义、对话演出状态。
 // 外部依赖全部 mock：chatClient(SSE)、ttsClient、asrClient、capture、player、stage。
 
+import {PresentationBusy} from "../services/meetingRecovery";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../services/chatClient", () => ({
@@ -928,4 +929,32 @@ describe('QQ follow-ups', () => {
     expect(notify).toBeUndefined();
     eng.dispose();
   });
+});
+
+it.each(["stale", "busy"] as const)("only retries a paused reply while another operation still owns attention (%s)",async(reason)=>{
+  vi.useFakeTimers();
+  const {eng}=makeEngine();
+  vi.mocked(meetingIdentity).mockReturnValue({clientId:"test-client",leaseId:"test-lease"});
+  const present=vi.mocked(acknowledgePresentation);
+  present.mockResolvedValueOnce(undefined).mockRejectedValueOnce(
+    reason==="busy" ? new PresentationBusy() : Object.assign(new Error("stale"),{status:409}),
+  );
+  chatMock.mockImplementation(async function*(_text,signal){
+    yield {t:"sentence",no:0,text:"这一句等你回来。",cues:[],at:"t",runId:"held",eventId:"first",generation:8,presentationToken:"token"};
+    await untilAborted(signal);
+  });
+  try{
+    eng.sendText("hello");
+    eng.setSceneActive(false);
+    await vi.advanceTimersByTimeAsync(1);
+    eng.setSceneActive(true);
+    await vi.advanceTimersByTimeAsync(1800);
+    const outcomes=present.mock.calls.map(call=>call[3]);
+    expect(outcomes).toEqual(reason==="busy"?["stopped","resume","resume"]:["stopped","resume"]);
+    expect(interruptMock).not.toHaveBeenCalled();
+    if(reason==="stale"){
+      expect(eng.status).toBe("idle");
+      expect(eng.history).toHaveLength(0);
+    }else expect(eng.history.at(-1)?.text).toBe("这一句等你回来。");
+  } finally {eng.dispose();vi.useRealTimers();}
 });

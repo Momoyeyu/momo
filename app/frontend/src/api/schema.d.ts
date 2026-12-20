@@ -507,6 +507,8 @@ export interface components {
             leaseId?: string | null;
             /** Outcome */
             outcome: string;
+            /** Requestid */
+            requestId?: string | null;
             /**
              * Restore
              * @default false

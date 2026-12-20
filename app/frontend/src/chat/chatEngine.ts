@@ -7,6 +7,7 @@ import type {PerformanceCue} from "../stage/performanceTypes";
 import {getStage, type AvatarStage} from "../stage/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity, meetingSnapshot, subscribeMeeting} from "../services/meetingClient";
+import {PresentationBusy, transientMeetingError} from "../services/meetingRecovery";
 import {meetingGeneration} from "../services/onboardingClient";
 import {beginActivity, showActivity, hideActivity, endActivity} from "../services/stageActivity";
 import {meetingBookmarks} from "../features/meeting/bookmarks";
@@ -52,6 +53,8 @@ interface Turn extends TurnRequest, DisplayedTurn {
   receipts: DisplayReceipts;
   clock: DisplayClock;
   retry?: ReturnType<typeof setTimeout>;
+  finalizing?: Promise<void>;
+  discardRetried?: boolean;
   resuming: boolean;
   /** Gameplay continues offscreen. Its unseen commentary must never play on return. */
   silentGame: boolean;
@@ -445,9 +448,12 @@ export class ChatEngine {
       this.maybeFinish(turn);
       return;
     }
+    // All text is already visible when terminal acknowledgement begins.
+    // Hiding here must not send a second, contradictory pause for its token.
+    if (turn?.finished) return this.setPaused(hidden);
     if (hidden && turn?.presentationToken) {
       this.setPaused(true);
-      turn.receipts.suspend(turn, () => this.retry(turn, () => this.applyVisibility()));
+      turn.receipts.suspend(turn, reason => this.retirePresentation(turn, reason));
       return;
     }
     if (!hidden && turn?.receipts.suspended) {
@@ -496,8 +502,8 @@ export class ChatEngine {
         if (this.turn !== turn || !this.sceneActive || documentHidden() || turn.receipts.suspended) return;
         withStage(stage => stage.beginPerformance(turn.id));
         this.setPaused(false);
-      } catch {
-        // Another activity may temporarily own the presentation. Retry only that grant.
+      } catch (reason) {
+        if (!(reason instanceof PresentationBusy)) this.retirePresentation(turn, reason);
       } finally {
         turn.resuming = false;
         if (this.turn === turn && this.paused) this.applyVisibility();
@@ -505,9 +511,19 @@ export class ChatEngine {
     });
   }
 
+  /** The service refused this token. Retire the local drawing and sound,
+   * never stop the activity that may now own the server. */
+  private retirePresentation(turn: Turn, reason: unknown) {
+    if (this.turn !== turn) return;
+    void this.interruptNow(false);
+    this.applyVisibility();
+    this.events.onError(toError(reason));
+  }
+
   interrupt() {
     this.clearFollowUps();
     if (!this.turn) {
+      hideActivity();
       void this.stopReplay();
       this.player.stop();
       withStage(stage => stage.cancelPerformance());
@@ -552,6 +568,7 @@ export class ChatEngine {
       this.player.stop();
       return Promise.resolve();
     }
+    if (persist && turn.finalizing) return turn.finalizing;
     this.turn = null;
     turn.finished = true;
     turn.imageResult?.(false);
@@ -653,13 +670,13 @@ export class ChatEngine {
     turn.finished = true;
     turn.clock.stop();
     if (!turn.silentGame) this.ledger.publish(turn);
-    void this.releasePresentation(turn);
+    turn.finalizing = this.releasePresentation(turn);
   }
 
   private async releasePresentation(turn: Turn) {
     try {
       await turn.receipts.record(turn, true);
-      if (this.turn !== turn || (!turn.silentGame && (this.paused || turn.receipts.suspended))) return;
+      if (this.turn !== turn) return;
       await turn.receipts.present(turn, turn.silentGame ? "discarded" : "completed");
       if (this.turn !== turn) return;
       this.turn = null;
@@ -671,11 +688,17 @@ export class ChatEngine {
       this.advanceFollowUps();
     } catch (reason) {
       if (this.turn !== turn) return;
-      this.events.onError(toError(reason));
-      // Releasing a lost receipt is safe to retry. Re-executing a game decision is not.
-      this.retry(turn, () => this.maybeFinish(turn));
-    } finally {
-      if (this.turn === turn) turn.finished = false;
+      // A discarded game decision has no visible side effects and its release
+      // is idempotent. A stale terminal grant must never loop or resend chat.
+      if (turn.silentGame && !turn.discardRetried && transientMeetingError(reason) &&
+          meetingIdentity()?.leaseId === turn.owner?.leaseId) {
+        turn.discardRetried = true;
+        turn.finished = false;
+        turn.finalizing = undefined;
+        this.retry(turn, () => this.maybeFinish(turn));
+        return;
+      }
+      this.retirePresentation(turn, reason);
     }
   }
 

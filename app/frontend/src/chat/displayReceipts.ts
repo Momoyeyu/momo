@@ -74,7 +74,7 @@ export class DisplayReceipts {
   get suspended() { return this.stoppedToken !== undefined; }
 
   /** An incoming sentence may replace the token while the previous stop is queued. */
-  suspend(turn: ReceiptSource, retry: () => void) {
+  suspend(turn: ReceiptSource, failed: (reason:unknown) => void) {
     const {runId, presentationToken: token, generation, owner} = turn;
     if (!runId || !token || generation == null || this.stoppedToken === token) return;
     this.stoppedToken = token;
@@ -83,10 +83,9 @@ export class DisplayReceipts {
       .then(() => this.record(turn, true))
       .then(() => acknowledgePresentation(runId, token, generation, "stopped", text, owner))
       .catch(reason => {
-        this.error(reason);
         if (this.stoppedToken === token) {
           this.stoppedToken = undefined;
-          retry();
+          failed(reason);
         }
       });
   }
