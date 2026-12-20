@@ -1231,6 +1231,18 @@
             ],
             "title": "Plugin",
             "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "const": "minecraft",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
           }
         },
         "required": [
@@ -2145,6 +2157,26 @@
         "title": "SpeechIntent",
         "type": "object"
       },
+      "StopGame": {
+        "properties": {
+          "generation": {
+            "exclusiveMinimum": 0.0,
+            "title": "Generation",
+            "type": "integer"
+          },
+          "purpose": {
+            "const": "minecraft",
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "generation"
+        ],
+        "title": "StopGame",
+        "type": "object"
+      },
       "StoredMessage": {
         "description": "momo.db 里的一条会话消息（落库形态，不含指令）。\n\nrole 只会有两个值——begin_turn 写 user、append_sentence 写 assistant。",
         "properties": {
@@ -2245,6 +2277,18 @@
             ],
             "title": "Plugin",
             "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "const": "minecraft",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
           }
         },
         "title": "TargetQuery",
@@ -2607,6 +2651,32 @@
             ],
             "title": "Plugin",
             "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "const": "minecraft",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 32,
+                "pattern": "^[a-f0-9]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection"
           },
           "windowId": {
             "exclusiveMinimum": 0.0,
@@ -3919,6 +3989,23 @@
     "/api/computer/native/stop": {
       "post": {
         "operationId": "stop_api_computer_native_stop_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/StopGame"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -3927,6 +4014,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Stop"

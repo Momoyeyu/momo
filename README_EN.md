@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
 </p>
 
-The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or Minecraft, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or the optional Minecraft Fabric integration, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
 
 ## Start with “How was your day?”
 
@@ -46,7 +46,7 @@ momo has a consistent core personality, with room for shared experiences. We wan
 | **Memories you can shape** | View, edit, or delete memories, including little things she gets wrong. |
 | **Keep it, or take it with you** | Conversation history, saves, and data export / import for records you can restore. |
 | **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
-| **Play Minecraft together** | On macOS, let momo explore, gather, and build with your existing Minecraft Java 1.21.1 Fabric character. The desktop companion stays visible in fullscreen. |
+| **Play Minecraft together** | On macOS, select your running Minecraft Java window from the gamepad in chat and ask “What’s ahead?” No mod is required. Sharing starts in view-only mode. You can also allow brief steps, jumps and turns. |
 
 [Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), eight original instrumentals in their full album arrangements.
 
@@ -75,7 +75,7 @@ Conversations are sent to the model provider you choose. When speech synthesis i
 
 The detailed guides currently contain the Chinese originals. The website and application offer Chinese, English, and Japanese.
 
-Minecraft companion play was verified on macOS.
+[Minecraft guide](docs/usage/game-observation.md) · Game window mode works across Java versions and looks only on request. The optional Fabric integration adds sustained following, gathering and building on Java 1.21.1. The desktop companion can stay visible in fullscreen.
 
 ## Help make this place better
 

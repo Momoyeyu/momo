@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
+import { helpLinks } from '../../docs/.vitepress/theme/product-content.mjs'
 const evidence = process.env.MOMO_SITE_EVIDENCE || '.playwright-evidence'
 mkdirSync(evidence, { recursive: true })
-const helpPaths = ['help/getting-started', 'help/voice', 'help/data']
+const helpPaths = Object.values(helpLinks).map(path => path.slice(1))
 async function checkInternalLinks(page, request) {
   const origin = new URL(page.url()).origin
   const links = [...new Set(await page.locator('a[href]').evaluateAll(els => els.map(a => a.href)))]

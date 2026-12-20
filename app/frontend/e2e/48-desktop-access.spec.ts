@@ -47,3 +47,42 @@ test('desktop startup asks once, waits for system access, and saves the user dec
   await expect(page.locator('.intro-guide')).toBeVisible({timeout:20000});
   await expect(guide).toHaveCount(0);
 });
+
+test('a late system check cannot bring back the guide after Not now', async ({page, baseURL}) => {
+  await page.addInitScript(base => {
+    window.momoDesktop = {getRuntime: async () => ({baseUrl: base, token:'isolated-desktop-access'})};
+  }, baseURL!);
+  const release = Promise.withResolvers<void>();
+  const decisions: boolean[] = [];
+  await page.route('**/api/intro', r => r.fulfill({json:{phase:'setup', languageConfirmed:false, configurationValid:false}}));
+  await page.route('**/api/computer/access', r => r.fulfill({json:{available:true, granted:decisions.at(-1) ?? null, blocked:[]}}));
+  await page.route('**/api/computer/access/consent', r => {
+    decisions.push(r.request().postDataJSON().granted);
+    return r.fulfill({json:{granted:false, blocked:[]}});
+  });
+  const status = '**/api/computer/access/system';
+  await page.route(status, async r => {
+    await release.promise;
+    await r.fulfill({json:{screenPermission:true, inputPermission:false}});
+  });
+  const requested = page.waitForRequest(status);
+  const response = page.waitForResponse(status);
+  await page.goto('/');
+  const guide = page.getByRole('dialog', {name:'桌面访问', exact:true});
+  try {
+    await requested;
+    await guide.getByRole('button', {name:'稍后再说', exact:true}).click();
+    await expect(guide).toHaveCount(0);
+    await expect(page.locator('.intro-guide')).toBeVisible();
+    expect(decisions).toEqual([false]);
+  } finally {
+    release.resolve();
+  }
+  await (await response).finished();
+  await page.evaluate(() => new Promise<void>(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(guide).toHaveCount(0);
+  await page.locator('[data-intro=settings]').click({timeout:3000});
+  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
+  expect(decisions).toEqual([false]);
+});

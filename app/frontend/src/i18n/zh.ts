@@ -590,6 +590,21 @@ export const zh = {
     inUse: "使用中",
   },
   minecraft: {
+    window: {
+      connection: "连接方式", mode: "游戏窗口", fabric: "Fabric 增强",
+      about: "无需安装模组。momo 会按需把你选中的 Minecraft Java 窗口画面发给视觉模型。",
+      find: "查找游戏窗口", choose: "选择 Minecraft 窗口", empty: "没找到游戏窗口。请打开 Minecraft 后重试。",
+      control: "本次允许短时操作", viewAccess: "仅查看游戏画面", moveAccess: "查看画面和短时操作",
+      viewExample: "在本机对话里问「准星附近有什么？」",
+      moveExample: "试试说「向前走一步」，然后切回游戏。保持准星可见，动一下键鼠就能接手。",
+      focus: "请先退出专注模式，再共享游戏窗口。",
+      targetsError: "无法读取游戏窗口。请检查权限后重试。",
+      statusError: "暂时无法确认游戏的连接状态。",
+      startError: "无法连接。请确认游戏窗口仍然打开，然后重新选择。",
+      stopError: "未能确认停止，请检查连接后重试。",
+      fabricBusy: "正在共享游戏窗口。请先在聊天的手柄菜单中停止陪玩。",
+      fabricRequirements: "Fabric 增强需要 Minecraft Java 版 1.21.1、Java 21、Fabric、Fabric API 和 Baritone 1.11.3。其他版本可从聊天的手柄菜单选择「游戏窗口」。",
+    },
     installLabel: "连接模组", chooseInstall: "安装…", chooseUpdate: "更新…", bridgeDetected: "检测到已安装", installDone: "已安装，重启游戏后生效", packageVersion: "模组包版本 {version}", installConfirm: "安装", installError: "未能安装连接模组。请确认游戏实例目录及 Fabric 依赖后重试。",
    "reason": {"target": "目标已离开视野，请重新观察。", "source": "附近看不到所需资源，需要换个位置探索。", "path": "暂时找不到可行路线。", "tool": "需要先制作或获取合适的工具。", "materials": "材料、食物或交易物品不足。", "station": "需要确认当前工作站、配方或界面。", "inventory": "背包或光标空间不足，需先整理。", "connection": "活动或连接已失效，请重新确认现场。", "timeout": "等待太久仍未完成，momo 会重新评估。", "build": "施工受阻，momo 会调整站位或建造方案。", "retreat": "生命值过低，已先退到安全距离。", "condition": "目前无法确认等待条件，需要先查看环境。"}, "pausePlay": "暂停游玩", "resumePlay": "继续游玩", "currentGoal": "当前目标", "blockedHint": "这次操作受阻。momo 会结合现场和已有目标选择下一步。", "skill": {"wait": "等待", "gather": "持续采集", "pickup": "拾取", "waitFor": "等待加工", "trade": "交易", "navigate": "前往目的地", "follow": "跟随", "lookAt": "看向目标", "mine": "采集", "place": "放置", "interactBlock": "使用方块", "interactEntity": "交互", "attack": "战斗", "eat": "进食", "useItem": "使用物品", "inventory": "整理物品", "craft": "制作", "workstation": "使用工作站", "closeScreen": "关闭界面", "respawn": "重生", "plan": "执行计划", "rename": "物品命名", "selectItem": "准备物品", "placeNearby": "就近放置", "build": "连续建造", "waitUntil": "等待条件达成"}, "taskState": {"queued": "等待", "running": "进行中", "paused": "已暂停", "succeeded": "完成", "failed": "受阻", "cancelled": "已取消", "retreated": "已撤退"}, "play": "操控角色与世界交互", "existingHint": "连接你已打开的 Minecraft。需要当前实例安装 momo 模组并进入世界；停止陪玩不会关闭游戏。", "session": "当前游戏", "selectSession": "选择已打开的世界", "install": "安装／更新连接模组", "instancePath": "现有游戏实例文件夹", "remembered": "已记住账号。启动时将重新验证登录和 Minecraft 所有权。", "advancedResources": "高级：导入本地资源文件夹", "waitingLogin": "正在等待微软登录…", "loginExpired": "登录代码已过期，请重新登录。", "joinHint": "启动后进入游戏菜单。请手动加入指定服务器；世界字段填写维度 ID，例如 minecraft:overworld。其他世界不获授权。", "title": "Minecraft 陪玩", "description": "连接你已打开的游戏与当前角色。", "running": "运行中", "stopped": "已停止", "configure": "配置", "dismiss": "关闭", "requirements": "需要 Java 21、已校验本地资源、拥有 Minecraft 的微软账号、Boot 和视觉能力。", "resourcesReady": "资源已校验", "resourcesMissing": "资源尚未准备", "resources": "已准备的资源文件夹", "prepare": "准备资源", "signedOut": "未登录", "clientId": "微软公共客户端 ID", "clientHint": "使用自己注册的公共客户端 ID。不要粘贴密码或访问令牌。", "login": "使用微软账号登录", "deviceHint": "打开微软页面并输入此代码。", "checkLogin": "检查登录", "logout": "退出账号", "server": "允许的服务器（主机:端口）", "world": "允许的世界标识", "observe": "必须允许观察。授权仅适用于该账号、服务器和世界。", "chat": "允许聊天", "move": "允许移动", "start": "启动陪玩", "stop": "停止陪玩", "error": "连接未完成，请检查模组、当前世界和授权。", "refresh": "发现游戏", "permissions": "陪玩权限", "permissionsHint": "仅对本次连接的角色与世界生效。点击停止陪玩，或在本机对话中明确要求停止 Minecraft 陪玩，即可收回本次连接；不会关闭游戏。", "installHint": "选择你已有的 Fabric 游戏实例目录。安装后重启该游戏实例；不下载客户端或要求新账号。", "actualProgress": "实际进展"},
 };

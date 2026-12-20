@@ -73,8 +73,8 @@
   .help-page .help-breadcrumb{min-height:77px;gap:9px;font-size:11px}
   .help-page .help-index{position:static;padding:0;margin-bottom:37px}
   .help-page .help-index-title{margin-bottom:14px;font-size:12px}
-  .help-page .guide-navigation{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:0;gap:16px}
-  .help-page .guide-navigation a{display:flex;flex-direction:column;gap:5px;align-items:flex-start;padding:11px 0 15px;border-top:1px solid #49414d99;font-size:12px;line-height:1.7}
+  .help-page .guide-navigation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:0;gap:0 16px}
+  .help-page .guide-navigation a{display:flex;gap:8px;align-items:baseline;padding:12px 0;border-top:1px solid #49414d99;font-size:12px;line-height:1.7}
   .help-page .guide-navigation a[aria-current]{border-top-color:var(--accent)}
   .help-page .guide-number{font-size:11px}
   .help-page .back-home{display:none}

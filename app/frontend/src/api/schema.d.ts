@@ -435,6 +435,8 @@ export interface components {
              * @enum {string}
              */
             plugin: "computer" | "browser";
+            /** Purpose */
+            purpose?: "minecraft" | null;
         };
         /** OwnerAccountIn */
         OwnerAccountIn: {
@@ -711,6 +713,16 @@ export interface components {
             /** Scene */
             scene?: ("chat" | "morning" | "day" | "evening" | "night" | "intro" | "preview" | "replay") | null;
         };
+        /** StopGame */
+        StopGame: {
+            /** Generation */
+            generation: number;
+            /**
+             * Purpose
+             * @constant
+             */
+            purpose: "minecraft";
+        };
         /**
          * StoredMessage
          * @description momo.db 里的一条会话消息（落库形态，不含指令）。
@@ -762,6 +774,8 @@ export interface components {
              * @enum {string}
              */
             plugin: "computer" | "browser";
+            /** Purpose */
+            purpose?: "minecraft" | null;
         };
         /** TaskCommand */
         TaskCommand: {
@@ -918,6 +932,10 @@ export interface components {
              * @enum {string}
              */
             plugin: "computer" | "browser";
+            /** Purpose */
+            purpose?: "minecraft" | null;
+            /** Selection */
+            selection?: string | null;
             /** Windowid */
             windowId: number;
         };

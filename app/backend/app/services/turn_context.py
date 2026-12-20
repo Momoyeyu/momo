@@ -19,7 +19,12 @@ def build_turn_context(source, *, owner, plugin_context=None):
         from .computer import computer
         from .app_permissions import native_desktop
         visit = computer.pet_visit() if owner and native_desktop() else None
-        if visit:
+        from . import game_window
+        from .native_control import native_control
+        game=native_control.game_status() if owner else None
+        if game:
+            lines.append(game_window.direction("game.move" in game["permissions"]))
+        elif visit:
             if visit.observation:
                 lines.append("You are accompanying the player on their desktop. You receive no continuous video. "
                              "For questions about the visible desktop, call screen_observe and use the returned image. "

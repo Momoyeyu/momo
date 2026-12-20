@@ -26,7 +26,7 @@ export const copy = {
     ],
     startTitle: ['下一次见面，', '就从这里开始。'], startBody: ['momo v0.3.2 已发布。', '在 macOS 上聊聊今天，也可以一起玩 Minecraft。'], releases: '查看版本页面', guide: '阅读开始指南', releaseNote: ['macOS Apple Silicon · Windows x64 · Linux x64', 'K1 和 K2 为开发版预览。安装说明、校验值与签名状态见版本页面。'], tagline: '给日常，留一个说话的地方。', source: '源代码', credits: '素材与许可', copyright: '与您相处的每一天',
     creditsBody: '演示使用开发版 K1 和示例对白。K2 也已内置。公开版 v0.3.2 的画面不同。', assetSource: '角色、房间与字体来源', fonts: '字体：Noto Sans SC、Noto Sans JP、Nunito，按 SIL Open Font License 使用。', license: '许可',
-    back: '返回首页', helpNav: ['初次见面', '声音与语音', '备份与迁移'], helpNote: '', missing: '这一页还没有留下故事。',
+    back: '返回首页', helpNav: ['初次见面', '声音与语音', '备份与迁移', 'Minecraft'], helpNote: '', missing: '这一页还没有留下故事。',
   },
   en: {
     lang: 'en', title: 'momo · A little more familiar, every day', description: 'An AI companion with a face, a voice, and memories you can shape. A place to talk about your day.',
@@ -52,7 +52,7 @@ export const copy = {
     ],
     startTitle: ['Your next hello', 'can start here.'], startBody: ['momo v0.3.2 is here.', 'Say hello or play Minecraft together on macOS.'], releases: 'View releases', guide: 'Read the start guide', releaseNote: ['macOS Apple Silicon · Windows x64 · Linux x64', 'K1 and K2 are in the preview build. See release notes for installation, checksums and signing status.'], tagline: 'A place to talk about your day.', source: 'Source code', credits: 'Materials & licenses', copyright: 'For the days we spend together',
     creditsBody: 'The demo uses K1 and scripted dialogue. The preview build also includes K2. The artwork differs in v0.3.2.', assetSource: 'Character, room and font credits', fonts: 'Fonts: Noto Sans SC, Noto Sans JP, and Nunito, under the SIL Open Font License.', license: 'license',
-    back: 'Back to home', helpNav: ['Getting started', 'Voice', 'Backup & migration'], helpNote: 'These guides currently contain the original Chinese documentation. Navigation is available in your selected language.', missing: 'This page has no story yet.',
+    back: 'Back to home', helpNav: ['Getting started', 'Voice', 'Backup & migration', 'Minecraft'], helpNote: 'These guides currently contain the original Chinese documentation. Navigation is available in your selected language.', missing: 'This page has no story yet.',
   },
   ja: {
     lang: 'ja', title: 'momo · 少しずつ、お互いを知っていく', description: '姿と声があり、一緒に過ごした記憶を残せるAIのパートナー。日常を話せる場所。',
@@ -78,6 +78,6 @@ export const copy = {
     ],
     startTitle: ['次のはじめましてを、', 'ここから。'], startBody: ['momo v0.3.2 を公開しました。', 'macOS で会話や Minecraft を一緒に楽しめます。'], releases: 'リリースを見る', guide: 'はじめ方を読む', releaseNote: ['macOS Apple Silicon · Windows x64 · Linux x64', 'K1 と K2 は開発版のプレビューです。インストール手順・署名・チェックサムはリリース説明へ。'], tagline: '日常に、話せる場所を。', source: 'ソースコード', credits: '素材とライセンス', copyright: '一緒に過ごす日々に',
     creditsBody: '開発版の K1 とサンプル会話を収録しました。K2 も選べます。公開版 v0.3.2 とは画面が異なります。', assetSource: '立ち絵、部屋とフォントの出典', fonts: 'フォント：Noto Sans SC・Noto Sans JP・Nunito。SIL Open Font Licenseに基づき使用しています。', license: 'ライセンス',
-    back: 'ホームに戻る', helpNav: ['はじめ方', '音声', 'バックアップと移行'], helpNote: 'ガイド本文は現在、中国語の原文です。ナビゲーションは選択した言語で表示します。', missing: 'このページには、まだ物語がありません。',
+    back: 'ホームに戻る', helpNav: ['はじめ方', '音声', 'バックアップと移行', 'Minecraft'], helpNote: 'ガイド本文は現在、中国語の原文です。ナビゲーションは選択した言語で表示します。', missing: 'このページには、まだ物語がありません。',
   },
 }

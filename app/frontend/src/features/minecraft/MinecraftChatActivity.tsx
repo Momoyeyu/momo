@@ -1,6 +1,8 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useT} from '../../i18n';
+import {permissionRequestSnapshot} from '../../services/desktopPermissionGate';
+import {useGameWindowActive} from '../../services/minecraftClient';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import MinecraftCompanion from './MinecraftCompanion';
@@ -8,6 +10,7 @@ import '../../styles/plugin-library.css';
 
 export default function MinecraftChatActivity() {
  const t = useT();
+ const sharing = useGameWindowActive();
  const [open, setOpen] = useState(false);
  const trigger = useRef<HTMLButtonElement>(null);
  const panel = useRef<HTMLDivElement>(null);
@@ -20,9 +23,11 @@ export default function MinecraftChatActivity() {
  useEffect(() => {
   if (!open) return;
   const outside = (event: PointerEvent) => {
+   if (permissionRequestSnapshot()) return;
    if (event.target instanceof Node && !panel.current?.contains(event.target) && !trigger.current?.contains(event.target)) close();
   };
   const escape = (event: KeyboardEvent) => {
+   if (permissionRequestSnapshot() || panel.current?.querySelector('.sel.open')) return;
    if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); close();}
   };
   document.addEventListener('pointerdown', outside, true);
@@ -54,7 +59,7 @@ export default function MinecraftChatActivity() {
 
  const title = t('minecraft.title');
  return <>
-  <Button className={`tb tb-game tip${open ? ' is-active' : ''}`} aria-label={title} data-tip={title}
+  <Button className={`tb tb-game tip${open || sharing ? ' is-active' : ''}`} aria-label={title} data-tip={title}
     aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? 'chat-game-activity' : undefined}
     onClick={event => {trigger.current = event.currentTarget; setOpen(!open);}}><Icon name="gamepad"/></Button>
   {open && createPortal(<div id="chat-game-activity" ref={panel} className="chat-game-activity"

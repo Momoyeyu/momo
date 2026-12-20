@@ -12,6 +12,7 @@ test('help is generated from actual usage documents and shipped with the site', 
     assert.ok(value.startsWith('/help/'))
     const text = readFileSync(new URL(`../docs${value}.md`, import.meta.url), 'utf8')
     assert.ok(text.length > 300)
+    assert.doesNotMatch(text, /\]\((?:\.\/)?[\w-]+\.md(?:[)#])/, 'Local Markdown links must resolve to a guide route')
     assert.doesNotMatch(text, /github\.com\/Momoyeyu\/momo\/blob\/master|\]\(\.\.\//)
   }
   assert.equal(releaseUrl, 'https://github.com/Momoyeyu/momo/releases')

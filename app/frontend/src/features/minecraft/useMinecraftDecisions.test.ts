@@ -71,6 +71,15 @@ it("a burst of private-free hints bypasses the recent cache and sends one checke
   expect(send).toHaveBeenCalledOnce();
 });
 
+it("never sends Fabric decisions from a game window, even with a stale wake hint", async () => {
+  read.mockResolvedValue({ ...ready, mode: "window", permissions: ["game.observe", "game.move"] });
+  await start();
+  notify({ generation: 4, revision: 1 });
+  await advance(2100);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("a newer hint invalidates an in-flight read and only one trailing read can send", async () => {
   let resolve!: (value: unknown) => void;
   read.mockImplementationOnce(

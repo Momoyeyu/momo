@@ -62,7 +62,13 @@ export default function AppPermissions({ready, onGuideVisibility}: {
       if (signal.aborted) return;
       setPolicy(value);
       if (!value.available || value.granted === false) return;
-      if (value.granted === null) setGuide(true);
+      // A first decision opens the guide immediately. Its pending permission
+      // check may update the rows, but must never reopen a dismissed guide.
+      if (value.granted === null) {
+        setGuide(true);
+        await refreshSystem(signal);
+        return;
+      }
       const current = await refreshSystem(signal);
       if (!signal.aborted && (!current.screenPermission || !current.inputPermission)) setGuide(true);
     }).catch(showError);

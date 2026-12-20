@@ -16,37 +16,44 @@ import Hint from '../../ui/Hint';
 import Modal from '../../ui/Modal';
 import Select from '../../ui/Select';
 import Switch from '../../ui/Switch';
+import MinecraftWindow from './MinecraftWindow';
 
 type CompanionProps =
  | {mode:'settings';onDismiss:()=>void;onGameplayStarted:()=>void;packageVersion:string}
  | {mode:'activity';onDismiss?:()=>void;onGameplayStarted?:never;packageVersion?:never};
 export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,packageVersion}:CompanionProps){
- const t=useT(),enabled=useActivities().minecraft,meeting=useSyncExternalStore(subscribeMeeting,meetingSnapshot);
- const [busy,setBusy]=useState(false),[error,setError]=useState(false),[active,setActive]=useState(false);
+ const t=useT(),{minecraft:enabled,gameWindow}=useActivities(),meeting=useSyncExternalStore(subscribeMeeting,meetingSnapshot);
+ const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+ const [source,setSource]=useState<'window'|'fabric'>('window');
  const [sessions,setSessions]=useState<GameSession[]>([]),[selected,setSelected]=useState(''),[path,setPath]=useState('');
  const [installOpen,setInstallOpen]=useState(false),[choosing,setChoosing]=useState(false);
  const [installState,setInstallState]=useState<'idle'|'working'|'failed'>('idle');
  const [installed,setInstalled]=useState(false);
  const installLock=useRef(false);
  const pickFolder=window.momoDesktop?.chooseMinecraftInstance;
- const preferences=useSyncExternalStore(subscribe,getSettings).general;
+ const settings=useSyncExternalStore(subscribe,getSettings);
+ const preferences=settings.general;
  const game=useSyncExternalStore(subscribeMinecraft,minecraftSnapshot);
+ const windowActive=game?.active===true&&game.mode==='window';
+ const windowMode=mode==='activity'&&gameWindow&&(game?.active?windowActive:!enabled||source==='window');
+ const active=game?.active===true&&(windowMode||!windowActive);
  const gameplay=preferences.minecraftPlay===true;
  const mounted=useRef(false),operation=useRef(false),request=useRef<AbortController|null>(null);
  const read=useCallback(async(force=false)=>{
   request.current?.abort();
   const controller=new AbortController();request.current=controller;
   try{
-   const [status,list]=await Promise.all([
-    readMinecraftStatus(force),
-    readMinecraftSessions(controller.signal),
+   const [,list]=await Promise.all([
+    readMinecraftStatus(force,controller.signal),
+    windowMode?Promise.resolve({sessions:[]}):readMinecraftSessions(controller.signal),
    ]);
    if(!mounted.current||controller.signal.aborted)return;
-   setActive(Boolean(status.active));setSessions(list.sessions);
+   if(windowMode)setError(false);
+   setSessions(list.sessions);
    setSelected(value=>list.sessions.some(s=>s.id===value&&s.ready)?value:'');
   }catch(error){if(!controller.signal.aborted)throw error;}
   finally{if(request.current===controller)request.current=null;}
- },[]);
+ },[windowMode]);
  useEffect(()=>{
   mounted.current=true;
   const refresh=()=>{if(!operation.current&&!request.current)void read().catch(()=>{if(mounted.current)setError(true);});};
@@ -102,9 +109,22 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
  const body=<div className="extension-detail">
   <header className={`extension-detail-header${mode==='settings'?' settings-dialog-heading':''}`}>
    {mode==='settings'&&<DialogBackButton disabled={choosing} onClick={closeSettings}/>}
-   <div><h3>{t('minecraft.title')}</h3><span className="extension-detail-status">{t(active?'minecraft.running':'minecraft.stopped')}</span></div>
+   <div><h3>{t('minecraft.title')}</h3><span className="extension-detail-status">
+    {windowMode&&error?null:t(windowMode&&!game?'config.loading':active?'minecraft.running':'minecraft.stopped')}
+   </span></div>
    {mode!=='settings'&&onDismiss&&<button type="button" className="icon-btn" aria-label={t('minecraft.dismiss')} onClick={onDismiss}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
   </header>
+  {mode==='activity'&&gameWindow&&enabled&&!active&&<div className="minecraft-modes" role="group" aria-label={t('minecraft.window.connection')}>
+   {(['window','fabric'] as const).map(key=><Button key={key} variant="ghost" aria-pressed={source===key}
+     disabled={busy} onClick={()=>{setError(false);setSource(key);}}>
+     {t(key==='window'?'minecraft.window.mode':'minecraft.window.fabric')}
+   </Button>)}
+  </div>}
+  {windowMode?<MinecraftWindow key={windowActive?game.sessionId:meeting.lease?.leaseId} game={game}
+    enabled={!!game&&!error&&meeting.state==='active'&&!meeting.attention.focus} vision={settings.llm.vision===true}
+    busy={busy} onBusy={setBusy}
+    onStatusError={()=>setError(true)}/> : <>
+  {mode==='settings'&&windowActive&&<p className="extension-detail-notice">{t('minecraft.window.fabricBusy')}</p>}
   <section className="extension-detail-section">
    <FieldRow label={t('minecraft.session')} hint={t('minecraft.existingHint')}>
     {busy||active?<span>{current?`${current.playerName} · ${current.worldName||current.world}`:t(active?'minecraft.running':'minecraft.selectSession')}</span>:<Select value={selected} options={[{value:'',label:t('minecraft.selectSession')},...sessions.filter(s=>s.ready).map(s=>({value:s.id,label:`${s.playerName} · ${s.worldName||s.world}`}))]} onChange={setSelected}/>}
@@ -115,7 +135,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
    {(!active||mode==='settings')&&<><h4>{t('minecraft.permissions')} <Hint text={t('minecraft.permissionsHint')}/></h4>
    <FieldRow label={t('minecraft.play')}><Switch title={t('minecraft.play')} on={preferences.minecraftPlay===true} onChange={value=>updateGeneral({minecraftPlay:value})} disabled={busy||active}/></FieldRow></>}
    <div className="extension-detail-actions">
-    {(!active||mode==='settings')&&<Button disabled={!enabled||busy||active||!current?.ready||meeting.state!=='active'} onClick={()=>void run(start)}>{t('minecraft.start')}</Button>}
+    {(!active||mode==='settings')&&<Button disabled={!enabled||busy||active||windowActive||!current?.ready||meeting.state!=='active'} onClick={()=>void run(start)}>{t('minecraft.start')}</Button>}
     {active&&game?.permissions?.includes('game.modify')&&<Button variant="ghost" disabled={busy} onClick={()=>void run(()=>controlMinecraftTask(game.generation,game.paused?'resume':'pause'))}>{t(game.paused?'minecraft.resumePlay':'minecraft.pausePlay')}</Button>}
     {(active||mode==='settings')&&<Button variant="ghost" disabled={busy||!active} onClick={()=>void run(stopMinecraft)}>{t('minecraft.stop')}</Button>}
    </div>
@@ -126,6 +146,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
    {game.tasks.filter(task=>minecraftTaskVisible(task.state,task.reason,task.skill)).slice(-3).map(task=><div className="game-task" key={task.taskId}><span>{t(`minecraft.skill.${task.progress?.action?.skill||task.progress?.skill||task.skill}`)}</span><span>{t(minecraftTaskStateKey(task.state,task.reason))}</span>{['failed','cancelled'].includes(task.state)&&<Hint text={t(minecraftFailureKey(task.reason))}/>}</div>)}
   </section>}
   {mode==='settings'&&<section className="extension-detail-section minecraft-install">
+   {gameWindow&&<p className="extension-detail-notice">{t('minecraft.window.fabricRequirements')}</p>}
    <FieldRow label={t('minecraft.installLabel')} hint={t('minecraft.installHint')}>
     {(installed||sessions.length>0)&&<span className="extension-detail-status" role="status">
      {t(installed?'minecraft.installDone':'minecraft.bridgeDetected')}
@@ -135,8 +156,10 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
     </Button>
    </FieldRow>
   </section>}
+  </>}
   {meeting.state!=='active'&&<p className="extension-detail-notice">{t('computer.requiresBoot')}</p>}
-  {error&&<p role="alert" className="extension-detail-notice">{t('minecraft.error')}</p>}
+  {windowMode&&meeting.attention.focus&&!active&&<p className="extension-detail-notice">{t('minecraft.window.focus')}</p>}
+  {error&&<p role="alert" className="extension-detail-notice">{t(windowMode?'minecraft.window.statusError':'minecraft.error')}</p>}
  </div>;
  if(mode==='activity')return body;
  return <>

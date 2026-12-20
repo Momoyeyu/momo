@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="プロジェクトのコード：MITライセンス"></a>
 </p>
 
-現在のデスクトップソースには、日本語・英語・中国語のスクロール式設定画面があります。「設定 → カスタム → Mod ライブラリ」で QQ や Minecraft を導入したり、音楽や背景、[立ち絵の Mod](docs/development/portraits.md) を読み込んだりできます。デスクトップとブラウザーの権限は「操作」にあります。これらの変更は次のデスクトップリリースに含まれます。 [公式 Mod](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+現在のデスクトップソースには、日本語・英語・中国語のスクロール式設定画面があります。「設定 → カスタム → Mod ライブラリ」で QQ や Minecraft の Fabric 拡張を導入したり、音楽や背景、[立ち絵の Mod](docs/development/portraits.md) を読み込んだりできます。デスクトップとブラウザーの権限は「操作」にあります。これらの変更は次のデスクトップリリースに含まれます。 [公式 Mod](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
 
 ## 「今日はどうだった？」から始めよう
 
@@ -46,7 +46,7 @@ momoには一貫した核となる性格があり、一緒に過ごした経験�
 | **自分で選べる記憶** | 記憶を確認・編集・削除し、間違って覚えた小さなことも修正できます。 |
 | **残すこと、持ち出すこと** | 会話履歴、セーブとロード、データの書き出し・読み込みで、復元できる記録を。 |
 | **あなたらしい過ごし方** | 開発版では「設定 → カスタム」で K1 と K2 を切り替えられます。画面と会話の言語は個別に選べます。 |
-| **Minecraft で一緒に遊ぶ** | macOS では許可した Minecraft Java 1.21.1 Fabric のキャラクターで momo が探索・採集・建築を行います。全画面でもデスクトップの momo を表示できます。 |
+| **Minecraft で一緒に遊ぶ** | macOS ではチャットのゲームパッドから起動中の Minecraft Java のウィンドウを選び、「前に何が見える？」と聞けます。MOD は不要です。初期設定は閲覧のみで、短い移動やジャンプ、視点操作も許可できます。 |
 
 [『Phase & Presence』を聴く](https://momoyeyu.github.io/momo/ja/#soundtrack)。全8曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
 
@@ -75,7 +75,7 @@ Apple Silicon 搭載の Mac、Windows 11 x64、Linux Mint 22.3 x64 で動作を�
 
 詳しいガイド本文は現在、中国語の原文です。ウェブサイトとアプリは、中国語・英語・日本語に対応しています。
 
-Minecraft の同伴プレイは macOS で実機確認済みです。
+[Minecraft の遊び方](docs/usage/game-observation.md) · ウィンドウ共有は複数の Java 版に対応し、必要なときだけ画面を確認します。継続的な追従、採集や建築には Java 1.21.1 向けの Fabric 拡張が使えます。全画面でもデスクトップの momo を表示できます。
 
 ## ここを、一緒に育てる
 

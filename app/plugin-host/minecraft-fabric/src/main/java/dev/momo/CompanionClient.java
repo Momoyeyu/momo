@@ -42,6 +42,13 @@ public final class CompanionClient implements ClientModInitializer {
  public static void physicalButton(int button,boolean down){if(instance!=null)instance.physicalKeys.button(button,down);}
  public static void physicalInput(){if(instance!=null&&controlling()){instance.physicalAt=System.currentTimeMillis();instance.physicalTakeover=true;}}
  public static boolean physicalTakeoverPending(){return instance!=null&&instance.physicalTakeover;}
+ public static boolean acceptsStride(MinecraftClient client) {
+  var owner=instance;
+  return owner!=null && !owner.physicalTakeover && !owner.pauseBarrier.isPaused()
+      && client.world!=null && owner.taskWorldInstance==client.world && client.player!=null
+      && client.isWindowFocused() && client.currentScreen==null && client.player.isAlive()
+      && owner.tasks.acceptsInput(System.nanoTime()/1000000);
+ }
  public static boolean ownsCurrentScreen(){return instance!=null&&instance.ownsScreen(MinecraftClient.getInstance());}
  private boolean ownsScreen(MinecraftClient c){return c.currentScreen!=null&&(c.currentScreen==ownedScreen||requestedInventoryScreen(c)||survival.acceptsScreen(c.currentScreen)||tasks.active()&&tasks.acceptsScreen(c.currentScreen));}
  private boolean requestedInventoryScreen(MinecraftClient c){
@@ -54,6 +61,9 @@ public final class CompanionClient implements ClientModInitializer {
  private void takeover(MinecraftClient c){physicalTakeover=false;tasks.stop("manual_takeover");tasks.notice("manual_takeover");release(c,true);ownedScreen=null;pauseBarrier.pause(physicalAt);tasks.pause();restorePhysicalKeys(c);}
  private void restorePhysicalKeys(MinecraftClient c){
   for(var binding:c.options.allKeys){
+   // Replaying a held physical click would toggle these a second time.
+   if((binding==c.options.sprintKey && c.options.getSprintToggled().getValue()) ||
+      (binding==c.options.sneakKey && c.options.getSneakToggled().getValue()))continue;
    var key=net.minecraft.client.util.InputUtil.fromTranslationKey(binding.getBoundKeyTranslationKey());
    var kind=switch(key.getCategory()){
     case KEYSYM -> dev.momo.task.PhysicalInputState.Kind.KEY;
@@ -75,7 +85,8 @@ public final class CompanionClient implements ClientModInitializer {
  private record CapturedReply(JsonObject body,ObservationFrame frame){}
  public void onInitializeClient() {
   instance=this;
-  GameSkills.turnPolicy(); // Verify the tiny local model before the first in-world action.
+  GameSkills.turnPolicy();
+  BaritoneNavigator.strideAvailable(); // Verify both local policies before entering a world.
   String token = System.getProperty("momo.bridge.token", "");
   if (token.length() < 32) token = java.util.UUID.randomUUID().toString()+java.util.UUID.randomUUID();
   final String sessionToken = token;
@@ -124,6 +135,10 @@ public final class CompanionClient implements ClientModInitializer {
    java.nio.file.Files.deleteIfExists(rendezvous);
    java.nio.file.Files.createFile(rendezvous,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
    java.nio.file.Files.writeString(rendezvous,gson.toJson(discovery));
+   ClientTickEvents.START_CLIENT_TICK.register(client->{
+    // Process physical takeover before vanilla samples the next movement.
+    if(physicalTakeover)takeover(client);
+   });
    ClientTickEvents.END_CLIENT_TICK.register(this::tick);
    net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.CHAT.register((message,signed,sender,params,received)->{
     var c=MinecraftClient.getInstance();
@@ -213,6 +228,7 @@ public final class CompanionClient implements ClientModInitializer {
     result.addProperty("observationProtocol",1);
     result.addProperty("entityObservationProtocol",1);
     result.addProperty("turnPolicy",GameSkills.turnPolicy());
+    result.addProperty("stridePolicy",BaritoneNavigator.strideAvailable()?"local":"planner");
     result.addProperty("navigation",BaritoneNavigator.available());result.addProperty("navigationBackend","baritone-1.11.3");
     result.add("skills",gson.toJsonTree(GameSkills.NAMES));result.add("skillDefinitions",dev.momo.task.SkillArguments.contract());
    }

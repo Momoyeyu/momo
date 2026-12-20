@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Apply a bounded climbing or placement stance without toggling player bindings. */
+/** Apply one owned movement or stance at the point of vanilla input sampling. */
 @Mixin(KeyboardInput.class)
 public abstract class PlacementInputMixin extends Input {
  @Inject(method="tick",at=@At("RETURN"))
@@ -18,6 +18,7 @@ public abstract class PlacementInputMixin extends Input {
   var client=MinecraftClient.getInstance();
   if(!CompanionClient.controlling()||CompanionClient.physicalTakeoverPending()||
      !client.isWindowFocused()||client.currentScreen!=null)return;
+  GameSkills.applyStride(this,slowDown?factor:1f);
   if(GameSkills.sneaksForPlacement())sneaking=true;
   GameSkills.holdRung(this);
  }

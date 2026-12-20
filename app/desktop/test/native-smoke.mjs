@@ -233,7 +233,10 @@ try {
   const intro = await (await api("/api/intro")).json();
   assert.equal(intro.phase, "setup");
   const access = page.getByRole("dialog", { name: "桌面访问", exact: true });
-  await expect(access).toBeVisible();
+  // A mounted title can still be behind the startup curtain. Desktop access
+  // is requested only once startup has released the actual game controls.
+  await expect(page.locator("#startup")).toHaveCount(0, { timeout: 30000 });
+  await expect(access).toBeVisible({ timeout: 15000 });
   const passiveStatus = await api("/api/computer/access/system");
   if (passiveStatus.ok) {
     const { screenPermission, inputPermission } = await passiveStatus.json();
@@ -401,8 +404,18 @@ c.commit()`,
   await expect.poll(async () => (await lastVisit())?.observation).toBe(false);
   await page.getByRole("button", { name: "返回 chat", exact: true }).click();
   await enterDesktop();
-  const screenStatus = await (await api("/api/computer/access/system")).json();
+  const screenCheck = await api("/api/computer/access/system");
+  assert.equal(screenCheck.status, 200);
+  const screenStatus = await screenCheck.json();
+  assert.equal(typeof screenStatus.screenPermission, "boolean");
   await page.getByRole("button", { name: "允许本次观察", exact: true }).click();
+  // The helper has up to 12 seconds to answer a screen precheck. Wait for
+  // its outcome before checking the native mode and the visit receipt.
+  const observation = page.getByRole("dialog", {
+    name: "允许 momo 查看屏幕？",
+    exact: true,
+  });
+  await expect(observation).toHaveCount(0, { timeout: 15000 });
   if (!screenStatus.screenPermission) {
     const rows = page.locator(".desktop-permission-row");
     await expect(rows).toHaveCount(1);
@@ -435,11 +448,12 @@ c.commit()`,
   );
   async function enterGrantedPet() {
     await enterDesktop();
-    if (
-      !(await (await api("/api/computer/access/system")).json())
-        .screenPermission
-    )
-      await companion();
+    // The same session already measured screen access. A second probe here
+    // would race the application's own check and double the helper load.
+    if (!screenStatus.screenPermission) await companion();
+    await expect(page.locator("html")).toHaveClass(/desktop-pet/, {
+      timeout: 15000,
+    });
   }
   const reminder = page.getByRole("dialog", { name: "桌面访问", exact: true });
   await page.addLocatorHandler(reminder, async () => {

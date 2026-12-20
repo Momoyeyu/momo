@@ -589,6 +589,21 @@ export const ja: Dict = {
     inUse: "使用中",
   },
   minecraft: {
+    window: {
+      connection: "接続方法", mode: "ゲームウィンドウ", fabric: "Fabric 拡張",
+      about: "MOD は不要です。必要なときに、選んだ Minecraft Java のウィンドウ画像だけを視覚モデルに送ります。",
+      find: "ゲームウィンドウを探す", choose: "Minecraft のウィンドウを選択", empty: "ゲームが見つかりません。Minecraft を開いて、もう一度お試しください。",
+      control: "今回だけ短い操作を許可", viewAccess: "ゲーム画面の閲覧のみ", moveAccess: "画面の閲覧と短い操作",
+      viewExample: "この端末のチャットで「照準の近くに何がある？」と聞いてみましょう。",
+      moveExample: "「一歩進んで」と頼んでゲームに戻り、照準を表示してください。キーやマウスで操作を取り戻せます。",
+      focus: "集中モードを終了してからゲーム画面を共有してください。",
+      targetsError: "ウィンドウを取得できません。権限を確認してもう一度お試しください。",
+      statusError: "ゲームの接続状態を確認できません。",
+      startError: "接続できません。ゲームが開いていることを確認し、ウィンドウを選び直してください。",
+      stopError: "共有の停止を確認できません。接続を確認してもう一度お試しください。",
+      fabricBusy: "先にチャットのゲームパッドメニューでウィンドウの共有を停止してください。",
+      fabricRequirements: "Fabric 拡張には Minecraft Java 版 1.21.1、Java 21、Fabric、Fabric API、Baritone 1.11.3 が必要です。ほかのバージョンではチャットのゲームパッドメニューから「ゲームウィンドウ」を選べます。",
+    },
     installLabel: "接続 MOD", chooseInstall: "導入…", chooseUpdate: "更新…", bridgeDetected: "導入済み MOD を検出", installDone: "導入済み。ゲームを再起動してください。", packageVersion: "MOD パッケージ版 {version}", installConfirm: "導入", installError: "接続 MOD を導入できませんでした。インスタンスのフォルダーと Fabric の依存関係を確認してください。",
    "reason": {"target": "対象が見えなくなりました。もう一度確認します。", "source": "近くに必要な資源が見えません。別の場所を探索します。", "path": "通れる経路が見つかりません。", "tool": "適切な道具を作るか手に入れる必要があります。", "materials": "素材、食料、または取引アイテムが足りません。", "station": "作業台、レシピ、現在の画面を確認します。", "inventory": "持ち物を整理するかカーソルを空にしてください。", "connection": "活動または接続が切れました。状況を確認してください。", "timeout": "時間がかかりすぎたため、momo が方針を見直します。", "build": "建築が行き詰まりました。momo が立ち位置や計画を見直します。", "retreat": "体力が少ないため、安全な距離まで退きました。", "condition": "ここでは待機条件を確認できません。先に周囲を確認します。"}, "pausePlay": "プレイを一時停止", "resumePlay": "プレイを再開", "currentGoal": "現在の目標", "blockedHint": "操作が行き詰まりました。momo が実際の状況と目標から次の行動を考えます。", "skill": {"wait": "待機", "gather": "資源を集める", "pickup": "拾う", "waitFor": "加工を待つ", "trade": "取引", "navigate": "移動", "follow": "追従", "lookAt": "対象を見る", "mine": "採集", "place": "設置", "interactBlock": "ブロックを使う", "interactEntity": "交流", "attack": "戦闘", "eat": "食事", "useItem": "アイテムを使う", "inventory": "持ち物を整理", "craft": "クラフト", "workstation": "作業台", "closeScreen": "画面を閉じる", "respawn": "リスポーン", "plan": "計画を実行", "rename": "名前を変更", "selectItem": "アイテムを準備", "placeNearby": "近くに設置", "build": "建築", "waitUntil": "条件を待つ"}, "taskState": {"queued": "待機", "running": "実行中", "paused": "一時停止", "succeeded": "完了", "failed": "行き詰まり", "cancelled": "キャンセル", "retreated": "退避済み"}, "play": "プレイヤー操作とワールドへの干渉", "existingHint": "起動中の Minecraft に接続します。そのインスタンスに momo MOD を導入してワールドに入ってください。停止してもゲームは終了しません。", "session": "現在のゲーム", "selectSession": "開いているワールドを選択", "install": "接続 MOD を導入・更新", "instancePath": "既存のゲームインスタンスフォルダー", "remembered": "アカウントを記憶しています。起動時にログインと Minecraft の所有権を再確認します。", "advancedResources": "詳細：ローカル資源をインポート", "waitingLogin": "Microsoft ログインを待っています…", "loginExpired": "ログインコードの有効期限が切れました。再度ログインしてください。", "joinHint": "起動後はゲームメニューが開きます。指定サーバーへ手動で参加してください。ワールド欄は minecraft:overworld などのディメンション ID です。他のワールドでは操作できません。", "title": "Minecraft コンパニオン", "description": "開いているゲームと現在のキャラクターに接続します。", "running": "実行中", "stopped": "停止中", "configure": "設定", "dismiss": "閉じる", "requirements": "Java 21、検証済みローカル資源、Minecraft を所有する Microsoft アカウント、Boot と視覚機能が必要です。", "resourcesReady": "資源を検証済み", "resourcesMissing": "資源の準備が必要", "resources": "準備済み資源フォルダー", "prepare": "資源を準備", "signedOut": "未ログイン", "clientId": "Microsoft 公開クライアント ID", "clientHint": "自身で登録した公開クライアント ID を使用してください。パスワードやトークンを貼り付けないでください。", "login": "Microsoft でログイン", "deviceHint": "Microsoft のページを開き、このコードを入力します。", "checkLogin": "ログインを確認", "logout": "ログアウト", "server": "許可するサーバー（ホスト:ポート）", "world": "許可するワールド ID", "observe": "観察は必須です。許可はこのアカウント、サーバー、ワールドに限定されます。", "chat": "チャットを許可", "move": "移動を許可", "start": "コンパニオンを起動", "stop": "コンパニオンを停止", "error": "接続できませんでした。MOD、現在のワールド、権限を確認してください。", "refresh": "ゲームを探す", "permissions": "プレイの権限", "permissionsHint": "このキャラクターとワールドだけが対象です。「陪伴を停止」を押すか、ローカルの会話で Minecraft の陪伴停止を明示的に頼むと接続を解除します。ゲームは終了しません。", "installHint": "既存の Fabric インスタンスのフォルダーを選び、ゲームを再起動してください。新しいクライアントやアカウントは不要です。", "actualProgress": "確認できた進展"},
 };

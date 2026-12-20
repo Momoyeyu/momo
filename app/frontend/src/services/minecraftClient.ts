@@ -30,6 +30,8 @@ export type GoalEvidence = {
 };
 export type GameStatus = {
   active: boolean;
+  mode?: "window" | "fabric";
+  windowTitle?: string;
   sessionId?: string | null;
   generation: number;
   permissions?: string[];
@@ -85,8 +87,12 @@ export function subscribeMinecraftDecisions(listener: (hint: MinecraftDecisionWa
     return () => {}; // A disconnect during preload registration must leave polling intact.
   }
 }
+export const gameWindowActive = () => snapshot?.active === true && snapshot.mode === "window";
+export const useGameWindowActive = () =>
+  useSyncExternalStore(subscribeMinecraft, gameWindowActive, () => false);
 const controlGeneration = () =>
-  snapshot?.active && snapshot.permissions?.includes("game.modify") ? snapshot.generation : null;
+  snapshot?.active && snapshot.mode !== "window" && snapshot.permissions?.includes("game.modify")
+    ? snapshot.generation : null;
 export const useMinecraftControlGeneration = () =>
   useSyncExternalStore(subscribeMinecraft, controlGeneration, () => null);
 
@@ -139,6 +145,25 @@ export function readMinecraftStatus(force = false, signal?: AbortSignal): Promis
   return waitForStatus(read.promise, signal, () => {
     if (--read.readers === 0) read.controller.abort();
   });
+}
+
+/** Keep the stop control current when the player closes the panel or stops sharing in chat. */
+export function watchSharedGameWindow() {
+  const controller = new AbortController();
+  const refresh = () => {
+    if (!gameWindowActive()) return;
+    // The open panel may have just refreshed the same state.
+    const remaining = 3000 - (Date.now() - last);
+    if (remaining > 0) {
+      timer = setTimeout(refresh, remaining);
+      return;
+    }
+    void readMinecraftStatus(false, controller.signal).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted && gameWindowActive()) timer = setTimeout(refresh, 3000);
+    });
+  };
+  let timer = setTimeout(refresh, 3000);
+  return () => { clearTimeout(timer); controller.abort(); };
 }
 
 export function readMinecraftSessions(signal?: AbortSignal) {

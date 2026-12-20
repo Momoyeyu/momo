@@ -223,10 +223,20 @@ def react(
             "memory_add", "memory_update", "memory_delete",
         }]
 
+    # A release must not broaden the rest of this turn to the desktop. A new
+    # binding belongs to the next player request, even if tool names overlap.
+    game_generation = native_control.game_generation()
+
+    def window_scope_changed():
+        return game_generation != native_control.game_generation()
+
     def declarations():
-        return capability.declarations(ext_tools, source=source, base=base_tools, restricted=intro.restricted(),
-                                       game_event=game_event, observation_only=observation_only,
-                                       local_settings=local_preferences and runtime.owns_local_run(rid))
+        rows=capability.declarations(ext_tools, source=source, base=base_tools, restricted=intro.restricted(),
+                                     game_event=game_event, observation_only=observation_only,
+                                     local_settings=local_preferences and runtime.owns_local_run(rid))
+        if window_scope_changed() or (game_generation is not None and not (direct_owner and player_text)):
+            return [row for row in rows if row["function"]["name"] not in computer_tools.NAMES]
+        return rows
 
     tools = declarations()
     targets = (minecraft.entity_targets(player_text if direct_owner else "")
@@ -423,6 +433,7 @@ def react(
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
         name = call["function"]["name"]
         if (ack_only or observation_only or released or game_yielded or presenter.interrupted or cancelled(refresh=True)
+                or (name in computer_tools.NAMES and window_scope_changed())
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")

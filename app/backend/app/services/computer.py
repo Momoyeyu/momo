@@ -86,7 +86,8 @@ class Computer:
         policy_version, blocked = permissions.screen_filter()
 
         def validate():
-            if self.pet_visit() != visit or not visit.observation or activity_lifecycle.occupied("minecraft"):
+            if (self.pet_visit() != visit or not visit.observation or activity_lifecycle.occupied("minecraft")
+                    or activity_lifecycle.game_window_active()):
                 raise ComputerError('computer.revoked')
             if observation.require_local(runtime) != run_id:
                 raise ComputerError('computer.revoked')
@@ -143,7 +144,7 @@ class Computer:
         from .activities import require_enabled
         try: require_enabled('computer')
         except ValueError as error: raise ComputerError(str(error)) from None
-        if activity_lifecycle.occupied("minecraft"):
+        if activity_lifecycle.occupied("minecraft") or activity_lifecycle.game_window_active():
             raise ComputerError('computer.attention')
         cfg = state.load()['settings']['llm']
         if (not runtime.started or runtime.mode != 'meeting' or runtime.focus

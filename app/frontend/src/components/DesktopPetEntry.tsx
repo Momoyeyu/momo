@@ -2,6 +2,8 @@ import {useEffect, useRef, useState} from 'react';
 import {useT} from '../i18n';
 import {currentRoute} from '../router';
 import {meetingIdentity} from '../services/meetingClient';
+import {readMinecraftStatus} from '../services/minecraftClient';
+import {gameWindowInUse} from '../services/minecraftWindow';
 import {setDesktopMode} from '../services/desktopWindow';
 import {checkDesktopPermissions, openPermissionRequest, clearPermissionRequest, type PermissionRequest} from '../services/desktopPermissionGate';
 import {readDesktopAccess} from '../features/desktop/permissions';
@@ -9,7 +11,7 @@ import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 
-export default function DesktopPetEntry() {
+export default function DesktopPetEntry({gameWindow = false}: {gameWindow?: boolean}) {
   const t = useT();
   const [choice, setChoice] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,13 +32,20 @@ export default function DesktopPetEntry() {
     const switchMode = async (observe: boolean) => {
       if (!current()) return;
       setChoice(false);
-      try { await setDesktopMode('pet', observe); }
+      try { await setDesktopMode('pet', observe && !gameWindowInUse()); }
       catch { if (current()) setError('window'); }
     };
     setBusy(true);
     setError(null);
     try {
       if (selected === 'companion') { await switchMode(false); return; }
+      if (gameWindow) {
+        // Carry only the selected game window into the pet. Never extend it to the desktop.
+        if (gameWindowInUse()) { await switchMode(false); return; }
+        const game = await readMinecraftStatus(true);
+        if (!current()) return;
+        if (game.active && game.mode === 'window') { await switchMode(false); return; }
+      }
       if (selected === undefined) {
         const policy = await readDesktopAccess();
         if (!current()) return;
