@@ -324,3 +324,40 @@ test('a heartbeat racing revocation cannot extend a different epoch', async t =>
   assert.equal(host.paused, true);
   assert.equal(host.lastHeartbeat, now);
 });
+
+
+test('MCP list notifications during initialization converge without a stale catalog or a second connection', async t => {
+  const {req,host}=await setup(t);
+  const cfg={id:'sample',type:'mcp',transport:'stdio',command:process.execPath,
+    args:[fileURLToPath(new URL('./fixtures/mcp-server.mjs',import.meta.url)), 'during-list']};
+  await req('plugins.configure',{plugins:[cfg]});
+  for(let i=0;i<50 && !(await req('plugins.listTools')).tools.some(v=>v.originalName==='new');i++)await wait(10);
+  assert.ok((await req('plugins.listTools')).tools.some(v=>v.name==='sample__new'));
+  assert.ok(host.plugins.get('sample').connected);
+});
+
+test('MCP catalog pages share a single deadline, even when each response is fast enough alone',async t=>{
+  const {McpSession}=await import('../src/core/mcp/session.mjs');
+  const session=new McpSession({connectTimeoutMs:200},{onClose(){},onCatalogChanged(){}});
+  let elapsed=10;
+  t.mock.method(performance,'now',()=>elapsed);
+  const budgets=[];
+  session.client.listTools=async (_,options)=>{
+    budgets.push(options.timeout); elapsed+=110;
+    return {tools:[], nextCursor:budgets.length<4 ? String(budgets.length) : undefined};
+  };
+  await assert.rejects(session.listTools(), {code:'MCP_CATALOG'});
+  assert.deepEqual(budgets,[200,90]);
+});
+
+test('MCP refuses ambiguous routes before issuing a command',async t=>{
+  const {req,host,permit}=await setup(t);
+  const calls=[];
+  for(const [id,tool] of [['a','b__c'],['a__b','c']]){
+    host.plugins.set(id,{id,enabled:true,connected:true,config:{type:'mcp'},tools:[{name:tool}],
+      controllers:new Set(),mcp:{close:async()=>{}, callTool:async()=>{calls.push(id);return {content:[]};}}});
+  }
+  await assert.rejects(req('plugins.callTool',{name:'a__b__c',permit:permit()}),{code:'TOOL_UNAVAILABLE'});
+  assert.deepEqual(calls,[]);
+  assert.equal(host.commands.size,0);
+});

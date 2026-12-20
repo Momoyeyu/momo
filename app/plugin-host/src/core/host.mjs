@@ -397,6 +397,7 @@ export class PluginHost {
         if (config.type === 'qq') await this.connectChannel(plugin);
         if (this.closed || !plugin.enabled) fail('CLOSED', 'Plugin was stopped during startup');
         plugin.connected = true;
+        if (plugin.catalogDirty) void plugin.refreshCatalog();
         this.toolVersion++;
       } catch {
         plugin.enabled = false;
@@ -637,26 +638,40 @@ export class PluginHost {
       this.toolVersion++;
       this.event('tools.changed', { version: this.toolVersion, pluginId: plugin.id });
     };
+    const current = () => !this.closed && plugin.enabled && plugin.mcp === session &&
+      this.plugins.get(plugin.id) === plugin && !plugin.closePending;
+    // Remember notifications delivered during the initial list. Later bursts
+    // share one read and a trailing refresh, so a slow old reply cannot win.
+    plugin.refreshCatalog = async () => {
+      if (!current()) return;
+      plugin.catalogDirty = true;
+      if (!plugin.connected || plugin.refreshing) return;
+      plugin.refreshing = true;
+      try {
+        while (plugin.catalogDirty && current() && plugin.connected) {
+          plugin.catalogDirty = false;
+          const tools = await session.listTools();
+          if (!current() || !plugin.connected) return;
+          plugin.tools = tools;
+          publish();
+        }
+      } catch { /* Keep the last complete catalog when the provider is unavailable. */ }
+      finally { plugin.refreshing = false; }
+    };
     const session = new McpSession(plugin.config, {
       onClose: () => {
-        if (plugin.mcp !== session || !plugin.connected) return;
+        if (plugin.mcp !== session) return;
+        plugin.catalogClosed = true;
+        if (!plugin.connected) return;
         plugin.connected = false;
         plugin.tools = [];
         publish();
       },
-      onCatalogChanged: async () => {
-        const current = () => plugin.connected && plugin.enabled && plugin.mcp === session;
-        if (!current()) return;
-        try {
-          const tools = await session.listTools();
-          if (!current()) return;
-          plugin.tools = tools;
-          publish();
-        } catch { /* Keep the cached catalog usable if the provider rejects a refresh. */ }
-      },
+      onCatalogChanged: plugin.refreshCatalog,
     });
     plugin.mcp = session;
     plugin.tools = await session.connect();
+    if (plugin.catalogClosed) fail('CLOSED', 'MCP closed during discovery');
   }
 
   listTools() {
@@ -672,8 +687,10 @@ export class PluginHost {
 
   async callTool({ name, arguments: args = {}, permit, configurationFingerprint }) {
     this.checkPermit(permit);
-    const plugin = [...this.plugins.values()].find(item => item.enabled && item.connected && item.tools.some(tool => `${item.id}__${tool.name}` === name));
-    if (!plugin) fail('TOOL_UNAVAILABLE', 'Tool is disabled or unavailable');
+    const routes = [...this.plugins.values()].filter(item => item.enabled && item.connected &&
+      item.tools.some(tool => `${item.id}__${tool.name}` === name));
+    if (routes.length !== 1) fail('TOOL_UNAVAILABLE', 'Tool is disabled, unavailable or ambiguous');
+    const [plugin] = routes;
     if (plugin.config.bindingFingerprint && plugin.config.bindingFingerprint !== configurationFingerprint) fail('STALE_CONFIG', 'Tool configuration has changed');
     const originalName = plugin.tools.find(tool => `${plugin.id}__${tool.name}` === name).name;
     const command = this.beginCommand(permit, 'mcp');

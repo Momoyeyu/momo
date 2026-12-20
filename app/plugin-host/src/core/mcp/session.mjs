@@ -45,22 +45,24 @@ export class McpSession {
 
   async connect() {
     this.transport = transportFor(this.config);
-    await this.client.connect(this.transport, {
-      timeout: timeout(this.config.connectTimeoutMs ?? this.config.timeoutMs),
-    });
-    return this.listTools();
+    const budget = timeout(this.config.connectTimeoutMs ?? this.config.timeoutMs);
+    const deadline = performance.now() + budget;
+    await this.client.connect(this.transport, {timeout: budget});
+    return this.listTools(deadline);
   }
 
-  async listTools() {
+  async listTools(deadline = performance.now() + timeout(this.config.connectTimeoutMs ?? this.config.timeoutMs)) {
     const tools = [];
     const cursors = new Set();
-    const deadline = timeout(this.config.connectTimeoutMs ?? this.config.timeoutMs);
     let cursor;
     do {
-      const page = await this.client.listTools(cursor ? { cursor } : {}, { timeout: deadline });
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) fail('MCP_CATALOG', 'Tool discovery timed out');
+      const page = await this.client.listTools(cursor ? { cursor } : {}, { timeout: Math.ceil(remaining) });
+      if (performance.now() >= deadline) fail('MCP_CATALOG', 'Tool discovery timed out');
       tools.push(...page.tools);
       cursor = page.nextCursor;
-      if (tools.length > 512 || (cursor && cursors.has(cursor)) || cursors.size > 50) {
+      if (tools.length > 512 || (cursor && (cursors.has(cursor) || cursors.size >= 49))) {
         fail('MCP_CATALOG', 'MCP tool catalog exceeds supported size');
       }
       if (cursor) cursors.add(cursor);
