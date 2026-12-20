@@ -11,10 +11,14 @@ interface Utterance {
   releaseFirst?: () => void;
   sampleRate?: number;
   received: boolean;
+  firstAudioGrace: number;
   done: boolean;
 }
 
 export const AUDIO_GRACE_MS = 1500;
+// IndexTTS must finish a whole WAV before the first PCM can reach the player.
+// Limit the wait after subtitle reveal. Playback, errors and cancellation still wake it immediately.
+const INDEX_GRACE_MS = 12_000;
 
 /** Synthesize ahead, but feed the player only in subtitle order. One queue per turn. */
 export class SpeechQueue {
@@ -36,6 +40,7 @@ export class SpeechQueue {
     cancelWarmup();
     const item: Utterance = {
       controller: new AbortController(), chunks: [], received: false, done: false,
+      firstAudioGrace: tts.engine === 'index-tts' ? INDEX_GRACE_MS : AUDIO_GRACE_MS,
     };
     this.items.set(index, item);
     // Preserve first-audio priority without serializing all subsequent synthesis.
@@ -91,12 +96,16 @@ export class SpeechQueue {
     if (!paused) this.flush();
   }
 
-  /** Wait briefly for the first PCM after full reveal, then retire that request. */
+  get firstAudioGrace() {
+    return this.items.get(this.current)?.firstAudioGrace ?? AUDIO_GRACE_MS;
+  }
+
+  /** Wait for first PCM after full reveal, then retire that request. */
   state(fullyVisibleMs: number): "silent" | "waiting" | "playing" | "drained" {
     const item = this.items.get(this.current);
     if (!item) return "silent";
     if (item.received) return item.done && !this.output.playing ? "drained" : "playing";
-    if (!item.done && fullyVisibleMs < AUDIO_GRACE_MS) return "waiting";
+    if (!item.done && fullyVisibleMs < item.firstAudioGrace) return "waiting";
     this.retire(this.current);
     return "silent";
   }

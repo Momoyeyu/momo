@@ -16,7 +16,7 @@ import {DisplayReceipts} from "./displayReceipts";
 import {Microphone} from "./microphone";
 import {dwellMs, sentencePauseMs} from "./pacing";
 import {HistoryReplay} from "./replay";
-import {AUDIO_GRACE_MS, SpeechQueue} from "./speech";
+import {SpeechQueue} from "./speech";
 import {advanceSubtitle, appendSubtitle, revealFrame, seenText} from "./subtitles";
 import {consumeTurn, type TurnRequest} from "./turnStream";
 
@@ -543,7 +543,7 @@ export class ChatEngine {
     const elapsed = Math.max(0, now - disp.doneAt);
     const audio = speech.state(elapsed);
     if (audio === "playing") return; // Synthesis completion or device drain wakes the next frame.
-    if (audio === "waiting") return clock.schedule(AUDIO_GRACE_MS - elapsed);
+    if (audio === "waiting") return clock.schedule(speech.firstAudioGrace - elapsed);
     if (audio === "silent" && item.length) {
       const remaining = dwellMs(sentenceSpeed, item.length) - elapsed;
       if (remaining > 0) return clock.schedule(remaining);

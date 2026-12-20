@@ -2,8 +2,9 @@ import {afterEach, expect, it, vi} from "vitest";
 import {streamSpeech} from "../services/ttsClient";
 import {AUDIO_GRACE_MS, SpeechQueue} from "./speech";
 
+const fixture = vi.hoisted(() => ({engine: "gpt-sovits"}));
 vi.mock("../lib/store", () => ({
-  getSettings: () => ({tts:{url:"http://speech.test",voice:"test"},general:{lang:"zh",chatLang:"zh"}}),
+  getSettings: () => ({tts:{engine:fixture.engine,url:"http://speech.test",indexUrl:"http://index.test",voice:"test"},general:{lang:"zh",chatLang:"zh"}}),
 }));
 vi.mock("../i18n", () => ({resolveChatLang: () => "zh"}));
 vi.mock("../services/ttsClient", () => ({streamSpeech: vi.fn()}));
@@ -21,6 +22,7 @@ function holdNextStream() {
 }
 
 afterEach(() => {
+  fixture.engine = "gpt-sovits";
   output.playing = false;
   vi.resetAllMocks();
 });
@@ -56,6 +58,46 @@ it("prefetches after first audio without playing future samples or changing samp
   queue.pause(false);
   expect(output.push).toHaveBeenCalledTimes(3);
   expect(error).not.toHaveBeenCalled();
+});
+
+it("keeps a complete-WAV request alive while the streaming engine would have retired it", async () => {
+  fixture.engine = "index-tts";
+  const complete = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Full WAV");
+  // A settings change must not change the deadline of an existing request.
+  fixture.engine = "gpt-sovits";
+  expect(queue.firstAudioGrace).toBe(12_000);
+  expect(queue.state(5500)).toBe("waiting");
+  const request = speech.mock.calls[0][1];
+  request.onSampleRate?.(22050);
+  request.onChunk(Uint8Array.of(12, 1));
+  output.playing = true;
+  complete();
+  await Promise.resolve();
+  expect(queue.state(5600)).toBe("playing");
+  expect(output.push).toHaveBeenCalledOnce();
+  expect(changed).toHaveBeenCalledOnce();
+  output.playing = false;
+  expect(queue.state(5601)).toBe("drained");
+  queue.clear();
+});
+
+it("still bounds IndexTTS waits and drops cancelled audio", () => {
+  fixture.engine = "index-tts";
+  for (const cancel of [false, true]) {
+    const complete = holdNextStream();
+    const queue = new SpeechQueue(output, changed, error);
+    queue.enqueue(0, "Late WAV");
+    const request = speech.mock.calls.at(-1)![1];
+    expect(queue.state(queue.firstAudioGrace - 1)).toBe("waiting");
+    if (cancel) queue.clear();
+    expect(queue.state(cancel ? 0 : 12_000)).toBe("silent");
+    expect(request.signal?.aborted).toBe(true);
+    request.onChunk(Uint8Array.of(4, 5));
+    complete();
+  }
+  expect(output.push).not.toHaveBeenCalled();
 });
 
 it("releases a stalled first request and ignores samples that arrive after the grace deadline", async () => {
