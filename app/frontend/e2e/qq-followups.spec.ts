@@ -1,18 +1,31 @@
 import {test,expect} from './fixtures';
-import {bootChat} from './helpers';
+import {bootChat,readState,writeState,useStateRestore} from './helpers';
 import {mockEnabledMod,openModSettings} from './mod-fixtures';
 import {phoneEvents} from './phoneEvents';
 
+test.afterEach(useStateRestore());
+
 test('QQ drafts follow the active mobile turn without interrupting, opening the phone or reordering',async ({page,request})=>{
+  const state=await readState(request);
+  const {general}=state.settings as {general:Record<string,unknown>};
+  Object.assign(general,{phonePresentation:'auto',showStatus:true});
+  await writeState(request,state);
   const events=await phoneEvents(page,request);
   const submissions:string[]=[];
   let interrupts=0;
-  let active=true;
+  let active=false;
+  const signal=()=>active?{runId:'remote',source:'qq',phase:'sending',peerId:'20002'}:null;
+  await page.route('**/api/phone?**',route=>route.fulfill({json:{
+    ...events.version,
+    apps:[{id:'momo-qq',provider:'qq',name:'QQ',enabled:true,pending:active?1:0}],
+    accountKey:'qq-test',pending:active?1:0,conversations:[],messages:[],operations:[],
+    hasMore:false,nextBefore:null,activity:signal(),
+  }}));
   await page.route('**/api/meeting',async route=>{
     const response=await route.fetch();
     const original=await response.json();
     await route.fulfill({json:{...original,busy:active,
-      activity:active?{runId:'remote',source:'qq',phase:'sending'}:null}});
+      activity:signal()}});
   });
   await page.route('**/api/chat/interrupt',route=>{ interrupts++;return route.fulfill({status:204}); });
   await page.route('**/api/chat',route=>{
@@ -20,6 +33,8 @@ test('QQ drafts follow the active mobile turn without interrupting, opening the 
     return route.fulfill({contentType:'text/event-stream',body:'data: {"t":"done"}\n\n'});
   });
   await bootChat(page);
+  await expect(page.locator('.phone-toggle')).toHaveAttribute('aria-expanded','false');
+  active=true;
   await events.changed('activity');
   await expect(page.locator('.chat-phone-status')).toBeVisible();
   const input=page.locator('.input-row input');
@@ -35,6 +50,14 @@ test('QQ drafts follow the active mobile turn without interrupting, opening the 
   await events.changed('activity');
   await expect.poll(()=>submissions).toEqual(['first','second']);
   expect(interrupts).toBe(0);
+  await page.locator('.phone-toggle').click();
+  await page.locator('.phone-app[data-app=clock]').click();
+  await expect(page.locator('.phone-dial-trigger')).toBeVisible();
+  active=true;
+  await events.changed('activity');
+  await expect(page.locator('.chat-phone-status')).toBeVisible();
+  await expect(page.locator('.phone-dial-trigger')).toBeVisible();
+  await expect(page.locator('.phone-toggle')).toHaveAttribute('aria-expanded','true');
 });
 
 test('owner editing shows the matching native name in place and ignores stale responses',async({page,request},info)=>{
