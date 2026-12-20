@@ -458,10 +458,15 @@ export class PluginHost {
     return { pluginId, source, scope: 'current_turn', sections: plugin.channel.promptContext(peerId) };
   }
 
-  ackChannel({ pluginId, accountId, inboxId }) {
+  ackChannel({ pluginId, accountId, inboxId, inboxIds }) {
     const plugin = this.plugins.get(pluginId);
-    if (!plugin?.channel || plugin.config.accountId !== accountId || !opaque(inboxId)) fail('INPUT', 'Unknown channel inbox acknowledgement');
-    return plugin.channel.ack(inboxId);
+    if (!plugin?.channel || plugin.config.accountId !== accountId) fail('INPUT', 'Unknown channel inbox acknowledgement');
+    if (inboxIds === undefined && opaque(inboxId)) return plugin.channel.ack(inboxId);
+    if (inboxId !== undefined || !Array.isArray(inboxIds) || !inboxIds.length ||
+        inboxIds.length > 128 || !inboxIds.every(opaque)) fail('INPUT', 'Invalid channel acknowledgement batch');
+    let acknowledged = 0;
+    for (const id of inboxIds) if (plugin.channel.ack(id).acknowledged) acknowledged++;
+    return { acknowledged };
   }
 
   async sendChannel({ pluginId, accountId, peerId, text, policyRevision, permit }) {

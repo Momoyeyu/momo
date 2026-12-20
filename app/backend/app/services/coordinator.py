@@ -65,6 +65,7 @@ class Coordinator:
         self.worker_thread = None
         self.controls = {}
         self._plugin_configuration = plugin_commands.PluginConfiguration()
+        self.inbox_acks = channel_ingress.InboxAcks()
         self.qq = QQSession(SessionPorts(
             condition=self.condition, transition=self.transition, stop_timeout=STOP_SECONDS,
             host_lifetime=self._qq_host_lifetime, group_authority=self._qq_group_authority,
@@ -145,7 +146,7 @@ class Coordinator:
     def close(self):
         self.stop_inbox()
         with self.condition:
-            workers = (*self.qq.withdraw(), self.worker_thread)
+            workers = (*self.qq.withdraw(), self.inbox_acks.withdraw(), self.worker_thread)
             self.mode = "paused"
             self.owner = None
             self.presentation = None
@@ -208,11 +209,16 @@ class Coordinator:
             if data.get("source") == "qq":
                 request = origin_request or getattr(self.host, "request", None)
                 self.schema()
-                review = channel_ingress.record_qq(data, self.enqueue)
+                try:
+                    review = channel_ingress.record_qq(data, self.enqueue)
+                except channel_ingress.InboxFull:
+                    # Backpressure is local to this event. The host keeps it
+                    # pending and redelivers; never unwind the RPC reader.
+                    return
                 if review is not None:
                     self.qq.schedule_review(review)
                 if data.get("inboxId") and request:
-                    channel_ingress.acknowledge_qq(data, request)
+                    self.inbox_acks.submit(data, request)
             elif self.virtual_enabled and data.get("source") == "virtual":
                 channel_ingress.record_virtual(data, self.enqueue)
         elif name == "host.paused":
@@ -254,7 +260,7 @@ class Coordinator:
                 display_text=display_text, qq_metadata=qq_metadata,
             )
             if row is None:
-                raise CoordinationError("Message inbox is full; please retry later")
+                raise channel_ingress.InboxFull("Message inbox is full; please retry later")
             self.condition.notify_all()
         return row
 
@@ -584,13 +590,17 @@ class Coordinator:
         return delivery_ledger.has_started_command()
 
     def prepare_local(self, client, lease):
-        """The local player's words interrupt phone work, without another LLM."""
+        """Reserve the next turn without cancelling work already admitted to QQ."""
         self.require_meeting(client, lease)
         with self.condition:
+            if self.activity and (self.activity["source"] == "qq" or self.activity.get("toolSource") == "qq"):
+                # The incoming local request holds a FIFO ticket while QQ settles.
+                # interrupt_hold would silently revoke the online turn's remaining sends.
+                return
             self.interrupt_hold = True
-            phone_active = bool(self.activity and (self.activity["source"] != "meeting" or self.activity.get("toolSource") == "qq")) or self._external_running()
+            unsettled = self._external_running()
             self._release_held()
-        if phone_active:
+        if unsettled:
             with self.transition:
                 try:
                     self._revoke("local_interruption")
@@ -879,6 +889,7 @@ class Coordinator:
             with self.condition:
                 self.restoring = True
                 self.qq.withdraw()
+                self.inbox_acks.withdraw()
                 self.mode = "stopping"
             try:
                 self._revoke("data_maintenance")
@@ -903,7 +914,7 @@ class Coordinator:
                 self._expire()
                 available = (
                     self.mode == "meeting" and not self.restoring
-                    and not self.active and not self.presentation
+                    and not self.active and not self.presentation and not self.queue
                     and not self.focus and not self.phone_paused and not self.interrupt_hold
                 )
                 if available and not intro.restricted():

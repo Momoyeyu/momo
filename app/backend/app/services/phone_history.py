@@ -72,71 +72,89 @@ def replies_for_runs(account, identity, peers):
 
 
 def _recent(account, identity):
+    # Skip from one peer to the next in qq_contact_messages. A group-by MAX
+    # visits every message, even when they all belong to the same conversation.
     return db.query("""
-        WITH latest AS (
-            SELECT peer_id, MAX(seq) AS newest FROM inbox
+        WITH RECURSIVE contacts(peer) AS (
+            SELECT min(peer_id) FROM inbox
             WHERE source='qq' AND account_id=:account AND self_id=:identity
-            GROUP BY peer_id ORDER BY newest DESC LIMIT :limit
+            UNION ALL
+            SELECT (SELECT min(peer_id) FROM inbox
+                    WHERE source='qq' AND account_id=:account AND self_id=:identity AND peer_id>contacts.peer)
+            FROM contacts WHERE peer IS NOT NULL
+        ), latest AS MATERIALIZED (
+            SELECT (SELECT max(seq) FROM inbox
+                    WHERE source='qq' AND account_id=:account AND self_id=:identity AND peer_id=contacts.peer) AS newest
+            FROM contacts WHERE peer IS NOT NULL ORDER BY newest DESC LIMIT :limit
         )
         SELECT i.peer_id,i.text,i.display_text,i.attachments,i.qq_metadata,i.at
-        FROM latest l JOIN inbox i ON i.seq=l.newest
-        ORDER BY l.newest DESC
+        FROM latest l JOIN inbox i ON i.seq=l.newest ORDER BY l.newest DESC
     """, {"account": account, "identity": identity, "limit": MAX_CONVERSATIONS})
 
 
 def _latest_replies(account, identity, latest):
-    # A group can have no replies. Bound the newest-first pass, then look
-    # up unresolved peers through their own inbox instead of scanning chat.
     if not latest:
         return {}
     rows = db.query("""
-        WITH recent AS MATERIALIZED (
-            SELECT run_id, seq FROM messages WHERE role='assistant' AND visible=1
-            ORDER BY seq DESC LIMIT ?
-        )
-        SELECT i.peer_id, r.run_id, MAX(r.seq) FROM recent r
-        CROSS JOIN inbox i INDEXED BY qq_inbox_lookup ON i.run_id=r.run_id
-        WHERE i.source='qq' AND i.account_id=? AND i.self_id=? GROUP BY i.peer_id
-    """, (MAX_CONVERSATIONS * 2, account, identity))
-    requested = {row["peer_id"] for row in latest}
-    runs = {peer: run_id for peer, run_id, _ in rows if peer in requested}
-    missing = list(requested.difference(runs))
-    if missing:
-        # SQLite returns the run_id from the same row as the sole MAX(seq).
-        rows = db.query("""
-            SELECT i.peer_id, m.run_id, MAX(m.seq) FROM inbox i INDEXED BY qq_contact_messages
-            CROSS JOIN messages m INDEXED BY messages_run ON m.run_id=i.run_id
-            WHERE i.source='qq' AND i.account_id=? AND i.self_id=?
-              AND i.peer_id IN (SELECT value FROM json_each(?))
-              AND m.role='assistant' AND m.visible=1 GROUP BY i.peer_id
-        """, (account, identity, json.dumps(missing)))
-        runs.update({peer: run_id for peer, run_id, _ in rows})
-    return runs
+        SELECT value AS peer, (
+            SELECT run_id FROM inbox
+            WHERE source='qq' AND account_id=? AND self_id=? AND peer_id=value
+              AND qq_reply_seq IS NOT NULL ORDER BY qq_reply_seq DESC LIMIT 1
+        ) AS run FROM json_each(?)
+    """, (account, identity, json.dumps([row["peer_id"] for row in latest])))
+    return {peer: run for peer, run in rows if run is not None}
 
 
 def _outgoing(history, conversations, account, identity, peer, before):
+    # A busy group must not evict the last private send or its receipt. Skip
+    # between peers in the partial index and read only their most recent text.
+    scope = {"account": account, "identity": identity, "limit": MAX_CONVERSATIONS}
     for row in db.query("""
-        SELECT command_id,payload,at FROM outbox
-        WHERE status IN ('completed','delivered') ORDER BY at DESC LIMIT 100
-    """):
-        payload = json.loads(row["payload"])
-        key, text = payload.get("peerId"), payload.get("displayText")
-        if not key or not text or (payload.get("accountId"), payload.get("selfId")) != (account, identity):
-            continue
+        WITH RECURSIVE contacts(peer) AS (
+            SELECT min(json_extract(payload,'$.peerId')) FROM outbox
+            WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+              AND json_extract(payload,'$.accountId')=:account AND json_extract(payload,'$.selfId')=:identity
+            UNION ALL
+            SELECT (SELECT min(json_extract(payload,'$.peerId')) FROM outbox
+                    WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+                      AND json_extract(payload,'$.accountId')=:account AND json_extract(payload,'$.selfId')=:identity
+                      AND json_extract(payload,'$.peerId')>contacts.peer)
+            FROM contacts WHERE peer IS NOT NULL
+        )
+        SELECT peer, substr(json_extract(payload,'$.displayText'),1,120) AS preview, at
+        FROM contacts JOIN outbox o ON o.rowid=(
+            SELECT rowid FROM outbox WHERE status IN ('completed','delivered')
+              AND json_extract(payload,'$.displayText')!='' AND json_extract(payload,'$.accountId')=:account
+              AND json_extract(payload,'$.selfId')=:identity AND json_extract(payload,'$.peerId')=contacts.peer
+            ORDER BY at DESC LIMIT 1
+        )
+        ORDER BY at DESC LIMIT :limit
+    """, scope):
+        key = row["peer"]
         existing = conversations.get(key)
         if not existing or row["at"] >= existing["_at"]:
             conversations[key] = {"id": key, "pending": existing["pending"] if existing else 0,
-                                  "preview": text[:120], "_at": row["at"]}
-        if key == peer and before is None:
-            history.outgoing.append({"id": row["command_id"], "text": text, "direction": "out",
+                                  "preview": row["preview"], "_at": row["at"]}
+
+    if peer and before is None:
+        for row in db.query("""
+            SELECT command_id,json_extract(payload,'$.displayText') AS body,at FROM outbox
+            WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+              AND json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.selfId')=?
+              AND json_extract(payload,'$.peerId')=? ORDER BY at DESC LIMIT 100
+        """, (account, identity, peer)):
+            history.outgoing.append({"id": row["command_id"], "text": row["body"], "direction": "out",
                                      "speaker": "momo", "status": "delivered", "at": row["at"]})
 
 
 def _operations(account, identity, peer):
-    for row in db.query("SELECT command_id,run_id,status,payload FROM outbox ORDER BY at DESC LIMIT 100"):
+    for row in db.query("""
+        SELECT command_id,run_id,status,payload FROM outbox
+        WHERE json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.selfId')=?
+          AND json_extract(payload,'$.peerId')=? AND json_extract(payload,'$.peerId') IS NOT NULL
+        ORDER BY at DESC LIMIT 10
+    """, (account, identity, peer)):
         payload = json.loads(row["payload"])
-        if (payload.get("accountId"), payload.get("selfId"), payload.get("peerId")) != (account, identity, peer):
-            continue
         segment = payload.get("segment")
         yield {"id": row["command_id"], "status": row["status"], "action": payload.get("action", payload.get("method", "")),
                **({"segmentId": segment["id"], "runId": row["run_id"]} if segment else {})}
@@ -156,7 +174,7 @@ def read(account, identity, peer, before):
             history.next_before = history.page[-1]["seq"]
         if rows:
             history.details[peer] = history.page[0]["metadata"]
-        history.operations = list(_operations(account, identity, peer))[:10]
+        history.operations = list(_operations(account, identity, peer))
 
     pending = dict(db.query(f"""
         SELECT peer_id, count(*) FROM inbox

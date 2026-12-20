@@ -221,3 +221,20 @@ test('retired WeChat configuration is rejected before any bridge connection or c
   assert.equal(host.commands.size, 0);
   assert.ok(!events.some(event => event.event === 'inbox'));
 });
+
+test('batch ACK validates the entire ID list and account before releasing any pending events',async t=>{
+  const bot = await nativeQQ(t);
+  const {req,events,host} = await setup(t,{qqRuntime:bot.runtime});
+  await req('plugins.configure',{plugins:[config()]});
+  for(let i=0;i<100;i++) bot.push(incoming({message_id:i+1}));
+  await until(()=>events.filter(e=>e.event==='inbox').length===100);
+  const inboxIds=events.filter(e=>e.event==='inbox').map(e=>e.data.inboxId);
+  const batch={pluginId:'momo-qq',accountId:'qq-main',inboxIds};
+  for(const changes of [{accountId:'other'},{inboxId:inboxIds[0]},{inboxIds:[inboxIds[0],null]},
+                        {inboxIds:[]},{inboxIds:Array(129).fill(inboxIds[0])}]){
+    await assert.rejects(req('channels.ack',{...batch,...changes}),{code:'INPUT'});
+  }
+  assert.equal(host.plugins.get('momo-qq').channel.pendingInbox.size,100);
+  assert.deepEqual(await req('channels.ack',batch),{acknowledged:100});
+  assert.deepEqual(await req('channels.ack',batch),{acknowledged:0});
+});

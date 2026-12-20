@@ -59,3 +59,72 @@ def test_unrelated_receipt_with_completed_status_cannot_release_next_reply_segme
     assert status == 'failed'
     assert sent == [('channels.send','One.','admitted')]
     assert drafts == [('admitted',0,'One.','sending')]
+
+
+def test_qq_pressure_keeps_reader_alive_and_only_acknowledges_durable_rows(monkeypatch):
+    import threading
+    from app.services import delivery_ledger
+
+    core = Coordinator()
+    core.schema()
+    monkeypatch.setattr(channel_ingress.social, 'authorize_event', lambda event: {**event,
+        'conversationKind':'private','peerId':'20001','senderId':'20001','selfId':'10001',
+        'policyRevision':1,'audience':'private','qqMetadata':{},'reviewGroupRelevance':False})
+    replies = []
+    complete = threading.Event()
+
+    def received(method, data):
+        assert method == 'channels.ack'
+        replies.extend(data.get('inboxIds') or [data['inboxId']])
+        if '128' in replies:
+            complete.set()
+
+    def push(index):
+        core.event('inbox', dict(source='qq', accountId='qa', pluginId='momo-qq', inboxId=str(index),
+                                 externalMessageId=str(index), text='new'), origin_request=received)
+
+    try:
+        for i in range(129):
+            push(i)
+        assert len(db.query("SELECT * FROM inbox")) == 128
+        assert "128" not in replies
+        # Capacity cannot prevent a duplicate ACK or force the host offline.
+        push(1)
+        delivery_ledger.set_inbox_status(db.query("SELECT id FROM inbox WHERE seq=1")[0][0], "completed", None)
+        push(128)
+        assert complete.wait(3)
+        assert set(replies) == {str(i) for i in range(129)}
+        assert [row[0] for row in db.query('SELECT raw_external_id FROM inbox ORDER BY seq')] == [str(i) for i in range(129)]
+    finally:
+        core.close()
+
+
+def test_ack_worker_batches_only_ids_and_cannot_take_over_after_profile_replacement(monkeypatch):
+    pending, calls = [], []
+
+    class DeferredThread:
+        def __init__(self, *, target, **_options):
+            self.start = lambda: pending.append(target)
+
+    monkeypatch.setattr(channel_ingress.threading, 'Thread', DeferredThread)
+    sender = channel_ingress.InboxAcks()
+
+    def submit(index):
+        sender.submit(dict(pluginId='momo-qq',accountId='qa',inboxId=str(index),text='not published'), request)
+
+    def request(method, data):
+        calls.append((method, data))
+
+    submit(-1)
+    sender.withdraw()
+    for index in range(257):
+        submit(index)
+        submit(index)
+    assert len(pending) == 2
+    pending[0]()
+    assert not calls
+    pending[1]()
+    assert [method for method, _ in calls] == ['channels.ack']*3
+    assert all('text' not in data for _, data in calls)
+    assert [len(data['inboxIds']) for _,data in calls[:2]] == [128,128]
+    assert calls[2][1]['inboxId'] == '256'

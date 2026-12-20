@@ -167,7 +167,7 @@ if (process.env.QQ_FIXTURE_INCOMING === '1') {
     if (!stat.isFile() || !msgListener) return;
     const record = JSON.parse(fs.readFileSync(incoming, 'utf8'));
     fs.unlinkSync(incoming);
-    msgListener.onRecvMsg([record]);
+    msgListener.onRecvMsg(Array.isArray(record) ? record : [record]);
   });
 }
 const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});

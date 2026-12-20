@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 
 from ..core import db
-from . import phone_events
+from . import phone_events, qq_history_index
 
 PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt")
 # The predicate must match the partial index, including the order of its constants.
@@ -58,7 +58,7 @@ def ensure_schema() -> None:
         c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_retry ON inbox(source,retry_of) WHERE source='qq' AND retry_of!=''")
         c.execute("""CREATE INDEX IF NOT EXISTS qq_inbox_lookup
             ON inbox(source,run_id,account_id,self_id,peer_id) WHERE source='qq'""")
-        c.execute("CREATE INDEX IF NOT EXISTS visible_replies ON messages(seq DESC,run_id) WHERE role='assistant' AND visible=1")
+        qq_history_index.install(c)
         c.execute(f"CREATE INDEX IF NOT EXISTS pending_inbox ON inbox(account_id,self_id,peer_id,seq) WHERE {PENDING_SQL}")
         c.execute("CREATE INDEX IF NOT EXISTS queued_inbox ON inbox(seq) WHERE status='queued'")
         c.execute("CREATE INDEX IF NOT EXISTS recent_outbox ON outbox(at DESC)")

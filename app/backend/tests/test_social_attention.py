@@ -453,13 +453,13 @@ def test_history_replay_needs_its_own_attention_permit():
         core.replay("client-one", "lease", "history", event["eventId"])
 
 
-def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypatch):
+def test_local_follow_up_awaits_the_inflight_qq_answer_without_reinference(monkeypatch):
     from app.services import llm
     from app.services.social import social
     core = Coordinator()
     core.start(process_channel)
     account = configured_native_social(social, **{'accountId': 'qq-main', 'expectedSelfId': '10001', 'permissions': {'receive': True, 'reply': True}})
-    started, sent = threading.Event(), threading.Event()
+    started, sent, release = threading.Event(), threading.Event(), threading.Event()
     prompts = []
     original_request = core.host.request
 
@@ -467,10 +467,8 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
         prompts.append(args[1][-1]["content"])
         if len(prompts) == 1:
             started.set()
-            for _ in range(150):
-                if kwargs["cancelled"]():
-                    return
-                time.sleep(.01)
+            assert release.wait(3)
+            assert not kwargs["cancelled"]()
         yield {"type": "text", "delta": "hello" if prompts[-1] == "local hello" else "remote answer"}
 
     def transport(method, params=None, **kwargs):
@@ -488,22 +486,29 @@ def test_local_interruption_resumes_only_unsent_phone_work_in_one_brain(monkeypa
         incoming = {"source": "qq", "pluginId": "momo-qq", "accountId": "qq-main", "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private", "externalMessageId": "one", "text": "remote question", "policyRevision": account["policyRevision"]}
         core.event("inbox", incoming)
         assert started.wait(1)
+        old_epoch = core.epoch
         core.prepare_local("client-one", lease["leaseId"])
+        assert not sent.is_set() and core.epoch == old_epoch
+        assert not core.interrupt_hold
+        release.set()
         with core.run("local", client="client-one", lease=lease["leaseId"]):
             events = list(turn.run_turn("local hello", run_id="local"))
             sentence = next(e for e in events if e["t"] == "sentence")
             token = core.present("local", sentence["generation"])
-        assert not sent.is_set()
+        assert sent.is_set()
         checkpoint.acknowledge("local", "hello", sentence["generation"])
         core.complete_presentation("client-one", lease["leaseId"], "local", token, sentence["generation"])
         assert sent.wait(2)
         deadline = time.monotonic() + 2
         while core.active and time.monotonic() < deadline:
             time.sleep(.01)
-        assert [json.loads(prompts[0])["body"], prompts[1], json.loads(prompts[2])["body"]] == ["remote question", "local hello", "remote question"]
+        assert len(prompts) == 2
+        assert [json.loads(prompts[0])["body"], prompts[1]] == ["remote question", "local hello"]
+        assert core.epoch == old_epoch
         assert len(db.query("SELECT * FROM messages WHERE role='user' AND text='remote question'")) == 1
         assert db.query("SELECT status FROM inbox WHERE source='qq'")[0]["status"] == "completed"
     finally:
+        release.set()
         core.close()
 
 

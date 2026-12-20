@@ -76,7 +76,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   let connectPromise, stopped = false, identityCheck = null;
   let restoredProfile;
   let restoreSession = true, transportReady = false, restoring = false, qrRequested = false;
-  const seen = new Set(), outgoing = new Map(), operationStates = new Map();
+  const submittedSends = new Set(), outgoing = new Map(), operationStates = new Map();
   const downloadPrefix = path.join(dataRoot,'downloads','momo-media-'+require('node:crypto').randomUUID()+'-');
   const activeDownloads = new Set();
   const artCache = new Map();
@@ -287,101 +287,212 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     checkCurrent?.();
     return converted?.uinInfo instanceof Map && converted.uinInfo.get(uid) === uin;
   }
-  const incomingKey = value => `in:${value.chatType??1}:${value.peerUin??value.uid}:${value.msgId}`;
+
+  // A callback may contain hundreds of messages for unrelated conversations.
+  // Keep only normalized snapshots, never QQNT objects or promises per message.
+  // The durable inbox deduplicates redelivery beyond the hot ID window.
+  const RECEIPT_WINDOW = 10000;
+  const MAX_QUEUED_MESSAGES = 512;
+  const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
+  const MAX_LOOKUP = 128;
+  const recentInbound = new Set();
+  const queuedInbound = new Set();
+  let inboundBytes = 0;
+
+  function snapshotIncoming(record) {
+    if (!record || ![1,2].includes(record.chatType)) return;
+    const {chatType, peerUid:uid, senderUid, senderUin, msgId, elements} = record;
+    const group = chatType === 2;
+    const peerUin = group ? uid : record.peerUin;
+    if (!isUid(senderUid) || senderUid === self.uid || senderUin === self.uin) return;
+    if (!isId(senderUin) && !missingUin(senderUin)) return;
+    if (group) {
+      if (!isId(uid)) return;
+    } else {
+      if (uid !== senderUid || !canCheckFriend(uid) || (!isId(peerUin) && !missingUin(peerUin))) return;
+      if (isId(peerUin) && isId(senderUin) && peerUin !== senderUin) return;
+    }
+    if (typeof msgId !== 'string' || !msgId || msgId.length > 200 || !msgId.isWellFormed()) return;
+    const key = `${chatType}:${uid}:${msgId}`;
+    if (recentInbound.has(key) || queuedInbound.has(key)) return;
+    const timestamp = Number(record.msgTime);
+    if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > Math.floor(now()/1000)+300) return;
+    const details = messageDetails(record);
+    // Plain text keeps the original body. Metadata and all mixed messages use
+    // the same projection as history, including unavailable-element notices.
+    const content = normalizedElements(elements);
+    const plain = !group && Array.isArray(elements) && elements.length && elements.length <= 32000 &&
+      elements.every(e => e?.elementType === 1 && typeof e.textElement?.content === 'string' &&
+        !e.textElement.linkInfo && !e.textElement.atType);
+    if (plain) {
+      if (typeof record.msgTime !== 'string' || !/^[1-9]\d{0,12}$/.test(record.msgTime)) return;
+      let body = '';
+      for (const element of elements) {
+        if (body.length + element.textElement.content.length > 32000) return;
+        body += element.textElement.content;
+      }
+      if (!body.trim()) return;
+      content.text = body.toWellFormed();
+      content.segments = [{type:'text',data:{text:content.text}}];
+    }
+    if (!content.text.trim() && !content.attachments.length) return;
+    const snapshot = {key, uid, chatType, peerUin, senderUid, senderUin, msgId, timestamp,
+                      details, text:content.text, segments:content.segments, parts:content.parts};
+    // Count variable-size text, element metadata and routing fields. The identity
+    // object itself is not serialized or retained as a transport payload.
+    const bytes = Buffer.byteLength(JSON.stringify(snapshot));
+    return {...snapshot, attemptId, self, bytes};
+  }
+
+  function lookupWithDeadline(load, ms = 10000) {
+    let timer;
+    try {
+      const native = load();
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(issue('TIMEOUT')), ms);
+        timer.unref?.();
+      });
+      return Promise.race([native, timeout]).catch(() => null).finally(() => clearTimeout(timer));
+    } catch {
+      clearTimeout(timer);
+      return Promise.resolve(null);
+    }
+  }
+
+  function deliverIncoming(item, sender, remark, quoted) {
+    if (!incomingCurrent(item) || !isId(sender) || sender === self.uin) return;
+    const {key, peerUin, chatType, details, segments, parts, msgId, timestamp, text} = item;
+    const group = chatType === 2;
+    if (recentInbound.size >= RECEIPT_WINDOW) recentInbound.delete(recentInbound.values().next().value);
+    recentInbound.add(key);
+    const message = segments.map(part => part.type === 'text' ? part :
+      {...part, data:{...part.data, message_id:msgId}});
+    wire({
+      post_type:'message', message_type:group ? 'group' : 'private', sub_type:group ? 'normal' : 'friend',
+      time:timestamp, self_id:self.uin, user_id:sender, ...(group && {group_id:peerUin, group_name:details.groupName}),
+      sender:{user_id:sender, nickname:details.nickname, ...(remark && {remark}), ...(group && {card:details.groupCard})},
+      mentioned_self:details.mentionedSelf, reply_message_id:details.replyMessageId,
+      reply_sequence:details.replySequence, quoted_sequence:details.quotedSequence,
+      quoted_sender_id:details.quotedSenderId ?? (isId(quoted) ? quoted : undefined),
+      message_id:msgId, raw_message:text, message, message_parts:parts,
+    });
+    diagnostic('inbound_accepted');
+  }
+
+  async function resolveIncoming(batch) {
+    const current = () => incomingCurrent(batch[0]);
+    const buddy = session.getBuddyService();
+    const required = new Set(), cold = new Set(), names = new Set(), quoted = new Set();
+    let hasGroups = false;
+    for (const item of batch) {
+      const {senderUid, senderUin, peerUin, details} = item;
+      const group = item.chatType === 2;
+      const friend = isFriend(senderUid);
+      hasGroups ||= group;
+      if (!group && !friend) cold.add(senderUid);
+      item.needsId = group || !friend || !isId(senderUin) || !isId(peerUin);
+      if (item.needsId) required.add(senderUid);
+      if (details.quotedUid && details.quotedUid !== self.uid) quoted.add(details.quotedUid);
+      if (!details.remark && (friend || !group) && typeof buddy.getBuddyRemark === 'function') names.add(senderUid);
+    }
+    const ids = new Map(), roster = new Set();
+    // A missing optional quote author or remark must never suppress a valid message.
+    // Fresh lookups for each drain. Never cache membership across completed reads.
+    if (required.size || quoted.size || names.size || cold.size) {
+      const resolveIds = async (uids, ms) => {
+        const result = await lookupWithDeadline(() => session.getUixConvertService().getUin(uids), ms);
+        if (!(result?.uinInfo instanceof Map)) return;
+        for (const uid of uids) {
+          const uin = result.uinInfo.get(uid);
+          if (isId(uin)) ids.set(uid, uin);
+        }
+        // Some clients answer a batch with only a subset. Confirm a small
+        // tail individually, without a second wave on failure or timeout.
+        if (uids.length > 1 && result.uinInfo.size && current() && ms === 10000) {
+          const missing = uids.filter(uid => !result.uinInfo.has(uid));
+          if (missing.length <= 4) await Promise.all(missing.map(uid => resolveIds([uid], 1000)));
+        }
+      };
+      const lookups = [];
+      if (required.size) lookups.push(resolveIds([...required], 10000));
+      const extra = [...quoted].filter(uid => !required.has(uid));
+      if (extra.length) lookups.push(resolveIds(extra, 1000));
+      if (names.size) lookups.push(lookupWithDeadline(() => buddy.getBuddyRemark([...names]), 1000)
+        .then(rows => { if (rows instanceof Map) for (const item of batch) {
+          if (names.has(item.senderUid)) item.details.remark ||= trimText(rows.get(item.senderUid), 160);
+        }}));
+      if (cold.size) lookups.push(lookupWithDeadline(() => buddy.getBuddyListV2('0', true, 0))
+        .then(result => {
+          const rows = result?.data;
+          if ((result?.result === 0 || result?.errCode === 0) && Array.isArray(rows) && rows.length <= 1000) {
+            for (const row of rows) if (Array.isArray(row?.buddyUids)) {
+              for (const uid of row.buddyUids) if (cold.has(uid)) roster.add(uid);
+            }
+          }
+        }));
+      await Promise.all(lookups);
+      if (!current()) return;
+    }
+    let joined = new Set();
+    if (hasGroups) {
+      try {
+        const rows = await groupsNow(() => { if (!current()) throw issue('ATTEMPT_CANCELLED'); });
+        joined = new Set(rows.map(row => row.groupCode));
+      } catch { /* Only rows with a freshly verified membership can be delivered. */ }
+    }
+    for (const item of batch) {
+      if (!current()) return;
+      const {senderUid, senderUin, peerUin, details} = item;
+      const sender = item.needsId ? ids.get(senderUid) : senderUin;
+      if (!isId(sender) || (isId(senderUin) && sender !== senderUin)) {
+        diagnostic('inbound_rejected', 11);
+        continue;
+      }
+      const friend = isFriend(senderUid);
+      if (item.chatType === 2) {
+        if (!joined.has(peerUin)) continue;
+      } else if ((isId(peerUin) && peerUin !== sender) || (!friend && (!roster.has(senderUid) || ids.get(senderUid) !== sender))) continue;
+      const quote = details.quotedUid === self.uid ? self.uin : ids.get(details.quotedUid);
+      deliverIncoming(item, sender, friend || (item.chatType === 1 && roster.has(senderUid)) ? details.remark : undefined, quote);
+    }
+  }
+
   async function drainIncoming() {
     if (inboundRunning) return;
     inboundRunning = true;
     try {
       while (inboundQueue.length) {
-        const value = inboundQueue.shift();
-        if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
-        if (seen.has(incomingKey(value))) { diagnostic('inbound_rejected', 10); continue; }
-        if(value.extended){
-          let sender=value.senderUin;
-          if(!isId(sender)||value.chatType===2){try{const resolved=await session.getUixConvertService().getUin([value.senderUid]),canonical=resolved?.uinInfo?.get(value.senderUid);if(isId(sender)&&sender!==canonical)continue;sender=canonical;}catch{continue;}}
-          if(!incomingCurrent(value)||!isId(sender)||sender===self.uin)continue;
-          if(value.chatType===2){try{const rows=await groupsNow(()=>{if(!incomingCurrent(value))throw issue('ATTEMPT_CANCELLED');});if(!rows.some(row=>row.groupCode===value.peerUin))continue;}catch{continue;}}
-          else if((!isFriend(value.uid) && !await currentFriend(value.uid,sender)) || isId(value.peerUin)&&sender!==value.peerUin)continue;
-          if (value.details.quotedUid || !value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
-            await enrichIdentity(value.details, value.senderUid);
-          if(!incomingCurrent(value))continue;
-          if(seen.size>=10000){inboundQueue.length=0;fail('INBOX_CAPACITY');return;}
-          seen.add(incomingKey(value));
-          const parts=value.segments.map(item=>item.type==='text'?item:{...item,data:{...item.data,message_id:value.msgId}});
-          wire({post_type:'message',message_type:value.chatType===2?'group':'private',sub_type:value.chatType===2?'normal':'friend',time:value.timestamp,self_id:self.uin,user_id:sender,...(value.chatType===2?{group_id:value.peerUin}:{}),sender:{user_id:sender,nickname:value.details.nickname,remark:value.details.remark,card:value.details.groupCard},group_name:value.details.groupName,mentioned_self:value.details.mentionedSelf,reply_message_id:value.details.replyMessageId,reply_sequence:value.details.replySequence,quoted_sequence:value.details.quotedSequence,quoted_sender_id:value.details.quotedSenderId,message_id:value.msgId,raw_message:value.text,message:parts,message_parts:value.parts});
-          continue;
+        // Immediately handle the first callback. Join only snapshots which
+        // arrived while this consumer was busy, before asking QQ for fresh facts.
+        const batch = inboundQueue.splice(0, MAX_LOOKUP);
+        try {
+          if (incomingCurrent(batch[0])) await resolveIncoming(batch);
+        } catch { diagnostic('inbound_rejected', 11); }
+        finally {
+          for (const value of batch) {
+            queuedInbound.delete(value.key);
+            inboundBytes -= value.bytes;
+          }
         }
-        let peerUin = value.peerUin, senderUin = value.senderUin;
-        if (!isId(peerUin) || !isId(senderUin)) {
-          let timer;
-          try {
-            // Exact native UixConvert result; never fall back to profile caches
-            // or invent numeric identities for an unresolved peer.
-            const result = await Promise.race([
-              session.getUixConvertService().getUin([value.uid]),
-              new Promise((_, reject) => { timer = setTimeout(() => reject(issue('IDENTITY_UNVERIFIED')), 10000); timer.unref?.(); }),
-            ]);
-            if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
-            const resolved = result?.uinInfo instanceof Map ? result.uinInfo.get(value.uid) : undefined;
-            if (!isId(resolved)) { diagnostic('inbound_rejected', 11); continue; }
-            if ((isId(peerUin) && peerUin !== resolved) || (isId(senderUin) && senderUin !== resolved)) { diagnostic('inbound_rejected', 3); continue; }
-            peerUin = resolved; senderUin = resolved;
-          } catch { diagnostic('inbound_rejected', 11); continue; }
-          finally { clearTimeout(timer); }
-        }
-        if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
-        if (peerUin !== senderUin) { diagnostic('inbound_rejected', 3); continue; }
-        if (senderUin === self.uin || value.uid === self.uid) { diagnostic('inbound_rejected', 4); continue; }
-        if (!isFriend(value.uid) && !await currentFriend(value.uid, senderUin)) { diagnostic('inbound_rejected', 6); continue; }
-        if (!value.details.remark && typeof session.getBuddyService().getBuddyRemark === 'function')
-          await enrichIdentity(value.details, value.uid);
-        if (!incomingCurrent(value)) { inboundQueue.length = 0; return; }
-        if (seen.size >= 10000) { inboundQueue.length = 0; fail('INBOX_CAPACITY'); return; }
-        seen.add(incomingKey(value));
-        diagnostic('inbound_accepted');
-        wire({ post_type: 'message', message_type: 'private', sub_type: 'friend', time: value.timestamp, self_id: self.uin, user_id: peerUin, sender: { user_id: senderUin, nickname: value.details.nickname, ...(value.details.remark ? { remark: value.details.remark } : {}) }, message_id: value.msgId, raw_message: value.text, message_parts: value.parts, message: [{ type: 'text', data: { text: value.text } }] });
       }
     } finally { inboundRunning = false; }
   }
+
   function incoming(records) {
     diagnostic('inbound_batch', Array.isArray(records) ? records.length : -1);
     if (!active || !connected || !Array.isArray(records)) { diagnostic('inbound_rejected', 0); return; }
     for (const record of records) {
-      // Include the one in-flight lookup. Only captured, bounded text is queued;
-      // a burst cannot retain arbitrary native arrays or an unlimited backlog.
-      if (inboundQueue.length + (inboundRunning ? 1 : 0) >= 64) { diagnostic('inbound_rejected', 12); break; }
+      if (queuedInbound.size >= MAX_QUEUED_MESSAGES) { diagnostic('inbound_rejected', 12); break; }
       try {
-        if(record&&(record.chatType===2||record.chatType===1&&(!Array.isArray(record.elements)||!record.elements.length||record.elements.some(item=>item?.elementType!==1 || item?.textElement?.linkInfo || [2,4].includes(item?.textElement?.atType))))){
-          const chatType=record.chatType,uid=record.peerUid,senderUid=record.senderUid;
-          if(!isUid(senderUid)||senderUid===self.uid||chatType===2&&!isId(uid)||chatType===1&&(!isUid(uid)||uid!==senderUid||!canCheckFriend(uid)))continue;
-          const peerUin=chatType===2?uid:record.peerUin;if(!isId(peerUin)&&!(chatType===1&&missingUin(peerUin)))continue;
-          const content=normalizedElements(record.elements),timestamp=Number(record.msgTime),msgId=record.msgId;
-          if(typeof msgId!=='string'||!msgId||msgId.length>200||!Number.isSafeInteger(timestamp)||timestamp<0||timestamp>Math.floor(now()/1000)+300||!content.text.trim()&&!content.attachments.length)continue;
-          const value={attemptId,self,uid,senderUid,peerUin,senderUin:record.senderUin,msgId,timestamp,chatType,extended:true,details:messageDetails(record),...content};
-          if(seen.has(incomingKey(value)))continue;inboundQueue.push(value);void drainIncoming().catch(()=>{inboundQueue.length=0;});continue;
-        }
-        if (!record || record.chatType !== 1) { diagnostic('inbound_rejected', 1); continue; }
-        const peerUin = record.peerUin, senderUin = record.senderUin, uid = record.peerUid, senderUid = record.senderUid;
-        const rejected = (!isId(peerUin) && !missingUin(peerUin)) || (!isId(senderUin) && !missingUin(senderUin)) ? 2 : isId(peerUin) && isId(senderUin) && peerUin !== senderUin ? 3 : senderUin === self.uin || uid === self.uid ? 4 : !isUid(uid) || senderUid !== uid ? 5 : !canCheckFriend(uid) ? 6 : 0;
-        if (rejected) { diagnostic('inbound_rejected', rejected); continue; }
-        const msgId = record.msgId, msgTime = record.msgTime, elements = record.elements;
-        if (typeof msgId !== 'string' || !msgId || msgId.length > 200) { diagnostic('inbound_rejected', 7); continue; }
-        if (!Array.isArray(elements) || !elements.length || elements.length > 32000) { diagnostic('inbound_rejected', 8); continue; }
-        let text = '', valid = true;
-        for (const element of elements) {
-          const content = element?.textElement?.content;
-          if (element?.elementType !== 1 || typeof content !== 'string') { valid = false; break; }
-          text += content; if (text.length > 32000) break;
-        }
-        if (!valid) { diagnostic('inbound_rejected', 8); continue; }
-        const timestamp = typeof msgTime === 'string' && /^[1-9]\d{0,12}$/.test(msgTime) ? Number(msgTime) : NaN;
-        if (!Number.isSafeInteger(timestamp) || timestamp > Math.floor(now() / 1000) + 300) { diagnostic('inbound_rejected', 9); continue; }
-        const value = { attemptId, self, uid, peerUin, senderUin, msgId, timestamp, text, parts: normalizedElements(elements).parts, details: messageDetails(record) };
-        if (!text.trim() || text.length > 32000 || seen.has(incomingKey(value))) { diagnostic('inbound_rejected', 10); continue; }
-        inboundQueue.push(value);
-        void drainIncoming().catch(() => { inboundQueue.length = 0; fail('NATIVE_SESSION_FAILED'); });
+        const item = snapshotIncoming(record);
+        if (!item) continue;
+        if (inboundBytes + item.bytes > MAX_QUEUED_BYTES) { diagnostic('inbound_rejected', 12); break; }
+        queuedInbound.add(item.key);
+        inboundBytes += item.bytes;
+        inboundQueue.push(item);
       } catch { diagnostic('inbound_rejected', 11); }
     }
+    if (inboundQueue.length && !inboundRunning) void drainIncoming();
   }
   async function verifyIdentity() {
     // Account identity comes from the native authentication callback. Native
@@ -523,7 +634,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   // Reviewed fixed-version QQNT APIs. No generic native method/path escape.
   const groupWaiters = new Set(), buddyWaiters = new Set(), downloadWaiters = new Set();
   let groupListenerReady = false, buddyListenerReady = false;
-  const trimText = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
+  // The IPC frame is UTF-8. Never split a UTF-16 surrogate pair when bounding a label.
+  const trimText = (value, max = 200) => typeof value === 'string' ? value.slice(0, max).toWellFormed() : '';
   const groupCode = peer => typeof peer === 'string' && /^group:[1-9]\d{0,19}$/.test(peer) ? peer.slice(6) : null;
   const pageLimit = (value, maximum) => value === undefined ? Math.min(maximum, 50) : Number.isSafeInteger(value) && value > 0 && value <= maximum ? value : (()=>{throw issue('INPUT');})();
   const sdkResult = result => { if (!result || (result.result !== 0 && result.errCode !== 0)) throw issue('PROVIDER_REJECTED'); return result; };
@@ -631,9 +743,12 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const url = item.textElement?.linkInfo?.url;
         if (typeof text === 'string') {
           const safeUrl = visibleLink(url) || visibleLink(text.trim());
-          if (safeUrl) appendPart({ type: 'link', url: trimText(safeUrl, 2048), text: trimText(text, 800) });
-          else if (item.textElement?.atType === 1) appendPart({ type: 'mention_all' });
-          else if ([2,4].includes(item.textElement?.atType) && isId(item.textElement?.atUid)) appendPart({ type: 'mention', qqId: item.textElement.atUid });
+          if (item.textElement?.atType === 1) appendPart({type:'mention_all'});
+          else if ([2,4].includes(item.textElement?.atType)) {
+            const mention = item.textElement;
+            const qqId = mention.atNtUid === self.uid ? self.uin : isId(mention.atUid) ? mention.atUid : undefined;
+            appendPart({type:'mention', ...(qqId ? {qqId} : {contentStatus:'unavailable'})});
+          } else if (safeUrl) appendPart({ type:'link', url:trimText(safeUrl, 2048), text:trimText(text, 800) });
           else {
             const shown = trimText(text, Math.min(remaining, 3000));
             const urls = [];
@@ -1304,7 +1419,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const complete=await nativeWait(downloadWaiters,()=>service.downloadRichMedia({
         fileModelId:'0',downSourceType:0,downloadSourceType:0,triggerType:1,msgId:p.messageId,
         chatType:peer.chatType,peerUid:peer.peerUid,elementId:p.elementId,thumbSize:0,downloadType:1,filePath:output
-      }),value=>value?.msgId===p.messageId&&value?.msgElementId===p.elementId);
+      }),value=>{
+        if (value?.msgId !== p.messageId || value?.msgElementId !== p.elementId) return false;
+        if (value.peerUid && value.peerUid !== peer.peerUid) return false;
+        if (value.chatType !== undefined && value.chatType !== peer.chatType) return false;
+        // Other concurrent or already timed-out downloads may use the same
+        // message/element IDs. Only consume our own generated destination.
+        const file = value.filePath;
+        if (typeof file === 'string' && file !== output && file !== cached &&
+            (file.startsWith(downloadPrefix) || activeDownloads.has(file))) return false;
+        return true;
+      });
       requireConnection();
       if (String(complete.fileErrCode)!=='0' || (complete.filePath!==output && complete.filePath!==cached)) throw issue('PROVIDER_REJECTED');
       return wrap(readNativeFile(complete.filePath,maxBytes,complete.filePath===cached?digest:null));
@@ -1518,7 +1643,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       return;
     }
     if(!['private.send','group.send','media.send','message.send'].includes(action))throw issue('INPUT');
-    if(seen.has('send:'+echo))return;
+    if (submittedSends.has(echo)) return;
+    if (submittedSends.size >= 10000) throw issue('INBOX_CAPACITY');
     if(action==='private.send'&&peer.chatType!==1||action==='group.send'&&peer.chatType!==2)throw issue('INPUT');
     let prepared;
     if (action === 'message.send' && p.parts?.[0]?.type === 'forward_single') {
@@ -1578,7 +1704,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         forward.ambiguous=true;previous.forward.ambiguous=true;
       }
     }
-    seen.add('send:'+echo);outgoing.set(unique,{echo,peerUid:peer.peerUid,chatType:peer.chatType,stagedFile,forward,done:false});
+    submittedSends.add(echo);outgoing.set(unique,{echo,peerUid:peer.peerUid,chatType:peer.chatType,stagedFile,forward,done:false});
     try{const destination={...peerArgument(peer),guildId:unique};
       if(forward){
         diagnostic('forward_dispatch');
@@ -1616,8 +1742,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (action === 'get_login_info') { await verifyLiveIdentity(); requireConnection(); reply(echo, { user_id: self.uin }); return { attemptId }; }
     if (['stickers.list','stickers.preview','stickers.collect','contacts.list','contacts.get','contacts.remark','history.list','private.send','group.send','media.send','message.send','media.fetch','media.incoming','friends.listRequests','friends.respond','groups.list','groups.members','groups.manage'].includes(action)) { const admission=operation;try{await fullAction(action,params.params??{},echo,requireConnection,admission);}catch(cause){if(!admission.submitted&&['INPUT','FORBIDDEN','PEER_UNVERIFIED','PROVIDER_REJECTED','ATTEMPT_CANCELLED'].includes(cause?.code)){reply(echo,{errorCode:cause.code},true);}else throw cause;}return {attemptId}; }
     if (action !== 'send_private_msg' || !isId(params.params?.user_id) || params.params.user_id === self.uin || typeof params.params.message !== 'string' || !params.params.message.trim() || params.params.message.length > 32000) throw issue('INPUT');
-    if (seen.has('send:' + echo)) return { attemptId };
-    if (seen.size >= 10000 || outgoing.size >= 512) throw issue('INBOX_CAPACITY');
+    if (submittedSends.has(echo)) return { attemptId };
+    if (submittedSends.size >= 10000 || outgoing.size >= 512) throw issue('INBOX_CAPACITY');
     await verifyLiveIdentity();
     const {peerUid} = await nativePeer(params.params.user_id, requireConnection);
     const messages = session.getMsgService();
@@ -1628,7 +1754,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (!await currentFriend(peerUid, params.params.user_id, requireConnection)) throw issue('PEER_UNVERIFIED');
     if (!unique || outgoing.has(unique)) throw issue('NATIVE_CORRELATION_FAILED');
     await commitOperation(operation,requireConnection);
-    seen.add('send:' + echo); outgoing.set(unique, { echo, peerUid, done: false });
+    submittedSends.add(echo); outgoing.set(unique, { echo, peerUid, done: false });
     try {
       const result = await messages.sendMsg('0', { chatType: 1, peerUid, guildId: unique }, [{ elementType: 1, elementId: '', textElement: { content: params.params.message, atType: 0, atUid: '', atTinyId: '', atNtUid: '' } }], new Map());
       if (Number.isInteger(result?.result) && result.result !== 0) { const pending=outgoing.get(unique); if (pending && !pending.done) { pending.done=true; outgoing.delete(unique); reply(echo, {}, true); } }

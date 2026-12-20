@@ -70,7 +70,8 @@ test('UID-only private messages resolve missing, empty and zero UINs using the n
   f.uix.getUin=uids=>{lookups++;assert.deepEqual(uids,['u_peer']);return{uinInfo:new Map([['u_peer','654321']])};};
   for(const [index,value] of [undefined,'','0','000'].entries())f.messages().onRecvMsg([inboundRecord({msgId:String(100+index),senderUin:value,peerUin:value})]);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(lookups,4);assert.equal(inboundEvents(f).length,4);
+  assert.equal(lookups,2); // immediate callback plus the three snapshots queued behind it
+  assert.equal(inboundEvents(f).length,4);
   assert.ok(inboundEvents(f).every(frame=>frame.data.user_id==='654321'&&frame.data.sender.user_id==='654321'));
 });
 test('UID normalization preserves callback order and snapshots text before asynchronous resolution',async()=>{
@@ -109,16 +110,95 @@ test('UID lookup completion rechecks cancellation and friendship before any deli
     assert.equal(inboundEvents(f).length,0);
   }
 });
-test('a pending UID lookup has a bounded ordered message queue without leaking native text',async()=>{
+test('bursts preserve the first 512 normalized messages and resume after draining without logging content',async()=>{
   const f=fixture();await f.auth();let finish,lookups=0;
   const pending=new Promise(resolve=>{finish=resolve;});
   f.uix.getUin=()=>{lookups++;return pending;};
-  f.messages().onRecvMsg(Array.from({length:100},(_,index)=>inboundRecord({msgId:String(100+index)})));
+  const records=Array.from({length:513},(_,index)=>inboundRecord({msgId:String(100+index)}));
+  f.messages().onRecvMsg(records);
   assert.equal(lookups,1);
   assert.ok(f.frames.some(frame=>frame.event==='diagnostic'&&frame.data.phase==='inbound_rejected'&&frame.data.code===12));
   finish({uinInfo:new Map([['u_peer','654321']])});await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(inboundEvents(f).length,64);
+  assert.deepEqual(inboundEvents(f).map(e=>e.data.message_id), records.slice(0,512).map(r=>r.msgId));
+  assert.equal(lookups,4);
+  f.messages().onRecvMsg(records.slice(511));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(inboundEvents(f).length,513);
   assert.ok(!JSON.stringify(f.frames.filter(frame=>frame.event==='diagnostic')).includes('private-text'));
+});
+
+test('100 simultaneous groups use one roster, one numeric ID batch and one remark batch, preserving sender and order',async()=>{
+  const f=fixture();await f.auth();
+  const records=Array.from({length:100},(_,i)=>inboundRecord({
+    chatType:2,peerUid:String(40000+i),senderUid:'u_'+i,senderUin:String(50000+i),
+    sendNickName:'Same name',sendMemberName:'Same card',msgId:'100',
+    elements:[{elementType:1,textElement:{content:'row '+i}}]
+  }));
+  let listener,identities=0,groups=0,remarks=0,joined=records.slice();
+  f.nativeSession.getGroupService=()=>({
+    addKernelGroupListener:l=>{listener=l;},
+    getGroupList:()=>{groups++;queueMicrotask(()=>listener.onGroupListUpdate(0,joined.map(r=>({groupCode:r.peerUid}))));},
+  });
+  f.uix.getUin=uids=>{identities++;return {uinInfo:new Map(uids.map(uid=>[uid,String(50000+Number(uid.slice(2))) ]).reverse())};};
+  f.buddy.isBuddy=uid=>Number(uid.slice(2))%2===0;
+  f.buddy.getBuddyRemark=uids=>{remarks++;return new Map(uids.map(uid=>[uid,'remark '+uid]));};
+  f.messages().onRecvMsg([...records,...records]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual([identities,groups,remarks],[1,1,1]);
+  const events=inboundEvents(f).map(e=>e.data);
+  assert.equal(events.length,100);
+  for (const [i,event] of events.entries()) {
+    assert.equal(event.user_id,records[i].senderUin);
+    assert.equal(event.sender.remark,i%2===0?'remark u_'+i:undefined);
+    assert.equal(event.group_id,records[i].peerUid);
+    assert.equal(event.raw_message,'row '+i);
+  }
+  joined=records.slice(1);
+  f.messages().onRecvMsg(records.slice(0,3).map((r,i)=>({...r,msgId:'101',senderUin:i===1?'987654':r.senderUin})));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(groups,2);
+  assert.equal(inboundEvents(f).length,101);
+  assert.equal(inboundEvents(f).at(-1).data.user_id,'50002');
+});
+
+test('a large mixed callback cannot pin enough bytes to evict older pending deliveries',async()=>{
+  const f=fixture();await f.auth();
+  let finish;
+  const waiting=new Promise(resolve=>{finish=resolve;});
+  f.uix.getUin=()=>waiting;
+  const records=Array.from({length:200},(_,i)=>inboundRecord({msgId:String(i+1),
+    elements:[{elementType:1,textElement:{content:'大'.repeat(15000)}}]}));
+  f.messages().onRecvMsg(records);
+  finish({uinInfo:new Map([['u_peer','654321']])});
+  await new Promise(resolve=>setImmediate(resolve));
+  const received=inboundEvents(f);
+  assert.ok(received.length>0 && received.length<records.length);
+  assert.ok(f.frames.some(frame=>frame.event==='diagnostic'&&frame.data.code===12));
+  assert.equal(received.at(0).data.message_id,'1');
+  f.messages().onRecvMsg([inboundRecord({msgId:'after'})]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(inboundEvents(f).at(-1).data.message_id,'after');
+});
+
+test('10k incoming messages cannot retire the session or make a send replayable',async()=>{
+  const f=fixture();await f.auth();
+  const action={action:'send_private_msg',echo:'kept',params:{user_id:'654321',message:'Once'}};
+  await f.worker.request('onebot',action);
+  f.messages().onMsgInfoListUpdate([{guildId:'90001',senderUid:'u_self',peerUid:'u_peer',sendStatus:2,msgId:'88'}]);
+  let received=0;
+  for(let base=1;base<=10001;base+=100){
+    f.messages().onRecvMsg(Array.from({length:100},(_,i)=>inboundRecord({
+      peerUin:'654321',senderUin:'654321',msgId:String(base+i)})));
+    await new Promise(resolve=>setImmediate(resolve));
+    received+=inboundEvents(f).length;
+    f.frames.length=0;
+  }
+  assert.equal(received,10100);
+  assert.equal((await f.worker.request('status')).connected,true);
+  await f.worker.request('onebot',action);
+  assert.equal(f.calls.filter(c=>c[0]==='send').length,1);
+  await f.worker.request('onebot',{...action,echo:'next'});
+  assert.equal(f.calls.filter(c=>c[0]==='send').length,2);
 });
 test('UID lookup deadlines release later messages and ignore a late native map',async t=>{
   const f=fixture();await f.auth();let expire,finish;
@@ -1266,4 +1346,31 @@ test('QQ group history correlates only the complete original or reversed sequenc
   for(let i=0;i<50&&!f.frames.some(x=>x.event==='onebot'&&x.data.echo==='reverse-match');i++)await new Promise(resolve=>setTimeout(resolve,25));
   const result=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='reverse-match');
   assert.equal(result?.data.data.message_id,'863');
+});
+
+test('overlapping downloads of one native element consume only their own files, in either completion order',async t=>{
+  const fs=await import('node:fs'),os=await import('node:os'),path=await import('node:path');
+  const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-scoped-download-')));
+  t.after(()=>fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f=fixture({dataRoot});await f.auth();
+  const staged=[];
+  f.msg.getMsgsByMsgId=async()=>({result:0,msgList:[inboundRecord({msgId:'435',
+    elements:[{elementType:3,elementId:'23',fileElement:{fileName:'data.txt'}}]})]});
+  f.msg.downloadRichMedia=args=>{staged.push(args);};
+  const params={peerId:'654321',messageId:'435',elementId:'23'};
+  const tasks=['one','two'].map(echo=>f.worker.request('onebot',{action:'media.fetch',echo,params}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(staged.length,2);
+  const complete=(n)=>{const filePath=staged[n].filePath;
+    fs.writeFileSync(filePath,'contents'+n,{mode:0o600});
+    f.messages().onRichMediaDownloadComplete({msgId:'435',msgElementId:'23',fileErrCode:0,filePath});
+  };
+  complete(1);await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(f.frames.filter(v=>v.data?.echo).map(e=>e.data.echo),['two']);
+  complete(0);await Promise.all(tasks);
+  for (const [index,tag] of ['one','two'].entries()) {
+    const frame=f.frames.find(v=>v.data?.echo===tag);
+    assert.equal(Buffer.from(frame.data.data.dataBase64,'base64').toString(),'contents'+index);
+    assert.equal(fs.existsSync(staged[index].filePath),false);
+  }
 });

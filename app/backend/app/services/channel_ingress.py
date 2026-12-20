@@ -5,6 +5,7 @@ import threading
 import uuid
 
 from ..core.plugin_host import HostError
+from .run_context import CoordinationError
 from .social import social
 from .plugin_context import validate_plugin_context
 
@@ -25,15 +26,90 @@ def record_qq(data, enqueue):
     return row if row["acceptedNew"] and message["reviewGroupRelevance"] else None
 
 
-def acknowledge_qq(data, request):
-    """The host reader also handles RPC results. Never wait for its own ACK there."""
-    def ack():
-        try:
-            request("channels.ack", {key: data[key] for key in ("pluginId", "accountId", "inboxId")})
-        except (HostError, KeyError):
-            pass
+class InboxFull(CoordinationError):
+    """The host retains this message until a durable slot is available."""
 
-    threading.Thread(target=ack, name="momo-ingress-ack", daemon=True).start()
+
+class InboxAcks:
+    """One short-lived writer per host. Keep only IDs of committed/declined events.
+
+    The pipe reader delivers both events and RPC results. Waiting there would
+    deadlock. Missing ACKs can safely be retried by the host using the same ID.
+    """
+
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._pending = {}
+        self._worker = None
+        self._generation = 0
+
+    def submit(self, data, request):
+        try:
+            key = (request, data["pluginId"], data["accountId"], data["inboxId"])
+        except KeyError:
+            return
+        if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in key[1:]):
+            return
+        with self._condition:
+            if len(self._pending) >= 4096:
+                return
+            self._pending[key] = None
+            if self._worker is None:
+                generation = self._generation
+                self._worker = threading.Thread(target=lambda: self._drain(generation),
+                                                name="momo-ingress-ack", daemon=True)
+                self._worker.start()
+            self._condition.notify()
+
+    def withdraw(self):
+        with self._condition:
+            worker, self._worker = self._worker, None
+            self._generation += 1
+            self._pending.clear()
+            self._condition.notify_all()
+            return worker
+
+    def _drain(self, generation):
+        with self._condition:
+            if generation != self._generation:
+                return
+            worker = self._worker
+        try:
+            while True:
+                with self._condition:
+                    if not self._pending:
+                        self._condition.wait_for(lambda: self._worker is not worker or self._pending, timeout=0.1)
+                    if self._worker is not worker:
+                        return
+                    if not self._pending:
+                        self._worker = None
+                        return
+                    self._condition.wait_for(lambda: self._worker is not worker or len(self._pending) >= 128,
+                                             timeout=0.005)
+                    if self._worker is not worker:
+                        return
+                    request, plugin, account, _ = next(iter(self._pending))
+                    batch = []
+                    for item in self._pending:
+                        if item[:3] != (request, plugin, account) or len(batch) == 128:
+                            break
+                        batch.append(item)
+                    for item in batch:
+                        del self._pending[item]
+                ids = [item[3] for item in batch]
+                args = {"pluginId": plugin, "accountId": account}
+                if len(ids) == 1:
+                    args["inboxId"] = ids[0]
+                else:
+                    args["inboxIds"] = ids
+                try:
+                    request("channels.ack", args)
+                except HostError:
+                    pass
+        finally:
+            with self._condition:
+                if self._worker is worker:
+                    self._worker = None
 
 
 def record_virtual(data, enqueue):
