@@ -28,10 +28,12 @@ test('closing and reopening preferences keeps old and new editor writes in one o
     await route.fulfill({json:account});
   });
   let dialog=await openQQ(page);await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  await dialog.getByRole('button',{name:'更多权限'}).click();
   await dialog.getByRole('switch',{name:'处理好友申请',exact:true}).click();
   await expect.poll(()=>writes.length).toBe(1);
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   dialog=await openQQ(page);await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  await dialog.getByRole('button',{name:'更多权限'}).click();
   const friendRequests=dialog.getByRole('switch',{name:'处理好友申请',exact:true});
   await expect(friendRequests).toHaveAttribute('aria-checked','false');await friendRequests.click();await friendRequests.click();
   await page.waitForTimeout(600);
@@ -243,15 +245,16 @@ test('permissions autosave only changed fields, serialize newer edits and never 
     await route.fulfill({json:runtime});
   });
   const dialog=await openQQ(page);await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  await dialog.getByRole('button',{name:'更多权限'}).click();
   const friendRequests=dialog.getByRole('switch',{name:'处理好友申请',exact:true});await friendRequests.click();await expect.poll(()=>writes.length).toBe(1);
-  await friendRequests.click();await dialog.getByRole('switch',{name:'群聊',exact:true}).click();
+  await friendRequests.click();await dialog.getByRole('button',{name:'仅限 @我'}).click();
   await dialog.getByRole('tab',{name:'账号',exact:true}).click();await dialog.getByRole('button',{name:'退出登录',exact:true}).click();
   await expect(dialog.getByRole('button',{name:'登录 QQ',exact:true})).toBeEnabled();release!();
   await expect.poll(()=>writes.length).toBe(2);await expect(dialog.locator('.social-modal-footer')).toHaveCount(0);
-  expect(writes).toEqual([{permissions:{friendRequests:true}},{permissions:{friendRequests:false,groups:true}}]);
+  expect(writes).toEqual([{permissions:{friendRequests:true}},{permissions:{friendRequests:false,groups:true,groupProactiveReply:false}}]);
   expect(account.enabled).toBe(false);expect(connects).toBe(0);await expect(messagingSwitch(page)).toHaveCount(0);
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();await expect(dialog.locator('.social-save-state')).toContainText('已保存');await expect(friendRequests).toHaveAttribute('aria-checked','false');
-  await expect(dialog.getByRole('switch',{name:'群聊',exact:true})).toHaveAttribute('aria-checked','true');
+  await expect(dialog.getByRole('button',{name:'仅限 @我',pressed:true})).toBeVisible();
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
 });
 
@@ -261,6 +264,7 @@ test('a rejected preference save reads actual settings and rolls back only the f
   await page.route(/\/api\/social\/accounts\/qq\/runtime$/,route=>route.fulfill({json:state()}));
   await page.route(/\/api\/social\/accounts\/qq$/,route=>route.fulfill({status:409,json:{detail:'denied'}}));
   const dialog=await openQQ(page);await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+  await dialog.getByRole('button',{name:'更多权限'}).click();
   const before=reads;const friendRequests=dialog.getByRole('switch',{name:'处理好友申请',exact:true});await friendRequests.click();
   await expect(dialog.getByRole('alert')).toContainText('未能保存');await expect(friendRequests).toHaveAttribute('aria-checked','false');expect(reads).toBeGreaterThan(before);
   await expect(messagingSwitch(page)).toHaveCount(0);

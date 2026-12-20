@@ -26,8 +26,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
   // and must remain available before login or when the directory is offline.
   const online = account.enabled && account.status === 'connected'
     && !!account.expectedSelfId && account.expectedSelfId === account.actualSelfId;
-  const matchesScope = !account.allowlistEnabled || account.allowlist.some(row => row.peerId === peer);
-  const target = online && valid && matchesScope && !saving && peer !== account.ownerPeerId ? peer : '';
+  const target = online && valid && !saving && peer !== account.ownerPeerId ? peer : '';
   const [lookup,setLookup] = useState<{key:string;name?:string}>();
   const revision = account.policyRevision;
   const key = JSON.stringify([account.accountId,account.expectedSelfId,revision,target]);
@@ -35,7 +34,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
     if (!target) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void qqNames(account.expectedSelfId,[target],controller.signal).then(response => {
+      void qqNames(account.expectedSelfId,[target],controller.signal,true).then(response => {
         if (controller.signal.aborted || response.selfId !== account.expectedSelfId) return;
         const friend = response.conversations.find(item => item.peerId === target);
         setLookup({key,name:qqDisplayName(target,friend?.remark,friend?.nickname)});

@@ -47,6 +47,7 @@ export interface SocialAccount {
   expectedSelfId: string;
   selfNickname?: string;
   permissions: SocialPermissions;
+  ownerOnly?: boolean;
   allowlistEnabled: boolean;
   allowlist: SocialPeer[];
   ownerPeerId?: string | null;
@@ -65,6 +66,7 @@ export interface SocialDraft {
   enabled?: false;
   expectedSelfId: string;
   permissions: SocialPermissions;
+  ownerOnly?: boolean;
   allowlistEnabled: boolean;
   allowlist: SocialPeer[];
   proactivePolicy?: SocialProactivePolicy;
@@ -96,6 +98,7 @@ export function accountDraft(account: SocialAccount): SocialDraft {
   return {
     expectedSelfId: account.expectedSelfId,
     permissions: { ...account.permissions },
+    ownerOnly: account.ownerOnly,
     allowlistEnabled: account.allowlistEnabled,
     allowlist: account.allowlist.map((peer) => ({ ...peer })),
     proactivePolicy: account.proactivePolicy
@@ -126,6 +129,7 @@ export function saveSocialAccount(
     enabled,
     expectedSelfId,
     permissions,
+    ownerOnly,
     allowlistEnabled,
     allowlist,
     proactivePolicy,
@@ -136,6 +140,7 @@ export function saveSocialAccount(
     enabled: enabled === false ? false : undefined,
     expectedSelfId,
     permissions: permissionPatch(permissions),
+    ownerOnly,
     allowlistEnabled,
     allowlist,
     proactivePolicy,
@@ -149,6 +154,7 @@ export function saveSocialPreferences(
 ): Promise<SocialAccount> {
   const {
     permissions,
+    ownerOnly,
     allowlistEnabled,
     allowlist,
     proactivePolicy,
@@ -158,6 +164,7 @@ export function saveSocialPreferences(
     command("social.configure", provider),
     jsonBody({
       permissions: permissionPatch(permissions),
+      ownerOnly,
       allowlistEnabled,
       allowlist,
       proactivePolicy,
@@ -292,9 +299,10 @@ export function qqNames(
   selfId: string,
   peerIds: string[],
   signal: AbortSignal,
+  ownerPreview = false,
 ): Promise<QQNames> {
   return apiJson(command("social.names", "qq"), {
-    ...jsonBody({ selfId, peerIds }),
+    ...jsonBody({ selfId, peerIds, ...(ownerPreview && {ownerPreview:true}) }),
     signal,
   });
 }

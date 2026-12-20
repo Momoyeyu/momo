@@ -15,6 +15,7 @@ export function permissionPatch(values?:Partial<SocialPermissions>):PermissionPa
 
 export interface SocialPreferencePatch {
   permissions?:PermissionPatch;
+  ownerOnly?:boolean;
   allowlistEnabled?:boolean;
   allowlist?:SocialPeer[];
   groupAllowlist?:SocialPeer[];
@@ -25,6 +26,7 @@ function project(value:SocialPreferencePatch):SocialPreferencePatch {
   const patch:SocialPreferencePatch={};
   const permissions=permissionPatch(value.permissions);
   if(permissions)patch.permissions=permissions;
+  if(typeof value.ownerOnly==='boolean')patch.ownerOnly=value.ownerOnly;
   if(typeof value.allowlistEnabled==='boolean')patch.allowlistEnabled=value.allowlistEnabled;
   if(Array.isArray(value.allowlist))patch.allowlist=value.allowlist.map(({peerId})=>({peerId}));
   if(Array.isArray(value.groupAllowlist))patch.groupAllowlist=value.groupAllowlist.map(({peerId})=>({peerId}));

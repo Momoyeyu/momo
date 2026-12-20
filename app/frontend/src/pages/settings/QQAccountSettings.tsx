@@ -10,12 +10,24 @@ import Hint from '../../ui/Hint';
 import Switch from '../../ui/Switch';
 import Select from '../../ui/Select';
 import QQScopeEditor from './QQScopeEditor';
+import Button from '../../ui/Button';
+import QQMediaLibrary from './QQMediaLibrary';
 import QQLoginPanel from './QQLoginPanel';
 import QQOwnerBinding from './QQOwnerBinding';
 import {useQQNames} from './useQQNames';
 
 const TABS=['account','permissions','records'] as const;
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
+function Choice({id, options, current, change}:{
+  id:string; options:readonly string[]; current:string; change:(value:string)=>void;
+}) {
+  const t=useT();
+  return <div className="qq-options" role="group" aria-labelledby={id}>
+    {options.map(option=><Button variant="ghost" key={option} aria-pressed={current===option}
+      onClick={()=>{if(option!==current)change(option);}}>{t('social.'+option)}</Button>)}
+  </div>;
+}
+
 const RECORD_ACTIONS=new Map([
   ['contacts.list','contacts'],['contacts.get','contactProfile'],['contacts.remark','friendRemark'],['message.send','messageSend'],['history.list','history'],['private.send','privateSend'],
   ['stickers.preview','stickerPreview'],['stickers.list','stickerList'],['stickers.collect','stickerCollect'],
@@ -24,7 +36,7 @@ const RECORD_ACTIONS=new Map([
   ['groups.list','groups'],['groups.members','groupMembers'],['groups.manage','groupManage'],
   ['automatic.reply','reply'],
 ]);
-const preferences=(account:SocialAccount)=>({permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
+const preferences=(account:SocialAccount)=>({ownerOnly:account.ownerOnly===true,permissions:{...account.permissions},allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist.map(peer=>({...peer})),groupAllowlist:(account.groupAllowlist??[]).map(peer=>({...peer})),proactivePolicy:{...DEFAULT_PROACTIVE_POLICY,...account.proactivePolicy}});
 export default function QQAccountSettings({account,runtime,runtimeError,busy,pendingAction,onLogin,onLogout,onAccountChanged,refresh}:{
   account:SocialAccount;runtime:QQRuntimeState|null;runtimeError:QQLoginErrorCode|null;busy:boolean;pendingAction:QQRuntimeAction|null;
   onLogin:()=>void;onLogout:()=>void;onAccountChanged:(account:SocialAccount)=>void;refresh:()=>Promise<void>;
@@ -32,6 +44,9 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
   const [tab,setTab]=useState<(typeof TABS)[number]>('account');
+  const [more,setMore]=useState(false);
+  const people=draft.ownerOnly?'onlyMe':draft.allowlistEnabled?'listed':'everyone';
+  const trigger=!draft.permissions.groups?'off':draft.permissions.groupProactiveReply?'relevant':'mentions';
   const [saving,setSaving]=useState(false);const [saveError,setSaveError]=useState(false);const [saved,setSaved]=useState(false);
   const [records,setRecords]=useState<SocialRecord[]>([]);const [loadingRecords,setLoadingRecords]=useState(false);const [recordError,setRecordError]=useState(false);
   const buttons=useRef<(HTMLButtonElement|null)[]>([]);const alive=useRef(true);
@@ -106,33 +121,39 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
       </section>
       <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">
+        <section className="social-permission-group qq-people" aria-labelledby="qq-people-label">
+          <div className="qq-choice">
+            <div className="social-permission-heading">
+              <h3 id="qq-people-label">{t('social.people')}</h3><Hint text={t('social.peopleHint')} side="down"/>
+            </div>
+            <Choice id="qq-people-label" current={people} options={['onlyMe','listed','everyone']}
+              change={value=>patch({ownerOnly:value==='onlyMe',allowlistEnabled:value==='listed'})}/>
+          </div>
+          <div className="social-allowlist"><QQScopeEditor paged names={names} id="social-peer-input" disabled={people!=='listed'} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
+          <p className="qq-scope-note" role="status">{people==='onlyMe'&&!account.ownerPeerId?t('social.needOwner'):people==='listed'&&!draft.allowlist.length?t('social.allowlistEmpty'):null}</p>
+        </section>
         <section className="social-permission-group social-group-policy" aria-labelledby="qq-groups-label">
-          <div className="social-permission-heading">
-            <h3 id="qq-groups-label">{t('social.groupSettings')}</h3><Hint text={t('social.groupSettingsHint')} side="down"/>
+          <div className="qq-choice">
+            <div className="social-permission-heading">
+              <h3 id="qq-groups-label">{t('social.when')}</h3><Hint text={t('social.whenHint')} side="down"/>
+            </div>
+            <Choice id="qq-groups-label" current={trigger} options={['off','mentions','relevant']}
+              change={value=>patch({permissions:{groups:value!=='off',groupProactiveReply:value==='relevant'}})}/>
           </div>
-          <div className="social-permission-grid">
-            {permissionSwitch('groups')}
-            {permissionSwitch('groupManagement')}
-            {permissionSwitch('groupProactiveReply',!draft.permissions.groups)}
-          </div>
-          <QQScopeEditor paged names={names} kind="group" disabled={!draft.permissions.groups && !draft.permissions.groupManagement} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
+          <QQScopeEditor paged names={names} kind="group" disabled={!draft.permissions.groups} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
+          <p className="qq-scope-note" role="status">{trigger!=='off'&&!draft.groupAllowlist.length?t('social.groupsEmpty'):null}</p>
         </section>
-        <section className="social-permission-group" aria-labelledby="qq-account-permissions-label">
-          <div className="social-permission-heading">
-            <h3 id="qq-account-permissions-label">{t('social.permissionGroups.account')}</h3><Hint text={t('social.permissionsHint')} side="down"/>
-          </div>
-          <div className="social-permission-grid">
+        <Button variant="ghost" size="sm" className="qq-more" aria-expanded={more}
+          aria-controls="qq-more" onClick={()=>setMore(!more)}>{t('social.more')}<i aria-hidden="true"/></Button>
+        <div id="qq-more" hidden={!more}>
+          <div className="social-permission-group social-permission-grid">
             {permissionSwitch('friendRequests')}
-            <FieldRow label={t('social.allowlist')} hint={t('social.allowlistHint')}>
-              <Switch title={t('social.allowlist')} on={draft.allowlistEnabled} onChange={allowlistEnabled=>patch({allowlistEnabled})}/>
-            </FieldRow>
+            {permissionSwitch('groupManagement',!draft.permissions.groups)}
           </div>
-          <div className="social-allowlist"><QQScopeEditor paged names={names} id="social-peer-input" disabled={!draft.allowlistEnabled} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
-        </section>
         <section className="social-permission-group social-proactive-policy" aria-label={t('social.proactiveSettings')}>
           <div className="social-permission-heading"><h3>{t('social.proactiveSettings')}</h3><Hint text={t('social.proactiveSettingsHint')} side="down"/></div>
           <div className="social-permission-grid">{permissionSwitch('proactive')}</div>
-          <QQScopeEditor names={names} id="social-proactive-input" disabled={!draft.permissions.proactive} label={t('social.proactiveRecipients')} hint={t('social.contactHint')} emptyHint={t('social.proactiveEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.proactiveRecipientList')} removeLabel={t('social.removeProactiveRecipient')} value={draft.proactivePolicy.recipientIds.map(peerId=>({peerId}))} onChange={peers=>patch({proactivePolicy:{recipientIds:peers.map(peer=>peer.peerId)}})}/>
+          <QQScopeEditor paged names={names} id="social-proactive-input" disabled={!draft.permissions.proactive} label={t('social.proactiveRecipients')} hint={t('social.contactHint')} emptyHint={t('social.proactiveEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.proactiveRecipientList')} removeLabel={t('social.removeProactiveRecipient')} value={draft.proactivePolicy.recipientIds.map(peerId=>({peerId}))} onChange={peers=>patch({proactivePolicy:{recipientIds:peers.map(peer=>peer.peerId)}})}/>
           <div className="social-policy-grid">
             <FieldRow label={t('social.proactiveMaxPerHour')} hint={t('social.proactiveMaxPerHourHint')}><Select label={t('social.proactiveMaxPerHour')} disabled={!draft.permissions.proactive} value={String(draft.proactivePolicy.maxPerHour)} options={[...new Set([1,3,6,12,30,60,draft.proactivePolicy.maxPerHour])].sort((a,b)=>a-b).map(value=>({value:String(value),label:t('social.perHour',{value:String(value)})}))} onChange={value=>patch({proactivePolicy:{maxPerHour:Number(value)}})}/></FieldRow>
             <FieldRow label={t('social.proactiveInterval')} hint={t('social.proactiveIntervalHint')}><Select label={t('social.proactiveInterval')} disabled={!draft.permissions.proactive} value={String(draft.proactivePolicy.minIntervalSeconds)} options={[...new Set([0,30,60,300,900,3600,draft.proactivePolicy.minIntervalSeconds])].sort((a,b)=>a-b).map(value=>({value:String(value),label:t('social.seconds',{value:String(value)})}))} onChange={value=>patch({proactivePolicy:{minIntervalSeconds:Number(value)}})}/></FieldRow>
@@ -140,6 +161,8 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
             <FieldRow label={t('social.proactiveQuietEnd')} hint={t('social.proactiveQuietHint')}><Select label={t('social.proactiveQuietEnd')} disabled={!draft.permissions.proactive} value={String(draft.proactivePolicy.quietEnd)} options={HOURS} onChange={value=>patch({proactivePolicy:{quietEnd:Number(value)}})}/></FieldRow>
           </div>
         </section>
+          {more&&account.expectedSelfId&&<QQMediaLibrary key={account.expectedSelfId}/>}
+        </div>
       </section>
       <section id="social-panel-records" role="tabpanel" aria-labelledby="social-tab-records" aria-hidden={tab!=='records'} inert={tab!=='records'} className="social-pane">
         <div className="social-record-heading"><h3>{t('social.operationRecords')}</h3></div>

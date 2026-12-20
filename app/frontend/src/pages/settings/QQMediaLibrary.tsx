@@ -27,8 +27,9 @@ export default function QQMediaLibrary(){
   };
   return <section className="social-policy-section social-media-library" aria-label={t('social.mediaLibrary')}>
     <div className="social-library-heading"><div className="social-permission-heading"><h3>{t('social.mediaLibrary')}</h3><Hint text={t('social.mediaLibraryHint')} side="down"/></div><Button variant="ghost" size="sm" disabled={busy} onClick={()=>picker.current?.click()}>{t(busy?'social.loading':'social.mediaUpload')}</Button></div>
-    <input ref={picker} className="social-file-picker" type="file" aria-label={t('social.mediaUpload')} accept=".png,.jpg,.jpeg,.webp,.wav,.mp3,.ogg,.mp4,.pdf,.txt,.bin" onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void upload(file);}}/>
+    <input ref={picker} className="social-file-picker" type="file" aria-label={t('social.mediaUpload')} accept=".png,.jpg,.jpeg,.webp,.gif,.wav,.mp3,.ogg,.mp4,.pdf,.txt,.bin" onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void upload(file);}}/>
     {error?<p role="alert" className="social-error">{t(error)}</p>:null}
+    {!error&&!busy&&!items.length&&<p className="social-help">{t('social.noFiles')}</p>}
     {items.length>0?<ul className="social-media-list">{items.map(item=><li key={item.mediaId}><span className="social-media-name" title={item.name}>{item.name}</span><span className="social-media-size">{Math.max(1,Math.ceil(item.size/1024))} KB</span><Button variant="ghost" size="sm" disabled={busy} aria-label={t('social.mediaRemove',{name:item.name})} onClick={()=>void remove(item.mediaId)}>{t('social.removeContactButton')}</Button></li>)}</ul>:null}
   </section>;
 }

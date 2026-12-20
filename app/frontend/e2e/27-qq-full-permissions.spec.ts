@@ -2,7 +2,7 @@ import {mockEnabledMod,openModSettings} from './mod-fixtures';
 import {test,expect} from './fixtures';
 
 const policyKeys=['proactive','friendRequests','groups','groupManagement'] as const;
-const policyLabels=['主动发消息','处理好友申请','群聊','群管理'];
+const policyLabels=['主动发消息','处理好友申请','群管理'];
 const basicKeys=['receive','reply','contacts','history','media'] as const;
 
 test.beforeEach(async ({page}) => { await mockEnabledMod(page,'QQ'); });
@@ -99,13 +99,13 @@ test('group and contact allowlists keep all 200 entries behind independent compa
     await page.mouse.move(5,5);
     await page.screenshot({path:info.outputPath('contacts-last-page-200.png')});
 
-    const allowSwitch=dialog.getByRole('switch',{name:'仅限白名单',exact:true});
-    await allowSwitch.click();
+    const people=dialog.getByRole('group',{name:'和谁聊天'});
+    await people.getByRole('button',{name:'全部联系人'}).click();
     await expect(contactInput).toBeDisabled();
     await expect(contactsList.getByRole('button').last()).toBeDisabled();
     await contactNav.getByRole('button',{name:'上一页'}).click();
     await expect(contactNav).toContainText('33 / 34');
-    await allowSwitch.click();await next.click();
+    await people.getByRole('button',{name:'白名单',exact:true}).click();await next.click();
     for(const id of ['30199','30198'])await contactsList.getByRole('button',{name:`从白名单移除 QQ 号 ${id}`,exact:true}).click();
     await expect.poll(async()=>(await savedAccount()).allowlist.length).toBe(198);
     await expect(contactNav).toContainText('33 / 33');
@@ -119,7 +119,7 @@ test('group and contact allowlists keep all 200 entries behind independent compa
     await page.mouse.move(5,5);
     await page.screenshot({path:info.outputPath('two-paged-lists-overview.png')});
   }finally{
-    const restored=await request.put(endpoint,{data:{permissions:{groups:before.permissions.groups},allowlistEnabled:before.allowlistEnabled,allowlist:before.allowlist,groupAllowlist:before.groupAllowlist}});
+    const restored=await request.put(endpoint,{data:{permissions:{groups:before.permissions.groups},ownerOnly:before.ownerOnly,allowlistEnabled:before.allowlistEnabled,allowlist:before.allowlist,groupAllowlist:before.groupAllowlist}});
     expect(restored.ok()).toBe(true);
   }
 });
@@ -137,25 +137,24 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   });
   await openModSettings(page,'QQ');
   const dialog=page.getByRole('dialog',{name:'QQ 账号设置'});await dialog.getByRole('tab',{name:'权限',exact:true}).click();
-  for(const label of policyLabels)await expect(dialog.getByRole('switch',{name:label,exact:true})).toBeEnabled();
   const permissions=dialog.locator('#social-panel-permissions');
-  await expect(permissions.getByRole('switch')).toHaveCount(policyLabels.length+2);
-  await expect(permissions.getByRole('switch',{name:'未被 @ 也可回复',exact:true})).toBeDisabled();
+  await expect(permissions.getByRole('switch')).toHaveCount(0);
+  await expect(permissions.getByRole('group')).toHaveCount(2);
   await page.mouse.move(15,15);
   await expect.poll(()=>permissions.evaluate(el=>Math.abs(el.getBoundingClientRect().left-el.closest('.social-viewport')!.getBoundingClientRect().left))).toBeLessThan(1);
   await page.screenshot({path:info.outputPath('qq-basic-permissions.png')});
   await expect(dialog.locator('.social-unsupported')).toHaveCount(0);
-  await dialog.getByRole('switch',{name:'仅限白名单',exact:true}).click();
+  await dialog.getByRole('button',{name:'白名单',exact:true}).click();
   await expect(dialog.getByText('按回车或点添加。多个号码用空格、逗号或换行分隔。',{exact:true})).toHaveCount(0);
-  await expect(dialog.getByText('启用后若白名单为空，momo 不会处理任何人的消息。',{exact:true})).toHaveCount(0);
+  await expect(dialog.locator('.qq-people .qq-scope-note')).not.toBeEmpty();
   await expect(dialog.locator('.social-allowlist .social-scope-heading .hint')).toHaveAttribute('data-tip',/白名单为空/);
   await page.mouse.move(15,15);await page.waitForTimeout(450);
-  await expect(dialog.getByRole('switch',{name:'仅限白名单',exact:true})).toHaveAttribute('aria-checked','true');
+  await expect(dialog.getByRole('button',{name:'白名单',pressed:true})).toBeVisible();
   await page.screenshot({path:info.outputPath('qq-clean-permissions.png')});
-  for(const label of policyLabels)await dialog.getByRole('switch',{name:label,exact:true}).click();
-  const groupReplies=dialog.getByRole('switch',{name:'未被 @ 也可回复',exact:true});
-  await expect(groupReplies).toHaveAttribute('aria-checked','false');
+  const groupReplies=dialog.getByRole('button',{name:'与我相关'});
   await groupReplies.click();
+  await dialog.getByRole('button',{name:'更多权限'}).click();
+  for(const label of policyLabels)await dialog.getByRole('switch',{name:label,exact:true}).click();
   await expect.poll(()=>account.permissions.groupProactiveReply).toBe(true);
   const proactive=dialog.getByRole('region',{name:'主动发送设置',exact:true});
   await proactive.getByRole('textbox',{name:'主动私信对象',exact:true}).fill('12345，23456');await proactive.getByRole('textbox',{name:'主动私信对象',exact:true}).press('Enter');
@@ -163,7 +162,7 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await proactive.locator('.opt-row').filter({hasText:'最短间隔'}).getByRole('button').first().click();await proactive.getByRole('option',{name:'300 秒',exact:true}).click();
   await expect.poll(()=>account.proactivePolicy.recipientIds).toEqual(['12345','23456']);
   await expect.poll(()=>account.proactivePolicy.maxPerHour).toBe(3);await expect.poll(()=>account.proactivePolicy.minIntervalSeconds).toBe(300);
-  const groups=dialog.getByRole('region',{name:'允许的群',exact:true});
+  const groups=dialog.getByRole('region',{name:'群聊回复',exact:true});
   await groups.getByRole('textbox',{name:'添加群号',exact:true}).fill('34567');await groups.getByRole('textbox',{name:'添加群号',exact:true}).press('Enter');
   await expect.poll(()=>account.groupAllowlist).toEqual([{peerId:'34567'}]);
   await groups.getByRole('button',{name:'从允许的群中移除 34567',exact:true}).click();await expect.poll(()=>account.groupAllowlist).toEqual([]);
@@ -174,7 +173,8 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await dialog.getByRole('button',{name:'返回',exact:true}).click();
   await openModSettings(page,'QQ');
   await dialog.getByRole('tab',{name:'权限',exact:true}).click();
-  await expect(groupReplies).toHaveAttribute('aria-checked','true');
+  await expect(groupReplies).toHaveAttribute('aria-pressed','true');
+  await dialog.getByRole('button',{name:'更多权限'}).click();
   await expect(proactive.getByRole('listitem')).toHaveCount(2);
   await expect(proactive.locator('.opt-row').filter({hasText:'每小时上限'}).getByRole('button').first()).toContainText('3 条 / 小时');
   await expect(proactive.locator('.opt-row').filter({hasText:'最短间隔'}).getByRole('button').first()).toContainText('300 秒');
@@ -192,7 +192,7 @@ for (const width of [960,1280]) test(`QQ permission switches preserve geometry a
   await page.setViewportSize({width,height:width*9/16});
   const original=(await (await request.get('/api/social/accounts')).json()).accounts[0];
   const groups=[{peerId:'34567'}], contacts=[{peerId:'45678'}], recipients=['56789'];
-  let account={...original,permissions:{...original.permissions,groups:false,groupManagement:false,groupProactiveReply:true,proactive:false},
+  let account={...original,ownerOnly:false,permissions:{...original.permissions,groups:false,groupManagement:false,groupProactiveReply:true,proactive:false},
     allowlistEnabled:false,allowlist:contacts,groupAllowlist:groups,proactivePolicy:{...original.proactivePolicy,recipientIds:recipients}};
   const writes:Record<string,any>[]=[];
   await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
@@ -219,34 +219,43 @@ for (const width of [960,1280]) test(`QQ permission switches preserve geometry a
       controls:Array.from(el.querySelectorAll('.opt-row, input, button, .social-contact-list')).map(rect),
     };
   });
-  const groupReply=pane.getByRole('switch',{name:'未被 @ 也可回复',exact:true});
   const editGroup=pane.getByRole('textbox',{name:'添加群号',exact:true});
   const editContact=pane.getByRole('textbox',{name:'添加 QQ 号',exact:true});
-  const editRecipient=pane.getByRole('textbox',{name:'主动私信对象',exact:true});
-  await expect(groupReply).toBeChecked();
-  for(const el of [groupReply,editGroup,editContact,editRecipient])await expect(el).toBeDisabled();
+  await expect(editGroup).toBeDisabled();
+  await expect(editContact).toBeDisabled();
   let count=0;
-  for(const [label,key,editor] of [
-    ['群聊','groups',editGroup], ['仅限白名单','allowlistEnabled',editContact],
-    ['主动发消息','proactive',editRecipient],
+  for(const [control,editor,options] of [
+    [pane.getByRole('group',{name:'群聊回复'}),editGroup,['仅限 @我','与我相关','关闭']],
+    [pane.getByRole('group',{name:'和谁聊天'}),editContact,['白名单','仅自己','全部联系人']],
   ] as const){
-    const control=pane.getByRole('switch',{name:label,exact:true});
-    for(const on of [true,false]){
+    for(const option of options){
       await control.scrollIntoViewIfNeeded();
       const before=await layout();
-      if(label==='群聊' && !on)await page.screenshot({path:info.outputPath(`group-on-${width}.png`)});
-      await control.click();
+      await control.getByRole('button',{name:option,exact:true}).click();
       await expect.poll(()=>writes.length).toBe(++count);
       await expect(dialog.locator('.social-save-state')).toHaveText('已保存');
-      expect(writes.at(-1)).toEqual(key==='allowlistEnabled'?{allowlistEnabled:on}:{permissions:{[key]:on}});
-      if(on)await expect(editor).toBeEnabled();else await expect(editor).toBeDisabled();
-      if(label==='群聊'){
-        if(on)await expect(groupReply).toBeEnabled();else await expect(groupReply).toBeDisabled();
-        await expect(groupReply).toBeChecked();
-        if(!on)await page.screenshot({path:info.outputPath(`group-off-${width}.png`)});
+      if(editor===editGroup){
+        expect(writes.at(-1)).toEqual({permissions:{groups:option!=='关闭',groupProactiveReply:option==='与我相关'}});
+        await page.screenshot({path:info.outputPath(`group-${option}-${width}.png`)});
+        if(option==='关闭')await expect(editor).toBeDisabled();else await expect(editor).toBeEnabled();
+      }else{
+        expect(writes.at(-1)).toEqual({ownerOnly:option==='仅自己',allowlistEnabled:option==='白名单'});
+        if(option==='白名单')await expect(editor).toBeEnabled();else await expect(editor).toBeDisabled();
       }
       expect(await layout()).toEqual(before);
     }
+  }
+  await pane.getByRole('button',{name:'更多权限'}).click();
+  const proactive=pane.getByRole('switch',{name:'主动发消息',exact:true});
+  const editRecipient=pane.getByRole('textbox',{name:'主动私信对象',exact:true});
+  for(const enabled of [true,false]){
+    await proactive.scrollIntoViewIfNeeded();
+    const initial=await layout();
+    await proactive.click();
+    await expect.poll(()=>writes.length).toBe(++count);
+    expect(writes.at(-1)).toEqual({permissions:{proactive:enabled}});
+    if(enabled)await expect(editRecipient).toBeEnabled();else await expect(editRecipient).toBeDisabled();
+    expect(await layout()).toEqual(initial);
   }
   expect(account.groupAllowlist).toEqual(groups);
   expect(account.allowlist).toEqual(contacts);
@@ -286,7 +295,7 @@ test('operation records prefer QQ names and use a contact label when a name is u
 for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ permissions and records reach their actual bottom with wheel at ${viewport.width}`,async({page,request},info)=>{
   await page.setViewportSize(viewport);
   const initial=(await(await request.get('/api/social/accounts')).json()).accounts[0];
-  const account={...initial,permissions:{...initial.permissions,...Object.fromEntries(policyKeys.map(key=>[key,true]))},allowlistEnabled:true,allowlist:[],groupAllowlist:[]};
+  const account={...initial,permissions:{...initial.permissions,...Object.fromEntries(policyKeys.map(key=>[key,true]))},ownerOnly:false,allowlistEnabled:true,allowlist:[],groupAllowlist:[]};
   await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));
   await page.route(/\/api\/social\/accounts\/qq\/records$/,route=>route.fulfill({json:{records:Array.from({length:35},(_,i)=>({commandId:`scroll-record-${i}`,status:'completed',peerId:'12345',action:'history.list'}))}}));
   await openModSettings(page,'QQ');
@@ -295,6 +304,7 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
     await dialog.getByRole('tab',{name:tab,exact:true}).click();
     const panel=dialog.locator('.social-pane[aria-hidden="false"]');
     await expect.poll(()=>panel.evaluate(el=>Math.abs(el.getBoundingClientRect().left - el.closest('.social-viewport')!.getBoundingClientRect().left))).toBeLessThan(1);
+    if(tab==='权限')await panel.getByRole('button',{name:'更多权限'}).click();
     await panel.hover({position:{x:60,y:60}});
     await expect.poll(async()=>{
       await page.mouse.wheel(0,10000);
@@ -311,7 +321,7 @@ for(const viewport of [{width:1280,height:720},{width:1100,height:700}])test(`QQ
 test('QQ settings show native account, contact and group names while policy uses numeric IDs',async({page,request},info)=>{
   const initial=(await(await request.get('/api/social/accounts')).json()).accounts[0];
   const account={...initial,accountId:'qq-main',expectedSelfId:'10001',actualSelfId:'10001',
-    enabled:true,selfNickname:'月桃',ownerPeerId:'20002',status:'connected',allowlistEnabled:true,
+    enabled:true,selfNickname:'月桃',ownerPeerId:'20002',status:'connected',ownerOnly:false,allowlistEnabled:true,
     allowlist:[{peerId:'20002'},{peerId:'30003'}],groupAllowlist:[{peerId:'40004'}],
     permissions:{...initial.permissions,groups:true}};
   await page.route(/\/api\/social\/accounts$/,route=>route.fulfill({json:{accounts:[account],providers:[]}}));

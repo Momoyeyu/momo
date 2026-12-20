@@ -27,7 +27,7 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
   await mockEnabledMod(page,'QQ');
   const accountsResponse=await request.get('/api/social/accounts');
   expect(accountsResponse.ok(),await accountsResponse.text()).toBe(true);
-  const original=(await accountsResponse.json()).accounts as Array<{provider:string;allowlistEnabled:boolean;allowlist:Array<{peerId:string}>}>;
+  const original=(await accountsResponse.json()).accounts as Array<{provider:string;ownerOnly:boolean;allowlistEnabled:boolean;allowlist:Array<{peerId:string}>}>;
   expect(original.map(account=>account.provider)).toEqual(['qq']);
   expect(original.every(account=>account.allowlistEnabled===false)).toBe(true);
   try{
@@ -44,12 +44,12 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await page.mouse.move(20,20);
     await page.waitForTimeout(450); // Let the horizontal tab transition finish for visual evidence.
     await page.screenshot({path:info.outputPath('qq-permissions.png')});
-    for(const name of ['主动发消息','处理好友申请','群聊','群管理'])await expect(dialog.getByRole('switch',{name,exact:true})).toBeEnabled();
+    await expect(dialog.getByRole('button',{name:'仅自己',pressed:true})).toBeVisible();
+    await expect(dialog.getByRole('group',{name:'群聊回复'}).getByRole('button',{name:'关闭',pressed:true})).toBeVisible();
+    await expect(dialog.getByRole('switch')).toHaveCount(0);
     await expect(dialog.locator('.social-unsupported')).toHaveCount(0);
     const policy=dialog.locator('.social-allowlist');
-    const allowlistSwitch=dialog.getByRole('switch',{name:'仅限白名单',exact:true});
-    await expect(allowlistSwitch).not.toBeChecked();
-    await allowlistSwitch.click();
+    await dialog.getByRole('button',{name:'白名单',exact:true}).click();
     await expect(dialog.locator('.social-empty-policy')).toHaveCount(0);
     await expect(policy.locator('.social-scope-heading .hint')).toHaveAttribute('data-tip',/白名单为空/);
     await expect(dialog.locator('#social-contact-hint')).toHaveCount(0);
@@ -63,6 +63,7 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await expect(list.getByRole('listitem')).toHaveCount(2);
     await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].allowlist.map((p:{peerId:string})=>p.peerId))).toEqual(['12345','23456']);
     await input.fill('12345');await input.press('Enter');await expect(dialog.getByRole('alert')).toContainText('重复');
+    await dialog.getByRole('button',{name:'更多权限'}).click();
     await dialog.getByRole('switch',{name:'处理好友申请',exact:true}).click();
     await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].permissions.friendRequests)).toBe(true);
     await expect(input).toHaveValue('12345');
@@ -85,7 +86,7 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await expect(dialog.getByText('还没有操作记录。')).toBeVisible();
   }finally{
     for(const account of original){
-      await request.put(`/api/social/accounts/${account.provider}`,{data:{allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist}});
+      await request.put(`/api/social/accounts/${account.provider}`,{data:{ownerOnly:account.ownerOnly,allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist}});
     }
   }
 });
