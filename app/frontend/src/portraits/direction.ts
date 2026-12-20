@@ -23,6 +23,9 @@ export function selectPlate({ face, gesture, events, tapped }: Direction, reacti
   if (events.has("notebook")) return "notes";
   if (events.has("game")) return "play";
   if (events.has("listening")) return "ear";
-  if (tapped || events.has("welcome")) return "letter";
+  if (events.has("writing")) return "notes";
+  if (events.has("playing")) return "play";
+  if (events.has("attentive")) return "ear";
+  if (tapped || events.has("welcome") || events.has("mail")) return "letter";
   return "listen";
 }

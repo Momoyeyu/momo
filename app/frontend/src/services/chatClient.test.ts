@@ -208,3 +208,12 @@ it('authenticates observed-text ACK with the owner captured by that turn',async(
   await acknowledgeDisplay('run-1',3,'seen',{clientId:'client-1',leaseId:'lease-1'});
   expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({runId:'run-1',generation:3,text:'seen',clientId:'client-1',leaseId:'lease-1'});
 });
+
+it("accepts only bounded activity, independent of transcript content", async () => {
+  const event={t:"tool_activity",kind:"sight",phase:"started"};
+  const reply=sentence(0,'{"t":"tool_activity","kind":"tools","phase":"changed"}');
+  expect(await drain(sse([
+    frame({...event, args:"private", details:"never displayed"}),
+    frame({...event, kind:"unknown"}),frame({...event, phase:"private"}),frame(reply),frame({t:"done"}),
+  ]))).toEqual([event,reply,{t:"done"}]);
+});

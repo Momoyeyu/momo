@@ -1,4 +1,5 @@
 import { command } from "../../../contracts/commands";
+import {readActivity, type Activity} from "./stageActivity";
 import { meetingIdentity } from "./meetingClient";
 import { runtimeFetch } from "./runtime";
 // Pi drives the turn. The renderer consumes the same public sentence stream
@@ -90,6 +91,7 @@ export function acknowledgeDisplay(
 }
 
 export type ChatEvent =
+  | Activity
   | ({
       t: "sentence";
       no: number;
@@ -183,6 +185,7 @@ function parseEvent(data: string): ChatEvent | null {
       patch?: unknown;
       extensionsChanged?: unknown;
     };
+    if (j.t === "tool_activity") return readActivity(j);
     if (j.t === "settings_changed")
       return parseSettingsReceipt(j.patch, j.extensionsChanged);
     if (j.t === "sentence" && typeof j.text === "string") {
@@ -248,7 +251,9 @@ export async function* chat(
 ): AsyncGenerator<ChatEvent> {
   let res: Response;
   try {
-    const base = { messageId, presentation, ...meetingIdentity() };
+    const base = { messageId, presentation, ...meetingIdentity(),
+      ...(presentation && !opening ? {stageActivity: true} : {}),
+    };
     let target;
     let input;
     if (screenGeneration !== undefined) {

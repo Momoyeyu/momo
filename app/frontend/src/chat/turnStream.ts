@@ -15,7 +15,7 @@ export interface TurnRequest {
   interruptionDone?: Promise<void>;
 }
 
-type Output = Extract<ChatEvent, {t: "sentence" | "done"}>;
+type Output = Extract<ChatEvent, {t: "sentence" | "done" | "tool_activity"}>;
 
 interface StreamEvents {
   output(event: Output): void;

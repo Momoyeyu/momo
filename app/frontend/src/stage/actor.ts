@@ -5,4 +5,4 @@ export interface StageFrame {
   pet: boolean;
 }
 
-export type SceneEvent = "notebook" | "listening" | "game" | "welcome" | "recall";
+export type SceneEvent = "notebook" | "listening" | "game" | "welcome" | "recall" | "mail" | "attentive" | "writing" | "playing";

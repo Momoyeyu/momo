@@ -1,0 +1,56 @@
+/* Status text stays on the existing baseline. The prop can never move input. */
+.chat-page .chat-status {min-width:0;}
+.chat-status .activity-label {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.chat-page .chat-status .dot {flex:none;}
+.tool-glyph {flex:none;width:15px;height:15px;}
+.chat-page .chat-status[data-tool-phase="started"] {color:var(--ink-mint);}
+.chat-page .chat-status[data-tool-phase="failed"],
+.chat-page .chat-status[data-tool-phase="unconfirmed"] {color:var(--danger-text);}
+.chat-page .chat-status[data-first] {color:var(--sky-gold);}
+.room-prints {
+  pointer-events:none;
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  overflow:clip;
+  contain:strict;
+}
+.flag-impression {color:var(--ink-umber);mix-blend-mode:multiply;opacity:.86;}
+.flag-sparks {opacity:0;}
+.tool-trip {color:var(--ink-yellow);}
+.tool-trip[data-phase="started"] {color:var(--sky-player);}
+.tool-trip:is([data-phase="failed"], [data-phase="unconfirmed"]) {color:var(--ink-rose);}
+.tool-trip:is([data-phase="pending"], [data-phase="empty"]) {color:var(--ink-paper);}
+.tool-thread {stroke-dasharray:.022 .022;opacity:.8;}
+.tool-letter {transform-origin:0 -32px;}
+.seal-press {opacity:0;}
+.app-stage:has(.chat-page[data-channel]:not(.has-phone,[inert])) .room-air:has(.tool-trip[data-phase="started"]) .desk-pool {opacity:.47;}
+.app-stage:has(.has-phone,.chat-page[inert],.chat-page:not([data-channel])) .tool-trip,
+.app-stage:has(.has-phone,.chat-page[inert],.chat-page:not([data-channel])) .flag-sparks {display:none;}
+.shared-moments {
+  border-top:1px dashed var(--margin);
+  margin-top:18px;
+  padding-top:12px;
+}
+.shared-moments ul {margin:10px 0 0;padding:0;display:grid;gap:9px;list-style:none;}
+.shared-moments li {display:flex;align-items:center;gap:10px;color:inherit;font-size:12px;line-height:1.5;}
+.shared-moments svg {flex:none;width:26px;color:var(--ink-teal);rotate:-7deg;}
+@media (prefers-reduced-motion:no-preference) {
+  .flag-impression[data-fresh] {animation:arrival-ink .68s var(--print-ease) both;}
+  .flag-sparks {animation:stamp-sparks .82s .25s ease-out;}
+  .tool-trip[data-phase="started"] .tool-thread {animation:delivery-line .74s linear 2;}
+  .tool-trip[data-phase="started"] .tool-letter {animation:drop-letter .52s var(--print-ease) both;}
+  .tool-trip[data-phase="started"] .seal-press {animation:seal-in 1.45s ease-in-out infinite;}
+  .tool-trip:not([data-phase="started"]) .tool-letter {animation:take-letter 1.32s var(--print-ease) forwards;}
+  .tool-trip:not([data-phase="started"]) .tool-thread {animation:close-line .76s ease-out forwards;}
+  .room-air .desk-pool {transition:opacity .35s;}
+  .chat-status[data-first] .tool-glyph {animation:arrival-ink .56s ease-out;transform-box:fill-box;transform-origin:center;}
+}
+@keyframes arrival-ink {0% {transform:scale(1.45) rotate(12deg);opacity:0}45%{transform:scale(.93) rotate(-5deg);opacity:1}100%{transform:scale(1);opacity:.86}}
+@keyframes stamp-sparks {0% {opacity:0;transform:scale(.64)}30%{opacity:1}100%{opacity:0;transform:scale(1.65)}}
+@keyframes delivery-line {to {stroke-dashoffset:-.132}}
+@keyframes close-line {to {stroke-dashoffset:.066;opacity:0}}
+@keyframes drop-letter {from{transform:translate(80px,-170px) rotate(15deg) scale(.36);opacity:0}67%{transform:translate(0,3px) rotate(-6deg);opacity:1}to{transform:none}}
+@keyframes seal-in {0%{transform:rotate(-90deg);opacity:.2}55%{opacity:.86}100%{transform:rotate(270deg);opacity:.2}}
+@keyframes take-letter {0%{transform:scale(.86);opacity:.7}15%,69%{transform:scale(1);opacity:1}100%{transform:translate(62px,18px) rotate(9deg) scale(.64);opacity:0}}

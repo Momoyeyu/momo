@@ -1,3 +1,4 @@
+import {resetStage, markReceipt} from "./stageActivity";
 import { command } from "../../../contracts/commands";
 import { retryDelay, transientMeetingError } from "./meetingRecovery";
 import { runtimeFetch } from "./runtime";
@@ -111,6 +112,7 @@ function fail(
   retainStoredIdentity = false,
 ): void {
   clearTimers();
+  resetStage();
   if (!retainStoredIdentity) write(null);
   publish({
     state: "failed",
@@ -315,6 +317,7 @@ export function enterMeeting(restore = false): Promise<Lease> {
       }
       observeLeaseVersion(data);
       write(lease);
+      resetStage(lease.leaseId, (data as {roomMarks?: unknown}).roomMarks);
       schedule(lease, version);
       publish({ state: "active", lease, attention: attentionOf(data) });
       return lease;
@@ -339,6 +342,7 @@ export function leaveMeeting(
   generation++;
   pending = null;
   clearTimers();
+  resetStage();
   write(null);
   publish({ state: "idle", lease: null, attention: DORMANT });
   const operation = (async () => {
@@ -371,6 +375,7 @@ export function resetMeetingClient(): void {
   clientId = null;
   attentionRead++;
   clearTimers();
+  resetStage();
   write(null);
   snapshot = { state: "idle", lease: null, attention: DORMANT };
 }
@@ -470,7 +475,8 @@ export async function acknowledgePresentation(
   owner = meetingIdentity(),
 ): Promise<void> {
   if (!owner) throw new MeetingError("unavailable");
-  await post("presentation", {
+  const award = outcome === "completed" ? markReceipt(owner.leaseId) : undefined;
+  const response = await post("presentation", {
     ...owner,
     runId,
     token,
@@ -478,6 +484,13 @@ export async function acknowledgePresentation(
     outcome,
     text,
   });
+  if (award && response.body) {
+    const result = await response.json().catch(() => null);
+    if (result?.newMarks && meetingIdentity()?.leaseId === owner.leaseId)
+      award(result.newMarks);
+  } else {
+    void response.body?.cancel().catch(() => {});
+  }
 }
 export async function acquireReplay(
   runId: string,

@@ -8,6 +8,7 @@ import {getStage, type AvatarStage} from "../stage/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity, meetingSnapshot, subscribeMeeting} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
+import {beginActivity, showActivity, hideActivity, endActivity} from "../services/stageActivity";
 import {meetingBookmarks} from "../features/meeting/bookmarks";
 import {AudioOutput} from "./audioOutput";
 import {dueCues, expressionHoldMs} from "./cueScheduler";
@@ -359,6 +360,7 @@ export class ChatEngine {
       stage.beginPerformance(turn.id);
       turn.presentation = stage.getPresentation();
     });
+    if (!turn.silentGame && turn.presentation && !turn.opening) beginActivity(turn.id,turn.owner?.leaseId);
     if (screenGeneration === undefined) this.startReply(turn);
     void this.runTurn(turn);
   }
@@ -375,6 +377,7 @@ export class ChatEngine {
         output: event => this.accept(turn, event),
       });
     } catch (reason) {
+      endActivity(turn.id, true);
       if (this.turn === turn) this.events.onError(toError(reason));
     }
     if (this.turn !== turn) return;
@@ -388,8 +391,13 @@ export class ChatEngine {
     this.maybeFinish(turn);
   }
 
-  private accept(turn: Turn, event: Extract<ChatEvent, {t: "sentence" | "done"}>) {
+  private accept(turn: Turn, event: Extract<ChatEvent, {t: "sentence" | "done" | "tool_activity"}>) {
     if (this.turn !== turn || turn.finished) return;
+    if (event.t === "tool_activity") {
+      if (!turn.silentGame && !this.paused && !documentHidden() && this.sceneActive &&
+          meetingIdentity()?.leaseId === turn.owner?.leaseId) showActivity(turn.id, event);
+      return;
+    }
     if (event.generation != null) turn.generation = event.generation;
     if (event.presentationToken) turn.presentationToken = event.presentationToken;
     if (event.runId) turn.runId = event.runId;
@@ -429,7 +437,7 @@ export class ChatEngine {
 
   private applyVisibility() {
     const hidden = !this.sceneActive || documentHidden();
-    if (hidden) this.finishListeningPose();
+    if (hidden) {this.finishListeningPose(); hideActivity();}
     const turn = this.turn;
     if (turn && typeof turn.screenGeneration === "object" && (hidden || turn.silentGame)) {
       this.silenceGame(turn);
@@ -548,6 +556,7 @@ export class ChatEngine {
     turn.finished = true;
     turn.imageResult?.(false);
     turn.imageResult = undefined;
+    endActivity(turn.id, true);
     turn.abort.abort();
     turn.clock.stop();
     clearTimeout(turn.retry);
@@ -576,6 +585,7 @@ export class ChatEngine {
   }
 
   private silenceGame(turn: Turn) {
+    endActivity(turn.id, true);
     turn.silentGame = true;
     this.stopSpeech(turn);
     withStage(stage => stage.cancelPerformance());
@@ -654,6 +664,7 @@ export class ChatEngine {
       if (this.turn !== turn) return;
       this.turn = null;
       clearTimeout(turn.retry);
+      endActivity(turn.id);
       if (!turn.silentGame) this.notifyDone(turn);
       withStage(stage => stage.endPerformance(turn.id));
       this.setPhase("idle");

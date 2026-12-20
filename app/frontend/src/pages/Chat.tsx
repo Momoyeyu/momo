@@ -35,6 +35,7 @@ import PhoneSurface from "../phone/PhoneSurface";
 import FirstMeeting from "../components/FirstMeeting";
 import DialogBox from "../components/DialogBox";
 import "../styles/chat.css";
+import {ActivityLine} from "../art/ToolPerformance";
 import ReplyLight from "../art/ReplyLight";
 import MemoryBookmark from "../art/MemoryBookmark";
 import {controlAttention,type AttentionState} from '../services/meetingClient';
@@ -209,10 +210,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
             {interactive && !introActive && !phoneOpen && desktopWindow.mode !== "pet" &&
               <MemoryBookmark key={leaseId}/>}
             {phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.qq')}</div> : showStatus ? (
-              <div className={`chat-status status-${status}`}>
-                <span className="dot" />
-                {t(STATUS_LABEL_KEYS[status])}
-              </div>
+              <ActivityLine status={status} label={t(STATUS_LABEL_KEYS[status])}
+                visible={interactive && !introActive && !collapsed}/>
             ) : undefined}
             {showStatus && <ReplyLight status={phoneBusy ? "phone" : status}/>}
           </>}

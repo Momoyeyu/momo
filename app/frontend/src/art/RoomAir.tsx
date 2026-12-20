@@ -1,6 +1,7 @@
 import {memo, type CSSProperties} from 'react';
 import type {RoomPhase} from '../stage/roomTime';
 import './room-air.css';
+import {RoomPrints} from './ToolPerformance';
 
 // Positions are registered to the 1672 × 941 room plate. Only the built-in
 // background owns the paper lights. Neither speech nor text enter this layer.
@@ -52,6 +53,7 @@ export default memo(function RoomAir({phase, active}: {phase:RoomPhase; active:b
   return (
     <div className="room-air" aria-hidden="true" data-low-light={phase === 'night' || phase === 'evening'}>
       <PaperLights/>
+      <RoomPrints/>
       <div className="room-dust">{dust}</div>
     </div>
   );

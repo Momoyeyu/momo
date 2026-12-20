@@ -1,3 +1,4 @@
+import {SharedMoments} from "../art/ToolPerformance";
 import {Fragment, useEffect, useMemo, useState} from 'react';
 import {Combobox, Container, EmptyState} from '@momoyeyu/momo-ui';
 import '@momoyeyu/momo-ui/styles.css';
@@ -70,6 +71,7 @@ function NotebookView({setApp}: BuiltinViewProps) {
             {date && <h3>{date}</h3>}
             {entries.map(note => <p key={note.id} data-pinned={note.pinned}>{note.content}</p>)}
           </Fragment>)}
+      {notes && !failed && <SharedMoments/>}
     </div>
   </>;
 }
