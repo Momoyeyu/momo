@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {useEffect, useRef, type CSSProperties} from 'react';
 import {useT} from '../i18n';
 import {PRESENCE_URL, TITLE_PRESENCE} from '../lib/presenceTransition';
@@ -31,8 +32,8 @@ export default function Nocturne({active}: {active: boolean}) {
         <img className="title-presence sky-portrait" alt="" aria-hidden="true" draggable={false}
           src={PRESENCE_URL} width={1024} height={1536} decoding="async" />
         <canvas className="sky-lights" aria-hidden="true" />
-        <button type="button" className="heartlight" disabled={!active} aria-pressed="false"
-          aria-label={t("title.heartLight")} aria-describedby="sky-caption"><i aria-hidden="true"/></button>
+        <UiButton variant="bare" type="button" className="heartlight" disabled={!active} aria-pressed="false"
+          aria-label={t("title.heartLight")} aria-describedby="sky-caption"><i aria-hidden="true"/></UiButton>
         <span id="sky-caption" className="sky-description">{t("title.heartReply")}</span>
       </div>
     </div>

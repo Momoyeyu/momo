@@ -1,3 +1,4 @@
+import {PaperBookmark} from "@momoyeyu/momo-ui";
 import {useEffect, useState} from "react";
 import {type Bookmark, meetingBookmarks} from "../features/meeting/bookmarks";
 import {useT} from "../i18n";
@@ -17,6 +18,6 @@ export default function MemoryBookmark() {
   // No note text or identifier leaves the meeting.
   useScene("recall", mark === "found");
   if (!mark) return null;
-  return <span key={mark} role="img" className="memory-bookmark" data-bookmark={mark}
-    aria-label={t(mark === "saved" ? "memory.bookmarkSaved" : "memory.bookmarkFound")}/>;
+  return <PaperBookmark key={mark} className="memory-bookmark" data-bookmark={mark}
+    label={t(mark === "saved" ? "memory.bookmarkSaved" : "memory.bookmarkFound")}/>;
 }

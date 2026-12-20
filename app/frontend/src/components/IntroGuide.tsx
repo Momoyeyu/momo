@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {ambient} from '../audio/ambient';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useIntro,refreshIntro,confirmIntroLanguage,finishIntro,completeIntroTts,confirmIntroMemory,acknowledgeIntro} from '../services/introClient';
@@ -182,7 +183,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}`} data-step={anchor} data-ready={!!box} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
      {phase==='celebration'&&<div className="intro-fireworks" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{'--angle':`${i*137.5}deg`,'--delay':`${i%6*.12}s`,'--distance':`${65+i%5*22}px`} as React.CSSProperties}/>)}</div>}
      <span className="intro-guide-mark" aria-hidden="true">✦</span>
-     {displayedAnchor==='llm'&&<button className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></button>}
+     {displayedAnchor==='llm'&&<UiButton variant="bare" className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></UiButton>}
      {displayedAnchor==='llm'&&helpOpen&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
 
      <p>

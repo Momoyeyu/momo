@@ -27,7 +27,7 @@ export default function MinecraftChatActivity() {
    if (event.target instanceof Node && !panel.current?.contains(event.target) && !trigger.current?.contains(event.target)) close();
   };
   const escape = (event: KeyboardEvent) => {
-   if (permissionRequestSnapshot() || panel.current?.querySelector('.sel.open')) return;
+   if (permissionRequestSnapshot() || panel.current?.querySelector('.sel[data-open]')) return;
    if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); close();}
   };
   document.addEventListener('pointerdown', outside, true);

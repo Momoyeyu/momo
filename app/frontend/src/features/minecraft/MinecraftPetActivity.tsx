@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {createPortal} from 'react-dom';
 import {useEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
@@ -24,13 +25,13 @@ export default function MinecraftPetActivity({playing}: {playing: boolean}) {
  };
  const title=t('minecraft.title');
  return <>
-  {playing&&<button ref={trigger} type="button" className="tb tip is-active" aria-label={title} aria-expanded={open} data-tip={title}
-    onClick={()=>{if(open)close();else void setDesktopPanel(true).then(()=>setOpen(true)).catch(()=>{});}}><Icon name="gamepad"/></button>}
+  {playing&&<UiButton variant="bare" ref={trigger} type="button" className="tb tip is-active" aria-label={title} aria-expanded={open} data-tip={title}
+    onClick={()=>{if(open)close();else void setDesktopPanel(true).then(()=>setOpen(true)).catch(()=>{});}}><Icon name="gamepad"/></UiButton>}
   {playing&&open&&createPortal(
    <div ref={panel} tabIndex={-1} role="dialog" aria-label={title}
     className={`pet-utility${layout?.width&&layout.width>=220?' is-beside':''}`} data-pet-interactive
     onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();close();}}}>
-    <header className="pet-utility-header"><span>{title}</span><button type="button" className="pet-icon" aria-label={t('browser.dismiss')} onClick={close}><Icon name="close"/></button></header>
+    <header className="pet-utility-header"><span>{title}</span><UiButton variant="bare" type="button" className="pet-icon" aria-label={t('browser.dismiss')} onClick={close}><Icon name="close"/></UiButton></header>
     <div className="pet-utility-body"><MinecraftCompanion mode="activity"/></div>
    </div>,document.body)}
  </>;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PaperBookmark } from '@momoyeyu/momo-ui/vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { phase } from './chapter-motion.mjs'
 import NightSky from './NightSky.vue'
@@ -148,7 +149,7 @@ onBeforeUnmount(() => {
     <canvas ref="canvas" class="echo-canvas" aria-hidden="true"></canvas>
     <p id="sample-answer" class="echo-out">
       <span>momo</span>
-      <i aria-hidden="true" v-if="pinned" class="reply-bookmark"></i>
+      <PaperBookmark v-if="pinned" class="reply-bookmark" />
       {{ answer }}
     </p>
     <p class="echo-question">{{ tagline.slice(0, -1) }}<span>{{ tagline.slice(-1) }}</span></p>

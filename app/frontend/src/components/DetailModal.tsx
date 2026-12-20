@@ -1,3 +1,4 @@
+import {t} from "../i18n";
 import Modal from "../ui/Modal";
 import DialogBackButton from "../ui/DialogBackButton";
 
@@ -15,7 +16,7 @@ export default function DetailModal({
   onClose: () => void;
 }) {
   return (
-    <Modal onClose={onClose}>
+    <Modal onClose={onClose} label={t("config.memoriesAction")}>
       <header className="settings-dialog-heading">
         <DialogBackButton onClick={onClose}/>
         {meta && <div className="modal-meta muted">{meta}</div>}
