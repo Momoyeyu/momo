@@ -1,5 +1,6 @@
 import {SPEAKER_NAME} from "../lib/settingsSchema";
 import {TtsPlayer} from "../audio/player";
+import {observeFirstAudio, forgetVoiceTiming} from "../audio/voiceTiming";
 // One short synthesis per effective voice. Keep PCM only while a listener is
 // waiting: a silent warmup never enters playback, history or persistent state.
 import { getState, flushPendingState, subscribe } from "../lib/store";
@@ -24,6 +25,7 @@ export function cancelWarmup() {
 export function invalidateWarmup() {
   cancelWarmup();
   recent = { key: "", until: 0 };
+  forgetVoiceTiming();
 }
 
 function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
@@ -45,10 +47,16 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const result = (async () => {
     await flushPendingState(); // speech reads the committed configuration on the server
     signal.throwIfAborted();
+    const started = performance.now();
     await streamSpeech(auditionText, {
       lang: "zh", intent: {scene: "preview"}, signal,
       onSampleRate: rate => { sample.rate = rate; },
-      onChunk: chunk => { sample.chunks.push(chunk); sample.listener?.(chunk, sample.rate); },
+      onChunk: chunk => {
+        if (signal.aborted) return;
+        if (!sample.chunks.length) observeFirstAudio(tts, auditionText, performance.now() - started);
+        sample.chunks.push(chunk);
+        sample.listener?.(chunk, sample.rate);
+      },
     });
     signal.throwIfAborted();
     if (!sample.chunks.length) throw new Error("Empty speech");

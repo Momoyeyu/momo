@@ -1,8 +1,9 @@
+import {AUDIO_GRACE_MS, firstAudioBudget, observeFirstAudio} from "../audio/voiceTiming";
 import {resolveChatLang} from "../i18n";
 import {ttsConfigured, ttsEndpoint} from "../lib/asr";
 import {getSettings} from "../lib/store";
-import type {PerformanceCue} from "../live2d/performanceTypes";
-import {roomPhase} from "../live2d/roomTime";
+import type {PerformanceCue} from "../stage/performanceTypes";
+import {roomPhase} from "../stage/roomTime";
 import {streamSpeech, type SpeechIntent} from "../services/ttsClient";
 import {cancelWarmup} from "../services/ttsWarmup";
 import type {AudioOutput} from "./audioOutput";
@@ -13,13 +14,14 @@ interface Utterance {
   intent: SpeechIntent;
   controller: AbortController;
   chunks: Uint8Array[];
+  waitMs: number;
   started: boolean;
   sampleRate?: number;
   received: boolean;
   done: boolean;
 }
 
-export const AUDIO_GRACE_MS = 1500;
+export {AUDIO_GRACE_MS};
 const PREFETCH_LINES = 2;
 
 /** Changing the inactive engine's saved URL must not interrupt this voice. */
@@ -55,7 +57,7 @@ export class SpeechQueue {
     if (!ttsConfigured(tts)) return;
     cancelWarmup();
     this.items.set(index, {
-      text, language: resolveChatLang(general),
+      text, language: resolveChatLang(general), waitMs: firstAudioBudget(tts, text),
       intent: {mood: this.mood, scene: opening ? "intro" : roomPhase(new Date().getHours())},
       controller: new AbortController(), chunks: [], received: false, started: false, done: false,
     });
@@ -79,6 +81,8 @@ export class SpeechQueue {
 
   private async synthesize(item: Utterance) {
     const {signal} = item.controller;
+    const voice = getSettings().tts;
+    const started = performance.now();
     try {
       await streamSpeech(item.text, {
         lang: item.language, intent: item.intent, signal,
@@ -89,7 +93,10 @@ export class SpeechQueue {
           item.received = true;
           item.chunks.push(pcm);
           if (this.items.get(this.current) === item) this.flush();
-          if (first) this.prefetch();
+          if (first) {
+            observeFirstAudio(voice, item.text, performance.now() - started);
+            this.prefetch();
+          }
         },
       });
     } catch (reason) {
@@ -121,12 +128,16 @@ export class SpeechQueue {
     if (!paused) this.flush();
   }
 
-  /** Wait briefly for the first PCM after full reveal, then retire that request. */
+  get firstAudioGrace(): number {
+    return this.items.get(this.current)?.waitMs ?? AUDIO_GRACE_MS;
+  }
+
+  /** Never delay initial text. Retire only after the measured voice deadline. */
   state(fullyVisibleMs: number): "silent" | "waiting" | "playing" | "drained" {
     const item = this.items.get(this.current);
     if (!item) return "silent";
     if (item.received) return item.done && !this.output.playing ? "drained" : "playing";
-    if (!item.done && fullyVisibleMs < AUDIO_GRACE_MS) return "waiting";
+    if (!item.done && fullyVisibleMs < item.waitMs) return "waiting";
     this.retire(this.current);
     this.prefetch();
     return "silent";
