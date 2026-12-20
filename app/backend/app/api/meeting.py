@@ -25,7 +25,8 @@ def require(client, lease):
 def enter(body: LeaseIn):
     try:
         result = runtime.enter(body.clientId, body.leaseId, restore=body.restore)
-        result["roomMarks"] = stage_activity.souvenirs()
+        if marks := stage_activity.souvenirs():
+            result["roomMarks"] = marks
         pi_transport.prewarm()
         tts_sessions.sessions.wake()
         return result

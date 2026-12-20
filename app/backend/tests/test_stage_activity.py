@@ -37,7 +37,7 @@ def enter(client):
     owner = {"clientId": "paper-owner"}
     response = client.post("/api/meeting/enter", json=owner)
     assert response.status_code == 200
-    return {**owner, "leaseId": response.json()["leaseId"]}, response.json()["roomMarks"]
+    return {**owner, "leaseId": response.json()["leaseId"]}, response.json().get("roomMarks", [])
 
 
 def invoke(client, owner, monkeypatch, name, args, **overrides):
