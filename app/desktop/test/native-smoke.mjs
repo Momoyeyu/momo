@@ -241,7 +241,7 @@ try {
       inputPermission,
     });
   }
-  await access.getByRole("button", { name: "稍后再说", exact: true }).click();
+  await access.getByRole("button", { name: "暂不开启", exact: true }).click();
   await expect(access).toHaveCount(0);
   assert.equal(
     (await (await api("/api/computer/access")).json()).granted,
@@ -398,13 +398,13 @@ c.commit()`,
   await companion();
   await expect(page.locator("html")).toHaveClass(/desktop-pet/);
   await expect.poll(async () => (await lastVisit())?.observation).toBe(false);
-  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await page.getByRole("button", { name: "返回对话", exact: true }).click();
   await enterDesktop();
   const screenCheck = await api("/api/computer/access/system");
   assert.equal(screenCheck.status, 200);
   const screenStatus = await screenCheck.json();
   assert.equal(typeof screenStatus.screenPermission, "boolean");
-  await page.getByRole("button", { name: "允许本次观察", exact: true }).click();
+  await page.getByRole("button", { name: "本次允许", exact: true }).click();
   // The helper has up to 12 seconds to answer a screen precheck. Wait for
   // its outcome before checking the native mode and the visit receipt.
   const observation = page.getByRole("dialog", {
@@ -427,7 +427,7 @@ c.commit()`,
     (await (await api("/api/computer/access")).json()).granted,
     false,
   );
-  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await page.getByRole("button", { name: "返回对话", exact: true }).click();
   await expect(page.locator("html")).not.toHaveClass(/desktop-pet/);
   assert.equal(
     await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
@@ -453,8 +453,8 @@ c.commit()`,
   }
   const reminder = page.getByRole("dialog", { name: "桌面访问", exact: true });
   await page.addLocatorHandler(reminder, async () => {
-    await reminder
-      .getByRole("button", { name: /^(关闭配置|稍后再说)$/ })
+    await reminder.locator("footer")
+      .getByRole("button", { name: /^(关闭|暂不开启)$/ })
       .click();
   });
   await page.reload();
@@ -554,7 +554,7 @@ c.commit()`,
     path: path.join(evidence, "desktop-pet.png"),
     omitBackground: true,
   });
-  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await page.getByRole("button", { name: "返回对话", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => window.momoDesktop.getWindowState()))
     .toMatchObject({ mode: "chat", clickThrough: false });
@@ -575,7 +575,7 @@ c.commit()`,
   await enterGrantedPet();
   await expect(page.locator(".dialog-drawer")).toBeVisible();
   await page.getByRole("button", { name: "半身", exact: true }).click();
-  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await page.getByRole("button", { name: "返回对话", exact: true }).click();
   await expect
     .poll(async () => {
       const snapshot = await (await api("/api/state")).json();
@@ -598,7 +598,7 @@ c.commit()`,
     path: path.join(evidence, "desktop-preferences-restored.png"),
     omitBackground: true,
   });
-  await page.getByRole("button", { name: "返回 chat", exact: true }).click();
+  await page.getByRole("button", { name: "返回对话", exact: true }).click();
   await page.locator(".input-row input").fill("native smoke");
   await expect(page.locator(".input-row input")).toHaveValue("native smoke");
   await expect(

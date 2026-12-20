@@ -4,7 +4,9 @@ import {zh} from '../src/i18n/zh';
 import {en} from '../src/i18n/en';
 import {ja} from '../src/i18n/ja';
 
-for (const [lang, words] of Object.entries({zh, en, ja})) {
+const dictionaries = {zh, en, ja};
+
+for (const [lang, words] of Object.entries(dictionaries)) {
   test(`compact labels and failed reference clips stay in ${lang}`, async ({page,request}) => {
     const state = await (await request.get('/api/state')).json();
     Object.assign(state.settings.general, {lang, chatLang:'auto', voiceInput:false});
@@ -61,7 +63,6 @@ for (const [lang, words] of Object.entries({zh, en, ja})) {
   });
 }
 
-
 for (const [locale, words, question, user, note] of [
   ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '初次见面，你说叫你「小星」就好。'],
   ['en', en, 'What should I call you?', 'Call me Rain', 'When we met, you asked me to call you “Rain”.'],
@@ -74,6 +75,7 @@ for (const [locale, words, question, user, note] of [
       await page.setViewportSize({width:800,height:450});
       await meeting.attach(page, {configured:false, intro:true});
       await page.goto('/');
+      await expect(page.locator('#startup')).toHaveCount(0, {timeout:30_000});
       const guide = page.locator('.intro-guide');
       const step = async (name: string) => {
         await expect(guide).toHaveAttribute('data-step', name);
@@ -130,7 +132,7 @@ for (const [locale, words, question, user, note] of [
       await page.getByRole('option',{name:words.settings.langs[next],exact:true}).click();
       await expect(page.locator('html')).toHaveAttribute('lang',next);
       await control('tab-data').click();
-      await page.getByRole('button',{name:words.config.memoriesAction,exact:true}).click();
+      await page.getByRole('button',{name:dictionaries[next].config.memoriesAction,exact:true}).click();
       await expect(page.locator('.memory-leaf')).toHaveCount(1);
       await expect(page.locator('.memory-leaf')).toContainText(note);
     } finally {

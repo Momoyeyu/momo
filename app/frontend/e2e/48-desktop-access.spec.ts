@@ -71,7 +71,7 @@ test('a late system check cannot bring back the guide after Not now', async ({pa
   const guide = page.getByRole('dialog', {name:'桌面访问', exact:true});
   try {
     await requested;
-    await guide.getByRole('button', {name:'稍后再说', exact:true}).click();
+    await guide.getByRole('button', {name:'暂不开启', exact:true}).click();
     await expect(guide).toHaveCount(0);
     await expect(page.locator('.intro-guide')).toBeVisible();
     expect(decisions).toEqual([false]);

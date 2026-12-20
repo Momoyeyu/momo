@@ -50,7 +50,7 @@ export const zh = {
   activities: {
     platformUnsupported: "此平台暂不支持","title": "一起做点什么", "computerSummary": "观察与陪伴你的桌面", "browserSummary": "连接你已打开的浏览器", "minecraftSummary": "加入当前角色与世界", "disabled": "未启用", "empty": "先在设置中启用一个活动插件。"},
   plugins: {"stopUnknown": "尚未确认插件已停止，请重试停用或卸载。", "error": "操作未完成，请检查插件文件或连接后重试。"},
-  desktopAccess: {"browserAccess": "浏览器访问", "browserHint": "允许 momo 按需查找、查看和操作已打开的受支持浏览器窗口。", "systemAction": "系统设置", "title": "桌面访问", "description": "允许 momo 按需查看屏幕和操作应用。浏览器需另行授权。", "system": "macOS 权限", "screen": "屏幕录制", "screenHint": "让 momo 读取画面。", "input": "辅助功能", "inputHint": "让 momo 点击、输入和滚动。", "enabled": "已授权", "configure": "去授权", "settingsHelp": "在「系统设置」中允许当前安装的 momo。若 macOS 提示，请退出并重新打开 momo。", "disable": "撤回桌面访问", "later": "稍后", "enable": "启用桌面访问",
+  desktopAccess: {"browserAccess": "浏览器访问", "browserHint": "允许 momo 按需查找、查看和操作已打开的受支持浏览器窗口。", "systemAction": "系统设置", "title": "桌面访问", "description": "允许 momo 按需查看屏幕和操作应用。浏览器需另行授权。", "system": "macOS 权限", "screen": "屏幕录制", "screenHint": "让 momo 读取画面。", "input": "辅助功能", "inputHint": "让 momo 点击、输入和滚动。", "enabled": "已授权", "configure": "去授权", "settingsHelp": "在「系统设置」中允许当前安装的 momo。若 macOS 提示，请退出并重新打开 momo。", "disable": "撤回桌面访问", "later": "暂不开启", "enable": "启用桌面访问",
     accessGroup: "访问权限", actionLabel: "{permission}，{action}",
     requestTitle: "授权后继续", accessHint: "允许 momo 使用桌面访问完成当前任务。", remaining: "还需 {count} 项授权", allGranted: "全部已授权",
     cancelOperation: "取消操作", continueOperation: "继续操作", close: "关闭",

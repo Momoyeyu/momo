@@ -47,8 +47,9 @@ if not state.STATE_PATH.exists():
 if not request.get('real'):
     from app.services import pi_transport
     pi_transport.callback_model = lambda: True
-    if request.get('searchQuery'):
-        # Exercise the normal Pi tool dispatcher and lexical retrieval, with no model downloads.
+    if request.get('searchQuery') or request.get('intro'):
+        # Keep real SQLite writes and Pi lexical search. A short-lived UI fixture
+        # must not load an embedding model in a background thread at shutdown.
         from app.core import embed
         from app.services import memory
         embed.embed = lambda *a, **k: None
