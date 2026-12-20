@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
 import type { ImageRef } from "../lib/types";
@@ -46,7 +47,7 @@ function ImageAttachment({ image }: { image: ImageRef }) {
     );
   return (
     <>
-      <button
+      <UiButton variant="bare"
         className="image-attachment"
         aria-label={t("vision.preview")}
         onClick={() => setExpanded(true)}
@@ -57,28 +58,28 @@ function ImageAttachment({ image }: { image: ImageRef }) {
           width={image.width}
           height={image.height}
         />
-      </button>
+      </UiButton>
       {expanded && (
         <Modal
           className="image-lightbox"
           label={t("vision.preview")}
           onClose={() => setExpanded(false)}
         >
-          <button
-            autoFocus
+          <UiButton variant="bare"
+            data-dialog-focus=""
             aria-label={t("vision.close")}
             onClick={() => setExpanded(false)}
           >
             ×
-          </button>
-          <button
+          </UiButton>
+          <UiButton variant="bare"
             className="image-forget"
             aria-label={t("vision.delete")}
             disabled={deleting}
             onClick={forget}
           >
             <Icon name="trash" />
-          </button>
+          </UiButton>
           <img src={url} alt={t("vision.image")} />
         </Modal>
       )}

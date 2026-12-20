@@ -1,5 +1,6 @@
 import {test,expect} from './fixtures';
-import {bootChat} from './helpers';
+import {bootChat, waitForChatReady} from './helpers';
+import {roomImages} from '../src/stage/roomTime';
 test('room follows local time and keeps the existing avatar across lighting changes',async({page},info)=>{
  // This fixture jumps the renderer wall clock by 15 hours. Keep its synthetic
  // lease valid across that jump without taking the next journey's real lease.
@@ -17,5 +18,14 @@ test('room follows local time and keeps the existing avatar across lighting chan
   await page.waitForTimeout(1500);
   await page.screenshot({path:info.outputPath(`room-${phase}.png`)});
   await expect(page.locator('.portrait-canvas')).toHaveCount(1);
+  await page.locator('[data-intro=chat-settings]').click();
+  const sample=page.locator('.config-preview .dialog-preview');
+  await expect(sample).toHaveAttribute('data-room-phase',phase);
+  await expect(sample).toHaveCSS('background-image', new RegExp(roomImages[phase]));
+  await page.locator('[aria-controls=config-dialogue]').click();
+  await expect(sample).toBeInViewport();
+  await page.screenshot({path:info.outputPath(`preview-${phase}.png`)});
+  await page.locator('[data-intro=settings-back]').click();
+  await waitForChatReady(page);
  }
 });

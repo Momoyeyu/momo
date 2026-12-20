@@ -1,39 +1,32 @@
-import {useEffect,useRef} from 'react';
-import {ambient} from '../audio/ambient';
-// 开关控件：pill switch（圆角矩形槽 + 方块钮），role=switch 语义。
+import {Switch as Toggle} from "@momoyeyu/momo-ui";
+import {useEffect, useRef} from "react";
+import {ambient} from "../audio/ambient";
 import "../styles/controls.css";
 
-export default function Switch({
-  on,
-  onChange,
-  disabled,
-  title,
-}: {
+// Only play feedback after the application confirms the requested value.
+export default function Switch({on, onChange, disabled, title}: {
   on: boolean;
-  onChange: (v: boolean) => void;
+  onChange: (value: boolean) => void;
   disabled?: boolean;
-  title?: string;
+  title: string;
 }) {
-  const pending=useRef<{value:boolean;timer:ReturnType<typeof setTimeout>}|null>(null);
-  useEffect(()=>{if(pending.current?.value===on){clearTimeout(pending.current.timer);pending.current=null;ambient.sound(on?'on':'off');}},[on]);
-  useEffect(()=>()=>{if(pending.current)clearTimeout(pending.current.timer);},[]);
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={title}
-      className={`switch${on ? " on" : ""}`}
-      disabled={disabled}
-      title={title}
-      onClick={(e) => {
-        e.stopPropagation();
-        if(pending.current)clearTimeout(pending.current.timer);
-        pending.current={value:!on,timer:setTimeout(()=>{pending.current=null;},2000)};
-        try{onChange(!on);}catch(error){clearTimeout(pending.current.timer);pending.current=null;throw error;}
-      }}
-    >
-      <span className="knob" />
-    </button>
-  );
+  const pending = useRef<{value:boolean; timer:ReturnType<typeof setTimeout>} | null>(null);
+  function clearPending() {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = null;
+  }
+  useEffect(() => {
+    if (pending.current?.value !== on) return;
+    clearPending();
+    ambient.sound(on ? "on" : "off");
+  }, [on]);
+  useEffect(() => clearPending, []);
+  return <Toggle label={title} title={title} className="switch" variant="paper"
+    checked={on} disabled={disabled} onClick={event=>event.stopPropagation()}
+    onChange={value=>{
+      clearPending();
+      pending.current = {value, timer:setTimeout(clearPending, 2000)};
+      try {onChange(value);}
+      catch (error) {clearPending(); throw error;}
+    }}/>;
 }

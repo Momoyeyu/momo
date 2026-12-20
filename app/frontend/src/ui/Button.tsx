@@ -1,11 +1,6 @@
-import {ambient,type Sound} from '../audio/ambient';
-// 通用按钮：把全站散落的 `ghost` / `small` 类组合收敛成声明式 props。
-//
-// 刻意**不引入基础类**（没有 .btn）——solid 就是裸 <button>，emit 出来的类串与
-// 封装前逐字一致。因此页面私有的按钮形态（.tb / .bl-replay / .menu-item /
-// .slot-del / .kv-add / .stab …）直接走 className 逃生口，外观不受影响。
-//
-// 类的拼装顺序固定为 ghost → small → className，与既有写法一致。
+import {Button as UiButton} from "@momoyeyu/momo-ui";
+import {ambient, type Sound} from "../audio/ambient";
+// Stage typography, toolbar hints and confirmed taps stay with the game.
 import type { ButtonHTMLAttributes } from "react";
 import "../styles/controls.css";
 
@@ -38,5 +33,5 @@ export default function Button({
   ]
     .filter(Boolean)
     .join(" ");
-  return <button type={type} className={cls || undefined} {...rest} onClick={e=>{onClick?.(e);if(sound&&onClick&&!e.defaultPrevented)ambient.sound(sound);}} />;
+  return <UiButton variant="bare" type={type} className={cls || undefined} {...rest} onClick={e=>{onClick?.(e);if(sound&&onClick&&!e.defaultPrevented)ambient.sound(sound);}} />;
 }

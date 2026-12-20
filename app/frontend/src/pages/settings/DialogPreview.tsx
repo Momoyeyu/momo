@@ -6,6 +6,8 @@ import { charsPerSec, dwellMs, sentencePauseMs } from "../../chat/pacing";
 import { useT } from "../../i18n";
 import DialogBox from "../../components/DialogBox";
 import PortraitImage from "../../portraits/PortraitImage";
+import { useRoomLighting } from "../../stage/RoomLighting";
+import { roomImages } from "../../stage/roomTime";
 import { getStage } from "../../stage/stage";
 
 // Use the portrait that has actually reached the stage. A pending selection,
@@ -44,6 +46,7 @@ export default function DialogPreview({
   lang?: string;
 }) {
   const t = useT();
+  const {phase, artwork} = useRoomLighting();
   const [text, setText] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(false);
@@ -91,7 +94,11 @@ export default function DialogPreview({
   return (
     <div
       ref={root} className="dialog-preview"
-      style={{ "--dialog-alpha": opacity / 100 } as React.CSSProperties}
+      data-room-phase={phase}
+      style={{
+        "--dialog-alpha": opacity / 100,
+        "--preview-room": `url("${artwork ?? roomImages[phase]}")`,
+      } as React.CSSProperties}
     >
       <PortraitStamp/>
       <DialogBox

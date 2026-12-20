@@ -11,6 +11,7 @@ import "../styles/controls.css";
 
 export default function EditableItem({
   editing,
+  disabled,
   onOpen,
   head,
   edit,
@@ -21,6 +22,7 @@ export default function EditableItem({
   children,
 }: {
   editing: boolean;
+  disabled?: boolean;
   /** 点击卡片（非编辑态/非按钮区）。 */
   onOpen?: () => void;
   /** 卡片头部行（时间戳等）。 */
@@ -51,6 +53,7 @@ export default function EditableItem({
           <div className="list-ops">
             {actions}
             <IconButton
+              disabled={disabled}
               icon="edit"
               size="sm"
               label={t("common.edit")}
@@ -62,6 +65,7 @@ export default function EditableItem({
             />
             {onDelete && (
               <IconButton
+                disabled={disabled}
                 icon="trash"
                 size="sm"
                 danger

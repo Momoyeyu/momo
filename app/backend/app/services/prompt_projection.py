@@ -69,14 +69,16 @@ def build_messages(
     local_owner = source == 'meeting' and checkpoint.audience() == 'owner'
     if not local_owner and observation is not None and observation.get('kind') == 'minecraft':
         observation = None
-    game_performance = local_owner and minecraft.binding is not None
+    from .native_control import native_control
+    fabric = local_owner and minecraft.binding is not None
+    playing = fabric or (local_owner and native_control.game_generation() is not None)
     current = build_turn_context(source, owner=checkpoint.audience() == "owner", plugin_context=plugin_context)
     messages: list[ChatMessage] = [
         {
             "role": "system",
             "content": build_system_prompt(
                 state, memory.pins() if for_compact else [], presentation,
-                compact_performance=game_performance or compact_performance,
+                compact_performance=compact_performance, playing=playing,
             ),
         }
     ]
@@ -121,7 +123,7 @@ def build_messages(
                     "you may finish without additional text.")
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
-    if on_stage(presentation) and not (observation or game_performance or compact_performance):
+    if on_stage(presentation) and not (observation or playing or compact_performance):
         current += ("\nFor a single sentence with several feelings, put a new cue BEFORE each clause. "
                     "Keep the clauses on ONE line with a comma between them: <|ACT happy|>words, "
                     "<|ACT curious|>words? Use only ONE ending mark. Never split that line.")
@@ -137,7 +139,7 @@ def build_messages(
     messages.append({"role": "system", "content": current})
     if image_note:
         messages.append({"role":"system", "content":image_note})
-    if game_performance:
+    if fabric:
         from .coordinator import runtime
         body = (
             "You are playing Minecraft yourself. Use native tool calls, never print tool syntax. "

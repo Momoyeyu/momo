@@ -133,7 +133,7 @@
 .social-retired-metadata dt { color:var(--text-faint);flex:none; }
 .social-retired-metadata dd { color:var(--text-dim);margin:0;overflow-wrap:anywhere; }
 .social-retired-confirm { display:flex;align-items:flex-start;gap:8px;max-width:70ch;margin:14px 0;color:var(--text-dim);font-size:12px;line-height:1.7;cursor:pointer; }
-.social-retired-confirm > .check-control { flex:none;margin-top:2px; }
+.social-retired-confirm > .momo-checkbox { flex:none;margin-top:2px; }
 @media(max-width:900px) { .social-modal .opt-label { width:125px; } }
 @media(max-width:620px) { .social-modal { width:calc(100% - 32px);padding:22px 20px; } }
 @media(prefers-reduced-motion:reduce) { .social-track { transition:none; } }

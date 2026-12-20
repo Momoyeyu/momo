@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button as UiButton } from '@momoyeyu/momo-ui/vue'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { withBase } from 'vitepress'
 import { mountSignal, type Signal } from '../../../../app/frontend/src/art/paperSignal'
@@ -27,8 +28,8 @@ onBeforeUnmount(() => signal?.dispose())
       <img class="sky-portrait" width="1024" height="1536" alt="" draggable="false"
         fetchpriority="high" :src="withBase('/brand/momo-presence-v2.webp')">
       <canvas class="sky-lights" aria-hidden="true"></canvas>
-      <button type="button" class="heartlight" :aria-label="label[locale][0]"
-        aria-pressed="false" aria-describedby="sky-caption"><i aria-hidden="true"></i></button>
+      <UiButton variant="bare" type="button" class="heartlight" :aria-label="label[locale][0]"
+        aria-pressed="false" aria-describedby="sky-caption"><i aria-hidden="true"></i></UiButton>
       <span class="sky-description" id="sky-caption">{{ label[locale][1] }}</span>
     </div>
   </div>

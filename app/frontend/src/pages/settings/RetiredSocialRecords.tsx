@@ -2,7 +2,7 @@ import {useId, useRef, useState} from 'react';
 import {useT} from '../../i18n';
 import {endRetiredSocialWait, type RetiredSocialRecord} from '../../services/socialClient';
 import Button from '../../ui/Button';
-import Checkbox from '../../ui/Checkbox';
+import {Checkbox} from '@momoyeyu/momo-ui';
 import DialogBackButton from '../../ui/DialogBackButton';
 import Modal from '../../ui/Modal';
 

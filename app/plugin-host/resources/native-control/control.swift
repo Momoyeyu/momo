@@ -275,6 +275,17 @@ struct GameActivity {
  let active:Bool
 }
 
+// The player may still be switching back from chat. Wait for focus and
+// settled input only. No screenshots, event posting or activation in this loop.
+func waitForGameFocus(sample:()->GameActivity, now:()->UInt64, pause:()->Void) {
+ let start=now()
+ while now()-start<2_400_000_000 {
+  let state=sample()
+  if state.active && state.centered && state.idle {return}
+  pause()
+ }
+}
+
 func gameActivity(_ bounds:CGRect,_ pid:pid_t)->GameActivity {
  // Only aggregate physical event counts and base key state, never key text.
  let events:[CGEventType]=[.keyDown,.keyUp,.flagsChanged,.mouseMoved,.scrollWheel,
@@ -762,6 +773,17 @@ func target(_ requireFront:Bool)->CGRect {
  }
  return r
 }
+if input["waitForGame"] != nil {
+ guard gamePurpose,action=="observe",input["view"] as? String=="overview",
+       let flag=input["waitForGame"] as? NSNumber,CFGetTypeID(flag)==CFBooleanGetTypeID(),
+       flag.boolValue else {fail("ACTION_DENIED")}
+ guard AXIsProcessTrusted(),CGPreflightPostEventAccess() else {fail("INPUT_PERMISSION_REQUIRED")}
+ let bounds=target(false)
+ waitForGameFocus(sample:{gameActivity(bounds,pid_t(pid))},
+                  now:{DispatchTime.now().uptimeNanoseconds},pause:{usleep(60_000)})
+}
+// Obtain a fresh binding after the wait. Only the resulting overview may
+// authorize a later action, under the same checks as any other observation.
 let initial=target(false)
 if action=="observe" {
  guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }

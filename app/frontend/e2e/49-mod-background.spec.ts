@@ -27,13 +27,18 @@ test('room restores built-in lighting as soon as a background is disabled and a 
   const toggle=library.getByRole('switch',{name:'Fixture room',exact:true});
   await toggle.click();await expect(art).toHaveCount(1);
   const original=await art.evaluate(el=>getComputedStyle(el).backgroundImage);
+  const preview = page.locator('.config-preview .dialog-preview');
+  await expect(preview).toHaveCSS('background-image', original);
+  expect(reads).toBe(1);
   await toggle.click();await expect(art).toHaveCount(0);
+  await expect(preview).not.toHaveCSS('background-image',/blob:/);
   await toggle.click();
   await expect.poll(()=>Boolean(release)).toBe(true);
   await expect(art).toHaveCount(0);
   const result=page.waitForResponse(response=>response.url().endsWith(url));
   release!();await result;
   await expect(page.locator('.room-lighting').first()).toBeAttached();
+  await expect(preview).not.toHaveCSS('background-image',/blob:/);
   await expect(art).toHaveCount(0);
   await toggle.click();await toggle.click();await expect(art).toHaveCount(1);
   expect(await art.evaluate(el=>getComputedStyle(el).backgroundImage)).not.toBe(original);

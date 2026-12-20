@@ -146,3 +146,31 @@ test('stop signals a running pulse via EOF and waits for the helper to release k
   assert.equal(broker.pulses.size,0);
   assert.equal(broker.children.size,0);
 });
+
+test('only a game interaction grant can wait for a handoff before a single overview',async()=>{
+  const {broker,log,state}=fixture();
+  const handoff={view:'overview',waitForGame:true};
+  const readOnly=await broker.start({...params,permissions:['observe']});
+  await assert.rejects(broker.observe({},readOnly.bindingId,handoff),/ACTION_DENIED/);
+  const {bindingId}=await broker.start(params);
+  for(const view of ['status','changes','region','window'])
+    await assert.rejects(broker.observe({},bindingId,{...handoff,view}),/ACTION_DENIED/);
+  await assert.rejects(broker.observe({},bindingId,{...handoff,waitForGame:'yes'}),/ACTION_DENIED/);
+  assert.equal(log.filter(r=>r.action==='observe').length,0);
+  state.ready={...evidence,appFrontmost:false};
+  const frame=await broker.observe({},bindingId,handoff);
+  assert.equal(log.at(-1).waitForGame,true);
+  assert.equal(log.filter(r=>r.action==='observe').length,1);
+  assert.equal(frame.appFrontmost,false);
+  await assert.rejects(broker.action(pulse,{},frame.version,bindingId),/STALE/);
+  state.ready=evidence;
+  const next=await broker.observe({},bindingId,handoff);
+  assert.deepEqual(await broker.action(pulse,{},next.version,bindingId),{executed:true,version:next.version+1});
+  await broker.observe({},bindingId,{view:'overview'});
+  assert.equal('waitForGame' in log.at(-1),false);
+  const {gameInstance,...app}=target;
+  state.target=app;
+  const regular=await broker.start({...app,permissions:params.permissions});
+  await assert.rejects(broker.observe({},regular.bindingId,handoff),/ACTION_DENIED/);
+  await broker.stop();
+});

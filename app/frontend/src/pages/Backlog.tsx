@@ -18,6 +18,7 @@ import {historyPage} from "../services/lifeClient";
 import {meetingIdentity} from "../services/meetingClient";
 import {groupTranscript, mergeHistory, storedMessage} from "../chat/transcript";
 import type {ChatMessage} from "../lib/types";
+import BlankPage from "../art/BlankPage";
 import MessageMedia from "../components/MessageMedia";
 import PageHeader from "../ui/PageHeader";
 import "../styles/backlog.css";
@@ -153,13 +154,19 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
           {replayError && <p role="alert" className="backlog-replay-error">{t('backlog.replayUnavailable')}</p>}
           {(hasMore || failed) && <div className="backlog-earlier"><Button size="sm" variant="ghost" disabled={loading} onClick={() => before == null ? setRetry(value=>value+1) : void earlier()}>{t(loading ? "backlog.loading" : failed ? "meeting.retry" : "backlog.earlier")}</Button></div>}
           {failed && <p role="alert" className="muted">{t("backlog.loadFailed")}</p>}
-          {messages.length === 0 && !loading && (
-            <div className="muted backlog-empty">{t("backlog.empty")}</div>
+          {!messages.length && !loading && !failed && (
+            <div className="backlog-empty">
+              <BlankPage kind="archive" title={t("backlog.empty")}>{t("backlog.firstHint")}</BlankPage>
+            </div>
           )}
           {groups.map(group => {
             const m = group.messages[0]!;
             const groupChat=m.peerId?.startsWith('group:');
             const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
+            const replayHint = !voiceReady ? t("backlog.replayNeedTts")
+              : muted ? t("backlog.replayMuted")
+              : !meetingIdentity() ? t("backlog.replayNeedBoot")
+              : !m.runId || !m.eventId ? t("backlog.replayNeedRecord") : undefined;
             return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}
               data-replaying={replaying === m.id || undefined}>
               <div className="bl-name">
@@ -170,15 +177,9 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
                     className="bl-replay"
                     aria-busy={replaying === m.id}
                     aria-label={t("backlog.replay")}
-                    disabled={!idle || replaying !== null || !voiceReady || muted || !meetingIdentity() || !m.runId || !m.eventId}
-                    title={
-                      !voiceReady
-                        ? t("backlog.replayNeedTts")
-                        : muted
-                          ? t("backlog.replayMuted")
-                        : !meetingIdentity() ? t('backlog.replayNeedBoot')
-                        : !m.runId || !m.eventId ? t('backlog.replayNeedRecord') : undefined
-                    }
+                    disabled={!idle || replaying !== null || !!replayHint}
+                    aria-description={replayHint}
+                    data-tip={replayHint}
                     onClick={() => replay(m)}
                   >
                     {replaying === m.id ? "…" : `♪ ${t("backlog.replay")}`}

@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {Grid} from '@momoyeyu/momo-ui';
 import {getSettings, updateGeneral} from '../lib/store';
 import {ambient} from '../audio/ambient';
@@ -238,7 +239,7 @@ export default function PhoneSurface({
                     {apps.map((a) => {
                       const channel = channelApps.find((p) => p.id === a.id);
                       return (
-                        <button
+                        <UiButton variant="bare"
                           className="phone-app"
                           data-app={a.id}
                           key={a.id}
@@ -251,7 +252,7 @@ export default function PhoneSurface({
                             {(channel?.pending ?? 0) > 0 && <i className="phone-dot" />}
                           </span>
                           <span>{a.labelKey ? t(a.labelKey) : channel?.name}</span>
-                        </button>
+                        </UiButton>
                       );
                     })}
                   </Grid>
@@ -260,7 +261,7 @@ export default function PhoneSurface({
                   </p>
                 </div>
               )}
-              <button
+              <UiButton variant="bare"
                 className="phone-home-bar"
                 aria-label={t('phone.home')}
                 onClick={() => {

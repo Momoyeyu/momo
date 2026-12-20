@@ -10,7 +10,7 @@ export function listMemories(signal?: AbortSignal): Promise<Memory[]> {
   return apiJson<Memory[]>(command("memory.list"), { signal });
 }
 
-/** pinned=true 即初始记忆：常驻注入 system prompt（删除与普通记忆同走 DELETE）。 */
+/** Mark a pin only after the storage service has confirmed it. */
 export async function addMemory(
   content: string,
   pinned = false,

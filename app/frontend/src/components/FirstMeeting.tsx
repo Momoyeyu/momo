@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { loadTranscript, getChatEngine, subscribeTranscript, transcriptVersion } from '../chat/engineInstance';
 import { getStage } from '../stage/stage';
@@ -90,9 +91,9 @@ export default function FirstMeeting({connectionFailed = false}: {connectionFail
   const active = status && ['new', 'asking', 'clarifying'].includes(status.stage);
   return <>
     {setup && <Modal label={t('meeting.connectTitle')} className="first-meeting-setup" onClose={close}>
-      <h2>{t('meeting.connectTitle')} <button type="button" className="hint first-meeting-help-toggle" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} aria-controls="first-meeting-help" onClick={() => setHelpOpen(open => !open)}>
+      <h2>{t('meeting.connectTitle')} <UiButton variant="bare" type="button" className="hint first-meeting-help-toggle" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} aria-controls="first-meeting-help" onClick={() => setHelpOpen(open => !open)}>
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
-      </button></h2>
+      </UiButton></h2>
       <div id="first-meeting-help" className="first-meeting-help muted" hidden={!helpOpen}>
         <p>{t('meeting.connectBody')}</p>
         <p>{t('meeting.connectionHint')}</p>

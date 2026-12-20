@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {useScene} from '../portraits/useScene';
 import ProactiveResponseToggle from '../components/ProactiveResponseToggle';
 import DesktopPetControls from '../components/DesktopPetControls';
@@ -219,8 +220,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           {drafts.items.length>0&&<div className="image-drafts" aria-label={t('vision.draft')}>
             {drafts.items.map(item=><div key={item.key} className={`image-draft${item.error?' has-error':''}`}>
               <img src={item.url} alt={t('vision.image')}/>
-              <button type="button" disabled={imageSending} aria-label={t('vision.remove')} onClick={()=>drafts.remove(item.key)}>×</button>
-              {item.pending?<small>{t('vision.loading')}</small>:item.error?<button className="image-retry" title={t(item.error)} onClick={()=>drafts.retry(item)}>{t('vision.retry')}</button>:item.image?.animated?<small>{t('vision.still')}</small>:null}
+              <UiButton variant="bare" type="button" disabled={imageSending} aria-label={t('vision.remove')} onClick={()=>drafts.remove(item.key)}>×</UiButton>
+              {item.pending?<small>{t('vision.loading')}</small>:item.error?<UiButton variant="bare" className="image-retry" title={t(item.error)} onClick={()=>drafts.retry(item)}>{t('vision.retry')}</UiButton>:item.image?.animated?<small>{t('vision.still')}</small>:null}
             </div>)}
           </div>}
           {drafts.error&&<p className="image-draft-error" role="alert">{t(drafts.error)}</p>}

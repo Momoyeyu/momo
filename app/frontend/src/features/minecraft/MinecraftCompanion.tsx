@@ -1,3 +1,4 @@
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {
  attachMinecraft,controlMinecraftTask,installMinecraftCompanion,minecraftSnapshot,
  readMinecraftSessions,readMinecraftStatus,stopMinecraft,subscribeMinecraft,type GameSession,
@@ -112,7 +113,7 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
    <div><h3>{t('minecraft.title')}</h3><span className="extension-detail-status">
     {windowMode&&error?null:t(windowMode&&!game?'config.loading':active?'minecraft.running':'minecraft.stopped')}
    </span></div>
-   {mode!=='settings'&&onDismiss&&<button type="button" className="icon-btn" aria-label={t('minecraft.dismiss')} onClick={onDismiss}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
+   {mode!=='settings'&&onDismiss&&<UiButton variant="bare" type="button" className="icon-btn" aria-label={t('minecraft.dismiss')} onClick={onDismiss}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></UiButton>}
   </header>
   {mode==='activity'&&gameWindow&&enabled&&!active&&<div className="minecraft-modes" role="group" aria-label={t('minecraft.window.connection')}>
    {(['window','fabric'] as const).map(key=><Button key={key} variant="ghost" aria-pressed={source===key}

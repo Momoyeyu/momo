@@ -21,6 +21,8 @@ async function blobs(page: import('@playwright/test').Page) {
 test('backup restores K2, preferences and memory and preserves opaque files from older versions', async ({page,request}, info) => {
   test.setTimeout(120_000);
   await page.emulateMedia({reducedMotion:'reduce'});
+  await bootChat(page);
+  await expect.poll(() => page.evaluate(() => !!sessionStorage.getItem('momo.meeting-owner.v1'))).toBe(true);
   const model = Buffer.from("retired costume bytes; not executable or an image");
   const id = "av_saved";
   await openTab(page,'定制');
@@ -89,6 +91,11 @@ test('backup restores K2, preferences and memory and preserves opaque files from
   const restored = await (await request.get('/api/memories')).json();
   expect(restored.some((m:any)=>m.id===savedMemory.id && m.content==='three-store preserved memory')).toBe(true);
   expect(restored.some((m:any)=>m.id===after.id)).toBe(false);
+  await expect(page.locator('.settings-page')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('momo.meeting-owner.v1'))).toBeNull();
+  await page.locator('[data-intro=settings-back]').click();
+  await expect(page.locator('.title-screen')).toBeVisible();
+  await expect(page.locator('.meeting-gate')).toHaveCount(0);
   await bootChat(page);
   await expect(page.locator('.chat-page')).toBeVisible();
   await settle(page);

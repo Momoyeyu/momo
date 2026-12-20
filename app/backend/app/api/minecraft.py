@@ -25,7 +25,7 @@ def invoke(fn, *args):
 @router.get("/status")
 def status():
     from ..services.native_control import native_control
-    return native_control.game_status() or invoke(minecraft.status)
+    return native_control.refresh_game_status() or invoke(minecraft.status)
 
 
 @router.post("/connect")

@@ -1,4 +1,5 @@
 import {ambient} from "../audio/ambient";
+import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {useEffect, useState, type CSSProperties} from 'react';
 import {ClockFace} from '@momoyeyu/momo-ui';
 import {useT} from '../i18n';
@@ -43,10 +44,10 @@ export default function ClockDial({time, dateTime, date}: {time: string; dateTim
   return (
     <div className="phone-dial">
       <ClockFace time={time} dateTime={dateTime} date={date} />
-      <button type="button" className="phone-dial-trigger" aria-label={t('phone.echoClock')}
+      <UiButton variant="bare" type="button" className="phone-dial-trigger" aria-label={t('phone.echoClock')}
         onClick={() => {
           setPlay(value => value + 1);
-          ambient.sound('clock');
+          ambient.sound("clock");
         }}>
         <svg viewBox="0 0 200 200" fill="none" aria-hidden="true">
           {dialMarks}
@@ -70,7 +71,7 @@ export default function ClockDial({time, dateTime, date}: {time: string; dateTim
             </g>
           )}
         </svg>
-      </button>
+      </UiButton>
       <span className="phone-echo-status" role="status">{play > 0 && t('phone.echoClockResult')}</span>
     </div>
   );

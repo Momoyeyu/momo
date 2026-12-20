@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link as UiLink, Button as UiButton } from '@momoyeyu/momo-ui/vue'
+import { Link as UiLink, Button as UiButton, PaperBookmark } from '@momoyeyu/momo-ui/vue'
 import { withBase } from 'vitepress'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { copy } from './product-copy.mjs'
@@ -233,7 +233,7 @@ onBeforeUnmount(() => {
           <div class="archive-shadow shadow-a" aria-hidden="true"></div>
           <div class="archive-shadow shadow-b" aria-hidden="true"></div>
           <div class="archive-binding" aria-hidden="true"><i v-for="ring in 6" :key="ring" /></div>
-          <span class="ribbon" aria-hidden="true">✧</span>
+          <PaperBookmark class="ribbon">✧</PaperBookmark>
           <article
             v-for="(item, index) in t.memory.items"
             :key="item[0]"

@@ -421,6 +421,7 @@ def test_desktop_api_requires_user_scope_and_works_without_a_fabric_install(game
 
     monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "a" * 64)
     monkeypatch.setattr("app.api.app_permissions.native_desktop", lambda: True)
+    monkeypatch.setattr(game_window, "owner_exited", lambda pid: False)
     monkeypatch.setattr(endpoint, "native_control", game.native)
     monkeypatch.setattr(minecraft.mods, "integration_root", lambda key: None)
     headers = {"x-momo-token": "a" * 64, "origin": "momo://app"}
@@ -511,3 +512,118 @@ def test_release_inside_pi_does_not_expand_the_remaining_turn_to_the_desktop(gam
     assert not [e for e in events if e["t"] == "error"], events
     assert "computer_release" in names[0] and not (names[1] & computer_tools.NAMES)
     assert not game.native.target
+
+
+@pytest.mark.parametrize("write", [False, True])
+def test_wait_for_the_player_is_offered_only_with_movement_and_still_needs_pixels(game, write):
+    game.start(write=write)
+    with turn(game.runtime):
+        tool = next(t["function"] for t in computer_tools.declarations() if t["function"]["name"] == "computer_observe")
+        assert ("ready" in tool["parameters"]["properties"]["view"]["enum"]) == write
+        assert ("ready" in build_turn_context("meeting", owner=True)) == write
+        assert not read(view="ready", durationMs=900).get("pixelsFollow")
+        assert not read(view="overview", waitForGame=True).get("pixelsFollow")
+        before = len(game.commands)
+        item = read(view="ready")
+        if not write:
+            assert item["ok"] is False and len(game.commands) == before
+            return
+        assert item["view"] == "overview" and item["pixelsFollow"] is True
+        assert game.commands[-1][1]["command"] == {
+            "action": "observe", "view": "overview", "waitForGame": True,
+        }
+        # An unseen reply can never become input by waiting.
+        assert move(item["version"])["code"] == "STALE_OBSERVATION"
+        game.hints["appFrontmost"] = False
+        item = read(view="ready")
+        assert publish()
+        assert move(item["version"])["code"] == "STALE_OBSERVATION"
+        assert not game.actions()
+
+
+def test_pi_can_wait_then_inspect_move_once_and_check_the_change(game, monkeypatch):
+    game.start()
+
+    def plan(results):
+        if "scene" not in results:
+            return [_window_call("scene", view="ready")]
+        if "step" not in results:
+            return [_window_call("step", "computer_action", action="game", movement="forward",
+                                 version=results["scene"]["version"])]
+        if "check" not in results:
+            return [_window_call("check", view="changes", version=results["scene"]["version"])]
+
+    with turn(game.runtime):
+        requests = _window_turn(monkeypatch, plan)
+    assert [sizes for _, sizes in requests] == [[], [(512, 384)], [], []]
+    assert len(game.actions()) == 1
+    assert [p["command"].get("waitForGame") for m, p in game.commands if m == "native.observe"] == [True, None]
+    assert requests[-1][0]["check"]["changed"] is False
+
+
+
+def test_renderer_status_retires_exited_game_without_screenshots(game, monkeypatch):
+    first = game.start()
+    game.commands.clear()
+    from app.api import minecraft as api
+    monkeypatch.setattr(api.mods, "integration_root", lambda *a: None)
+    monkeypatch.setattr(game_window, "owner_exited", lambda pid: False)
+    assert api.status()["generation"] == first["generation"]
+    assert not game.commands
+
+    seen = []
+    monkeypatch.setattr(game_window, "owner_exited", lambda pid: seen.append(pid) or True)
+    assert api.status() == {"available": False, "active": False}
+    assert seen == [11]
+    assert game.native.game_status() is None
+    assert [m for m, _ in game.commands] == ["native.stop"]
+    assert api.status() == {"available": False, "active": False}
+    assert seen == [11]
+
+
+def test_exit_of_old_client_cannot_cancel_a_new_binding(game, monkeypatch):
+    game.start()
+    def replace_client(pid):
+        game.native.stop()
+        game.target["ownerPid"] = 12
+        game.native.start(7, 12, ["observe"], "owner", "lease",
+                          purpose="minecraft", selection=game.choices()[0]["selection"])
+        return True
+
+    monkeypatch.setattr(game_window, "owner_exited", replace_client)
+    assert game.native.refresh_game_status()["sessionId"] == "window-7-12"
+    assert game.native.game_status()["permissions"] == ["game.observe"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_exit_checks_are_metadata_only_and_require_positive_evidence(monkeypatch, missing):
+    import os
+    def probe(pid, sig):
+        assert (pid, sig) == (555, 0)
+        raise ProcessLookupError() if missing else PermissionError()
+    monkeypatch.setattr(os, "kill", probe)
+    monkeypatch.setattr(game_window, "_process_probe_available", True)
+    assert game_window.owner_exited(555) is missing
+    for invalid in (True, -2, 0, 2**35, "555"):
+        assert not game_window.owner_exited(invalid)
+    monkeypatch.setattr(game_window, "_process_probe_available", False)
+    assert not game_window.owner_exited(555)
+
+
+def test_game_chat_does_not_require_a_spoken_preamble_for_every_read(game):
+    from app.services import prompt_projection
+    cfg = state.load()
+    cast = {"avatarId": "momo-k1"}
+    ordinary = prompt_projection.build_messages(cfg, "Hi", cast)
+    game.start()
+    active = prompt_projection.build_messages(cfg, "Look", cast)
+    assert "first say in one sentence" in ordinary[0]["content"]
+    assert "first say in one sentence" not in active[0]["content"]
+    assert "without narrating" in active[0]["content"]
+    assert "Minecraft" in str(active)
+    assert "minecraft_action" not in str(active)
+    assert "# Performance direction" in active[0]["content"]
+    assert "Example lines" not in active[0]["content"]
+    game.native.stop()
+    active.refresh()
+    assert active[0]["content"] == ordinary[0]["content"]
