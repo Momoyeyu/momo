@@ -48,6 +48,43 @@ test("a prop can hold its expression while speech animates and releases the mout
   expect((await presentation(page))?.expressionState).toEqual({name:"happy", intensity:.86});
 });
 
+test("a voice released in the same frame repaints before the prop expires", async ({page}) => {
+  let stageUrl = "";
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/src/stage/stage.ts") stageUrl = r.url();
+  });
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await page.clock.install();
+  await bootChat(page);
+  const canvas = page.locator(".portrait-canvas");
+  const stage = await page.evaluateHandle(async url => (await import(url)).getStage(), stageUrl);
+  await stage.evaluate(s => {
+    s.beginPerformance("release");
+    s.applyCue({id:"book", offset:0, motion:"open-journal"}, "release", s.getPresentation().revision);
+  });
+  await expect(canvas).toHaveAttribute("data-plate", "notes");
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 200);
+  try {
+    const pixels = () => canvas.evaluate((c: HTMLCanvasElement) => c.getContext("2d")!
+      .getImageData(0, 0, c.width, c.height).data.reduce((sum, b) => sum + b, 0));
+    const rest = await pixels();
+    await stage.evaluate(s => s.setMouthOpen(1, true));
+    await page.clock.runFor(32);
+    expect(await pixels()).not.toBe(rest);
+    // Deliver the stop immediately before a requested repaint in the same frame.
+    await stage.evaluate(s => {
+      requestAnimationFrame(() => s.setMouthOpen(0, false));
+      s.setMouthOpen(1, true);
+    });
+    await page.clock.runFor(220);
+    expect(await stage.evaluate(s => s.speech.sample(performance.now()).weight)).toBe(0);
+    expect(await pixels()).toBe(rest);
+    await expect(canvas).toHaveAttribute("data-plate", "notes");
+  } finally {
+    await page.clock.resume();
+  }
+});
+
 test('configured real TTS drives mouth opening and releases the channel after drain', async ({page,request}) => {
   test.skip(process.env.MOMO_REAL_TTS_E2E !== '1', 'Opt in: uses the configured real speech service.');
   test.setTimeout(120_000);

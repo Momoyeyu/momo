@@ -122,7 +122,6 @@ export class PortraitActor {
         return this.costume.request(plate);
       },
       () => {
-        if (!this.gesture && this.tapAt === -Infinity) return;
         this.gesture = undefined;
         this.tapAt = -Infinity;
         this.refresh();
@@ -266,7 +265,9 @@ export class PortraitActor {
       }
     }
     if (tapped) next = Math.min(next, this.tapAt + 1450);
-    if (audio.weight > 0 && audio.weight < 1) next = Math.min(next, now + 32);
+    // A stop can share this frame's timestamp and still report full weight.
+    // Wake once at the release deadline even if the pose has no animation.
+    next = Math.min(next, this.speech.releaseDeadline(now));
     if (sparkle || recall) this.refresh();
     else if (Number.isFinite(next)) this.timer = window.setTimeout(this.refresh, Math.max(1, next - now));
   };
