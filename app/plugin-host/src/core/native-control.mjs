@@ -98,6 +98,11 @@ export class NativeControl {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
   const view=options.view??'window';
   if(!views.has(view))throw new Error('ACTION_DENIED');
+  if(options.waitForGame!==undefined) {
+   if (options.waitForGame!==true || view!=='overview' || this.binding?.purpose!=='minecraft'
+       || !this.binding.permissions.includes('interact')) throw new Error('ACTION_DENIED');
+   return this.run({action:'observe',view,waitForGame:true},permit,bindingId);
+  }
   if(view==='locate') {
    if(!this.canLocate||!validLabel(options.query))throw new Error('ACTION_DENIED');
    return this.run({action:'observe',view,query:options.query.trim()},permit,bindingId);
@@ -157,6 +162,7 @@ export class NativeControl {
    }
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
+   if(game&&reading&&view==='overview'&&command.waitForGame===true)input.waitForGame=true;
    if(!direct||view==='region')input.expectedBounds=target.bounds;
    if(reading&&view==='locate')input.query=command.query;
    if(!reading) {

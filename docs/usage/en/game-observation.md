@@ -21,7 +21,7 @@ In the macOS desktop preview, open **Minecraft: Java Edition** as usual. To ask 
 
 After choosing a window, turn on **Allow brief actions this session** before starting. Ask momo to take a step or turn slowly to the left, then switch back to the game. Keep the crosshair visible. She can use the default WASD keys, Space and relative mouse movement. Each action lasts at most 0.9 seconds. Use your keyboard or mouse to take over at any time.
 
-- If you return to the pause menu, resume the game yourself. momo won’t click menus, take focus, type or run commands.
+- Before a move, momo can wait briefly for you to switch back. If you see the pause menu, resume the game yourself. If the menu blocked her view, let her know when you’re back. momo won’t click menus, take focus, type or run commands.
 - She can move only with the game in front, the mouse controlling the camera and a clear view. Mouse sensitivity, remapped keys, a hidden HUD or a custom crosshair can affect the result. If you’ve changed the controls, stick to viewing.
 - Selecting another window clears movement permission. If the game restarts, its process changes or the window disappears, find and select the window again.
 - Keep to low-risk moves. Take over near cliffs, lava or combat. Follow the rules of your server.
@@ -34,6 +34,6 @@ Under **Settings → Customize → Mods**, install or import the signed package.
 
 ## Compatibility
 
-Game window mode has no fixed version requirement. Window viewing was tested on macOS with unmodified Java Edition 1.20.4, 1.21.1, 1.21.4, 1.21.8 and 26.3. Detection depends on the window title, process and system permissions. Custom launcher titles, other Java runtimes, Bedrock Edition and other operating systems haven’t all been verified. Window controls are experimental. Native keyboard and mouse actions still need a macOS test with Accessibility permission.
+Game window mode has no fixed version requirement. Window viewing was tested on macOS with unmodified Java Edition 1.20.1, 1.20.4, 1.21.1, 1.21.4, 1.21.8, 26.3 and 26.4.1. Detection depends on the window title, process and system permissions. Custom launcher titles, other Java runtimes, Bedrock Edition and other operating systems haven’t all been verified. Window controls are experimental. Native keyboard and mouse actions still need a macOS test with Accessibility permission.
 
 This guide covers the current source. Older releases may offer only the Fabric connection.

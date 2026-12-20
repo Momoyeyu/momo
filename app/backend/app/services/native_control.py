@@ -13,9 +13,15 @@ from ..core import state
 WINDOW_VIEWS = ('status', 'overview', 'changes', 'region', 'window')
 
 
-def observation_command(args):
+def observation_command(args, *, game=None):
     """Translate only declared observation arguments, never helper or grant fields."""
+    if game and "view" not in args:
+        args = {"view": "overview", **args}
     view = args.get('view', 'window')
+    if view == 'ready':
+        if set(args) != {'view'} or not game or 'game.move' not in game['permissions']:
+            raise ValueError('Invalid observation request')
+        return {'action': 'observe', 'view': 'overview', 'waitForGame': True}
     keys = {'view'}
     if view in ('changes', 'region'):
         keys.add('version')
@@ -189,6 +195,25 @@ class NativeControl:
             if self.purpose==game_window.PURPOSE and self.target:
                 return game_window.status(self.target,self.generation,self.grant['capabilities'])
             return None
+
+    def refresh_game_status(self):
+        """Release exited clients during the renderer's normal status read.
+
+        Do not start a helper or inspect pixels while the player is idle.
+        Only the bound helper can prove that a live window is safe to use.
+        """
+        with self.lock:
+            if self.purpose != game_window.PURPOSE or not self.target:
+                return None
+            generation, pid = self.generation, self.target["ownerPid"]
+        if game_window.owner_exited(pid):
+            try:
+                self.stop("game-exited", game_generation=generation)
+            except ValueError:
+                # Another selection or explicit stop won the race.
+                if generation == self.game_generation():
+                    raise
+        return self.game_status()
 
     def available_targets(self, plugin='computer'):
         version, blocked = permissions.before_action(plugin=plugin)
@@ -397,10 +422,15 @@ class NativeControl:
             if game:
                 if reading and (command.get('view','window') not in game_window.VIEWS or not for_projection):
                     raise ValueError('Invalid observation request')
+                if reading and 'waitForGame' in command and (
+                    command['waitForGame'] is not True or command.get('view') != 'overview'
+                    or 'interact' not in self.grant['capabilities']
+                ):
+                    raise ValueError('Invalid observation request')
                 if not reading:
                     command=game_window.pulse({**command,'version':version})
                     command.pop('version')
-            elif command['action']=='game':
+            elif command['action']=='game' or 'waitForGame' in command:
                 raise ValueError('Invalid application scope')
             method='native.observe' if reading else 'native.action'
             view=command.get('view','window')

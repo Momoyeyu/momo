@@ -135,6 +135,19 @@ precondition(gameCursorCentered(bounds,CGPoint(x:bounds.midX,y:bounds.midY+14)))
 precondition(!gameCursorCentered(bounds,CGPoint(x:bounds.midX+4,y:bounds.midY)))
 precondition(!gameCursorCentered(bounds,CGPoint(x:bounds.midX,y:bounds.midY+7)))
 let current=GameActivity(counters:[4,6],idle:true,centered:true,active:true)
+// A delayed focus, a player still moving, and a paused menu cannot schedule a key.
+func waitTicks(_ states:[GameActivity])->Int {
+ var ticks=0
+ waitForGameFocus(sample:{states[min(ticks,states.count-1)]},
+   now:{UInt64(ticks)*60_000_000},pause:{ticks+=1})
+ return ticks
+}
+let away=GameActivity(counters:[1],idle:true,centered:true,active:false)
+let switching=GameActivity(counters:[2],idle:false,centered:true,active:true)
+let freeCursor=GameActivity(counters:[3],idle:true,centered:false,active:true)
+precondition(waitTicks([current])==0)
+precondition(waitTicks([away,freeCursor,switching,current])==3)
+for remaining in [away,switching,freeCursor] {precondition(waitTicks([remaining])==40)}
 let stamp=gameStamp(3,"screen","instance","world",current.counters,true)
 func block(_ activity:GameActivity,_ time:UInt64=200,_ instance:String="instance",_ shape:String="screen")->String? {
  gameObservationFailure(stamp,instant:3,now:time,geometry:shape,instance:instance,title:"world",activity:activity)

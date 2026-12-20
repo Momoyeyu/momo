@@ -179,10 +179,10 @@ def capture_budget(call,max_edge=1536):
         from .native_control import native_control, observation_command
         try:
             raw=function.get('arguments') or '{}'
-            command=observation_command(raw if isinstance(raw,dict) else json.loads(raw))
+            command=observation_command(raw if isinstance(raw,dict) else json.loads(raw),game=native_control.game_status())
         except (ValueError,TypeError,AttributeError):return []
         if command.get('view')=='status':return []
-        if command.get('view','overview' if native_control.game_status() else 'window')!='window':max_edge=512
+        if command.get('view','window')!='window':max_edge=512
     if name=='minecraft_action':
         try:
             raw=function.get('arguments') or '{}'
@@ -496,7 +496,7 @@ def execute(name,args):
             if name=='computer_observe':
                 native_control.retire_input()
                 discard_observation()
-                command=observation_command({'view':'overview',**args} if game else args)
+                command=observation_command(args,game=game)
                 # RequestBudget may have admitted only a smaller window. Limit
                 # native PNG transfer as well as the final provider image.
                 if command.get('view','window')=='window' and observation._capture_edge.get()<1536:
