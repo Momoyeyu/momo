@@ -2,7 +2,7 @@ import type { Dict } from "./zh";
 
 export const en: Dict = {
   speech: {
-    speakerReading: "",
+    speakerReading: "momo",
     unauthorized: "Check the voice service key.",
     invalid_request: "Check the voice service version.",
     invalid_reference: "Choose a clear recording of one speaker.",

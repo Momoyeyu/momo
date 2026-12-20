@@ -1,6 +1,7 @@
 import { request, observeReplies } from "./runtime-probe.mjs";
 import { createServer } from "node:http";
-import { chromium, expect } from "@playwright/test";
+import { connectPackaged, completeIntro } from "./packaged-app.mjs";
+import { expect } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -68,51 +69,7 @@ async function sampleProcesses(scene) {
 
 async function launch() {
   const started = performance.now();
-  child = spawn(
-    executable,
-    ["--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
-    {
-      env: { ...process.env, MOMO_DESKTOP_DATA_DIR: profile },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  const endpoint = await new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(Error("Native startup timeout")),
-      60000,
-    );
-    let output = "";
-    child.stderr.on("data", (chunk) => {
-      output += chunk.toString();
-      if (chunk.toString().includes("momo startup failed:"))
-        console.error(chunk.toString());
-      const match = output.match(
-        /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/\S+)/,
-      );
-      if (match) {
-        clearTimeout(timer);
-        resolve(match[1]);
-      }
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(Error(`Native process exited: ${code}`));
-    });
-  });
-  const debugOrigin = new URL(endpoint).origin.replace("ws:", "http:");
-  await expect
-    .poll(
-      async () => {
-        const targets = await (await fetch(debugOrigin + "/json/list")).json();
-        return targets.some(
-          (target) =>
-            target.type === "page" && target.url.startsWith("momo://app/"),
-        );
-      },
-      { timeout: 60000 },
-    )
-    .toBe(true);
-  browser = await chromium.connectOverCDP(endpoint);
+  ({ child, browser } = await connectPackaged(executable, profile));
   const downloads = await browser.newBrowserCDPSession();
   await downloads.send("Browser.setDownloadBehavior", {
     behavior: "allow",
@@ -350,16 +307,7 @@ try {
     );
   }
   await quit();
-  // Seed a completed intro in this disposable profile only; no production bypass endpoint.
-  execFileSync("python3", [
-    "-c",
-    `import sqlite3,json,sys
-c=sqlite3.connect(sys.argv[1])
-for key,value in [('intro_v1',{'version':1,'phase':'completed','languageConfirmed':True}),('first_meeting',{'version':1,'stage':'completed'})]:
- c.execute('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)',(key,json.dumps(value)))
-c.commit()`,
-    path.join(profile, "data/momo.db"),
-  ]);
+  completeIntro(profile);
   await launch();
   await expect(page.locator(".title-menu .menu-item")).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);

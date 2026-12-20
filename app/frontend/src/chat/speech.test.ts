@@ -2,6 +2,7 @@ import {afterEach, expect, it, vi} from "vitest";
 import {forgetVoiceTiming, observeFirstAudio} from "../audio/voiceTiming";
 import {getSettings} from "../lib/store";
 import {streamSpeech} from "../services/ttsClient";
+import {SpokenLines} from "./spokenLines";
 import {AUDIO_GRACE_MS, SpeechQueue} from "./speech";
 
 const fixture = vi.hoisted(() => ({engine: "gpt-sovits"}));
@@ -263,4 +264,71 @@ it("bounds a cold load and forgets the estimate when the voice is replaced", () 
   queue.advance(1);
   expect(queue.firstAudioGrace).toBe(AUDIO_GRACE_MS);
   queue.clear();
+});
+
+it("only archives the complete line after playback has drained", async () => {
+  const recordings = new SpokenLines();
+  const event = {runId:"run", eventId:"utterance"};
+  const queue = new SpeechQueue(output, changed, error, recordings);
+  const done = holdNextStream();
+  queue.enqueue(0, "First", [], false, event);
+  const live = speech.mock.calls[0][1];
+  live.onSampleRate?.(32000);
+  live.onChunk(Uint8Array.of(4, 3));
+  output.playing = true;
+  done();
+  await Promise.resolve();
+  expect(queue.state(0)).toBe("playing");
+  expect(recordings.find(event, "First", "zh")).toBeUndefined();
+  output.playing = false;
+  expect(queue.state(0)).toBe("drained");
+  expect(recordings.find(event, "First", "zh")?.pcm).toEqual(Uint8Array.of(4, 3));
+  expect(recordings.find(event, "First", "ja")).toBeUndefined();
+  expect(recordings.find({...event, runId:"other"}, "First", "zh")).toBeUndefined();
+});
+
+it("never archives a prefetched, interrupted or failed line", async () => {
+  const recordings = new SpokenLines();
+  const event = {runId:"run", eventId:"utterance"};
+  const queue = new SpeechQueue(output, changed, error, recordings);
+  speech.mockImplementationOnce(async (_, cb) => {
+    cb.onSampleRate?.(32000);
+    cb.onChunk(Uint8Array.of(4, 3));
+    throw new Error("connection lost");
+  });
+  queue.enqueue(0, "First", [], false, event);
+  await Promise.resolve();
+  queue.state(0);
+  expect(recordings.find(event, "First", "zh")).toBeUndefined();
+  speech.mockImplementationOnce(async (_, cb) => {
+    cb.onSampleRate?.(32000);
+    cb.onChunk(Uint8Array.of(5, 4));
+  });
+  queue.enqueue(1, "Second", [], false, event);
+  await Promise.resolve();
+  queue.clear();
+  expect(recordings.find(event, "Second", "zh")).toBeUndefined();
+});
+
+it("bounds recent audio by bytes and count, invalidating in-flight captures on exit", () => {
+  const recordings = new SpokenLines();
+  const id = (n:number) => ({runId:"run",eventId:String(n)});
+  const clip = (i:number, length:number) => {
+    const draft = recordings.capture(id(i), "Hi", "zh")!;
+    draft.append(new Uint8Array(length));
+    draft.drained(32000);
+  };
+  for(let i=0;i<25;i++) clip(i,2);
+  expect(recordings.find(id(0),"Hi","zh")).toBeUndefined();
+  expect(recordings.find(id(1),"Hi","zh")).toBeDefined();
+  clip(25, 1024 * 1024 + 2);
+  expect(recordings.find(id(25),"Hi","zh")).toBeUndefined();
+  for(let i=26;i<32;i++) clip(i,1024*1024);
+  expect(recordings.find(id(24),"Hi","zh")).toBeUndefined();
+  const draft = recordings.capture(id(32), "Hi", "zh")!;
+  draft.append(Uint8Array.of(1,2));
+  recordings.clear();
+  draft.drained(32000);
+  expect(recordings.find(id(32),"Hi","zh")).toBeUndefined();
+  expect(recordings.find(id(31),"Hi","zh")).toBeUndefined();
 });

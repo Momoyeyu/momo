@@ -4,6 +4,7 @@ import {getSettings} from "../lib/store";
 import type {ChatMessage} from "../lib/types";
 import {acknowledgePresentation, acquireReplay, meetingIdentity} from "../services/meetingClient";
 import {streamSpeech} from "../services/ttsClient";
+import {SpokenLines} from "./spokenLines";
 import type {AudioOutput} from "./audioOutput";
 
 interface Replay {
@@ -23,7 +24,10 @@ async function acknowledge(replay: Replay, outcome: "completed" | "stopped") {
 export class HistoryReplay {
   private current?: Replay;
 
-  constructor(private readonly output: Pick<AudioOutput, "push" | "sampleRate" | "stop" | "setPaused" | "playing">) {}
+  constructor(
+    private readonly output: Pick<AudioOutput, "push" | "sampleRate" | "stop" | "setPaused" | "playing">,
+    private readonly recordings = new SpokenLines(),
+  ) {}
 
   drained() { this.current?.drained?.(); }
 
@@ -45,12 +49,28 @@ export class HistoryReplay {
       if (signal.aborted) return;
       this.output.stop();
       this.output.setPaused(false);
-      await streamSpeech(permit.text, {
-        lang: resolveChatLang(settings.general), intent: {scene: "replay"},
-        signal,
-        onSampleRate: hz => { if (!signal.aborted && this.current === replay) this.output.sampleRate(hz); },
-        onChunk: pcm => { if (!signal.aborted && this.current === replay) this.output.push(pcm); },
-      });
+      const language = resolveChatLang(settings.general);
+      const clip = this.recordings.find(message, permit.text, language);
+      const capture = !clip ? this.recordings.capture(message, permit.text, language) : undefined;
+      let rate = 0;
+      if (clip) {
+        this.output.sampleRate(clip.rate);
+        this.output.push(clip.pcm);
+      } else {
+        await streamSpeech(permit.text, {
+          lang: language, intent: {scene: "replay"}, signal,
+          onSampleRate: hz => {
+            if (signal.aborted || this.current !== replay) return;
+            rate = hz;
+            this.output.sampleRate(hz);
+          },
+          onChunk: pcm => {
+            if (signal.aborted || this.current !== replay) return;
+            capture?.append(pcm);
+            this.output.push(pcm);
+          },
+        });
+      }
       if (signal.aborted) return;
       if (this.output.playing) {
         await new Promise<void>(resolve => {
@@ -65,6 +85,7 @@ export class HistoryReplay {
         throw error;
       });
       await replay.finalizing;
+      capture?.drained(rate);
     } catch (error) {
       if (!signal.aborted && !replay.finalizing) await this.stop();
       throw error;

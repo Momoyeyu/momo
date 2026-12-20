@@ -2,6 +2,7 @@ import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import type {ChatMessage} from "../lib/types";
 import {acquireReplay, acknowledgePresentation} from "../services/meetingClient";
 import {streamSpeech} from "../services/ttsClient";
+import {SpokenLines} from "./spokenLines";
 import {HistoryReplay} from "./replay";
 
 vi.mock("../services/meetingClient", () => ({
@@ -90,4 +91,44 @@ it("retires an unconfirmed completion before reporting its error", async () => {
   ack.mockRejectedValueOnce(new Error("No receipt"));
   await expect(replay.play(message)).rejects.toThrow("No receipt");
   expect(outcomes()).toEqual([["completed", permit.text], ["stopped", ""]]);
+});
+
+it("reuses the exact original after a fresh grant, including rate and completion", async () => {
+  const recordings = new SpokenLines();
+  const clip = recordings.capture(message, permit.text, "zh")!;
+  clip.append(Uint8Array.of(1, 2));
+  clip.append(Uint8Array.of(3, 4));
+  clip.drained(22050);
+  const replay = new HistoryReplay(output, recordings);
+  output.playing = true;
+  const playing = replay.play(message);
+  await Promise.resolve();
+  expect(grant).toHaveBeenCalledWith(message.runId, message.eventId);
+  expect(speech).not.toHaveBeenCalled();
+  expect(output.sampleRate).toHaveBeenCalledWith(22050);
+  expect(output.push).toHaveBeenCalledWith(Uint8Array.of(1, 2, 3, 4));
+  expect(ack).not.toHaveBeenCalled();
+  output.playing = false;
+  replay.drained();
+  await playing;
+  expect(outcomes()).toEqual([["completed", permit.text]]);
+  grant.mockRejectedValueOnce(new Error("No ownership"));
+  await expect(replay.play(message)).rejects.toThrow("No ownership");
+  expect(output.push).toHaveBeenCalledOnce();
+});
+
+it("only reuses matching, completed replays and honors a changed authorized prefix", async () => {
+  const replay = new HistoryReplay(output);
+  speech.mockImplementation(async (_, options) => {
+    options.onSampleRate?.(32000);
+    options.onChunk(Uint8Array.of(5, 0));
+  });
+  await replay.play(message);
+  await replay.play(message);
+  expect(grant).toHaveBeenCalledTimes(2);
+  expect(speech).toHaveBeenCalledOnce();
+  grant.mockResolvedValueOnce({...permit,text:"Recorded"});
+  await replay.play(message);
+  expect(speech).toHaveBeenCalledTimes(2);
+  expect(speech.mock.calls[1][0]).toBe("Recorded");
 });

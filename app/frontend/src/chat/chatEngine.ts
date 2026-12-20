@@ -17,6 +17,8 @@ import {DisplayReceipts} from "./displayReceipts";
 import {Microphone} from "./microphone";
 import {dwellMs, sentencePauseMs} from "./pacing";
 import {HistoryReplay} from "./replay";
+import {SpokenLines} from "./spokenLines";
+import {referenceRevision} from "../lib/asr";
 import {sameVoice, SpeechQueue} from "./speech";
 import {advanceSubtitle, appendSubtitle, revealFrame, seenText} from "./subtitles";
 import {consumeTurn, type TurnRequest} from "./turnStream";
@@ -89,7 +91,8 @@ export class ChatEngine {
       if (this.turn) this.wake(this.turn);
     },
   });
-  private readonly replay = new HistoryReplay(this.player);
+  private readonly recordings = new SpokenLines();
+  private readonly replay = new HistoryReplay(this.player, this.recordings);
   private listeningPose?: ReturnType<typeof setTimeout>;
   private readonly microphone = new Microphone({
     speechStarted: () => {
@@ -134,9 +137,12 @@ export class ChatEngine {
     this.applyVisibility();
     this.applyVolume();
     let voice = getSettings().tts;
+    let reference = referenceRevision();
     this.unsubscribe = subscribe(() => {
       const {tts, general} = getSettings();
-      if (!sameVoice(voice, tts)) {
+      if (!sameVoice(voice, tts) || reference !== referenceRevision()) {
+        this.recordings.clear();
+        reference = referenceRevision();
         if (this.turn) this.stopSpeech(this.turn);
         else void this.stopReplay();
       }
@@ -200,6 +206,7 @@ export class ChatEngine {
   stopReplay() { return this.replay.stop(); }
 
   loadHistory(messages: StoredMessage[]) {
+    this.recordings.clear();
     withStage(stage => stage.cancelPerformance());
     if (this.turn) void this.interruptNow(false);
     void this.stopReplay();
@@ -282,7 +289,7 @@ export class ChatEngine {
       disp: {idx: 0, reveal: 0, doneAt: 0, pausedUntil: 0, emitted: ""},
       publishedThrough: -1,
       receipts: new DisplayReceipts(report),
-      speech: new SpeechQueue(this.player, () => this.wake(turn), report),
+      speech: new SpeechQueue(this.player, () => this.wake(turn), report, this.recordings),
       clock: new DisplayClock(first => this.displayTick(turn, first)),
       audioUnavailable: false,
       resuming: false,
@@ -350,7 +357,7 @@ export class ChatEngine {
         else if (index === turn.disp.idx) turn.clock.schedule();
       }
       if (!turn.silentGame && !turn.audioUnavailable && !this.voiceMuted) {
-        turn.speech.enqueue(index, event.text, event.cues, turn.opening);
+        turn.speech.enqueue(index, event.text, event.cues, turn.opening, event);
       }
     } else if (event.suppressed && typeof turn.screenGeneration === "object") {
       this.silenceGame(turn);
@@ -450,6 +457,7 @@ export class ChatEngine {
 
   /** Flush observed text and any replay capability before the lease is revoked. */
   finishMeeting() {
+    this.recordings.clear();
     this.session++;
     const replayStopped = this.stopReplay();
     const done = this.interruptNow(true);
@@ -461,6 +469,7 @@ export class ChatEngine {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.recordings.clear();
     void this.stopReplay();
     this.unsubscribe();
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.visibilityChanged);

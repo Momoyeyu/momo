@@ -1,5 +1,6 @@
 import type {components} from "../api/schema";
 import {t, tFor} from "../i18n";
+import {referenceReplaced} from "../lib/asr";
 import {SPEAKER_NAME} from "../lib/settingsSchema";
 import { command } from "../../../contracts/commands";
 import { runtimeFetch } from "./runtime";
@@ -19,7 +20,7 @@ type SpeechRequest = components["schemas"]["SpeechIn"];
 function speechRequest(input: string, lang: string, intent?: SpeechIntent): SpeechRequest {
   const body: SpeechRequest = {input, lang, intent};
   const reading = lang === "zh" || lang === "ja" || lang === "en" ? tFor(lang, "speech.speakerReading") : "";
-  if (reading && input.toLowerCase().includes(SPEAKER_NAME.toLowerCase())) {
+  if (reading && reading !== SPEAKER_NAME && input.toLowerCase().includes(SPEAKER_NAME.toLowerCase())) {
     body.pronunciations = {[SPEAKER_NAME]: reading};
   }
   return body;
@@ -147,5 +148,7 @@ export async function uploadRefAudio(
     }
     throw new ServiceError("tts", "http", res.status, detail || undefined);
   }
-  return (await res.json()) as { name: string; size: number };
+  const saved = (await res.json()) as { name: string; size: number };
+  referenceReplaced();
+  return saved;
 }

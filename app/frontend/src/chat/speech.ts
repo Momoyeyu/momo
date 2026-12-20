@@ -7,8 +7,13 @@ import {roomPhase} from "../stage/roomTime";
 import {streamSpeech, type SpeechIntent} from "../services/ttsClient";
 import {cancelWarmup} from "../services/ttsWarmup";
 import type {AudioOutput} from "./audioOutput";
+import type {SpokenLines} from "./spokenLines";
+import type {SentenceIdentity} from "../services/chatClient";
 
 interface Utterance {
+  capture?: ReturnType<SpokenLines["capture"]>;
+  rate?: number;
+  appliedRate?: number;
   text: string;
   language: string;
   intent: SpeechIntent;
@@ -16,7 +21,6 @@ interface Utterance {
   chunks: Uint8Array[];
   waitMs: number;
   started: boolean;
-  sampleRate?: number;
   received: boolean;
   done: boolean;
 }
@@ -45,9 +49,10 @@ export class SpeechQueue {
     private readonly output: Pick<AudioOutput, "push" | "playing" | "sampleRate">,
     private readonly changed: () => void,
     private readonly error: (reason: unknown) => void,
+    private readonly recordings?: SpokenLines,
   ) {}
 
-  enqueue(index: number, text: string, cues: readonly PerformanceCue[] = [], opening = false) {
+  enqueue(index: number, text: string, cues: readonly PerformanceCue[] = [], opening = false, identity?: SentenceIdentity) {
     // Pi emits one ACT mood for a whole reply, possibly in a control-only
     // event. Keep it local to this turn, including any prefetched sentences.
     const mood = cues.find(cue => cue?.mood)?.mood;
@@ -56,8 +61,10 @@ export class SpeechQueue {
     const {tts, general} = getSettings();
     if (!ttsConfigured(tts)) return;
     cancelWarmup();
+    const language = resolveChatLang(general);
     this.items.set(index, {
-      text, language: resolveChatLang(general), waitMs: firstAudioBudget(tts, text),
+      capture: identity && this.recordings?.capture(identity, text, language),
+      text, language, waitMs: firstAudioBudget(tts, text),
       intent: {mood: this.mood, scene: opening ? "intro" : roomPhase(new Date().getHours())},
       controller: new AbortController(), chunks: [], received: false, started: false, done: false,
     });
@@ -86,11 +93,12 @@ export class SpeechQueue {
     try {
       await streamSpeech(item.text, {
         lang: item.language, intent: item.intent, signal,
-        onSampleRate: hz => { item.sampleRate = hz; },
+        onSampleRate: hz => { item.rate = hz; },
         onChunk: pcm => {
           if (signal.aborted || item.done) return;
           const first = !item.received;
           item.received = true;
+          item.capture?.append(pcm);
           item.chunks.push(pcm);
           if (this.items.get(this.current) === item) this.flush();
           if (first) {
@@ -100,6 +108,7 @@ export class SpeechQueue {
         },
       });
     } catch (reason) {
+      item.capture = undefined;
       if (!signal.aborted && !this.reported) {
         this.reported = true;
         this.error(reason);
@@ -115,9 +124,9 @@ export class SpeechQueue {
     const item = this.items.get(this.current);
     if (!item?.chunks.length || this.paused) return;
     // A future stream's sample rate must not reset the current audio device.
-    if (item.sampleRate !== undefined) {
-      this.output.sampleRate(item.sampleRate);
-      item.sampleRate = undefined;
+    if (item.rate !== undefined && item.rate !== item.appliedRate) {
+      this.output.sampleRate(item.rate);
+      item.appliedRate = item.rate;
     }
     for (const pcm of item.chunks) this.output.push(pcm);
     item.chunks.length = 0; // The device owns the samples now.
@@ -136,7 +145,12 @@ export class SpeechQueue {
   state(fullyVisibleMs: number): "silent" | "waiting" | "playing" | "drained" {
     const item = this.items.get(this.current);
     if (!item) return "silent";
-    if (item.received) return item.done && !this.output.playing ? "drained" : "playing";
+    if (item.received) {
+      if (!item.done || this.output.playing || item.chunks.length) return "playing";
+      if (item.rate) item.capture?.drained(item.rate);
+      item.capture = undefined;
+      return "drained";
+    }
     if (!item.done && fullyVisibleMs < item.waitMs) return "waiting";
     this.retire(this.current);
     this.prefetch();

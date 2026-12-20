@@ -32,7 +32,7 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Missing loopback listener');
     Object.assign(settings.llm, {url: 'http://127.0.0.1:' + address.port, key: '', model: 'synthetic'});
-    Object.assign(settings.general, {lang: 'zh', voiceInput: false, phonePresentation: 'closed', textSpeed: 100, sentenceSpeed: 55});
+    Object.assign(settings.general, {lang: 'zh', voiceInput: false, voiceMuted: false, voiceVolume: 65, phonePresentation: 'closed', textSpeed: 100, sentenceSpeed: 55});
     Object.assign(settings.tts, {engine: 'gpt-sovits', url: 'http://127.0.0.1:' + address.port, voice: 'fixture.wav'});
     await writeState(request, config);
     await page.setViewportSize({width: 1440, height: 900});
@@ -59,12 +59,14 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
     const entries = page.locator('.bl-item.assistant[data-run-id="' + run + '"]');
     await expect(entries.first()).toBeVisible();
     await expect(entries.locator('.bl-text')).toHaveText(fixture.sentences);
+    expect(speech.filter(text=>fixture.sentences.includes(text))).toEqual(fixture.sentences);
+    speech.length = 0;
     for (const [i, entry] of rows.entries()) {
-      speech.length = 0;
       const permit = page.waitForRequest(r => /\/replay(?:\?|$)/.test(r.url()) && r.method() === 'POST');
       await entries.nth(i).locator('.bl-replay').click();
       expect((await permit).postDataJSON().eventId).toEqual(entry.eventId);
-      await expect.poll(() => speech).toEqual([entry.text]);
+      await expect(entries.nth(i).locator('.bl-replay')).toBeEnabled();
+      expect(speech).toEqual([]); // No second synthesis for authorized audio already played here.
     }
     // Boot reads the selected profile without rewriting the loopback provider.
     const reloadedState = page.waitForResponse(response =>
@@ -72,6 +74,9 @@ test('Backlog preserves the displayed local sentences and replays each saved eve
     await page.reload();
     await expect(entries.locator('.bl-text')).toHaveText(fixture.sentences);
     expect((await reloadedState).ok()).toBe(true);
+    speech.length = 0;
+    await entries.first().locator('.bl-replay').click();
+    await expect.poll(() => speech.filter(text=>fixture.sentences.includes(text))).toEqual([first]);
   } finally {
     await writeState(request, previous);
     provider.closeAllConnections();
