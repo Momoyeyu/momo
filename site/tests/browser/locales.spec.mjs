@@ -7,6 +7,10 @@ for (const code of ['zh','en','ja']) {
   test(`desktop: ${code} SSR language, full product content, menu and local guide`,async({page,request})=>{
     const path=`/momo${localePath(code)}`
     const t=copy[code]
+    const openDeck = async () => {
+      await page.getByTestId('skip-meeting').click()
+      await expect(page.getByTestId('meeting-scene')).toHaveAttribute('data-landed','true')
+    }
     const response=await request.get(path)
     const html=await response.text()
     expect(response.status()).toBe(200)
@@ -35,6 +39,7 @@ for (const code of ['zh','en','ja']) {
     await expect(github.locator('svg')).toHaveCount(1)
     await expect(github).toHaveAttribute('href','https://github.com/Momoyeyu/momo')
     expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true)
+    await openDeck()
     await page.getByTestId('deck-next').click()
     await expect(page.getByTestId('deck-status')).toHaveText(t.themes[1])
     expect(await page.locator('[data-position="active"]').evaluate(el=>el.scrollHeight<=el.clientHeight+2)).toBe(true)
@@ -46,16 +51,21 @@ for (const code of ['zh','en','ja']) {
     await page.locator('#faq summary').first().click()
     await expect(page.locator('#faq details').first()).toHaveAttribute('open','')
     const links=[...new Set(await page.locator('a[href]').evaluateAll(nodes=>nodes.map(n=>n.href)))]
+    const documents=new Map()
     for(const href of links){
       const url=new URL(href)
       if(url.origin!==new URL(page.url()).origin)continue
       expect(url.pathname.startsWith('/momo/')).toBe(true)
-      const result=await request.get(url.href)
-      expect(result.status(),url.href).toBe(200)
-      if(url.hash)expect(await result.text()).toContain(`id="${decodeURIComponent(url.hash.slice(1))}"`)
+      // Fragments address sections of the same static document.
+      if(!documents.has(url.pathname)){
+        const result=await request.get(url.origin + url.pathname)
+        expect(result.status(),url.href).toBe(200)
+        documents.set(url.pathname,await result.text())
+      }
+      if(url.hash)expect(documents.get(url.pathname)).toContain(`id="${decodeURIComponent(url.hash.slice(1))}"`)
     }
     await page.goto(path)
-    // A native details element works before hydration; prove Vue handled a card first.
+    await openDeck()
     await page.getByTestId('deck-next').click()
     await expect(page.getByTestId('deck-status')).toHaveText(t.themes[1])
     await page.locator('.chapter-index a[href="#memory"]').click()
@@ -137,7 +147,9 @@ for (const code of ['zh', 'en', 'ja']) {
         return {
           title: lines('h1'), description: lines('p:not(.intro-note)'), note: lines('.intro-note'),
           action: range.getClientRects().length,
-          fits: ticket.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1,
+          fits: ticket.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1
+            && ticket.scrollWidth <= ticket.clientWidth + 1
+            && range.getBoundingClientRect().right < ticket.lastElementChild.getBoundingClientRect().left,
         }
       })
       expect(layout, code + ' at ' + width).toEqual({title:2,description:3,note:2,action:1,fits:true})

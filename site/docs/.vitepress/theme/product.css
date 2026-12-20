@@ -238,7 +238,16 @@
   .meeting-runway:not(.has-motion) .first-meeting .intro {width:62%;min-width:174px}
   .meeting-runway:not(.has-motion) .intro a {pointer-events:auto}
   .meeting-runway:not(.has-motion) .intro h1 {font-size:clamp(21px,6.4vw,34px)}
-  .meeting-runway:not(.has-motion) .intro .primary {padding-inline:18px 25px;gap:21px}
+  /* The four-point star has a different advance in fallback fonts.
+     Reserve its own slot so the perforation stays clear of the label. */
+  .meeting-runway:not(.has-motion) .intro .primary {
+    width:min(100%, 182px);
+    justify-content:space-between;
+    padding-inline:18px 15px;
+    gap:16px;
+  }
+  .meeting-runway:not(.has-motion) .intro .primary span {width:20px;flex:none;text-align:center}
+  .meeting-runway:not(.has-motion) .intro .primary::after {right:43px}
   .locale-ja .meeting-runway:not(.has-motion) .intro h1 {font-size:5.9vw}
   .meeting-runway:not(.has-motion) .intro>p:not(.intro-note){font-size:13px;line-height:1.75}
   .meeting-runway:not(.has-motion) .intro .intro-note {font-size:12px;line-height:1.7;position:relative;inset:auto;margin-top:18px}
