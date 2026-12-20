@@ -51,7 +51,8 @@ def configured_native_social(store, **changes):
     Real connection admission is covered in test_qq_managed_connection; these
     tests start from its persisted enabled-account state and exercise policy.
     """
-    values = {"accountId": "qq-main", "expectedSelfId": "10001", **changes}
+    # Seed an account whose player has already selected a contact scope.
+    values = {"accountId": "qq-main", "expectedSelfId": "10001", "ownerOnly": False, **changes}
     enabled = values.pop("enabled", True)
     store.put("qq", {**values, "enabled": False})
     data = store._read()

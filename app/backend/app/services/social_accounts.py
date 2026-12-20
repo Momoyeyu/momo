@@ -71,7 +71,15 @@ class AccountStore:
                 # Disposable bridge configuration cannot enable the native
                 # account or carry an old gateway credential into the host.
                 managed = account.get("transport") == "managed"
-                account = {**self._default("qq"), **account}
+                # Older accounts already have an explicit all/allowlist policy.
+                # Keep it. A fresh profile cannot start replying before setup.
+                # Preserve the original audience only for the one login which
+                # actually owned it before we partitioned by QQ self ID.
+                if "ownerOnly" not in account:
+                    account.setdefault("legacyAudienceSelf", account.get("expectedSelfId") or None)
+                account = {**self._default("qq"), "ownerOnly": False, **account}
+                if type(account["ownerOnly"]) is not bool:
+                    raise SocialError("Invalid QQ conversation scope")
                 account["permissions"] = {
                     **PERMISSIONS,
                     **account.get("permissions", {}),
@@ -126,6 +134,7 @@ class AccountStore:
             "transport": "managed",
             "enabled": False,
             "permissions": dict(PERMISSIONS),
+            "ownerOnly": True,
             "allowlistEnabled": False,
             "allowlist": [],
             "groupAllowlist": [],
@@ -179,8 +188,18 @@ class AccountStore:
         except Exception:
             return None
 
+    @staticmethod
+    def _allowed_people(account):
+        """None is unrestricted. An empty list deliberately admits nobody."""
+        if account.get("ownerOnly"):
+            return [account["ownerPeerId"]] if account.get("ownerPeerId") else []
+        if account["allowlistEnabled"]:
+            return [row["peerId"] for row in account["allowlist"]]
+        return None
+
     def _peer_allowed(self, account, peer):
-        return not account["allowlistEnabled"] or peer in {p["peerId"] for p in account["allowlist"]}
+        people = self._allowed_people(account)
+        return people is None or peer in people
 
     def _group_allowed(self, account, group_id):
         return bool(
@@ -196,16 +215,12 @@ class AccountStore:
         )
 
     def _audience(self, account, peer):
-        return (
-            "owner"
-            if not peer.startswith("group:") and account.get("ownerPeerId") == peer
-            else "social:"
-            + hashlib.sha256(
-                json.dumps(
-                    [account["provider"], account["accountId"], peer], separators=(",", ":")
-                ).encode()
-            ).hexdigest()
-        )
+        if not peer.startswith("group:") and account.get("ownerPeerId") == peer:
+            return "owner"
+        route = [account["provider"], account["accountId"], peer]
+        if not account.get("legacyAudienceSelf") or account["legacyAudienceSelf"] != account["expectedSelfId"]:
+            route.append(account["expectedSelfId"])
+        return "social:" + hashlib.sha256(json.dumps(route, separators=(",", ":")).encode()).hexdigest()
 
 
 accounts = AccountStore()

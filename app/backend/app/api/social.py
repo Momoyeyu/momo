@@ -54,7 +54,8 @@ class AccountIn(BaseModel):
     accountId: str | None = Field(default=None, max_length=160)
     expectedSelfId: str | None = Field(default=None, max_length=160)
     permissions: PermissionIn | None = None
-    allowlistEnabled: bool | None = None
+    ownerOnly: StrictBool | None = None
+    allowlistEnabled: StrictBool | None = None
     allowlist: list[ContactIn] | None = Field(default=None, max_length=200)
     groupAllowlist: list[ContactIn] | None = Field(default=None, max_length=200)
     proactivePolicy: ProactivePolicyIn | None = None
@@ -69,6 +70,7 @@ class NamesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     selfId: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
     peerIds: list[str] = Field(max_length=100)
+    ownerPreview: StrictBool = False
 
     @field_validator("peerIds")
     @classmethod
@@ -234,7 +236,13 @@ def account_names(provider: Provider, body: NamesIn, response: Response):
     account = social.get(provider)
     if account["expectedSelfId"] != body.selfId or account.get("actualSelfId") not in {None, body.selfId}:
         raise HTTPException(409, "QQ account changed")
-    nickname, profiles = cache.resolve(account, body.peerIds, settings=True)
+    if body.ownerPreview:
+        import re
+        if (len(body.peerIds) != 1 or not re.fullmatch(r"[1-9][0-9]{4,11}", body.peerIds[0])
+                or body.peerIds[0] == body.selfId or account.get("status") != "connected"
+                or account.get("actualSelfId") != body.selfId or not account.get("enabled")):
+            raise HTTPException(400, "A single friend and a live QQ account are required")
+    nickname, profiles = cache.resolve(account, body.peerIds, settings=True, owner_preview=body.ownerPreview)
     return {"selfId": body.selfId, **({"selfNickname": nickname} if nickname else {}),
             "conversations": [{"peerId": peer, **profile} for peer, profile in profiles.items()]}
 

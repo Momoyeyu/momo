@@ -66,7 +66,7 @@ def listing(audience='owner'):
             if not re.fullmatch('[a-f0-9]{32}',entry.stem):continue
             try:
                 row=_metadata(root,entry.stem)
-                if row.get('audience')==audience:
+                if row.get('audience')==audience and 'sourceRef' not in row:
                     items.append({k:row[k] for k in ('mediaId','name','mime','size')})
             except (OSError,ValueError,SocialError):continue
         return items[:200]
@@ -96,9 +96,10 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
         if len(sizes)>=200 or sum(sizes)+len(data)>MAX_TOTAL:
             raise SocialError('Attachment library is full; remove files first')
         media_id=uuid.uuid4().hex
-        item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience}
+        item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience,
+              'sha256':digest if source_ref else hashlib.sha256(data).hexdigest()}
         if source_ref:
-            item.update(sourceRef=source_ref, sha256=digest)
+            item.update(sourceRef=source_ref)
         paths=[]
         try:
             for suffix,content in [('bin',data),('json',json.dumps(item,ensure_ascii=False).encode())]:
@@ -116,8 +117,15 @@ def payload(media_id,*,audience='owner',expected=None):
         try:
             item=_metadata(root,media_id)
             if item.get('audience')!=audience:raise SocialError('Attachment belongs to another conversation')
+            # A linked player's private chat shares owner memories, never file
+            # authority. A fetched attachment is bound to its exact source.
+            origin = item.get('sourceRef')
+            if expected is not None and not expected.get('localOwner'):
+                if (origin and origin[0] != expected.get('peerId')) or (not origin and audience=='owner'):
+                    raise SocialError('Attachment is not available in this conversation')
             data=_read(root/(media_id+'.bin'),MAX_BYTES)
-            if len(data)!=item['size']:raise SocialError('Attachment changed')
+            if len(data)!=item['size'] or (item.get('sha256') and hashlib.sha256(data).hexdigest()!=item['sha256']):
+                raise SocialError('Attachment changed')
             return {'name':item['name'],'mime':item['mime'],'dataBase64':base64.b64encode(data).decode()}
         except (OSError,ValueError,KeyError):
             raise SocialError('Attachment is unavailable') from None

@@ -157,6 +157,9 @@ def declarations(*, source='meeting'):
             description += ' Use forward for a merged record of existing messageIds from this same conversation.'
         if version >= (1, 1, 8):
             description += ' Use forward_single for an original-type forward of one messageId.'
+        if version >= (1, 1, 13):
+            description += (' Mix image attachments with text, faces, mentions and a leading quote in one message '
+                            '(8 MiB total). Send stickers, files, voice, video and forwards individually.')
         available.append(tool('qq_send', description, schema({'peerId': target, 'parts': parts_schema}, ('peerId', 'parts'))))
     available.append(combine('qq_manage', MANAGE))
     return [item for item in available if item]
@@ -188,6 +191,8 @@ def execute(name, args):
             local = checkpoint.audience() == 'owner'
             if any(not _available_part(p['type'], version, local) for p in parts):
                 return json.dumps({'ok': False, 'code': 'QQ_PLUGIN_UPDATE_REQUIRED'})
+            if version < (1, 1, 13) and len(parts) > 1 and any(p["type"] == "attachment" for p in parts):
+                return json.dumps({'ok':False,'code':'QQ_PLUGIN_UPDATE_REQUIRED'})
             if version < (1, 1, 0):
                 if len(parts) != 1 or set(args) != {'peerId', 'parts'}:
                     return json.dumps({'ok': False, 'code': 'QQ_ARGUMENTS_INVALID'})

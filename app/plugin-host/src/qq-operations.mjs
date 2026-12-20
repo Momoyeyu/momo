@@ -43,6 +43,7 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  if(p.beforeMessageId!==undefined&&!str(p.beforeMessageId,200))return bad();
  if(operation==='message.send'){
   if(!Array.isArray(p.parts)||p.parts.length<1||p.parts.length>16)return bad();
+  let imageBytes = 0;
   for(const part of p.parts){
    if(!part||typeof part!=='object'||Array.isArray(part))return bad();
    if(part.type==='text'&&Object.keys(part).length===2&&str(part.text,16000)&&part.text.trim())continue;
@@ -66,8 +67,12 @@ export function qqOperationParams(operation,input,{packed=false}={}){
     qqOperationParams('media.send',{peerId:p.peerId,name:part.name,mime:part.mime,dataBase64:part.dataBase64});
     continue;
    }
-   if(part.type==='attachment'&&p.parts.length===1&&Object.keys(part).length===4){
+   if(part.type==='attachment'&&Object.keys(part).length===4){
     qqOperationParams('media.send',{peerId:p.peerId,name:part.name,mime:part.mime,dataBase64:part.dataBase64});
+    if(p.parts.length>1){
+      imageBytes += Buffer.byteLength(part.dataBase64, 'base64');
+      if (!part.mime.startsWith('image/') || imageBytes > 8*1024*1024) return bad();
+    }
     continue;
    }
    return bad();

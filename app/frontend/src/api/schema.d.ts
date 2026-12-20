@@ -21,6 +21,8 @@ export interface components {
             expectedSelfId?: string | null;
             /** Groupallowlist */
             groupAllowlist?: components["schemas"]["ContactIn"][] | null;
+            /** Owneronly */
+            ownerOnly?: boolean | null;
             permissions?: components["schemas"]["PermissionIn"] | null;
             proactivePolicy?: components["schemas"]["ProactivePolicyIn"] | null;
         };
@@ -394,6 +396,11 @@ export interface components {
         };
         /** NamesIn */
         NamesIn: {
+            /**
+             * Ownerpreview
+             * @default false
+             */
+            ownerPreview: boolean;
             /** Peerids */
             peerIds: string[];
             /** Selfid */

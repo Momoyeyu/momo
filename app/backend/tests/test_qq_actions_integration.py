@@ -1355,3 +1355,55 @@ def test_live_group_names_do_not_grant_authority_or_override_native_mention(monk
     assert literal["parts"][0]["type"]=="text"
     assert all(item["source"]["groupId"]=="30003" for item in [owner,other,renamed,literal])
     assert account["policyRevision"]==social._account("qq")["policyRevision"]
+
+
+@pytest.mark.parametrize('peer',['20002','group:30003'])
+def test_mixed_picture_message_is_one_native_commit_with_ordered_elements(full_chain, monkeypatch, qq_package, peer):
+    import io
+    import hashlib
+    from PIL import Image
+    core,trace = full_chain
+    if not qq_package:
+        monkeypatch.setattr('app.services.mods.integration_version', lambda _: (1,1,13))
+    picture = io.BytesIO()
+    Image.new('RGB',(24,16),'salmon').save(picture,format='PNG')
+    raw=picture.getvalue()
+    photo=social_media.store("photo.png","image/png",raw)
+    image={'type':'attachment','mediaId':photo['mediaId']}
+    caption={'type':'text','text':'留一张照片'}
+    parts=[{'type':'quote','messageId':'90001'},caption,image,{'type':'face','faceId':14},image]
+    if peer.startswith('group:'):
+        parts.insert(1,{'type':'mention','qqId':'20002'})
+    if qq_package and qq_package[1] < (1,1,13):
+        assert invoke(core,'qq_send',{'peerId':peer,'parts':parts})['code']=='QQ_PLUGIN_UPDATE_REQUIRED'
+        return
+    receipt=success(core,'qq_send',{'peerId':peer,'parts':parts})['receipt']
+    sends=[json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+    assert len(sends)==1 and receipt['deliveryStatus']=='provider_accepted'
+    assert sends[0]['elementTypes']==([7,1,1,2,6,2] if peer.startswith('group:') else [7,1,2,6,2])
+    assert sends[0]['payloadHashes']==[hashlib.sha256(raw).hexdigest()]*2
+    ledger=db.query("SELECT payload FROM outbox WHERE command_id=?",(receipt["commandId"],))[0][0]
+    assert "dataBase64" not in ledger and photo['mediaId'] not in ledger
+    assert not list((trace.parent/'outbox').glob('momo-media-*'))
+    document=social_media.store('note.txt','text/plain',b'not a picture')
+    rejected=invoke(core,'qq_send',{'peerId':peer,'parts':[caption,{'type':'attachment','mediaId':document['mediaId']}]})
+    assert rejected['ok'] is False
+    assert len([line for line in trace.read_text().splitlines() if '"sendMsg"' in line])==1
+
+
+@pytest.mark.parametrize("title_qq_client", ["interactive"], indirect=True)
+def test_title_owner_preview_has_no_effect_on_chat_grants(title_qq_client):
+    client, _ = title_qq_client
+    client.put(QQ_ENDPOINT, json={"ownerOnly":True}).raise_for_status()
+    client.post(QQ_ENDPOINT+'/runtime/begin',json={}).raise_for_status()
+    await_http_state(client, '/api/social/accounts',lambda data:data['accounts'][0]['status']=='connected')
+    account=social._account('qq')
+    body={"selfId":"10001","peerIds":["20002"]}
+    assert not client.post(QQ_ENDPOINT+'/names', json=body).json()["conversations"]
+    preview=client.post(QQ_ENDPOINT+'/names',json={**body,"ownerPreview":True})
+    assert preview.json()['conversations']==[{'peerId':'20002','nickname':'Fixture u_peer'}]
+    for invalid in (["20002","30003"],["group:30003"],["10001"],[]):
+        assert client.post(QQ_ENDPOINT+'/names',json={**body,"ownerPreview":True,"peerIds":invalid}).status_code==400
+    assert not client.post(QQ_ENDPOINT+'/names',json=body).json()["conversations"]
+    assert social._account("qq")==account
+    assert social.host_configs()[0]['allowlist']==[]

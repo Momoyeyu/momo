@@ -256,7 +256,7 @@ class NameCache:
             self.entries.popitem(last=False)
         return changed
 
-    def resolve(self, account, peers, *, settings=False, wait=False):
+    def resolve(self, account, peers, *, settings=False, wait=False, owner_preview=False):
         """Polls return immediately. One-shot reads may wait for the shared native batch."""
 
         empty = (None, {})
@@ -275,8 +275,12 @@ class NameCache:
         ids = list(dict.fromkeys(peer for peer in peers if isinstance(peer, str) and _PEER.fullmatch(peer)
                                  and peer != identity))
         configured = self._settings_peers(account) if settings else set()
-        ids = [peer for peer in ids if (account.get("enabled") and accounts._scope_allowed(account, peer)) or peer in configured]
         online = actual == identity and account.get("status") == "connected"
+        if settings and owner_preview and online and len(ids) == 1 and ids[0].isdigit():
+            # One typed number in the authenticated local form. This does not
+            # grant a channel, add a friend, or change a model-visible scope.
+            configured.add(ids[0])
+        ids = [peer for peer in ids if (account.get("enabled") and accounts._scope_allowed(account, peer)) or peer in configured]
         wait = wait or settings
         deadline = time.monotonic() + 8 if wait else 0
         while self._current(scope):

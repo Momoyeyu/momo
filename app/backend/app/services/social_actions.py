@@ -112,7 +112,7 @@ def _params(action, values):
                 _integer(part["faceId"], "face ID", 0, 2047)
             elif kind == "sticker" and set(part) == {"type", "stickerId"} and len(parts) == 1:
                 _sticker_id(part["stickerId"])
-            elif kind in {"attachment", "voice", "video"} and set(part) == {"type", "mediaId"} and len(parts) == 1:
+            elif (kind == "attachment" or kind in {"voice", "video"} and len(parts) == 1) and set(part) == {"type", "mediaId"}:
                 _token(part["mediaId"], "media reference")
             elif kind == "forward_single" and len(parts) == 1 and set(part) in ({"type","messageId"}, {"type","messageId","sourcePeerId"}):
                 if not isinstance(part["messageId"], str) or not re.fullmatch(r"[1-9][0-9]{0,19}",part["messageId"]):
@@ -406,7 +406,7 @@ def filter_action_result(store, authorization, result):
             remaining_text=32000
             items=[]
             for row in rows:
-                if authorization.get('peerId','').startswith('group:') and account['allowlistEnabled'] and (not isinstance(row,dict) or row.get('senderId')!=account['expectedSelfId'] and not store._peer_allowed(account,row.get('senderId'))):
+                if authorization.get('peerId','').startswith('group:') and (not isinstance(row,dict) or row.get('senderId')!=account['expectedSelfId'] and not store._peer_allowed(account,row.get('senderId'))):
                     continue
                 clean=_public_row(row,('messageId','senderId','text','at','time'))
                 if (clean is None or not isinstance(clean.get('senderId'),str)

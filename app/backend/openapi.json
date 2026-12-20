@@ -80,6 +80,17 @@
             ],
             "title": "Groupallowlist"
           },
+          "ownerOnly": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owneronly"
+          },
           "permissions": {
             "anyOf": [
               {
@@ -1111,6 +1122,11 @@
       "NamesIn": {
         "additionalProperties": false,
         "properties": {
+          "ownerPreview": {
+            "default": false,
+            "title": "Ownerpreview",
+            "type": "boolean"
+          },
           "peerIds": {
             "items": {
               "type": "string"

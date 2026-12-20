@@ -39,3 +39,20 @@ def test_media_available_without_a_separate_permission_and_validates_before_comm
     assert client.get('/api/social/accounts/qq/media').json()=={'items':[item]}
     assert client.delete('/api/social/accounts/qq/media/'+item['mediaId']).status_code==200
     assert client.get('/api/social/accounts/qq/media').json()=={'items':[]}
+
+
+def test_local_uploads_and_fetched_files_stay_in_their_own_scopes():
+    configured_native_social(social)
+    grant = dict(social_media.binding(), localOwner=False, peerId="20002")
+    manual = social_media.store("notes.txt","text/plain",b"owner")
+    received = social_media.store("incoming.txt","text/plain",b"chat",source_ref=["20002","1","2"])
+    assert social_media.listing()==[manual]
+    with pytest.raises(SocialError):
+        social_media.payload(manual["mediaId"],expected=grant)
+    assert social_media.payload(received["mediaId"],expected=grant)
+    with pytest.raises(SocialError):
+        social_media.payload(received["mediaId"],expected={**grant,"peerId":"30003"})
+    assert social_media.payload(manual["mediaId"],expected={**grant,"localOwner":True})
+    (social_media._root()/(manual["mediaId"]+".bin")).write_bytes(b"other")
+    with pytest.raises(SocialError):
+        social_media.payload(manual["mediaId"])

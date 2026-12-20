@@ -1015,6 +1015,10 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     } catch (error) { cleanupStaged(stagedFile); throw error; }
   }
   function cleanupStaged(file) {
+    if (Array.isArray(file)) {
+      for (const item of file) cleanupStaged(item);
+      return;
+    }
     if (!file) return;
     try { fs.rmSync(file,{force:true}); }
     finally { for (const ext of ['.jpg','.png']) fs.rmSync(file+ext,{force:true}); }
@@ -1204,15 +1208,20 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       return prepareFavorite(p.parts[0].stickerId, requireConnection);
     }
     if (p.parts[0]?.type === 'video' && p.parts.length === 1) return prepareVideo(p.parts[0]);
-    if (p.parts.some(part => ['attachment','voice'].includes(part?.type))) {
-      if (p.parts.length !== 1) throw issue('INPUT');
-      return p.parts[0].type === 'voice' ? prepareVoice(p.parts[0]) : prepareMedia(p.parts[0]);
-    }
+    if (p.parts.length === 1 && p.parts[0]?.type === 'voice') return prepareVoice(p.parts[0]);
+    if (p.parts.length === 1 && p.parts[0]?.type === 'attachment') return prepareMedia(p.parts[0]);
     let textLength = 0;
-    let members;
-    const elements = [];
+    let members, imageBytes = 0;
+    const images = [], elements = [];
     for (const part of p.parts) {
-      if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+      if (part?.type === 'attachment') {
+        if (typeof part.mime !== 'string' || !part.mime.startsWith('image/') ||
+            typeof part.dataBase64 !== 'string') throw issue('INPUT');
+        imageBytes += Buffer.byteLength(part.dataBase64, 'base64');
+        if (imageBytes > 8*1024*1024) throw issue('INPUT');
+        images.push([elements.length, part]);
+        elements.push(null);
+      } else if (part?.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
         textLength += part.text.length;
         if (textLength > 16000) throw issue('INPUT');
         elements.push(textElement(part.text));
@@ -1241,7 +1250,22 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       } else throw issue('INPUT');
     }
     if (elements.length === 1 && elements[0].elementType === 7) throw issue('INPUT');
-    return { elements };
+    if (!images.length) return { elements };
+    // Resolve the quote and mentions first. Only then stage all images as one
+    // QQ message. One receipt owns every temporary file, including on error.
+    requireConnection();
+    const files = [];
+    try {
+      for (const [index, part] of images) {
+        const {stagedFile, elements:[picture]} = prepareMedia(part);
+        files.push(stagedFile);
+        elements[index] = picture;
+      }
+      return {elements, stagedFile:files};
+    } catch (error) {
+      cleanupStaged(files);
+      throw error;
+    }
   }
   async function contactUids(peerIds, requireConnection) {
     const resolved = new Map();

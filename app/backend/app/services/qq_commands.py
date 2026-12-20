@@ -86,20 +86,28 @@ def _native_arguments(action: str, grant: dict, audience: str) -> dict:
         media_id = args.pop("mediaId")
         args.update(social_media.payload(media_id, audience=audience, expected=grant))
     elif action == "message.send":
-        part = args["parts"][0]
-        kind = part["type"]
-        if kind in {"attachment", "voice", "video"}:
-            media = social_media.payload(part["mediaId"], audience=audience, expected=grant)
-            if kind == "video":
-                from .mods import integration_version
-                from .qq_video import pack_video
-
-                native_cover = (integration_version("momo.qq") or ()) >= (1, 1, 9)
-                args["parts"] = [pack_video(media, native_cover=native_cover)]
-            elif kind == "voice":
-                args["parts"] = [{"type": "voice", "dataBase64": media["dataBase64"]}]
-            else:
-                args["parts"] = [{"type": "attachment", **media}]
+        from .mods import integration_version
+        version = integration_version("momo.qq") or ()
+        resolved, size = [], 0
+        for part in args["parts"]:
+            kind = part["type"]
+            if kind in {"attachment", "voice", "video"}:
+                media = social_media.payload(part["mediaId"], audience=audience, expected=grant)
+                if len(args["parts"]) > 1:
+                    if version < (1, 1, 13) or not media["mime"].startswith("image/"):
+                        raise SocialError("Only images can be combined with QQ message parts")
+                    size += len(media["dataBase64"]) // 4 * 3 - media["dataBase64"].count("=")
+                    if size > social_media.MAX_BYTES:
+                        raise SocialError("QQ images exceed the message limit")
+                if kind == "video":
+                    from .qq_video import pack_video
+                    part = pack_video(media, native_cover=version >= (1, 1, 9))
+                elif kind == "voice":
+                    part = {"type": "voice", "dataBase64": media["dataBase64"]}
+                else:
+                    part = {"type": "attachment", **media}
+            resolved.append(part)
+        args["parts"] = resolved
     return args
 
 

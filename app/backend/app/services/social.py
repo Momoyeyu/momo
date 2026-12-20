@@ -271,7 +271,7 @@ class SocialAccounts(AccountStore):
     def put(self, provider, values, *, commit_scope=nullcontext, expected_account=None):
         if not isinstance(values, dict):
             raise SocialError("Account configuration must be an object")
-        allowed = {"enabled", "accountId", "expectedSelfId", "permissions", "allowlistEnabled", "allowlist", "groupAllowlist", "proactivePolicy"}
+        allowed = {"enabled", "accountId", "expectedSelfId", "permissions", "ownerOnly", "allowlistEnabled", "allowlist", "groupAllowlist", "proactivePolicy"}
         if set(values) - allowed:
             raise SocialError("Unknown account field")
         with commit_scope(), self.lock:
@@ -282,11 +282,17 @@ class SocialAccounts(AccountStore):
             account = copy.deepcopy(old)
             if values.get("enabled") is True:
                 raise SocialError("Use the verified QQ connection action to enable managed chat")
-            for flag in ("enabled", "allowlistEnabled"):
+            # A legacy UI explicitly selecting a list or all contacts leaves
+            # owner-only mode. A mere list edit cannot change who may speak.
+            if "allowlistEnabled" in values:
+                account["ownerOnly"] = False
+            for flag in ("enabled", "allowlistEnabled", "ownerOnly"):
                 if flag in values:
                     if not isinstance(values[flag], bool):
                         raise SocialError("Permission switches must be boolean")
                     account[flag] = values[flag]
+            if account["ownerOnly"]:
+                account["allowlistEnabled"] = False
             for key in ("accountId", "expectedSelfId"):
                 if key in values:
                     account[key] = _identifier(values[key], key) if values[key] else ""
@@ -344,7 +350,7 @@ class SocialAccounts(AccountStore):
                 account["ownerPeerId"] = None
             # Old clients may keep submitting switches for the built-in QQ
             # capabilities. Such writes must not revoke active conversations.
-            refresh = set(values) != {"permissions"} or account["permissions"] != old["permissions"]
+            refresh = account != old
             if refresh:
                 account["policyRevision"] = int(old["policyRevision"]) + 1
             data[provider] = account
@@ -361,11 +367,12 @@ class SocialAccounts(AccountStore):
             for provider, row in self._read().items():
                 if provider not in PROVIDERS or not row.get("enabled") or row.get("quarantined"):
                     continue
+                people = self._allowed_people(row)
                 result.append({"id": row["id"], "type": provider, "transport": "managed", "enabled": True,
                     "accountId": row["accountId"], "expectedSelfId": row["expectedSelfId"],
                     "permissions": row["permissions"],
-                    "policyRevision": row["policyRevision"], "allowlistEnabled": row["allowlistEnabled"],
-                    "allowlist": [p["peerId"] for p in row["allowlist"]],
+                    "policyRevision": row["policyRevision"], "allowlistEnabled": people is not None,
+                    "allowlist": people or [],
                     "groupAllowlist": [p["peerId"] for p in row["groupAllowlist"]],
                     "proactivePolicy": copy.deepcopy(row["proactivePolicy"])})
             return result
@@ -633,7 +640,8 @@ class SocialAccounts(AccountStore):
             try:
                 payload = json.loads(row["payload"])
                 params = payload.get("params", payload)
-                if params.get("accountId") != account["accountId"] or params.get("pluginId") != account["id"]:
+                if (params.get("accountId") != account["accountId"] or params.get("pluginId") != account["id"]
+                    or (params.get("selfId") and params["selfId"] != account.get("expectedSelfId"))):
                     continue
                 receipt = json.loads(row["receipt"] or "{}")
                 records.append({"commandId": row["command_id"], "status": row["status"],
