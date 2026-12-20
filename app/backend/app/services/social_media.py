@@ -2,9 +2,7 @@
 from __future__ import annotations
 import base64
 import hashlib
-import io
 import codecs
-import wave
 import json
 import os
 from pathlib import Path
@@ -13,6 +11,7 @@ import stat
 import threading
 import uuid
 from ..core import state
+from . import qq_audio
 from .social import social, SocialError
 
 MAX_BYTES=8*1024*1024
@@ -143,17 +142,14 @@ def store_result(result,*,audience,expected=None):
     except (KeyError,ValueError,TypeError):raise SocialError('Invalid attachment result') from None
     name, mime = result['name'], result['mime']
     metadata = {}
-    if mime == 'audio/x-momo-pcm16':
+    if mime in qq_audio.AUDIO_TYPES:
         from . import asr, dialogue_input
         from .prompt import conversation_lang
-        pcm = dialogue_input.pcm_bytes(data, mime)
-        buffer = io.BytesIO()
-        with wave.open(buffer, 'wb') as output:
-            output.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-            output.writeframes(pcm)
-        data, mime = buffer.getvalue(), 'audio/wav'
-        name = Path(name).stem + '.wav'
         try:
+            pcm = qq_audio.pcm_bytes(data, mime)
+            if mime == 'audio/x-momo-pcm16':
+                data, mime = qq_audio.wav_bytes(pcm), 'audio/wav'
+                name = Path(name).stem + '.wav'
             metadata['transcript'] = dialogue_input.transcribe(pcm, conversation_lang(state.load()))
         except (ValueError, asr.AsrError):
             metadata['transcriptionStatus'] = 'unavailable'

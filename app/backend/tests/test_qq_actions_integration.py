@@ -1438,3 +1438,16 @@ def test_slow_qq_write_does_not_block_the_host_reader(monkeypatch, request, tmp_
     while not db.query("SELECT 1 FROM inbox") and time.monotonic() < deadline:
         time.sleep(.01)
     assert [r[0] for r in db.query("SELECT text FROM inbox")] == ["wait"]
+
+
+def test_compressed_and_stereo_attachments_send_as_native_voice(full_chain):
+    from test_qq_voice import clip
+    core, trace = full_chain
+    for fmt, codec, mime in (("mp3", "libmp3lame", "audio/mpeg"), ("ogg", "libopus", "audio/ogg"),
+                              ("wav", "pcm_s16le", "audio/wav")):
+        data = clip(fmt, codec)
+        item = social_media.store("speech." + fmt, mime, data)
+        success(core, "qq_send", {"peerId": "20002", "parts": [{"type": "voice", "mediaId": item["mediaId"]}]})
+        assert base64.b64decode(social_media.payload(item["mediaId"])["dataBase64"]) == data
+    sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
+    assert [send["elementTypes"] for send in sends] == [[4], [4], [4]]

@@ -5,11 +5,10 @@ content, and attachment failures are trusted, static observations only.
 """
 from dataclasses import dataclass, field
 import base64
-import io
 import json
-import wave
 import secrets
 from ..core import db
+from .qq_audio import pcm_bytes, wav_bytes
 
 from . import asr, run_context, phone_events, vision
 from ..core.plugin_host import HostError
@@ -21,20 +20,6 @@ class DialogueInput:
     images: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     speech: list[str] = field(default_factory=list)
-
-
-def pcm_bytes(raw, mime):
-    if mime != 'audio/x-momo-pcm16':
-        try:
-            with wave.open(io.BytesIO(raw)) as wav:
-                if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
-                    raise ValueError('unsupported audio format')
-                raw = wav.readframes(16000 * 120 + 1)
-        except (wave.Error, EOFError) as error:
-            raise ValueError('unsupported audio format') from error
-    if not raw or len(raw) % 2 or len(raw) > 32000 * 120:
-        raise ValueError('invalid voice length')
-    return raw
 
 
 def transcribe(raw, lang):
@@ -106,11 +91,7 @@ def voice_wav(clip_id):
         raise ValueError('unavailable')
     clip = rows[0]
     vision.check_media_scope(json.loads(clip['scope']), clip['audience'])
-    out = io.BytesIO()
-    with wave.open(out, 'wb') as wav:
-        wav.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
-        wav.writeframes(clip['pcm'])
-    return out.getvalue()
+    return wav_bytes(clip['pcm'])
 
 
 def from_inbox(row, fetch_media):

@@ -150,7 +150,8 @@ def declarations(*, source='meeting'):
             parts_schema['maxItems'] = 1
         description = ('Send a message within this authorized QQ conversation. In an incoming QQ turn, plain final text '
                        'is delivered automatically. Choose supported part types from the schema. File-based parts use a scoped '
-                       'mediaId. Never repeat a successful or uncertain send.')
+                       'mediaId. Use voice for a spoken WAV, MP3 or Ogg clip up to 120 seconds. '
+                       'Use attachment for the original file. Never repeat a successful or uncertain send.')
         if version >= (1, 1, 5):
             description += ' For a sticker send one part {"type":"sticker","stickerId":"<exact ID from a saved or listed favorite>"}. After a preview, send in the next model step. Do not collect again.'
         if version >= (1, 1, 6):

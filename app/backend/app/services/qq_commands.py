@@ -103,7 +103,8 @@ def _native_arguments(action: str, grant: dict, audience: str) -> dict:
                     from .qq_video import pack_video
                     part = pack_video(media, native_cover=version >= (1, 1, 9))
                 elif kind == "voice":
-                    part = {"type": "voice", "dataBase64": media["dataBase64"]}
+                    from .qq_audio import voice_part
+                    part = voice_part(media)
                 else:
                     part = {"type": "attachment", **media}
             resolved.append(part)
