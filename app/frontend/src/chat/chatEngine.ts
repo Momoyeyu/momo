@@ -6,7 +6,7 @@ import type {ChatMessage, ChatStatus, ImageRef, StoredMessage} from "../lib/type
 import type {PerformanceCue} from "../stage/performanceTypes";
 import {getStage, type AvatarStage} from "../stage/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
-import {meetingIdentity} from "../services/meetingClient";
+import {meetingIdentity, meetingSnapshot, subscribeMeeting} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
 import {meetingBookmarks} from "../features/meeting/bookmarks";
 import {AudioOutput} from "./audioOutput";
@@ -116,6 +116,12 @@ export class ChatEngine {
   private turn: Turn | null = null;
   private lastInterruptAt = 0;
   private sendQueue: Promise<void> = Promise.resolve();
+  // Follow-ups belong to the current meeting. The phone never owns a second
+  // chat engine, and waiting here keeps the current caption and mic intact.
+  private readonly followUps: Array<Extract<Input, {kind:"message"}>> = [];
+  private followUpLease?: string;
+  private unwatchPhone?: () => void;
+  private advancing = false;
   private session = 0;
   private disposed = false;
   private openingScheduled = false;
@@ -207,6 +213,7 @@ export class ChatEngine {
 
   loadHistory(messages: StoredMessage[]) {
     this.recordings.clear();
+    this.clearFollowUps();
     withStage(stage => stage.cancelPerformance());
     if (this.turn) void this.interruptNow(false);
     void this.stopReplay();
@@ -219,7 +226,56 @@ export class ChatEngine {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
     this.finishListeningPose();
-    this.enqueue({kind: "message", text: trimmed, images, imageResult});
+    const input = {kind:"message" as const, text:trimmed, images, imageResult};
+    const lease = meetingIdentity()?.leaseId;
+    if (lease && !this.disposed && (this.followUpLease || this.usingPhone())) {
+      if (this.followUpLease && this.followUpLease !== lease) this.clearFollowUps();
+      this.followUpLease = lease;
+      this.followUps.push(input);
+      this.unwatchPhone ??= subscribeMeeting(() => this.advanceFollowUps());
+      this.advanceFollowUps();
+      return;
+    }
+    this.enqueue(input);
+  }
+
+  private usingPhone() {
+    const activity = meetingSnapshot().attention.activity;
+    return activity?.source === "qq" || activity?.toolSource === "qq";
+  }
+
+  private clearFollowUps() {
+    this.unwatchPhone?.();
+    this.unwatchPhone = undefined;
+    this.followUpLease = undefined;
+    for (const input of this.followUps.splice(0)) input.imageResult?.(false);
+  }
+
+  private advanceFollowUps() {
+    if (!this.followUpLease) return;
+    if (this.disposed || meetingIdentity()?.leaseId !== this.followUpLease) {
+      this.clearFollowUps();
+      return;
+    }
+    if (this.advancing || this.turn || this.usingPhone()) return;
+    if (!this.followUps.length) {
+      this.clearFollowUps();
+      return;
+    }
+    this.advancing = true;
+    const lease = this.followUpLease;
+    this.sendQueue = this.sendQueue.then(async () => {
+      await this.stopReplay();
+      if (this.followUpLease !== lease || meetingIdentity()?.leaseId !== lease || this.turn || this.usingPhone()) return;
+      const next = this.followUps.shift();
+      if (next) this.begin(next);
+    }).catch(reason => {
+      this.clearFollowUps();
+      this.events.onError(toError(reason));
+    }).finally(() => {
+      this.advancing = false;
+      this.advanceFollowUps();
+    });
   }
 
   sendScreenReaction(generation: number) { this.enqueue({kind: "screen", generation}); }
@@ -234,7 +290,7 @@ export class ChatEngine {
   private canStart(input: Input) {
     if (this.disposed) return false;
     if (input.kind === "message" || input.kind === "opening") return true;
-    return this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
+    return !this.followUpLease && this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
   }
 
   private enqueue(input: Input) {
@@ -442,6 +498,7 @@ export class ChatEngine {
   }
 
   interrupt() {
+    this.clearFollowUps();
     if (!this.turn) {
       void this.stopReplay();
       this.player.stop();
@@ -458,6 +515,7 @@ export class ChatEngine {
   /** Flush observed text and any replay capability before the lease is revoked. */
   finishMeeting() {
     this.recordings.clear();
+    this.clearFollowUps();
     this.session++;
     if (!this.turn) withStage(stage => stage.cancelPerformance());
     const replayStopped = this.stopReplay();
@@ -471,6 +529,7 @@ export class ChatEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.recordings.clear();
+    this.clearFollowUps();
     void this.stopReplay();
     this.unsubscribe();
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.visibilityChanged);
@@ -598,6 +657,7 @@ export class ChatEngine {
       if (!turn.silentGame) this.notifyDone(turn);
       withStage(stage => stage.endPerformance(turn.id));
       this.setPhase("idle");
+      this.advanceFollowUps();
     } catch (reason) {
       if (this.turn !== turn) return;
       this.events.onError(toError(reason));

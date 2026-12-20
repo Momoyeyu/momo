@@ -216,6 +216,8 @@ export const ja: Dict = {
   "identityPending": "ログイン中の本人確認が未完了",
   "resume": "確認後に新着を再開",
   "myQQ": "自分の QQ 番号",
+  "ownerHint": "プロフィールの QQ 番号を入力してください。表示された名前は確認用です。保存した番号だけで本人を識別します。",
+  "ownerUnmatched": "名前なし",
   "ownerConfigured": "設定済み",
   "clearOwner": "自分の QQ 番号を消去",
   "ownerChanged": "アカウント設定が変更されました。確認してからもう一度保存してください。",

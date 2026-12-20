@@ -1,7 +1,7 @@
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {useT} from '../../i18n';
 import {qqDisplayName} from '../../lib/qqDisplayName';
-import {saveQQOwner,type SocialAccount} from '../../services/socialClient';
+import {qqNames,saveQQOwner,type SocialAccount} from '../../services/socialClient';
 import Button from '../../ui/Button';
 import FieldRow from '../../ui/FieldRow';
 import IconButton from '../../ui/IconButton';
@@ -22,6 +22,29 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
   const peer = number.trim();
   const ownAccount = !!peer && (peer === account.expectedSelfId || peer === account.actualSelfId);
   const valid = qqNumber.test(peer) && !ownAccount;
+  // Resolve a display hint only. Saving a number is a distinct local action
+  // and must remain available before login or when the directory is offline.
+  const online = account.enabled && account.status === 'connected'
+    && !!account.expectedSelfId && account.expectedSelfId === account.actualSelfId;
+  const matchesScope = !account.allowlistEnabled || account.allowlist.some(row => row.peerId === peer);
+  const target = online && valid && matchesScope && !saving && peer !== account.ownerPeerId ? peer : '';
+  const [lookup,setLookup] = useState<{key:string;name?:string}>();
+  const revision = account.policyRevision;
+  const key = JSON.stringify([account.accountId,account.expectedSelfId,revision,target]);
+  useEffect(() => {
+    if (!target) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void qqNames(account.expectedSelfId,[target],controller.signal).then(response => {
+        if (controller.signal.aborted || response.selfId !== account.expectedSelfId) return;
+        const friend = response.conversations.find(item => item.peerId === target);
+        setLookup({key,name:qqDisplayName(target,friend?.remark,friend?.nickname)});
+      }).catch(() => { /* A failed query says nothing about the number. */ });
+    },400);
+    return () => { clearTimeout(timer); controller.abort(); };
+  },[account.expectedSelfId,key,target]);
+  const preview = peer === account.ownerPeerId ? ownerName
+    : lookup?.key === key ? lookup.name || t('social.ownerUnmatched') : undefined;
   const save = async (peerId:string|null) => {
     if (saving || (peerId !== null && !valid)) return;
     setSaving(true);
@@ -46,7 +69,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
   const label = t('social.myQQ');
   if (account.ownerPeerId && !editing) {
     return <section className="qq-owner" aria-label={label}>
-      <FieldRow label={label}>
+      <FieldRow label={label} hint={t('social.ownerHint')}>
         <p className="qq-account-value qq-owner-name" role="status">{qqDisplayName(account.ownerPeerId,ownerName) || t('social.ownerConfigured')}</p>
         <IconButton icon="edit" label={t('common.edit')} tip={t('common.edit')} onClick={()=>{
           setNumber(account.ownerPeerId!);
@@ -60,13 +83,16 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
     event.preventDefault();
     if (valid && peer !== account.ownerPeerId) void save(peer);
   }}>
-    <FieldRow label={label} htmlFor="qq-owner-number">
+    <FieldRow label={label} htmlFor="qq-owner-number" hint={t('social.ownerHint')}>
       <div className="qq-owner-field">
         <input id="qq-owner-number" type="text" inputMode="numeric" autoComplete="off"
+          className={preview?'has-preview':undefined}
           aria-invalid={!!peer && !valid} placeholder={t('social.contactPlaceholder')}
-          aria-describedby={error || ownAccount ? 'qq-owner-error' : undefined}
+          aria-describedby={error || ownAccount ? 'qq-owner-error' : preview ? 'qq-owner-preview' : undefined}
           value={number} disabled={saving} autoFocus={editing}
           onChange={event=>{setNumber(event.target.value);setError('');}}/>
+        {preview && !error && !ownAccount && <span id="qq-owner-preview" role="status"
+          className="qq-owner-preview" title={preview} dir="auto">{preview}</span>}
         {(error || ownAccount) && <p id="qq-owner-error" role="alert" className="social-error">{t(error || 'social.ownerIsSelf')}</p>}
       </div>
       <div className="qq-owner-actions">

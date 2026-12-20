@@ -216,6 +216,8 @@ export const en: Dict = {
   "identityPending": "Signed-in identity has not been verified",
   "resume": "Resume new messages after review",
   "myQQ": "My QQ number",
+  "ownerHint": "Enter the QQ number on your profile. Check the contact name if available. Only the number you save identifies you.",
+  "ownerUnmatched": "No name found",
   "ownerConfigured": "Configured",
   "clearOwner": "Clear my QQ number",
   "ownerChanged": "Account settings changed. Review them and save again.",

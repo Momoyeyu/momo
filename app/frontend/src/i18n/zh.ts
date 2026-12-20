@@ -216,6 +216,8 @@ export const zh = {
   "identityPending": "实际登录身份尚未核验",
   "resume": "核对后恢复新消息",
   "myQQ": "我的 QQ 号",
+  "ownerHint": "请填个人资料里的 QQ 号。输入时会显示好友备注或昵称，方便核对。只有你保存的号码会被识别为本人。",
+  "ownerUnmatched": "未匹配到名称",
   "ownerConfigured": "已设置",
   "clearOwner": "清除我的 QQ 号",
   "ownerChanged": "账号设置已更改，请核对后再保存。",

@@ -39,7 +39,14 @@
   display:inline-block; content:""; vertical-align:.14em; margin-inline-end:.55em;
   width:6px; height:6px; border-radius:50%; background:var(--accent);
 }
-.qq-owner-field { flex:1; }
+.qq-owner-field { flex:1; position:relative; }
+.qq-owner-field input.has-preview { padding-inline-end:min(45%, 132px); }
+.qq-owner-preview {
+  position:absolute; inset-inline-end:12px; top:50%; transform:translateY(-50%);
+  max-inline-size:min(38%, 115px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:12px; color:var(--text-dim); pointer-events:none; unicode-bidi:isolate;
+}
+.qq-owner-name { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .qq-owner-field input { font-variant-numeric:tabular-nums; }
 .qq-owner-field input[aria-invalid="true"] { border-color:var(--danger); }
 .qq-owner-field .social-error { margin:4px 0 0; }

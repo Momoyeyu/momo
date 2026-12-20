@@ -11,6 +11,8 @@ vi.mock("../services/chatClient", () => ({
 }));
 vi.mock("../services/meetingClient", () => ({
   meetingIdentity: vi.fn<() => {clientId:string;leaseId:string}|undefined>(() => undefined),
+  meetingSnapshot: vi.fn(() => ({attention:{activity:null}})),
+  subscribeMeeting: vi.fn(() => () => {}),
   acknowledgePresentation: vi.fn(() => Promise.resolve()),
   acquireReplay: vi.fn(),
 }));
@@ -61,7 +63,7 @@ import { MicStreamer } from "../audio/capture";
 import { TtsPlayer } from "../audio/player";
 import { createAsr } from "../services/asrClient";
 import { chat, interrupt, acknowledgeDisplay } from "../services/chatClient";
-import { acknowledgePresentation, meetingIdentity } from "../services/meetingClient";
+import { acknowledgePresentation, meetingIdentity, meetingSnapshot, subscribeMeeting } from "../services/meetingClient";
 import { ChatEngine } from "./chatEngine";
 import { getSettings, update } from "../lib/store";
 import type { ChatMessage } from "../lib/types";
@@ -862,4 +864,68 @@ it("retiring a voice cancels pending speech without replaying its text through t
     update({settings:saved});
     push.mockRestore();
   }
+});
+
+describe('QQ follow-ups', () => {
+  let busy = true;
+  let notify: (()=>void) | undefined;
+  beforeEach(() => {
+    busy = true;
+    notify = undefined;
+    vi.mocked(meetingIdentity).mockReturnValue({clientId:'client',leaseId:'boot'});
+    vi.mocked(meetingSnapshot).mockImplementation(() => ({
+      state:'active', lease:null,
+      attention:{busy,activation:'active',presentation:null,focus:false,phonePaused:false,
+        activity:busy?{source:'qq',phase:'sending',runId:'remote'}:null},
+    }));
+    vi.mocked(subscribeMeeting).mockImplementation(fn => {
+      notify=fn;
+      return () => { notify=undefined; };
+    });
+  });
+  afterEach(() => {
+    vi.mocked(meetingSnapshot).mockReset();
+    vi.mocked(subscribeMeeting).mockReset();
+  });
+  it('keeps the current QQ task, serializes text and drains without extra activity events',async()=>{
+    let finish!:()=>void;
+    const ready = new Promise<void>(resolve=>{finish=resolve;});
+    chatMock.mockImplementation(async function*(text){
+      if(text==='first')await ready;
+      yield {t:'done' as const};
+    });
+    const {eng}=makeEngine();
+    try {
+      eng.sendText('first');
+      eng.sendText('second');
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.status).toBe('idle');
+      busy=false;
+      notify?.();notify?.();
+      await tick();
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['first']);
+      finish();
+      await tick(9);
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['first','second']);
+      expect(interruptMock).not.toHaveBeenCalled();
+      expect(notify).toBeUndefined();
+    } finally { eng.dispose(); }
+  });
+  it.each(['leave','stop','different lease','dispose'])('drops the old draft on %s',async reason=>{
+    const {eng}=makeEngine();
+    const imageResult=vi.fn();
+    eng.sendText('pending',[],imageResult);
+    if(reason==='leave')await eng.finishMeeting();
+    if(reason==='stop')eng.interrupt();
+    if(reason==='different lease')vi.mocked(meetingIdentity).mockReturnValue({clientId:'client',leaseId:'other'});
+    if(reason==='dispose')eng.dispose();
+    busy=false;
+    notify?.();
+    await tick();
+    expect(chatMock).not.toHaveBeenCalled();
+    expect(imageResult).toHaveBeenCalledExactlyOnceWith(false);
+    expect(notify).toBeUndefined();
+    eng.dispose();
+  });
 });
