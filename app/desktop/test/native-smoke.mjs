@@ -312,14 +312,20 @@ try {
       assert.equal(record.enabled, false);
       assert.equal(record.id, id);
       assert.equal(record.version, item.version);
-      assert.equal(
-        (
-          await api("/api/mods/" + id, {
-            method: "PATCH",
-            body: JSON.stringify({ enabled: true }),
-          })
-        ).status,
-        200,
+      const activationStart = performance.now();
+      const activated = await api("/api/mods/" + id, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(activated.status, 200, id);
+      const enabled = await activated.json();
+      assert.equal(enabled.id, id);
+      assert.equal(enabled.enabled, true, id);
+      console.log(
+        "PASS enabled",
+        id,
+        Math.round(performance.now() - activationStart),
+        "ms",
       );
     }
     assert.equal(

@@ -33,11 +33,14 @@ export async function request(page, route, init = {}) {
         cursor = 0;
       const id = packet.id;
       return new Promise((resolve, reject) => {
+        // The mod host allows 240s to prepare a fresh QQ runtime and 45s
+        // for rollback. Keep the normal 30s cap for all other commands.
+        const timeout = packet.command === "mods.configure" ? 300_000 : 30_000;
         const timer = setTimeout(() => {
           off();
           bridge.postRuntime({ type: "cancel", id });
           reject(Error("Timed out testing " + packet.command));
-        }, 30000);
+        }, timeout);
         const off = bridge.onRuntimeReply((reply) => {
           if (reply.type !== "disconnected" && reply.id !== id) return;
           if (reply.type === "upload") {
