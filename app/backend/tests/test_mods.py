@@ -481,3 +481,21 @@ def test_bad_portrait_image_never_replaces_installed_pack(filename, options):
         mods.install(costume({"portraits/k1/" + filename: portrait(**options)}))
     previous = mods.listing()[0]
     assert previous["enabled"] and previous["resources"][0]["type"] == "background"
+
+
+@pytest.mark.parametrize("kind",["background","bgm"])
+def test_changed_content_resource_is_not_served_after_install(kind,tmp_path):
+    from pathlib import Path
+    source=package() if kind=="background" else io.BytesIO(
+        (Path(__file__).resolve().parents[2]/"docs/examples/evening-chimes.momomod").read_bytes())
+    record=mods.install(source)
+    mods.set_enabled(record["id"],True)
+    resource=record["resources"][0]
+    assert resource["type"]==kind
+    assert client.get(resource["url"]).is_success
+    target=next((tmp_path/"mods"/"packages").glob("*/"+resource["path"]))
+    original=target.read_bytes()
+    target.write_bytes(bytes(len(original)))
+    assert client.get(resource["url"]).status_code == 404
+    target.write_bytes(original)
+    assert client.get(resource["url"]).is_success

@@ -12,17 +12,21 @@ def mod_resource():
     return root/'resources/minecraft/momo-fabric-companion-0.1.0.jar'
 
 def read(session):
-    if not re.fullmatch(r'[0-9]+',session): raise MinecraftError('Invalid session')
+    if not isinstance(session, str) or not re.fullmatch(r'[1-9][0-9]{0,9}',session):
+        raise MinecraftError('Invalid session')
     try:
-        fd=os.open(DIRECTORY/(session+'.json'),os.O_RDONLY|os.O_NOFOLLOW)
+        fd=os.open(DIRECTORY/(session+'.json'),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd) as stream:
             info=os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_size>4096: raise ValueError()
             value=json.load(stream)
-        if value['pid']!=int(session) or not 1024<=value['port']<=65535 or not 32<=len(value['token'])<=512: raise ValueError()
+        if (type(value['pid']) is not int or value['pid']!=int(session)
+            or type(value['port']) is not int or not 1024<=value['port']<=65535
+            or not isinstance(value['token'],str) or not re.fullmatch(r'[!-~]{32,512}',value['token'])):
+            raise ValueError()
         os.kill(value['pid'],0)
         return value
-    except (OSError,ValueError,KeyError,TypeError): raise MinecraftError('Game session unavailable') from None
+    except (OSError,ValueError,KeyError,TypeError,OverflowError): raise MinecraftError('Game session unavailable') from None
 
 def inspect(session):
     value=read(session)
@@ -30,7 +34,8 @@ def inspect(session):
         with httpx.Client(timeout=2,trust_env=False) as client:
             response=client.post(f"http://127.0.0.1:{value['port']}/command",headers={'Authorization':'Bearer '+value['token']},json={'type':'ping'})
             response.raise_for_status();data=response.json()
-        if data.get('protocol')!=1: raise ValueError()
+        if not isinstance(data,dict) or type(data.get('protocol')) is not int or data['protocol']!=1:
+            raise ValueError()
         return value,data
     except (httpx.HTTPError,ValueError): raise MinecraftError('Game bridge unavailable') from None
 
@@ -38,8 +43,14 @@ def sessions():
     rows=[]
     # Old JVM session files must not consume the live-client result limit.
     # Prefer newest files, while bounding both discovery and network probes.
-    candidates=sorted(DIRECTORY.glob('*.json'),key=lambda path:path.lstat().st_mtime_ns,reverse=True)[:256]
-    for path in candidates:
+    candidates = []
+    for path in DIRECTORY.glob('*.json'):
+        try:
+            if re.fullmatch(r'[1-9][0-9]{0,9}', path.stem):
+                candidates.append((path.lstat().st_mtime_ns, path))
+        except OSError:
+            continue  # A client removed its session file while the picker was open.
+    for _, path in sorted(candidates, reverse=True)[:256]:
         try:
             value,data=inspect(path.stem)
             rows.append({'id':path.stem,'pid':value['pid'],'ready':bool(data.get('world')),'world':data.get('world'),'account':data.get('account'),'playerName':data.get('playerName'),'worldName':data.get('worldName'),'dimension':data.get('dimension')})
@@ -55,15 +66,20 @@ def attach(session,world,account,permissions,client,lease):
 
 def require_fabric_dependency(companion, directory):
     dependency = json.loads(companion.with_name('dependency.json').read_bytes())['baritone']
-    for candidate in directory.glob('*.jar'):
-        if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size > dependency['maxBytes']:
+    # Check the expected name first in large modpacks. A renamed dependency
+    # remains valid only when its complete file digest matches.
+    for candidate in sorted(directory.glob('*.jar'), key=lambda p:p.name != dependency['file']):
+        if candidate.is_symlink() or not candidate.is_file():
             continue
-        with candidate.open('rb') as stream:
-            info = os.fstat(stream.fileno())
-            if (not candidate.is_symlink() and stat.S_ISREG(info.st_mode)
-                    and info.st_size <= dependency['maxBytes']
-                    and hashlib.file_digest(stream, 'sha256').hexdigest() == dependency['sha256']):
-                return
+        try:
+            with candidate.open('rb') as stream:
+                info = os.fstat(stream.fileno())
+                if (not candidate.is_symlink() and stat.S_ISREG(info.st_mode)
+                        and info.st_size <= dependency['maxBytes']
+                        and hashlib.file_digest(stream, 'sha256').hexdigest() == dependency['sha256']):
+                    return
+        except OSError:
+            continue
     raise MinecraftError(f"Install {dependency['file']} in the selected instance first")
 
 def install(instance_path):

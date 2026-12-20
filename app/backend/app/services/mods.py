@@ -351,10 +351,8 @@ def asset(ident, path, version=None):
                         data = target.read_bytes()
                     except OSError:
                         break
-                    if resource["type"] == "portrait":
-                        expected = record["manifest"]["files"].get(path)
-                        if hashlib.sha256(data).hexdigest() != expected:
-                            break
+                    if hashlib.sha256(data).hexdigest() != record["manifest"]["files"].get(path):
+                        break
                     return data, mod_bundle.MEDIA[resource["type"]][target.suffix.lower()]
         raise KeyError(path)
 

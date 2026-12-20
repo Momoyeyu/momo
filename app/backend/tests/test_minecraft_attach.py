@@ -78,3 +78,41 @@ def test_companion_requires_verified_external_dependency(tmp_path):
  with pytest.raises(MinecraftError,match='baritone.jar'):bridge.require_fabric_dependency(cap,tmp_path)
  (tmp_path/'renamed.jar').write_bytes(b'pinned')
  bridge.require_fabric_dependency(cap,tmp_path)
+
+
+def test_discovery_tolerates_a_client_exiting_during_enumeration(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setattr(bridge,'DIRECTORY',tmp_path)
+    vanished, present = tmp_path/'22.json', tmp_path/'23.json'
+    present.write_text('{}')
+    monkeypatch.setattr(Path,'glob',lambda *args:iter([vanished,present]))
+    monkeypatch.setattr(bridge,'inspect',lambda session:({'pid':int(session)},{'world':'active'}))
+    assert [row["pid"] for row in bridge.sessions()["sessions"]] == [23]
+
+
+@pytest.mark.parametrize("bad", [{"port": 17000.5},{"token":"a"*40+"\n"},{"pid":9999999999}])
+def test_malformed_session_cannot_break_other_instances(tmp_path, monkeypatch, bad):
+    monkeypatch.setattr(bridge,"DIRECTORY",tmp_path)
+    entry={"pid":os.getpid(),"port":17555,"token":"z"*40,**bad}
+    path=tmp_path/f"{entry['pid']}.json"
+    path.write_text(json.dumps(entry))
+    path.chmod(0o600)
+    with pytest.raises(MinecraftError):
+        bridge.read(str(entry["pid"]))
+
+
+def test_pinned_dependency_is_verified_before_unrelated_mods(tmp_path,monkeypatch):
+    import hashlib
+    for i in range(80):
+        (tmp_path/f"other-{i}.jar").write_bytes(b'jar')
+    (tmp_path/'baritone.jar').write_bytes(b'pinned')
+    (tmp_path/'dependency.json').write_text(json.dumps({'baritone':{
+        'file':'baritone.jar','maxBytes':100,'sha256':hashlib.sha256(b'pinned').hexdigest()}}))
+    seen=[]
+    digest=hashlib.file_digest
+    def track(file, algorithm):
+        seen.append(file.name)
+        return digest(file, algorithm)
+    monkeypatch.setattr(hashlib,'file_digest',track)
+    bridge.require_fabric_dependency(tmp_path/'momo.jar',tmp_path)
+    assert seen == [str(tmp_path/'baritone.jar')]
