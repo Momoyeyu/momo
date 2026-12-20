@@ -211,3 +211,26 @@ def test_name_acknowledgement_does_not_offer_a_second_memory_writer(first_meetin
     assert len(memory.list_memories()) == 1
     assert ack(list(turn.run_turn("请记住我喜欢的书。")))
     assert writes <= catalogs[1]
+
+
+def test_first_name_cue_appears_in_one_turn_only(first_meeting, monkeypatch):
+    first_meeting("name", "小羽", "叫我小羽")
+    instructions = []
+
+    def model(_cfg, messages, **kwargs):
+        instructions.append([
+            message["content"]
+            for message in messages
+            if message["role"] == "system" and "First meeting direction" in message["content"]
+        ])
+        yield {"type": "text", "delta": "小羽，你好。" if len(instructions) == 1 else "好呀。"}
+
+    monkeypatch.setattr(llm, "chat_stream", model)
+    assert ack(list(turn.run_turn("叫我小羽", first_meeting=True)))
+    assert ack(list(turn.run_turn("给我讲讲海吧。")))
+    assert ack(list(turn.run_turn("继续。")))
+    assert len(instructions[0]) == 1
+    assert '"小羽"' in instructions[0][0]
+    assert instructions[1:] == [[], []]
+    assert all("First meeting direction" not in m["text"] for m in checkpoint.live_messages())
+    assert len(memory.list_memories()) == 1

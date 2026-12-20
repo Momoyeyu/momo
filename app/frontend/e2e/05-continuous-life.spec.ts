@@ -62,7 +62,7 @@ test('an unavailable owner keeps meeting input gated until the player leaves',as
   await page.goto('/#/chat');
   await expect(page.locator('.title-screen')).toBeVisible();
   await page.locator('.title-menu .menu-item').first().click();
-  await expect(page.getByRole('alert')).toContainText('其他窗口正在使用 momo');
+  await expect(page.getByRole('alert')).toContainText('另一个窗口正在使用 momo');
   expect(chats).toEqual([]);
   await expect(page.locator('.title-screen')).toBeVisible();
   await expect(page.locator('.meeting-gate')).toHaveCount(0);

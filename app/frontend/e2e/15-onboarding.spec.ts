@@ -51,7 +51,7 @@ test('refusal ends the first meeting without inventing a memory', async ({page})
   await page.locator('.input-row input').press('Enter');
   await expect(page.locator('.subtitle')).toHaveText('没关系，我们先聊聊吧。');
   expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('skipped');
-  expect(JSON.stringify(JSON.parse((await meeting.call('/api/memories')).body))).not.toContain('玩家希望');
+  expect(JSON.parse((await meeting.call('/api/memories')).body)).toEqual([]);
 });
 
 test('refresh resumes the current question and model failure can be retried', async ({page}) => {
@@ -76,13 +76,13 @@ test('refresh resumes the current question and model failure can be retried', as
 test('unconfigured player sees a small connection gate and can continue', async ({page},info) => {
   await meeting.attach(page, {configured: false});
   await launch(page);
-  const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
+  const dialog = page.getByRole('dialog', {name:'与 momo 见面'});
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('link', {name:'DeepSeek 开放平台'})).not.toBeVisible();
-  await expect(dialog.getByText('兼容 OpenAI 格式', {exact: false})).not.toBeVisible();
+  await expect(dialog.getByText('兼容 OpenAI API', {exact: false})).not.toBeVisible();
   await expect(dialog.locator('label[for="first-meeting-key"]')).toHaveText('API 密钥');
   await dialog.getByRole('button', {name:'关于模型连接', exact: true}).click();
-  await expect(dialog).toContainText('兼容 OpenAI 格式');
+  await expect(dialog).toContainText('兼容 OpenAI API');
   await expect(dialog.getByRole('link', {name:'DeepSeek 开放平台'})).toHaveAttribute('href', 'https://platform.deepseek.com/');
   await dialog.getByRole('button', {name:'关于模型连接', exact: true}).click();
   await dialog.locator('label[for="first-meeting-key"]').locator('..').locator('.hint').hover();
@@ -91,7 +91,7 @@ test('unconfigured player sees a small connection gate and can continue', async 
   await page.screenshot({path:info.outputPath('connect.png')});
   await dialog.getByRole('textbox', {name:'模型 API 地址', exact:true}).fill('https://preview.test');
   await dialog.getByRole('textbox', {name:'模型名称', exact:true}).fill('test-model');
-  await dialog.getByRole('button', {name:'开始相遇'}).click();
+  await dialog.getByRole('button', {name:'连接', exact:true}).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
 });
@@ -100,10 +100,10 @@ test('a rejected model leaves setup and its draft intact without saving or start
   await meeting.attach(page, {configured: false});
   await page.route('**/api/probe/llm', route => route.fulfill({json: {ok: false, detail: 'HTTP 400'}}));
   await launch(page);
-  const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
+  const dialog = page.getByRole('dialog', {name:'与 momo 见面'});
   await dialog.getByRole('textbox', {name:'模型 API 地址', exact:true}).fill('https://preview.test');
   await dialog.getByRole('textbox', {name:'模型名称', exact:true}).fill('Deepseek-chat');
-  await dialog.getByRole('button', {name:'开始相遇'}).click();
+  await dialog.getByRole('button', {name:'连接', exact:true}).click();
   await expect(dialog.getByRole('alert')).toContainText('HTTP 400');
   await expect(dialog.getByRole('alert')).toContainText('大小写');
   await expect(dialog.locator('#first-meeting-model')).toHaveValue('Deepseek-chat');
@@ -111,7 +111,7 @@ test('a rejected model leaves setup and its draft intact without saving or start
   expect(JSON.parse((await meeting.call('/api/checkpoints/live')).body).messages).toHaveLength(0);
   await page.route('**/api/probe/llm', route => route.fulfill({json: {ok: true, detail: '1ms'}}));
   await dialog.locator('#first-meeting-model').fill('deepseek-chat');
-  await dialog.getByRole('button', {name:'开始相遇'}).click();
+  await dialog.getByRole('button', {name:'连接', exact:true}).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
 });
@@ -128,7 +128,7 @@ test('leaving setup during health checking cannot save an obsolete draft', async
   await page.locator('#first-meeting-url').fill('https://preview.test');
   await page.locator('#first-meeting-model').fill('obsolete-model');
   const checking=page.waitForRequest('**/api/probe/llm');
-  await page.getByRole('button',{name:'开始相遇',exact:true}).click();
+  await page.getByRole('button',{name:'连接', exact:true}).click();
   await checking;
   await page.evaluate(()=>{location.hash='/title';});
   // Complete the old request before the outgoing page has unmounted.
@@ -146,26 +146,38 @@ test('existing player is not redirected into a first meeting', async ({page}) =>
   expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('legacy');
 });
 
-test('real LLM first meeting forms a real editable memory', async ({page},info) => {
-  test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
-  test.setTimeout(120_000);
-  await meeting.attach(page, {real: true});
-  await launch(page);
-  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
-  await waitForChatReady(page);
-  await page.locator('.input-row input').fill('你好 momo，叫我小星就好。');
-  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat');
-  await page.locator('.input-row input').press('Enter');
-  const body = await (await response).text();
-  expect(body).not.toContain('"t": "error"');
-  await expect.poll(async () => JSON.parse((await meeting.call('/api/onboarding', 'GET', undefined, {real:true})).body).stage, {timeout:90_000}).toBe('completed');
-  await expect.poll(async () => (await page.locator('.subtitle').innerText()).includes('小星'), {timeout:60_000}).toBe(true);
-  await expect(page.getByRole('button', {name:'发送', exact:true})).toBeVisible({timeout:60_000});
-  const memories = JSON.parse((await meeting.call('/api/memories', 'GET', undefined, {real:true})).body);
-  expect(JSON.stringify(memories)).toContain('玩家希望被称为');
-  expect(JSON.stringify(memories)).toContain('小星');
-  await page.screenshot({path:info.outputPath('first-meeting.png')});
-});
+for (const [lang, question, message, name, note] of [
+  ['zh', '我该怎么称呼你呀？', '你好 momo，叫我小星就好。', '小星', '第一次见面，你让我叫你「小星」。'],
+  ['en', 'What should I call you?', 'You can call me Rain.', 'Rain', 'When we met, you asked me to call you Rain.'],
+  ['ja', 'なんて呼んだらいい？', 'ユウって呼んでね。', 'ユウ', '初めて会った日、「ユウ」って呼ぶことにした。'],
+] as const) {
+  test(`real LLM first meeting forms a real editable memory in ${lang}`, async ({page}, info) => {
+    test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
+    test.setTimeout(120_000);
+    await meeting.attach(page, {real:true, lang});
+    await launch(page);
+    await expect(page.locator('.subtitle')).toHaveText(question);
+    await waitForChatReady(page);
+    const field = page.locator('.input-row input');
+    await field.fill(message);
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat');
+    await field.press('Enter');
+    const body = await (await response).text();
+    expect(body).not.toContain('"t": "error"');
+    await expect.poll(async () => JSON.parse((await meeting.call('/api/onboarding')).body).stage, {timeout:90_000}).toBe('completed');
+    await expect(page.locator('.subtitle')).toContainText(name, {timeout:60_000});
+    const send = {zh:'发送', en:'Send', ja:'送信'}[lang];
+    await expect(page.getByRole('button', {name:send, exact:true})).toBeVisible({timeout:60_000});
+    const memories = JSON.parse((await meeting.call('/api/memories')).body);
+    expect(memories).toMatchObject([{content:note}]);
+    const live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
+    const greeting = live.messages.filter((m:{role:string}) => m.role === 'assistant')
+      .slice(2).map((m:{text:string}) => m.text).join('');
+    expect(greeting.split(name)).toHaveLength(2);
+    expect(greeting).not.toMatch(/First meeting direction|<\|ACT|memory_add|设置|settings|設定/i);
+    await page.screenshot({path:info.outputPath('first-meeting-' + lang + '.png')});
+  });
+}
 
 
 test('typing before the model loads resolves the name without a late scripted intro', async ({page}) => {
@@ -212,11 +224,11 @@ test('blocked autoplay falls back to subtitles and finishes the opening', async 
 test('brand-new installation can save its very first model configuration', async ({page}) => {
   await meeting.attach(page, {pristine:true});
   await launch(page);
-  const dialog = page.getByRole('dialog', {name:'让 momo 与你相遇'});
+  const dialog = page.getByRole('dialog', {name:'与 momo 见面'});
   await expect(dialog).toBeVisible();
   await dialog.getByRole('textbox', {name:'模型 API 地址', exact:true}).fill('https://preview.test');
   await dialog.getByRole('textbox', {name:'模型名称', exact:true}).fill('test-model');
-  await dialog.getByRole('button', {name:'开始相遇'}).click();
+  await dialog.getByRole('button', {name:'连接', exact:true}).click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
 });

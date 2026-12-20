@@ -1,19 +1,37 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
-import { helpLinks, releaseUrl } from '../docs/.vitepress/theme/product-content.mjs'
+import { copy, languages, localePath } from '../docs/.vitepress/theme/product-copy.mjs'
+import { guidePath, helpLinks, pageLocale, pagePath, releaseUrl } from '../docs/.vitepress/theme/product-content.mjs'
 import { prepareSoundtrack } from '../scripts/prepare-soundtrack.mjs'
 import { soundtrackTracks } from '../scripts/soundtrack-tracks.mjs'
 import { prepareHelp } from '../scripts/prepare-help.mjs'
 
 test('help is generated from actual usage documents and shipped with the site', () => {
   prepareHelp()
-  for (const value of Object.values(helpLinks)) {
-    assert.ok(value.startsWith('/help/'))
-    const text = readFileSync(new URL(`../docs${value}.md`, import.meta.url), 'utf8')
-    assert.ok(text.length > 300)
-    assert.doesNotMatch(text, /\]\((?:\.\/)?[\w-]+\.md(?:[)#])/, 'Local Markdown links must resolve to a guide route')
-    assert.doesNotMatch(text, /github\.com\/Momoyeyu\/momo\/blob\/master|\]\(\.\.\//)
+  for (const path of Object.values(helpLinks)) {
+    const ids = []
+    for (const code of Object.keys(languages)) {
+      const page = guidePath(code, path)
+      const source = page.slice(1) + '.md'
+      assert.equal(pageLocale(source), code)
+      assert.equal(pagePath(source), path)
+      const text = readFileSync(new URL('../docs/' + source, import.meta.url), 'utf8')
+      assert.ok(text.startsWith('<!-- Generated from docs/usage' + localePath(code)))
+      assert.ok(text.length > 300)
+      assert.doesNotMatch(text, /github\.com\/Momoyeyu\/momo\/blob\/master|\]\(\.\.\/|\]\([^.]*\.md\)|\{#undefined\}/)
+      assert.doesNotMatch(text, /\]\((?:\.\/)?[\w-]+\.md(?:[)#])/, 'Local Markdown links must resolve to a guide route')
+      const anchors = [...text.matchAll(/^#{1,2} .+ \{#(.+)\}$/gm)].map(match => match[1])
+      assert.ok(anchors.length >= 4)
+      assert.equal(anchors.length, new Set(anchors).size)
+      if (code === 'zh') ids.push(...anchors)
+      else assert.deepEqual(anchors, ids)
+      if (path === helpLinks.start) {
+        assert.match(text, /\]\(\.\/voice\)/)
+        assert.match(text, /\]\(\.\/data\)/)
+        assert.match(text, /\]\(\.\/game-observation\)/)
+      }
+    }
   }
   assert.equal(releaseUrl, 'https://github.com/Momoyeyu/momo/releases')
 })
@@ -30,8 +48,7 @@ test('all font references resolve locally with preserved licenses', () => {
   assert.ok(readdirSync(root).length > 100)
 })
 
-test('three complete locale dictionaries keep the same product structure', async () => {
-  const { copy, languages, localePath } = await import('../docs/.vitepress/theme/product-copy.mjs')
+test('three complete locale dictionaries keep the same product structure', () => {
   assert.deepEqual(Object.keys(languages), ['zh', 'en', 'ja'])
   const shape = value => Array.isArray(value) ? value.map(shape) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k,v]) => [k,shape(v)])) : 'text'
   for (const code of Object.keys(languages)) {

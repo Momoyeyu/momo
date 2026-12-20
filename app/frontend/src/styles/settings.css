@@ -249,9 +249,19 @@ button.probe-btn[data-probe-state="running"] svg {animation: model-probe-spin .8
   font-size: 12px;
 }
 
-/* 参考音频：文件名占一行（超长省略），右侧上传按钮 */
-.ref-name {
+/* Keep the filename and feedback in the same column in all three languages. */
+.ref-status {
   flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  line-height: 1.35;
+}
+.ref-status .probe-err {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ref-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -6,8 +6,15 @@ let meeting: IsolatedMeeting;
 test.beforeEach(() => { meeting = new IsolatedMeeting(); });
 test.afterEach(async ({page}) => { await meeting.close(page); });
 
+async function openTitle(page: Page) {
+  await page.goto('/');
+  // The isolated backend starts with the first /api/state request. Test the
+  // guide's first click only once that profile has reached the title page.
+  await expect(page.locator('#startup')).toHaveCount(0, {timeout: 30_000});
+}
+
 async function setup(page:Page,options={}){
- await meeting.attach(page,{configured:false,intro:true,...options});await page.goto('/');
+ await meeting.attach(page,{configured:false,intro:true,...options});await openTitle(page);
  await expect(page.locator('.intro-guide')).toContainText('设置');
  const messages:string[]=[];
  await page.evaluate(()=>{
@@ -63,7 +70,7 @@ test('settings spotlight persists CP1 and naming memory completes only after ret
  await expect(page.locator('.title-screen')).toBeVisible();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','celebration');
  await page.screenshot({path:info.outputPath('intro-celebration.png')});
- await page.locator('.intro-guide').getByRole('button',{name:'开始我们的日常'}).click();
+ await page.locator('.intro-guide').getByRole('button',{name:'好的'}).click();
  await expect(page.locator('.intro-guide')).toHaveCount(0);
  await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('completed');
  expect(JSON.stringify(JSON.parse((await meeting.call('/api/memories')).body))).toContain('小星');
@@ -73,7 +80,7 @@ test('settings spotlight persists CP1 and naming memory completes only after ret
 
 test('the highlighted language picker accepts the very first interaction after the transition', async ({page}) => {
  await meeting.attach(page,{configured:false,intro:true});
- await page.goto('/');
+ await openTitle(page);
  await expect(page.locator('.intro-guide[data-step=settings]')).toHaveAttribute('data-ready','true');
  await page.evaluate(() => {
   const observer = new MutationObserver(() => {
@@ -94,7 +101,7 @@ test('the highlighted language picker accepts the very first interaction after t
 });
 
 test('language step traps focus, disables off-path interactions and resumes after reload',async({page},info)=>{
- await meeting.attach(page,{configured:false,intro:true});await page.goto('/');
+ await meeting.attach(page,{configured:false,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toContainText('设置');
  await page.locator('[data-intro=settings]').click();
  await expect(page.locator('.intro-guide')).toContainText('语言');
@@ -105,13 +112,13 @@ test('language step traps focus, disables off-path interactions and resumes afte
  await page.screenshot({path:info.outputPath('intro-language.png')});
  await page.locator('.intro-guide').getByRole('button',{name:'Continue',exact:true}).click();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tab-models');
- await page.goto('/');await expect(page.locator('.intro-guide')).toContainText('settings');
+ await openTitle(page);await expect(page.locator('.intro-guide')).toContainText('Settings');
  await page.locator('[data-intro=settings]').click();
- await expect(page.locator('.intro-guide')).toContainText('model');
+ await expect(page.locator('.intro-guide')).toContainText('Models');
 });
 
 test('failed model validation cannot advance or Boot; retry saves the same settings',async({page})=>{
- await meeting.attach(page,{configured:false,intro:true});await page.goto('/');
+ await meeting.attach(page,{configured:false,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings');
  const forbidden=await meeting.call('/api/meeting/enter','POST',{clientId:'intro-early-boot'});
  expect(forbidden.status).toBe(409);
@@ -131,7 +138,7 @@ test('failed model validation cannot advance or Boot; retry saves the same setti
 
 test('small PC window keeps spotlight and language dropdown inside the stage',async({page},info)=>{
  await page.setViewportSize({width:800,height:450});
- await meeting.attach(page,{configured:false,intro:true});await page.goto('/');
+ await meeting.attach(page,{configured:false,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings');
  await page.locator('[data-intro=settings]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
  await page.locator('[data-intro=language] button').first().click();await page.getByRole('option',{name:'日本語',exact:true}).click();
@@ -167,8 +174,8 @@ test('refresh after naming resumes memory pinning and celebration requires confi
  await page.locator('[data-intro=settings-back]').click();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','celebration');
  await page.reload();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','celebration');
- await expect(page.locator('.intro-guide')).toContainText('初次相遇');
- await page.locator('.intro-guide').getByRole('button',{name:'开始我们的日常'}).click();
+ await expect(page.locator('.intro-guide')).toContainText('你的名字，刚刚写进了她的记事本。');
+ await page.locator('.intro-guide').getByRole('button',{name:'好的'}).click();
  await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('completed');
 });
 
@@ -184,7 +191,7 @@ test('optional TTS can be configured and continued, or skipped after failure',as
 
 test('real configured model completes settings health and durable first-name memory',async({page})=>{
  test.skip(process.env.MOMO_REAL_ONBOARDING_E2E!=='1','opt-in real provider');test.setTimeout(240000);
- await meeting.attach(page,{real:true,intro:true});await page.goto('/');
+ await meeting.attach(page,{real:true,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings');
  await page.locator('[data-intro=settings]').click();await page.locator('.intro-guide button').click();
  await page.locator('[data-intro=tab-models]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
@@ -203,6 +210,6 @@ test('real configured model completes settings health and durable first-name mem
  await page.locator('[data-intro=chat-settings]').click();
  await page.locator('[data-intro=tab-data]').click();await page.locator('[data-intro=name-pin]').click();
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();await page.locator('[data-intro=settings-back]').click();
- await page.locator('.intro-guide').getByRole('button',{name:'开始我们的日常'}).click();await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('completed');
+ await page.locator('.intro-guide').getByRole('button',{name:'好的'}).click();await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('completed');
  expect(JSON.stringify(JSON.parse((await meeting.call('/api/memories')).body))).toContain('小星');
 });

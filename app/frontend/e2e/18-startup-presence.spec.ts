@@ -116,7 +116,7 @@ test('static presence precedes React; real startup stages animate then release t
   await page.screenshot({path:info.outputPath('startup-connecting.png')});
   await page.evaluate(()=>{(window as unknown as {__startupReady:boolean}).__startupReady=true;});
   await expect(screen).toHaveAttribute('data-stage','restoring');
-  await expect(page.locator('.startup-message')).toHaveText('正在找回相处的片刻');
+  await expect(page.locator('.startup-message')).toHaveText('正在读取设置和记录');
   restore();
   await expect(page.locator('.title-screen')).toBeVisible();
   await expect(screen).toHaveCount(0);
@@ -139,7 +139,7 @@ test('failed native startup stops the scene, hides private errors, and retries s
   });
   await page.goto('/');
   await expect(page.locator('#startup')).toHaveAttribute('data-stage','error');
-  await expect(page.getByRole('alert')).toHaveText('这次见面还没准备好');
+  await expect(page.getByRole('alert')).toHaveText('启动失败');
   await expect(page.locator('body')).not.toContainText('must-not-appear');
   expect(await page.locator('.startup-art img').evaluate(el=>getComputedStyle(el).animationPlayState)).toBe('paused');
   await page.screenshot({path:info.outputPath('startup-error.png')});
@@ -156,7 +156,7 @@ test('reduced motion and saved language apply without waiting for optional servi
   await page.addInitScript(()=>localStorage.setItem('momo-web.v1',JSON.stringify({settings:{general:{lang:'ja',voiceInput:false}}})));
   await page.goto('/');
   await expect(page.locator('#startup')).toHaveAttribute('data-stage','restoring');
-  await expect(page.locator('.startup-message')).toHaveText('一緒に過ごした時間を読み込んでいます');
+  await expect(page.locator('.startup-message')).toHaveText('設定と履歴を読み込み中');
   expect(await page.locator('.startup-art img').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
   expect(await page.locator('.startup-track-light').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
   finish();
@@ -196,7 +196,7 @@ for (const warmup of ['success', 'error', 'timeout'] as const) {
       await page.goto('/', {waitUntil:'domcontentloaded'});
       expect((await voiceRequest).postDataJSON()).toEqual({input:'Hi，我是 momo',lang:'zh',intent:{scene:'preview'},pronunciations:{momo:'默默'}});
       await expect(page.locator('#startup')).toHaveAttribute('data-stage','voice');
-      await expect(page.locator('.startup-message')).toHaveText('正在加载语音模型');
+      await expect(page.locator('.startup-message')).toHaveText('正在准备语音');
       await expect(page.locator('#root')).toHaveAttribute('inert','');
       if (warmup === 'timeout') await page.clock.fastForward(45_001);
       else release();

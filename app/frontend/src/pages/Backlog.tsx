@@ -164,7 +164,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
               data-replaying={replaying === m.id || undefined}>
               <div className="bl-name">
                 {m.source==='qq'?<span title={m.senderId||m.peerId}>{qqSpeaker} · {groupChat?(m.conversationName||t('phone.group')):'QQ'}</span>:m.role==='user'?t('chat.you'):name}
-                <small className="muted">{m.source==='meeting'?'chat':!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
+                <small className="muted">{m.source==='meeting'?t('config.dialogue'):!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"

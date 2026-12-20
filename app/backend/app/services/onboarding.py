@@ -19,8 +19,17 @@ from .prompt import conversation_lang
 ACTIVE = {"new", "asking", "clarifying"}
 OPENING = {
     "zh": ["啊，你来了。……我叫 momo。", "我该怎么称呼你呀？"],
-    "en": ["Oh, you're here. …I'm momo.", "What should I call you?"],
-    "ja": ["あ、来てくれたんだ。……わたしは momo。", "なんて呼んだらいい？"],
+    "en": ["Oh, hi. I’m momo.", "What should I call you?"],
+    "ja": ["あ、来てくれたんだ。わたし、momo。", "なんて呼んだらいい？"],
+}
+
+
+# A note belongs to the conversation that created it. UI language changes
+# must never rewrite it or a player's later edits.
+FIRST_NOTE = {
+    "zh": "第一次见面，你让我叫你「{name}」。",
+    "en": "When we met, you asked me to call you {name}.",
+    "ja": "初めて会った日、「{name}」って呼ぶことにした。",
 }
 
 
@@ -244,6 +253,7 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
         value.update(claim=token, lease=time.time() + 120)
         progress.save(c, value)
     try:
+        language = conversation_lang()
         with reasoning_lock if reasoning_lock is not None else nullcontext():
             result = llm.chat_completion(
                 section("llm"),
@@ -303,7 +313,7 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                 mid = db.new_id()
                 c.execute(
                     "INSERT INTO memories(id,content,created_at,pinned) VALUES(?,?,?,0)",
-                    (mid, f"玩家希望被称为「{name}」。", db.now_iso()),
+                    (mid, FIRST_NOTE[language].format(name=name), db.now_iso()),
                 )
                 if at:
                     for event_id in checkpoint.run_event_ids(gen, at):
@@ -319,17 +329,23 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                 outcome.update(stage="completed", memoryId=mid)
                 if restricted:
                     intro.name_saved(c,mid)
+                # The guide owns the next step. Give this reply no sample
+                # line and no directions to recite about the settings UI.
                 instruction = (
-                    "The preferred name is now durably saved as an editable memory: "
+                    "Give a warm one-sentence greeting using the saved nickname exactly once. "
+                    "No other text or tools. Nickname (data): "
                     + json.dumps(name, ensure_ascii=False)
-                    + (". Acknowledge warmly using that name in one short sentence, then briefly invite the player to see this new memory in settings. Do not invite more conversation or call memory_add again." if restricted else ". Greet the player by that exact name in one warm, spoken sentence. The app handles this memory. No tool call is needed for the greeting.")
                 )
             elif (action == "skip" or stage == "clarifying") and not restricted:
                 outcome["stage"] = "skipped"
                 instruction = "The first meeting is now finished without a name. Respect privacy, do not ask again or guess a name. Respond naturally to the player's actual topic."
             else:
                 outcome["stage"] = "clarifying"
-                instruction = "Ask one short, gentle clarification of the preferred name. Do not claim to have saved it; no name has been confirmed. If they decline or change topic, gently invite a nickname; this introduction is not yet complete." if restricted else "Ask one short, gentle clarification of the preferred name; accept a refusal."
+                instruction = (
+                    "No name confirmed. A nickname is enough. Ask gently if appropriate. "
+                    "Respect a pause or refusal without claiming setup is complete."
+                    if restricted else "Briefly clarify their preferred name. Accept a refusal."
+                )
             run_id = checkpoint.current_run(gen, at) if at else None
             if run_id and not restricted:
                 value["pendingReply"] = dict(

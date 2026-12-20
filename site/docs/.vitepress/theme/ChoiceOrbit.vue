@@ -13,17 +13,17 @@ const tips = {
   zh: [
     '在「定制」里点选 K1 或 K2。试着请她举起手里的信。',
     '界面选日文，对话用中文。两种语言可以分开设。',
-    '在「定制」里接入 MCP 服务，或到模组库挑选 QQ、Minecraft。',
+    '在「定制」里接入 MCP 或 QQ。分享 Minecraft 窗口，点对话里的手柄。',
   ],
   en: [
     'Pick K1 or K2 in Customize. Ask momo to hold up her letter.',
     'Use Japanese menus and chat in English. Set the two languages independently.',
-    'Connect an MCP service in Customize, or choose QQ and Minecraft from the mod library.',
+    'Set up MCP or QQ in Customize. Use the gamepad in chat to share Minecraft.',
   ],
   ja: [
     '「カスタム」で K1 か K2 を選んで、手紙を見せてと頼んでみましょう。',
     'メニューは日本語、会話は中国語。表示と会話の言語は別々に設定できます。',
-    '「カスタム」で MCP を接続したり、MOD ライブラリで QQ や Minecraft を選べます。',
+    'MCP や QQ は「カスタム」から。Minecraft の共有はチャットのゲームパッドから。',
   ],
 }
 </script>

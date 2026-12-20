@@ -110,7 +110,7 @@ test('reduced motion: initial routes, locale changes and the cursor avoid unsoli
   await expect(nav(page).getByRole('link')).toHaveText(['Home','Guides'])
   await page.getByTestId('language-menu').locator('summary').click()
   await page.getByTestId('locale-ja').click()
-  await expect(page).toHaveURL(/help\/voice\?lang=ja$/)
+  await expect(page).toHaveURL(/\/ja\/help\/voice$/)
   await expect(nav(page).getByRole('link')).toHaveText(['ホーム','使い方'])
   await nav(page).getByRole('link', { name: 'ホーム', exact: true }).click()
   await expect(page).toHaveURL(/\/ja\/$/)

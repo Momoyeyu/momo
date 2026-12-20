@@ -3,6 +3,7 @@ import { ttsEndpoint } from "../../lib/asr";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useT } from "../../i18n";
+import { referenceAudioError } from "../../i18n/referenceAudioError";
 import { getState, subscribe, update } from "../../lib/store";
 import { probeLlm } from "../../services/probe";
 import { meetingIdentity } from "../../services/meetingClient";
@@ -110,7 +111,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
 
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [uploadErr, setUploadErr] = useState("");
+  const [uploadErr, setUploadErr] = useState<ReturnType<typeof referenceAudioError>>();
 
   /** 上传参考音频：重复上传覆盖旧文件，成功后把文件名写回 state。 */
   const onPickRef = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -118,7 +119,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     e.target.value = ""; // 允许再次选同一个文件
     if (!file) return;
     setUploading(true);
-    setUploadErr("");
+    setUploadErr(undefined);
     try {
       const res = await uploadRefAudio(file);
       const current = getState().settings;
@@ -128,7 +129,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       update({settings: { ...current, tts: { ...current.tts, voice: res.name } }});
       if (desktop() || meetingIdentity()) warmVoice();
     } catch (err) {
-      setUploadErr((err as Error).message || String(err));
+      setUploadErr(referenceAudioError(err));
     } finally {
       setUploading(false);
     }
@@ -256,9 +257,12 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   {urlRow("tts", indexTts ? "settings.indexTtsUrlPh" : "settings.ttsUrlPh")}
   {keyRow("tts")}
   <FieldRow label={t("settings.ttsRefAudio")} hint={t("settings.ttsRefAudioHint")}>
-    <span className={`ref-name${settings.tts.voice ? "" : " muted"}`}>
-      {settings.tts.voice || t("settings.ttsNotUploaded")}
-    </span>
+    <div className="ref-status">
+      <span className={`ref-name${settings.tts.voice ? "" : " muted"}`} title={settings.tts.voice || undefined}>
+        {settings.tts.voice || t("settings.ttsNotUploaded")}
+      </span>
+      {uploadErr && <span className="probe-err" role="alert">{t(uploadErr)}</span>}
+    </div>
     <input
       ref={fileRef}
       type="file"
@@ -278,7 +282,6 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
           ? t("settings.ttsReupload")
           : t("settings.ttsUpload")}
     </Button>
-    {uploadErr && <span className="probe-err">{uploadErr}</span>}
   </FieldRow>
   {!indexTts && <FieldRow label={t("settings.ttsRefText")}>
     <input

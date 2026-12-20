@@ -30,13 +30,13 @@ test('local content mod installs disabled, serves audio only when enabled and ca
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-checked','false');
     expect((await request.get(pack.resources[0].url)).ok()).toBe(false);
-    await row.getByRole('button',{name:`查看 ${pack.name} 详情`,exact:true}).click();
+    await row.getByRole('button',{name:`查看「${pack.name}」详情`,exact:true}).click();
     await expect(dialog.getByText(/背景音乐/)).toBeVisible();
     await expect(dialog.getByRole('switch')).toHaveCount(0);
     await dialog.getByRole('button',{name:'返回',exact:true}).click();
     const controls=row.locator('.mod-row-actions > button');
     await expect(controls.nth(0)).toHaveRole('switch');
-    await expect(controls.nth(1)).toHaveAccessibleName(`查看 ${pack.name} 详情`);
+    await expect(controls.nth(1)).toHaveAccessibleName(`查看「${pack.name}」详情`);
     await expect(controls.nth(2)).toHaveAccessibleName('卸载 '+pack.name);
     for(const icon of [controls.nth(1),controls.nth(2)]){
       await expect(icon.locator('svg')).toBeVisible();

@@ -67,7 +67,7 @@ test("a local chat changes the saved audio and both language preferences", async
     expect(await musicStarts()).toBe(0);
     await page.locator(".input-row input").fill("打开音乐和语音，界面改英文，对话改日文。");
     await page.getByLabel("发送").click();
-    await expect(page.getByLabel("Voice·On")).toBeVisible();
+    await expect(page.getByLabel("Voice on")).toBeVisible();
     await expect(page.locator(".subtitle")).toContainText(modelReply);
     await expect.poll(musicStarts).toBeGreaterThan(0);
     expect(toolExposed).toBe(true);

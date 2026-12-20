@@ -179,9 +179,9 @@ test('resource and identity errors remain safe and never offer Logout or enable 
     if(route.request().method()==='POST'){runtime={...state('identity_mismatch'),error:'ACCOUNT_MISMATCH'};await route.fulfill({status:409,json:{detail:{code:'ACCOUNT_MISMATCH',message:'/private/session-token'}}});return;}
     await route.fulfill({json:runtime});
   });
-  const dialog=await openQQ(page);await expect(dialog.getByRole('alert').filter({hasText:'QQ 组件尚未就绪'})).toBeVisible();
+  const dialog=await openQQ(page);await expect(dialog.getByRole('alert').filter({hasText:'QQ 组件还没准备好'})).toBeVisible();
   await dialog.getByRole('button',{name:'登录 QQ',exact:true}).click();
-  await expect(dialog.getByRole('alert').filter({hasText:'登录账号与已绑定账号不同'})).toBeVisible();
+  await expect(dialog.getByRole('alert').filter({hasText:'登录的账号与已关联的账号不符'})).toBeVisible();
   await expect(dialog.getByRole('button',{name:'退出登录',exact:true})).toHaveCount(0);await expect(dialog).not.toContainText('/private/session-token');
   await expect(messagingSwitch(page)).toHaveCount(0);
   await page.screenshot({path:info.outputPath('qq-login-error.png')});
@@ -222,7 +222,7 @@ for(const disabled of [true,false])test(`failed Logout re-reads actual ${disable
     await route.fulfill({json:connected()});
   });
   const dialog=await openQQ(page);await dialog.getByRole('button',{name:'退出登录',exact:true}).click();
-  await expect(dialog.getByRole('alert').filter({hasText:'未能移除登录会话'})).toBeVisible();
+  await expect(dialog.getByRole('alert').filter({hasText:'未能清除本机 QQ 登录信息'})).toBeVisible();
   await dialog.getByLabel('我的 QQ 号',{exact:true}).fill('654321');
   await expect(dialog.getByRole('button',{name:'保存',exact:true})).toBeEnabled();
 });
@@ -308,7 +308,7 @@ test('player saves, changes and clears their QQ number in title settings before 
   await expect.poll(actualOwner).toBe('30003');
   await dialog.getByRole('button',{name:'编辑',exact:true}).click();
   await expect(input).toHaveValue('30003');
-  await dialog.getByRole('button',{name:'清除',exact:true}).click();
+  await dialog.getByRole('button',{name:'清除我的 QQ 号',exact:true}).click();
   await expect.poll(actualOwner).toBeNull();
   await expect(input).toHaveValue('');
   expect(requests.filter(path=>path.endsWith('/owner'))).toHaveLength(3);

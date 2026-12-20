@@ -8,6 +8,7 @@ import type { Page } from '../fixtures';
 type Response = { status: number; body: string; contentType: string; headers?: Record<string, string> };
 type Pending = { resolve: (value: Response) => void; reject: (error: Error) => void };
 type Profile = {
+  lang?: 'zh' | 'en' | 'ja';
   intro?: boolean;
   configured?: boolean;
   real?: boolean;

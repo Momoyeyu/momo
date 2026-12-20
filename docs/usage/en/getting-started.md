@@ -1,0 +1,41 @@
+# Meeting momo
+
+Four letters are tucked into the paper heart on the title screen. They spell momo. What she calls you is up to you.
+
+[Download and installation](https://github.com/Momoyeyu/momo/releases) · This guide covers the desktop preview. The artwork and settings in the public v0.3.2 release differ.
+
+## Start a conversation
+
+1. Open **Settings → Language**. Choose a display language. Chat uses the same language during setup. Afterward, you can set the two separately.
+2. Open **Models**. Enter the API URL, key and model name for an OpenAI-compatible service that supports tool calls. Leave the key blank if your local service doesn’t need one. Select **Test** beside the URL.
+3. To start with text, choose **Skip for now**. Speech recognition comes with the app. You can [set up TTS](tts.md) later to hear momo speak.
+4. Go back to the title screen and choose **Start**. Tell momo what to call you. A nickname is fine, and you can change it later.
+5. Follow the guide to **Settings → Data**. Check the new memory, pin it and select **Continue**. Return to the title screen, dismiss the message and choose **Start** again to chat freely.
+
+Your chat provider processes what you send to momo. Check its terms and pricing before you begin. If the connection fails, check the URL, key and spelling of the model name, including capitalization.
+
+You can pick up the conversation after visiting Settings or History. Going back to the title screen ends the current activity. **Quit** saves pending settings and closes the game and the background processes it started. You can quit during setup too.
+
+## Change her look
+
+The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories, voice and framing stay the same.
+
+Try asking her to hold up a letter. A controller in her hands is a pose. To play together, you also need the right mod and permissions. If a portrait fails to load, Settings shows the fallback. Select the original portrait to retry.
+
+For your own illustrations, go to **Customize → Mods → Get mods → Import file**. Choose a `.momomod` that provides portraits, then enable it under **Installed**. A mod can replace just a few poses. Disable it to bring back the originals.
+
+## Keep a memory
+
+Open **Settings → Data → Memory** to edit, pin or delete a memory. momo can look up pinned memories. Only you can edit or delete them. Deleting a memory leaves your chat history intact.
+
+Pin a plan during a conversation. When you return, look for a gold bookmark by her name and a folded corner in Notes on her phone. The bookmark appears again if the top result of a memory search is pinned. She doesn’t look through her notes before every reply.
+
+To read what you actually said, open **History**. Before upgrading or switching computers, [export a backup](data.md).
+
+## Give her tools
+
+In local chat, try “Turn on the music and your voice” or “Switch the menus to Japanese and keep chatting in English.” Under **Customize**, connect an MCP server or install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases) from Mods. Enable the mod and use the settings icon on its row. Only connect services you trust.
+
+To show momo your Minecraft world, select the gamepad in chat and [share a game window](game-observation.md). You can do this without a mod.
+
+Manage desktop and browser permissions under **App access**. On macOS, move momo to your desktop from the chat toolbar. Choose **Keep me company** to chat without sharing the screen. **Allow this time** also requires Screen Recording permission and an image-capable model. momo can take screenshots on demand and send them to your selected model. Controlling an app requires separate permission. Returning to chat ends this visit’s screen access.

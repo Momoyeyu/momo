@@ -24,6 +24,7 @@ import { lastLocalAssistant } from "../chat/transcript";
 import type { ChatStatus } from "../lib/types";
 import { navigate } from "../router";
 import { useT, resolveChatLang } from "../i18n";
+import { chatErrorText } from "../i18n/chatError";
 import { ServiceError } from "../lib/errors";
 import { getState, updateGeneral, speakerName, subscribe } from "../lib/store";
 import { ttsConfigured } from "../lib/asr";
@@ -72,7 +73,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const [micOn, setMicOn] = useState(getChatEngine().listening);
   const muted=preferences.voiceMuted===true;
   const [streamActive, setStreamActive] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | "vision.disabled" | "attention.controlError" | null>(null);
   const [modelError, setModelError] = useState(false);
   const [input, setInput] = useState("");
   const drafts=useImageDraft();
@@ -110,19 +111,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   useEffect(() => {
     const engine = getChatEngine();
     const showErr = (e: Error): void => {
-      let msg = e.message || t("chat.errDefault");
-      if(msg.startsWith("vision."))msg=t(msg);
-      if (e instanceof ServiceError) {
-        if (e.service === "llm") setModelError(true);
-        const detail =
-          e.failure === "unconfigured"
-            ? t("chat.errCfg")
-            : e.failure === "unreachable"
-              ? t("chat.errConn")
-              : e.detail?.startsWith("vision.") ? t(e.detail) : e.detail || `HTTP ${e.status}`;
-        msg = t(`chat.errSvc.${e.service}`, { detail });
-      }
-      setError(msg);
+      if (e instanceof ServiceError && e.service === "llm") setModelError(true);
+      setError(e);
       if (errTimer.current !== null) window.clearTimeout(errTimer.current);
       errTimer.current = window.setTimeout(() => setError(null), 3000);
     };
@@ -158,7 +148,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const send = (): void => {
     const text = input.trim();
     if ((!text&&!drafts.items.length)||imageSending||drafts.items.length&&!drafts.ready) return;
-    if(drafts.items.length&&!imagesEnabled){setError(t('vision.disabled'));return;}
+    if(drafts.items.length&&!imagesEnabled){setError('vision.disabled');return;}
     setModelError(false);
     if(drafts.items.length){
       setImageSending(true);
@@ -195,14 +185,14 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const control=async(action:Parameters<typeof controlAttention>[0])=>{
     setControlling(true);
     try{if(action==='stop')getChatEngine().interrupt();await controlAttention(action);}
-    catch{setError(t('attention.controlError'));}
+    catch{setError('attention.controlError');}
     finally{setControlling(false);}
   };
 
   return (
     <div data-channel={showStatus ? (phoneBusy ? "phone" : status) : undefined} className={`chat-page${phoneOpen?' has-phone':''}${desktopWindow.mode==='pet'&&petCollapsed?' pet-dialog-collapsed':''}`} inert={!interactive}>
       {interactive && <FirstMeeting connectionFailed={modelError} />}
-      {error && <div className="chat-error">{error}</div>}
+      {error && <div role="alert" className="chat-error">{typeof error === "string" ? t(error) : chatErrorText(error, preferences.lang)}</div>}
 
       <DialogDrawer>
       <div className="dialog-zone" ref={dialog}>
@@ -244,7 +234,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
                 const files=Array.from(e.clipboardData.items).filter(item=>item.kind==='file'&&item.type.startsWith('image/')).flatMap(item=>{const file=item.getAsFile();return file?[file]:[];});
                 if(!files.length)return;
                 e.preventDefault();
-                if(!imagesEnabled){setError(t('vision.disabled'));return;}
+                if(!imagesEnabled){setError('vision.disabled');return;}
                 if(imageSending)return;
                 drafts.add(files);
                 const text=e.clipboardData.getData('text/plain');if(text)setInput(current=>current+text);

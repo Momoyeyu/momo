@@ -1,6 +1,6 @@
 # momo 产品官网
 
-此目录只介绍实际可用的产品体验。VitePress 提供静态构建，自定义 Vue 主题提供首页；使用说明在仓库 `docs/usage/`，开发说明在 `docs/development/`，构建时从 `docs/usage/` 生成站内帮助页，保持单一文档来源，不链接尚未发布的 GitHub 文件。
+VitePress 静态生成首页和帮助，自定义 Vue 主题负责交互。公开版、开发版演示与愿景需明确区分。玩家指南在仓库 `docs/usage/`，开发说明在 `docs/development/`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,4 +20,9 @@ pnpm test:browser
 
 首页的四个章节共用滚动进度。滚动回退时，星轨、记忆册和声波沿原路径还原。选择扩展图中的节点只切换示例说明，不修改应用设置。原声带保留一个音频元素，点击播放才请求媒体，暂停、缓冲和离屏时停止唱片转动。开启减少动态后，内容和控件仍然可用。
 
-`prepare-help.mjs` 在 VitePress 配置加载时将仓库使用文档生成到 ignored 的 `docs/help/`；请编辑源文档而非生成文件。浏览器回归逐一请求首页、全部帮助页和素材许可的站内链接，并检查锚点、`/momo/` 子路径、触摸与键盘切卡及真实视频解码。外部仓库 / 版本链接在交付前另外进行 HTTP 验证；网络不可用时不把未验证状态记作通过。
+## 更新三语文案
+
+- 首页故事、演示字幕和常见问题在 `docs/.vitepress/theme/product-copy.mjs`。字幕按 `ProductHome.vue` 中的媒体时间切换，换片时同步更新六处时间点和文案。检查暂停、跳转、窄屏和海报状态。英文或日文的示例对白要和原片表达同一件事。
+- 帮助页分别读仓库里的 `docs/usage/`、`docs/usage/en/` 和 `docs/usage/ja/`。在源文档使用相对 Markdown 链接，例如 `[设置语音](tts.md)`。构建时 `scripts/prepare-help.mjs` 会转成对应语言的站内链接。三种语言的生成文件由 Git 忽略。
+- 所有语言共用同一组章节 ID。增删或调整一节时同步更新三份源文档和 `prepare-help.mjs` 的锚点表。已经发布的 ID 要保留，这样旧书签和跨语言跳转能落在同一节。
+- `tests/browser/guide-navigation.spec.mjs` 会验证 12 个静态帮助页面、旧版 `?lang=` 链接、页面切换、键盘和窄屏。发布后再核对安装包、官方模组和服务文档的外部链接。

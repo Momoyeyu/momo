@@ -10,8 +10,8 @@ import type { QQRuntimeState } from "../services/qqRuntimeClient";
 
 import { en } from "./en";
 import { ja } from "./ja";
-import { t } from "./index";
-import { zh } from "./zh";
+import { t, tFor } from "./index";
+import { zh, type Dict } from "./zh";
 
 function keyPaths(value: unknown, prefix = ""): string[] {
   if (value === null || typeof value !== "object") return [prefix];
@@ -69,4 +69,39 @@ describe("三语字典", () => {
   it("t() 取到的就是字典里的值", () => {
     expect(t("settings.title")).toBe(zh.settings.title);
   });
+});
+
+const variables = (text: string) =>
+  [...text.matchAll(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g)].map(match => match[1]).sort();
+
+it("keeps named placeholders and accessible labels in every language", () => {
+  const lookup = (dict: Dict, key: string) => key.split(".").reduce<unknown>(
+    (value, field) => (value as Record<string, unknown>)[field], dict,
+  ) as string;
+  for (const [lang, dict] of Object.entries(DICTS)) {
+    for (const key of keyPaths(zh)) {
+      const text = lookup(dict, key);
+      expect(text.trim(), lang + "." + key).not.toBe("");
+      expect(variables(text), lang + "." + key).toEqual(variables(lookup(zh, key)));
+    }
+    expect(dict.common.detailsName).toContain("{name}");
+    expect(dict.memory.pin.trim()).not.toBe("");
+    expect(dict.chat.backlog).toEqual(dict.backlog.title);
+    expect(dict.desktop.return).toEqual(dict.common.backChat);
+    expect(dict.chat.voiceNeedCfg).toEqual(dict.backlog.replayNeedTts);
+  }
+});
+
+it("keeps punctuation and placeholder-like text in names exactly as entered", () => {
+  const name = "星 $& $' $` $$ {name}";
+  for (const lang of ["zh", "en", "ja"] as const) {
+    const expected = DICTS[lang].common.detailsName.split("{name}").join(name);
+    expect(tFor(lang, "common.detailsName", { name })).toBe(expected);
+    const permission = "App {action}";
+    const action = "Open";
+    const translated = DICTS[lang].desktopAccess.actionLabel;
+    expect(tFor(lang, "desktopAccess.actionLabel", { permission, action }))
+      .toBe(translated.replace("{action}", action).replace("{permission}", permission));
+  }
+  expect(t("common.detailsName", { name })).toContain(name);
 });

@@ -70,11 +70,16 @@ test('desktop: K1 stays in front of the three room plates and the time of day re
   await expect(page.locator('.product-chapters')).toHaveClass(/chapters-enhanced/)
   const rooms = page.locator('.room-view img')
   await expect(rooms).toHaveCount(3)
-  for (const [progress, dusk, night] of [[.1, 0, 0], [.45, 1, 0], [.96, 1, 1], [.1, 0, 0]]) {
+  // At 45% the night image has already started fading in. Sample the
+  // full dusk hold (~41.5–44.7%) on both passes, after scroll follow settles.
+  const chapter = page.locator('#together')
+  for (const [progress, dusk, night] of [[.1, 0, 0], [.43, 1, 0], [.96, 1, 1], [.43, 1, 0], [.1, 0, 0]]) {
     await page.evaluate(progress => {
       const chapter = document.getElementById('together')
-      scrollTo({ top: scrollY + chapter.getBoundingClientRect().top + (chapter.offsetHeight - innerHeight) * progress, behavior: 'instant' })
+      const stage = chapter.querySelector('.chapter-stage')
+      scrollTo({ top: scrollY + chapter.getBoundingClientRect().top + (chapter.offsetHeight - stage.offsetHeight) * progress, behavior: 'instant' })
     }, progress)
+    await expect.poll(async () => Math.abs(Number(await chapter.getAttribute('data-progress')) - progress)).toBeLessThan(.001)
     await expect(rooms.nth(1)).toHaveCSS('opacity', String(dusk))
     await expect(rooms.nth(2)).toHaveCSS('opacity', String(night))
     await rooms.evaluateAll(els => Promise.all(els.map(el => el.decode())))

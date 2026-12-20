@@ -44,10 +44,10 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await page.mouse.move(20,20);
     await page.waitForTimeout(450); // Let the horizontal tab transition finish for visual evidence.
     await page.screenshot({path:info.outputPath('qq-permissions.png')});
-    for(const name of ['主动私信','处理好友申请','群聊','群管理'])await expect(dialog.getByRole('switch',{name,exact:true})).toBeEnabled();
+    for(const name of ['主动发消息','处理好友申请','群聊','群管理'])await expect(dialog.getByRole('switch',{name,exact:true})).toBeEnabled();
     await expect(dialog.locator('.social-unsupported')).toHaveCount(0);
     const policy=dialog.locator('.social-allowlist');
-    const allowlistSwitch=dialog.getByRole('switch',{name:'仅与白名单聊天',exact:true});
+    const allowlistSwitch=dialog.getByRole('switch',{name:'仅限白名单',exact:true});
     await expect(allowlistSwitch).not.toBeChecked();
     await allowlistSwitch.click();
     await expect(dialog.locator('.social-empty-policy')).toHaveCount(0);
@@ -67,8 +67,8 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].permissions.friendRequests)).toBe(true);
     await expect(input).toHaveValue('12345');
     await dialog.getByRole('switch',{name:'处理好友申请',exact:true}).click();
-    await dialog.getByRole('button',{name:'移除 QQ 号 12345',exact:true}).click();
-    await dialog.getByRole('button',{name:'移除 QQ 号 23456',exact:true}).click();
+    await dialog.getByRole('button',{name:'从白名单移除 QQ 号 12345',exact:true}).click();
+    await dialog.getByRole('button',{name:'从白名单移除 QQ 号 23456',exact:true}).click();
     await expect(list.getByRole('listitem')).toHaveCount(0);
     await expect.poll(async()=>((await (await request.get('/api/social/accounts')).json()).accounts[0].allowlist)).toEqual([]);
     await page.screenshot({path:info.outputPath('qq-allowlist-validated.png')});
@@ -82,7 +82,7 @@ test('QQ account settings offer managed sign-in only and enforce an empty allowl
     for(const key of ['endpoint','token','hasCredential'])expect(saved[0]).not.toHaveProperty(key);
     await openModSettings(page,'QQ');
     await dialog.getByRole('tab',{name:'记录'}).click();
-    await expect(dialog.getByText('还没有执行记录。')).toBeVisible();
+    await expect(dialog.getByText('还没有操作记录。')).toBeVisible();
   }finally{
     for(const account of original){
       await request.put(`/api/social/accounts/${account.provider}`,{data:{allowlistEnabled:account.allowlistEnabled,allowlist:account.allowlist}});
@@ -144,7 +144,7 @@ test('retired unknown operations require confirming the old executor stopped bef
   await expect(confirm.getByRole('alert')).toBeVisible();
   await endWait.click();
   await expect(confirm).toHaveCount(0);
-  await expect(archive.getByText('还没有执行记录。')).toBeVisible();
+  await expect(archive.getByText('还没有操作记录。')).toBeVisible();
   await archive.getByRole('button',{name:'返回',exact:true}).click();
   await expect(library).toBeVisible();
   await expect(library.getByRole('button',{name:'历史待处理',exact:true})).toHaveCount(0);

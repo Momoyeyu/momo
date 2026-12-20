@@ -5,13 +5,12 @@ import ProductHome from './ProductHome.vue'
 import HelpPage from './HelpPage.vue'
 import SiteHeader from './SiteHeader.vue'
 import { copy } from './product-copy.mjs'
-import { helpLinks } from './product-content.mjs'
+import { helpLinks, pageLocale, pagePath } from './product-content.mjs'
 import './page-switch.css'
 const { page } = useData()
 const router = useRouter()
-const home = computed(() => /^(?:(?:en|ja)\/)?index\.md$/.test(page.value.relativePath))
-const guideLocale = ref<'zh' | 'en' | 'ja'>('zh')
-const locale = computed<'zh' | 'en' | 'ja'>(() => home.value ? page.value.relativePath.startsWith('en/') ? 'en' : page.value.relativePath.startsWith('ja/') ? 'ja' : 'zh' : guideLocale.value)
+const home = computed(() => pagePath(page.value.relativePath) === '/')
+const locale = computed(() => pageLocale(page.value.relativePath))
 const skipLink = ref<HTMLAnchorElement>()
 const view = ref<HTMLElement>()
 const switching = ref(false)
@@ -27,7 +26,7 @@ function tabFor(href: string) {
   if (url.origin !== location.origin || !url.pathname.startsWith(withBase('/'))) return -1
   const path = url.pathname.slice(withBase('/').length).replace(/\.html$/, '').replace(/\/$/, '')
   if (/^(?:(?:en|ja)(?:\/index)?|index)?$/.test(path)) return 0
-  if (Object.values(helpLinks).includes(`/${path}`)) return 1
+  if (Object.values(helpLinks).includes(pagePath(path))) return 1
   return -1
 }
 async function navigate(href: string, scrollPosition?: number) {
@@ -94,8 +93,6 @@ function clearSkipFocus(event: PointerEvent) {
 }
 onMounted(() => {
   mounted = true
-  const selected = new URL(location.href).searchParams.get('lang')
-  if (selected === 'en' || selected === 'ja') guideLocale.value = selected
   router.onBeforeRouteChange = beforeRoute
   window.addEventListener('click', repeatTab, true)
   window.addEventListener('popstate', pop, true)
@@ -115,5 +112,5 @@ onBeforeUnmount(() => {
 <template>
   <a ref="skipLink" class="skip-link" :href="home ? '#main' : '#help-content'">{{ copy[locale].skip }}</a>
   <SiteHeader :locale="locale" :help="!home" />
-  <div class="site-view-clip"><div ref="view" class="site-route-view" :inert="switching" data-testid="site-route-view"><ProductHome v-if="home" /><HelpPage v-else @locale-change="guideLocale = $event" /></div></div>
+  <div class="site-view-clip"><div ref="view" class="site-route-view" :inert="switching" data-testid="site-route-view"><ProductHome v-if="home" /><HelpPage v-else :locale="locale" /></div></div>
 </template>

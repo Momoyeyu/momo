@@ -19,7 +19,7 @@ test('actual coordinator refuses a second window until the first leaves',async({
     await other.goto('/#/chat');
     await expect(other.locator('.title-screen')).toBeVisible();
     await other.locator('.title-menu .menu-item').first().click();
-    await expect(other.getByRole('alert')).toContainText('其他窗口正在使用 momo');
+    await expect(other.getByRole('alert')).toContainText('另一个窗口正在使用 momo');
     await page.evaluate(()=>{location.hash='#/title';});
     await expect(page.locator('.title-screen')).toBeVisible();
     await expect.poll(async()=> (await (await request.get('/api/meeting')).json()).activation).toBe('dormant');

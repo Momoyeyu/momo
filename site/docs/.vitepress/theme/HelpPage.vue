@@ -1,55 +1,25 @@
 <script setup lang="ts">
 import { Link as UiLink, Stack } from '@momoyeyu/momo-ui/vue'
-import { Content, useData, useRouter, withBase } from 'vitepress'
-import { helpLinks } from './product-content.mjs'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Content, useData, withBase } from 'vitepress'
+import { helpLinks, guidePath, pagePath } from './product-content.mjs'
+import { computed } from 'vue'
 import { copy, localePath } from './product-copy.mjs'
 const { page } = useData()
-const locale = ref<'zh' | 'en' | 'ja'>('zh')
-const emit = defineEmits<{ 'locale-change': [locale: 'zh' | 'en' | 'ja'] }>()
-const t = computed(() => copy[locale.value])
+const props = defineProps<{locale: 'zh' | 'en' | 'ja'}>()
+const t = computed(() => copy[props.locale])
 const labels = computed(() => ({
   zh: { home: '首页', guides: '使用帮助', breadcrumb: '当前位置', index: '从这里开始', part: '指南' },
   en: { home: 'Home', guides: 'Guides', breadcrumb: 'Breadcrumb', index: 'Start here', part: 'Guide' },
   ja: { home: 'ホーム', guides: '使い方', breadcrumb: '現在の位置', index: 'ここからはじめる', part: 'ガイド' },
-}[locale.value]))
+}[props.locale]))
 const guideEntries = computed(() => Object.values(helpLinks).map((href, index) => ({
   href,
   number: String(index + 1).padStart(2, '0'),
   title: t.value.helpNav[index],
-  current: page.value.relativePath === `${href.slice(1)}.md`,
+  current: pagePath(page.value.relativePath) === href,
 })))
 const currentGuide = computed(() => guideEntries.value.find(guide => guide.current))
-const localizedHref = (path: string) => withBase(path) + (locale.value === 'zh' ? '' : `?lang=${locale.value}`)
-const router = useRouter()
-const previousAfterRoute = router.onAfterRouteChange
-function syncGuideLanguage(address = window.location.href) {
-  const selected = new URL(address, window.location.href).searchParams.get('lang')
-  locale.value = selected === 'en' || selected === 'ja' ? selected : 'zh'
-  emit('locale-change', locale.value)
-  for (const link of document.querySelectorAll<HTMLAnchorElement>('.help-page article a[href]')) {
-    const url = new URL(link.href)
-    if (url.origin !== window.location.origin || !url.pathname.startsWith(withBase('/help/'))) continue
-    if (locale.value === 'zh') url.searchParams.delete('lang')
-    else url.searchParams.set('lang', locale.value)
-    link.href = url.href
-  }
-}
-const afterRoute = async (address: string) => {
-  await previousAfterRoute?.(address)
-  await nextTick()
-  syncGuideLanguage(address)
-}
-const onPopState = () => { void nextTick(() => syncGuideLanguage()) }
-onMounted(() => {
-  syncGuideLanguage()
-  router.onAfterRouteChange = afterRoute
-  window.addEventListener('popstate', onPopState)
-})
-onBeforeUnmount(() => {
-  if (router.onAfterRouteChange === afterRoute) router.onAfterRouteChange = previousAfterRoute
-  window.removeEventListener('popstate', onPopState)
-})
+const localizedHref = (path: string) => withBase(guidePath(props.locale, path))
 </script>
 <template>
   <main id="help-content" class="help-page" tabindex="-1">
@@ -71,8 +41,7 @@ onBeforeUnmount(() => {
       </aside>
       <div class="help-reading">
         <div v-if="currentGuide" class="guide-folio" aria-hidden="true"><span>{{ labels.part }} {{ currentGuide.number }}</span><i></i><span>momo</span></div>
-        <p v-if="t.helpNote" class="translation-note">{{ t.helpNote }}</p>
-        <article v-if="!page.isNotFound" lang="zh-CN"><Content /></article>
+        <article v-if="!page.isNotFound" :lang="t.lang"><Content /></article>
         <article v-else><h1>{{ t.missing }}</h1><p><UiLink variant="bare" :href="withBase(localePath(locale))">{{ t.back }}</UiLink></p></article>
       </div>
     </div>

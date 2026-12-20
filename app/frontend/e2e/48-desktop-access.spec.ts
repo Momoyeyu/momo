@@ -33,10 +33,10 @@ test('desktop startup asks once, waits for system access, and saves the user dec
   const enable = guide.getByRole('button', {name:'启用桌面访问'});
   await expect(enable).toBeDisabled();
   expect(requests).toEqual([]);
-  await guide.getByRole('button', {name:'屏幕录制 去授权', exact:true}).click();
+  await guide.getByRole('button', {name:'屏幕录制，去授权', exact:true}).click();
   await expect(enable).toBeDisabled();
-  await expect(guide.getByRole('button', {name:'屏幕录制 去授权', exact:true})).toHaveCount(0);
-  await guide.getByRole('button', {name:'辅助功能 去授权', exact:true}).click();
+  await expect(guide.getByRole('button', {name:'屏幕录制，去授权', exact:true})).toHaveCount(0);
+  await guide.getByRole('button', {name:'辅助功能，去授权', exact:true}).click();
   await expect(enable).toBeEnabled();
   await enable.click();
   await expect(guide).toHaveCount(0);
@@ -71,7 +71,7 @@ test('a late system check cannot bring back the guide after Not now', async ({pa
   const guide = page.getByRole('dialog', {name:'桌面访问', exact:true});
   try {
     await requested;
-    await guide.getByRole('button', {name:'稍后再说', exact:true}).click();
+    await guide.getByRole('button', {name:'暂不开启', exact:true}).click();
     await expect(guide).toHaveCount(0);
     await expect(page.locator('.intro-guide')).toBeVisible();
     expect(decisions).toEqual([false]);

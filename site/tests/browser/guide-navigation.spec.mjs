@@ -2,7 +2,12 @@ import { test, expect } from '@playwright/test'
 import { copy, localePath } from '../../docs/.vitepress/theme/product-copy.mjs'
 
 const names = { zh: ['首页', '使用帮助'], en: ['Home', 'Guides'], ja: ['ホーム', '使い方'] }
-const guidePath = (slug, code = 'zh') => `/momo/help/${slug}${code === 'zh' ? '' : `?lang=${code}`}`
+const headings = {
+  zh: ['初次见面', '让 momo 开口说话', '备份与迁移', '和 momo 一起玩 Minecraft'],
+  en: ['Meeting momo', 'Giving momo a voice', 'Backup and migration', 'Playing Minecraft with momo'],
+  ja: ['はじめての出会い', 'momo の声を聞く', 'バックアップと移行', 'momo と Minecraft で遊ぶ'],
+}
+const guidePath = (slug, code = 'zh') => `/momo${localePath(code)}help/${slug}`
 const globalNav = page => page.getByTestId('global-navigation')
 const guideNav = page => page.getByTestId('guide-navigation')
 const noOverflow = async page => {
@@ -19,29 +24,35 @@ for (const code of ['zh', 'en', 'ja']) {
     await expect(nav.getByRole('link', { name: names[code][1], exact: true })).not.toHaveAttribute('aria-current')
     await nav.getByRole('link', { name: names[code][1], exact: true }).click()
     await expect(page).toHaveURL(guidePath('getting-started', code))
-    await expect(page.locator('.help-page article h1')).toHaveText('初次见面')
-    const game = page.locator('.help-page article').getByRole('link', { name: '共享游戏窗口' })
-    await expect(game).toHaveAttribute('href', new URL(guidePath('game-observation', code), page.url()).href)
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][0])
+    const gameName = {zh: '共享游戏窗口', en: 'share a game window', ja: 'ゲームウィンドウを共有'}
+    const game = page.locator('.help-page article').getByRole('link', {name: gameName[code]})
+    expect(await game.evaluate(link => new URL(link.href).pathname)).toBe(guidePath('game-observation', code))
     await game.click()
     await expect(page).toHaveURL(guidePath('game-observation', code))
-    await expect(page.locator('.help-page article h1')).toHaveText('和 momo 一起玩 Minecraft')
-    await expect(guideNav(page).getByRole('link', { name: 'Minecraft' })).toHaveAttribute('aria-current', 'page')
-    await guideNav(page).getByRole('link', { name: copy[code].helpNav[0], exact: true }).click()
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][3])
+    await expect(guideNav(page).getByRole('link', {name:'Minecraft'})).toHaveAttribute('aria-current', 'page')
+    await guideNav(page).getByRole('link', {name:copy[code].helpNav[0], exact:true}).click()
     await expect(page).toHaveURL(guidePath('getting-started', code))
     await expect(nav.getByRole('link')).toHaveText(names[code])
     await expect(nav.getByRole('link', { name: names[code][1], exact: true })).toHaveAttribute('aria-current', 'page')
     await guideNav(page).getByRole('link', { name: copy[code].helpNav[1], exact: true }).click()
     await expect(page).toHaveURL(guidePath('voice', code))
-    await expect(page.locator('.help-page article h1')).toHaveText('让 momo 开口说话')
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][1])
     await expect(guideNav(page).locator('[aria-current="page"]')).toHaveText(`02${copy[code].helpNav[1]}`)
     // Guides represents the current section; its landing page is a different route.
     await expect(nav.getByRole('link', { name: names[code][1], exact: true })).toHaveAttribute('aria-current', 'true')
     await guideNav(page).getByRole('link', { name: copy[code].helpNav[2], exact: true }).click()
     await expect(page).toHaveURL(guidePath('data', code))
     await expect(guideNav(page).locator('[aria-current="page"]')).toHaveCount(1)
-    await expect(page.locator('.help-page article')).toHaveAttribute('lang', 'zh-CN')
+    await expect(page.locator('.help-page article')).toHaveAttribute('lang', copy[code].lang)
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][2])
+    await guideNav(page).getByRole('link', { name: 'Minecraft', exact: true }).click()
+    await expect(page).toHaveURL(guidePath('game-observation', code))
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][3])
+    await expect(guideNav(page).locator('[aria-current="page"]')).toHaveText('04Minecraft')
     await expect(page.locator('.wordmark')).toHaveAttribute('href', `/momo${localePath(code)}`)
-    if (code !== 'zh') await expect(page.locator('.translation-note')).toHaveText(copy[code].helpNote)
+    await expect(page.locator('html')).toHaveAttribute('lang', copy[code].lang)
     await noOverflow(page)
     await nav.getByRole('link', { name: names[code][0], exact: true }).click()
     await expect(page).toHaveURL(`/momo${localePath(code)}`)
@@ -57,11 +68,10 @@ test('desktop: guide language roundtrip retains the article route and localized 
     await expect(page.getByTestId(`locale-${code}`)).toHaveAttribute('href', guidePath('voice', code))
     await page.getByTestId(`locale-${code}`).click()
     await expect(page).toHaveURL(guidePath('voice', code))
-    await expect(page.locator('.help-page article h1')).toHaveText('让 momo 开口说话')
+    await expect(page.locator('.help-page article h1')).toHaveText(headings[code][1])
     await expect(globalNav(page).getByRole('link')).toHaveText(names[code])
     await expect(guideNav(page).getByRole('link', { name: copy[code].helpNav[2], exact: true })).toHaveAttribute('href', guidePath('data', code))
-    if (code !== 'zh') await expect(page.locator('.translation-note')).toHaveText(copy[code].helpNote)
-    else await expect(page.locator('.translation-note')).toHaveCount(0)
+    await expect(page.locator('html')).toHaveAttribute('lang', copy[code].lang)
   }
 })
 
@@ -85,9 +95,9 @@ test('desktop: changing guide articles drops the previous article hash from lang
   await guideNav(page).getByRole('link', { name: '备份与迁移', exact: true }).click()
   await expect(page).toHaveURL('/momo/help/data')
   await page.getByTestId('language-menu').locator('summary').click()
-  await expect(page.getByTestId('locale-en')).toHaveAttribute('href', '/momo/help/data?lang=en')
+  await expect(page.getByTestId('locale-en')).toHaveAttribute('href', '/momo/en/help/data')
   await page.getByTestId('locale-en').click()
-  await expect(page).toHaveURL('/momo/help/data?lang=en')
+  await expect(page).toHaveURL('/momo/en/help/data')
   await expect(page.locator('.help-page article h1')).toBeInViewport()
 })
 
@@ -140,3 +150,48 @@ test('desktop: the momo-ui link opens its own Pages document on the same origin'
   await link.click();
   await expect(page.getByRole('heading', {name: 'Separate Pages project'})).toBeVisible();
 });
+
+test('desktop: guides are available in each language before hydration', async ({ request }) => {
+  for (const code of Object.keys(headings)) {
+    for (const [index, slug] of ['getting-started', 'voice', 'data', 'game-observation'].entries()) {
+      const path = guidePath(slug, code)
+      const response = await request.get(path)
+      expect(response.status()).toBe(200)
+      const html = await response.text()
+      expect(html).toContain(`<html lang="${copy[code].lang}"`)
+      expect(html).toContain(`<article lang="${copy[code].lang}"`)
+      expect(html).toContain(headings[code][index])
+      expect(html).toContain(`rel="canonical" href="https://momoyeyu.github.io${path}"`)
+      for (const other of Object.keys(headings)) {
+        expect(html).toContain(`hreflang="${copy[other].lang}" href="https://momoyeyu.github.io${guidePath(slug, other)}"`)
+      }
+    }
+  }
+})
+
+test('desktop: a legacy guide bookmark keeps its section on redirect and language change', async ({ page }) => {
+  const anchor = '网页管理'
+  const heading = page.locator('article h2[id="' + anchor + '"]')
+  await page.goto('/momo/help/voice?lang=en&from=setup#' + encodeURIComponent(anchor))
+  await expect(page).toHaveURL(guidePath('voice', 'en') + '?from=setup#' + encodeURIComponent(anchor))
+  await expect(heading).toContainText('Manage the service')
+  await expect(heading).toBeInViewport()
+  await page.getByTestId('language-menu').locator('summary').click()
+  await page.getByTestId('locale-ja').click()
+  await expect(page).toHaveURL(guidePath('voice', 'ja') + '#' + encodeURIComponent(anchor))
+  await expect(heading).toContainText('管理画面を使う')
+  await expect(heading).toBeInViewport()
+})
+
+test('mobile: all translated articles fit a narrow phone, including the command examples', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  for (const code of Object.keys(headings)) {
+    for (const slug of ['getting-started', 'voice', 'data', 'game-observation']) {
+      await page.goto(guidePath(slug, code))
+      await page.evaluate(() => document.fonts.ready)
+      await noOverflow(page)
+      await expect(guideNav(page).locator('[aria-current="page"]')).toHaveCount(1)
+      expect(await page.locator('article').evaluate(article => article.scrollWidth - article.clientWidth)).toBeLessThanOrEqual(1)
+    }
+  }
+})

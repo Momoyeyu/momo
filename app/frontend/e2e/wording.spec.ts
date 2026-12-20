@@ -1,0 +1,165 @@
+import {test, expect} from './fixtures';
+import {IsolatedMeeting} from './helpers/meeting';
+import {zh} from '../src/i18n/zh';
+import {en} from '../src/i18n/en';
+import {ja} from '../src/i18n/ja';
+
+const dictionaries = {zh, en, ja};
+
+for (const [lang, words] of Object.entries(dictionaries)) {
+  test(`compact labels and failed reference clips stay in ${lang}`, async ({page,request}) => {
+    const state = await (await request.get('/api/state')).json();
+    Object.assign(state.settings.general, {lang, chatLang:'auto', voiceInput:false});
+    state.settings.tts.voice = '';
+    await page.route('**/api/state', route => route.fulfill({json: state}));
+    await page.route('**/api/intro', route => route.fulfill({json:{phase:'completed',configurationValid:true}}));
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => {finish = resolve;});
+    await page.route('**/api/tts/ref', async route => {
+      await pending;
+      await route.fulfill({status:400,json:{detail:'文件为空'}});
+    });
+    await page.setViewportSize({width:640,height:360});
+    await page.goto('/#/settings');
+    const view = page.locator('.language-pair .sel-face').last().locator('span[title]');
+    await expect(view).toHaveText(words.settings.langAuto);
+    expect(await view.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.locator('[data-intro="tab-models"]').click();
+    await page.getByRole('button',{name:words.config.ttsAction,exact:true}).click();
+    const dialog = page.getByRole('dialog');
+    const pick = dialog.locator('.row-btn');
+    await expect(pick).toHaveText(words.settings.ttsUpload);
+    const size = () => pick.evaluate(el => {
+      const name = el.closest('.opt-ctl')!.querySelector('.ref-name')!;
+      return {
+        width: el.clientWidth, height: el.clientHeight, extra: el.scrollWidth - el.clientWidth,
+        offset: el.getBoundingClientRect().x,
+        nameWidth: name.clientWidth,
+        nameOverflow: name.scrollWidth - name.clientWidth,
+      };
+    });
+    const initial = await size();
+    expect(initial.extra).toBeLessThanOrEqual(1);
+    expect(initial.nameOverflow).toBeLessThanOrEqual(1);
+    try {
+      await dialog.locator('input[type=file]').setInputFiles({name:'empty.wav',mimeType:'audio/wav',buffer:Buffer.alloc(0)});
+      await expect(pick).toHaveText(words.settings.ttsUploading);
+      expect(await size()).toEqual(initial);
+    } finally {
+      finish();
+    }
+    await expect(dialog.getByRole('alert')).toHaveText(words.settings.refEmpty);
+    await expect(pick).toBeEnabled();
+    expect(await size()).toEqual(initial);
+    expect(await dialog.getByRole('alert').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-intro="tab-data"]').click();
+    await page.getByRole('button',{name:words.config.memoriesAction,exact:true}).click();
+    await page.locator('.mem-panel .list-toolbar button').first().click();
+    const pin = page.locator('.mem-pinopt').getByRole('button',{name:words.memory.pin,exact:true});
+    await expect(pin).toHaveAttribute('aria-pressed','false');
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed','true');
+  });
+}
+
+for (const [locale, words, question, user, note] of [
+  ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '第一次见面，你让我叫你「小星」。'],
+  ['en', en, 'What should I call you?', 'Call me Rain', 'When we met, you asked me to call you Rain.'],
+  ['ja', ja, 'なんて呼んだらいい？', 'ユウって呼んで', '初めて会った日、「ユウ」って呼ぶことにした。'],
+] as const) {
+  test(`the first note is in the conversation language and survives switching away from ${locale}`, async ({page}, info) => {
+    test.setTimeout(100_000);
+    const meeting = new IsolatedMeeting();
+    try {
+      await page.setViewportSize({width:800,height:450});
+      await meeting.attach(page, {configured:false, intro:true});
+      await page.goto('/');
+      await expect(page.locator('#startup')).toHaveCount(0, {timeout:30_000});
+      const guide = page.locator('.intro-guide');
+      const step = async (name: string) => {
+        await expect(guide).toHaveAttribute('data-step', name);
+        await expect(guide).toHaveAttribute('data-ready', 'true');
+      };
+      const control = (name:string) => page.locator('[data-intro="' + name + '"]');
+      const proceed = guide.getByRole('button',{name:words.intro.continue, exact:true});
+      await step('settings');
+      await control('settings').click();
+      await step('language');
+      if (locale !== 'zh') {
+        await control('language').locator('button').first().click();
+        await page.getByRole('option',{name:words.settings.langs[locale], exact:true}).click();
+      }
+      await expect(guide).toContainText(words.intro.language);
+      await proceed.click();
+      await control('tab-models').click();
+      await step('llm');
+      const model = control('llm');
+      await model.locator('input').first().fill('https://preview.test');
+      await model.locator('input').nth(2).fill('test');
+      await model.getByRole('button',{name:words.settings.test,exact:true}).click();
+      await step('tts');
+      await guide.getByRole('button',{name:words.intro.skip,exact:true}).click();
+      await step('settings-back');
+      await control('settings-back').click();
+      await step('boot');
+      await control('boot').click();
+      await expect(page.locator('.subtitle')).toHaveText(question);
+      const field=page.locator('.input-row input');
+      await field.fill(user);
+      await field.press('Enter');
+      await step('chat-settings');
+      await control('chat-settings').click();
+      await control('tab-data').click();
+      await step('name-pin');
+      await expect(page.locator('.memory-leaf')).toContainText(note);
+      const pin = control('name-pin');
+      const cue = guide.locator('p').first();
+      await expect(cue).toContainText(words.intro.pin);
+      await expect(proceed).toBeDisabled();
+      await pin.hover();
+      await expect(page.getByRole('tooltip',{name:words.memory.pinTip})).toHaveCount(0);
+      await pin.click();
+      await expect(control('name-pin')).toHaveAttribute('aria-pressed','true');
+      await expect(pin).toHaveAccessibleName(words.memory.pin);
+      await expect(proceed).toBeEnabled();
+      await expect(cue).toContainText(words.intro.pinned);
+      await expect(cue).toBeInViewport({ratio:1});
+      await expect(pin).toBeInViewport({ratio:1});
+      await expect(cue).toContainText(words.intro.pinHelp);
+      // The instruction and the protection note each fit one line.
+      expect(await cue.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThan(2.1);
+      await expect(page.getByRole('tooltip',{name:words.memory.pinTip})).toHaveCount(0);
+      if (locale === 'zh') {
+        await pin.click();
+        await expect(cue).toContainText(words.intro.pin);
+        await expect(proceed).toBeDisabled();
+        await pin.click();
+        await expect(cue).toContainText(words.intro.pinned);
+      }
+      await page.screenshot({path:info.outputPath('first-note-'+locale+'.png')});
+      await proceed.click();
+      await step('settings-back');
+      await control('settings-back').click();
+      await step('celebration');
+      await expect(guide.locator('p')).toHaveText(words.intro.celebrate);
+      await expect(guide).toBeInViewport({ratio:1});
+      await page.screenshot({path:info.outputPath('complete-'+locale+'.png')});
+      await guide.getByRole('button',{name:words.intro.confirm,exact:true}).click();
+      await expect(guide).toHaveCount(0);
+      await control('settings').click();
+      await control('language').locator('button').first().click();
+      const next=locale==='en'?'ja':'en';
+      await page.getByRole('option',{name:words.settings.langs[next],exact:true}).click();
+      await expect(page.locator('html')).toHaveAttribute('lang',next);
+      await control('tab-data').click();
+      await page.getByRole('button',{name:dictionaries[next].config.memoriesAction,exact:true}).click();
+      await expect(page.locator('.memory-leaf')).toHaveCount(1);
+      await page.locator('.memory-leaf .mem-pinicon').hover();
+      await expect(page.getByRole('tooltip',{name:dictionaries[next].memory.pinTip})).toBeVisible();
+      await expect(page.locator('.memory-leaf')).toContainText(note);
+    } finally {
+      await meeting.close(page);
+    }
+  });
+}

@@ -84,7 +84,7 @@ test("端点探测在原位显示等待、失败和成功，修改地址清除�
   await page.getByRole("button", {name:"配置模型"}).click();
   const dialog = page.getByRole("dialog");
   const testButton = dialog.getByRole('button', {name:'测试', exact:true});
-  const eye = dialog.getByRole('button', {name:'显示', exact:true});
+  const eye = dialog.getByRole('button', {name:'显示密钥', exact:true});
   const geometry = async () => {
     const button = await testButton.boundingBox();
     const row = await testButton.locator('xpath=ancestor::*[contains(@class,"opt-row")]').boundingBox();

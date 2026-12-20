@@ -30,13 +30,24 @@ function readPending(): Partial<GeneralConfig> {
 
 const pending = readPending();
 let legacyCache = false;
+let cachedLanguage: GeneralConfig["lang"] | undefined;
 function startupState(): PersistedState {
   const raw = cached<Partial<PersistedState>>(STORAGE_KEY);
   legacyCache = !!raw?.settings?.llm;
+  cachedLanguage = raw?.settings?.general?.lang;
   return normalize(raw ?? {});
 }
 
 let state = startupState();
+
+/** Only the loading screen uses the host locale until the profile arrives. */
+export function startupLanguage(locale: string): GeneralConfig["lang"] {
+  if (cachedLanguage === "zh" || cachedLanguage === "en" || cachedLanguage === "ja") {
+    return cachedLanguage;
+  }
+  const language = locale.toLowerCase().split(/[-_]/)[0];
+  return language === "en" || language === "ja" ? language : "zh";
+}
 let importingLegacy = false;
 let committed = state;
 let revision: number | null = null;

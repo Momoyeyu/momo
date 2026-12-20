@@ -3,7 +3,7 @@ import { Link as UiLink, Button as UiButton } from '@momoyeyu/momo-ui/vue'
 import { withBase } from 'vitepress'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { copy } from './product-copy.mjs'
-import { helpLinks } from './product-content.mjs'
+import { guidePath, helpLinks } from './product-content.mjs'
 import { clamp } from './meeting-motion.mjs'
 import { archiveGlyph, phase } from './chapter-motion.mjs'
 import { createScrollFollow } from './scroll-follow.mjs'
@@ -20,30 +20,30 @@ const labels = computed(
     ({
       zh: {
         index: '在这里，慢慢展开',
-        sections: ['熟悉的她', '记忆与存档', '字句与回应', '你的相处方式'],
+        sections: ['熟悉的她', '记忆与记录', '字句与回应', '你的相处方式'],
         portrait: '开发版里的 momo K1，别着金色发夹，站在窗前。',
         sample: '示例手记', pin: '置顶这条手记', pinned: '已置顶',
         note: '约好周六一起坐船去看海。',
         question: '还记得周六的约定吗？', answer: '当然啦，周六一起去看海。',
-        memory: ['记忆', '存档', '备份'],
+        memory: ['记忆', '记录', '备份'],
       },
       en: {
         index: 'A little more to discover',
-        sections: ['A familiar presence', 'Memories & saves', 'Words & responses', 'Your own way'],
+        sections: ['A familiar presence', 'Memories & history', 'Words & responses', 'Your own way'],
         portrait: 'momo K1 in the preview build, standing by the window with a golden hairpin.',
         sample: 'Sample note', pin: 'Pin this note', pinned: 'Pinned',
-        note: 'We’ll take the ferry to see the sea on Saturday.',
-        question: 'Remember our plans for Saturday?', answer: 'Of course! We’re going to the sea.',
-        memory: ['Memories', 'Saves', 'Backups'],
+        note: 'Saturday, a ferry ride together.',
+        question: 'Remember our plans for Saturday?', answer: 'Of course! A day by the sea.',
+        memory: ['Memories', 'History', 'Backups'],
       },
       ja: {
         index: 'ここから、少しずつ',
-        sections: ['いつもの彼女', '記憶とセーブ', '言葉と返事', 'あなたらしく'],
+        sections: ['いつもの彼女', '記憶と履歴', '言葉と返事', 'あなたらしく'],
         portrait: '金色の髪留めをつけて窓辺に立つ、開発版の momo K1。',
         sample: '手記の例', pin: 'このメモを固定', pinned: '固定中',
-        note: '土曜日、一緒に船に乗って海を見に行く約束。',
-        question: '土曜日の約束、覚えてる？', answer: 'もちろん、一緒に海を見に行くんだよね。',
-        memory: ['記憶', 'セーブ', 'バックアップ'],
+        note: '土曜日は一緒に船で海へ。',
+        question: '土曜日の約束、覚えてる？', answer: 'うん。一緒に海を見に行くんだよね。',
+        memory: ['記憶', '履歴', 'バックアップ'],
       },
     })[props.locale],
 )
@@ -58,7 +58,7 @@ const allowMotion = ref(false)
 const echoAvailable = ref(true)
 const progress = ref([1, 1, 1, 1])
 const helpHref = (key: keyof typeof helpLinks) =>
-  withBase(helpLinks[key]) + (props.locale === 'zh' ? '' : `?lang=${props.locale}`)
+  withBase(guidePath(props.locale, helpLinks[key]))
 const glyphs = computed(() =>
   Array.from(t.value.memoryLabels.join('　')).map((char, index, all) => ({
     char,
@@ -295,6 +295,7 @@ onBeforeUnmount(() => {
           :pinned="pinned"
           :question="labels.question"
           :answer="labels.answer"
+          :tagline="t.taglineQuestion"
           @unavailable="useStaticEcho"
           :progress="progress[2]"
           :enhanced="echoEnhanced"

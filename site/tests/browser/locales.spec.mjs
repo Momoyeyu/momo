@@ -70,18 +70,50 @@ for (const code of ['zh','en','ja']) {
     await page.getByRole('link',{name:t.guide,exact:true}).click()
     await expect(page.locator('.help-page article h1')).toBeVisible()
     if(code!=='zh') {
-      await expect(page.locator('.translation-note')).toHaveText(t.helpNote)
+      await expect(page.locator('.help-page article')).toHaveAttribute('lang', t.lang)
       const voiceLink=page.locator('.help-page article a').filter({hasText:'TTS'})
-      await expect(voiceLink).toHaveAttribute('href',new URL(`/momo/help/voice?lang=${code}`,page.url()).href)
+      await expect(voiceLink).toHaveAttribute('href',/voice$/)
+      expect(await voiceLink.evaluate(link=>new URL(link.href).pathname)).toBe(`${path}help/voice`)
       await voiceLink.click()
-      await expect(page).toHaveURL(new URL(`/momo/help/voice?lang=${code}`,page.url()).href)
+      await expect(page).toHaveURL(`${path}help/voice`)
       await page.reload()
-      await expect(page.locator('.translation-note')).toHaveText(t.helpNote)
+      await expect(page.locator('.help-page article')).toHaveAttribute('lang', t.lang)
       await page.goBack()
-      await expect(page.locator('.translation-note')).toHaveText(t.helpNote)
+      await expect(page.locator('.help-page article')).toHaveAttribute('lang', t.lang)
     }
     await page.getByRole('link',{name:t.back,exact:true}).click()
     await expect(page.locator('h1')).toHaveText(t.hero.join(''))
     expect(errors).toEqual([])
+  })
+}
+
+for (const code of ['zh', 'en', 'ja']) {
+  test(`mobile: ${code} translated clip follows seeking without moving the picture`, async ({page}) => {
+    const t = copy[code]
+    await page.setViewportSize({width:320,height:740})
+    await page.goto('/momo' + localePath(code))
+    await page.evaluate(() => document.fonts.ready)
+    const clip = page.getByTestId('hero-video')
+    const subtitle = page.getByTestId('clip-subtitle')
+    const card = page.locator('.room-card')
+    await expect(clip).not.toHaveAttribute('src')
+    await expect(clip).toHaveAccessibleDescription(t.clip.join(' '))
+    await expect(subtitle).toHaveText(t.clip[1])
+    await expect(page.locator('.echo-question')).toHaveText(t.taglineQuestion)
+    const size = () => clip.evaluate(video => [video.clientWidth,video.clientHeight])
+    const steady = await size()
+    const button = page.getByTestId('video-toggle')
+    await button.click()
+    await expect.poll(() => clip.evaluate(v => v.currentTime)).toBeGreaterThan(0)
+    await button.click()
+    await expect(clip).toHaveJSProperty('paused',true)
+    await expect(button).toHaveAccessibleName(t.play)
+    for (const [index, at] of [1.5,5,8,11,15,18,1.5].entries()) {
+      await clip.evaluate((v,time) => { v.currentTime = time },at)
+      await expect(subtitle).toHaveText(t.clip[index % t.clip.length])
+      expect(await size()).toEqual(steady)
+      expect(await card.evaluate(el => el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1)
+      expect(await subtitle.evaluate(el => el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    }
   })
 }

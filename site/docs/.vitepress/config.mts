@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vitepress'
+import { defineConfig, type HeadConfig } from 'vitepress'
 import { prepareHelp } from '../../scripts/prepare-help.mjs'
-import { copy } from './theme/product-copy.mjs'
+import { copy, localePath } from './theme/product-copy.mjs'
+import { helpLinks, pageLocale, pagePath } from './theme/product-content.mjs'
 import { prepareSoundtrack } from '../../scripts/prepare-soundtrack.mjs'
 prepareHelp()
 prepareSoundtrack()
@@ -27,11 +28,29 @@ export default defineConfig({
     ['link', { rel: 'stylesheet', href: '/momo/fonts/fonts.css' }],
   ],
   transformHead({ pageData }) {
-    if (!/^(?:(?:en|ja)\/)?index\.md$/.test(pageData.relativePath)) return []
-    const suffix = pageData.relativePath.startsWith('en/') ? '/en/' : pageData.relativePath.startsWith('ja/') ? '/ja/' : '/'
-    return [
-      ['link', { rel: 'canonical', href: origin + suffix }],
-      ...[['zh-CN', '/'], ['en', '/en/'], ['ja', '/ja/'], ['x-default', '/']].map(([hreflang, path]) => ['link', { rel: 'alternate', hreflang, href: origin + path }]),
+    const path = pagePath(pageData.relativePath)
+    if (path !== '/' && !Object.values(helpLinks).includes(path)) return []
+    const locale = pageLocale(pageData.relativePath)
+    const canonical = (code: string) => origin + localePath(code) + path.slice(1)
+    const tags: HeadConfig[] = [
+      ['link', { rel: 'canonical', href: canonical(locale) }],
+      ...(Object.keys(copy) as (keyof typeof copy)[]).map((code): HeadConfig => ['link', {
+        rel: 'alternate', hreflang: copy[code].lang, href: canonical(code),
+      }]),
+      ['link', { rel: 'alternate', hreflang: 'x-default', href: canonical('zh') }],
     ]
+    // Old bookmarks use /help/topic?lang=en. Redirect them before the Chinese
+    // document paints and keep any section fragment or other query parameters.
+    if (path !== '/' && locale === 'zh') {
+      tags.push(['script', {}, `(() => {
+        const url = new URL(location.href)
+        const lang = url.searchParams.get('lang')
+        if (lang !== 'en' && lang !== 'ja') return
+        url.pathname = url.pathname.replace('/help/', '/' + lang + '/help/')
+        url.searchParams.delete('lang')
+        location.replace(url.href)
+      })()`])
+    }
+    return tags
   },
 })
