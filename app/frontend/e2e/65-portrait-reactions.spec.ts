@@ -193,6 +193,51 @@ test("arming a silent microphone keeps the resting pose until speech starts", as
   await mic.click();
 });
 
+test("a prop from an earlier turn cannot arrive in the next reply", async ({page}) => {
+  await profile(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await bootChat(page);
+  const canvas = actor(page);
+  await expect(canvas).toHaveAttribute("data-plate", "listen");
+  const blocked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/portraits/k1/play.webp", async route => {
+    blocked.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  const watch = await canvas.evaluateHandle(node => {
+    const seen: string[] = [];
+    new MutationObserver(() => seen.push(node.getAttribute("data-plate") || ""))
+      .observe(node, { attributes: true, attributeFilter: ["data-plate"] });
+    return seen;
+  });
+  try {
+    await perform(page, {motion: "hold-gamepad"}, "old");
+    await blocked.promise;
+    await page.evaluate(async () => {
+      const entry = performance.getEntriesByType("resource").find(r => new URL(r.name).pathname === "/src/stage/stage.ts")!;
+      (await import(entry.name)).getStage().endPerformance("old");
+    });
+    await perform(page, {expression: {name: "curious", intensity: .8}}, "new");
+    await expect(canvas).toHaveAttribute("data-plate", "ear");
+    const loaded = page.waitForResponse("**/portraits/k1/play.webp");
+    release.resolve();
+    await (await loaded).finished();
+    // Wait for the real decode and the next two paints. A cache hit is fine,
+    // but a stale command must never change the new reply.
+    await page.evaluate(async () => {
+      const entry = performance.getEntriesByType("resource").find(r => new URL(r.name).pathname === "/src/stage/stage.ts")!;
+      await (await import(entry.name)).getStage().actor.costume.request("play");
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    expect(await watch.jsonValue()).not.toContain("play");
+    await expect(canvas).toHaveAttribute("data-plate", "ear");
+  } finally {
+    release.resolve();
+  }
+});
+
 test('a second face cannot erase a requested prop before its first frame', async ({page},info) => {
   await profile(page);
   await bootChat(page);

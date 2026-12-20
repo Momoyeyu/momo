@@ -180,7 +180,6 @@ export class AvatarStage {
   getPerformanceTrace() { return this.actor?.controller.trace ?? []; }
   cancelPerformance() {
     this.actor?.controller.cancel();
-    this.actor?.stop();
     this.speech.clear();
   }
   dispose() {

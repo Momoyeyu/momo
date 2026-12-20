@@ -121,6 +121,12 @@ export class PortraitActor {
         this.refresh();
         return this.costume.request(plate);
       },
+      () => {
+        if (!this.gesture && this.tapAt === -Infinity) return;
+        this.gesture = undefined;
+        this.tapAt = -Infinity;
+        this.refresh();
+      },
     );
   }
 
@@ -162,11 +168,6 @@ export class PortraitActor {
     this.snapshot();
   }
   voiceChanged() { this.refresh(); }
-  stop() {
-    this.gesture = undefined;
-    this.tapAt = -Infinity;
-    this.refresh();
-  }
   release() {
     this.active = false;
     this.unschedule();
@@ -221,6 +222,7 @@ export class PortraitActor {
           ? gesture.shownAt + MIN_PROP_MS : Infinity)
       : Infinity;
     const playing = gesture && prop && !this.costume.failed.has(prop) && now < end;
+    if (gesture && !playing) this.gesture = undefined;
     const reaction = playing && face && animated && (gesture.start === undefined || now < gesture.start + gesture.reaction);
     let wanted = selectPlate({
       face, gesture: playing ? gesture.id : null, events: this.events, tapped,

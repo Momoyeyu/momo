@@ -15,6 +15,7 @@ export class PerformanceController {
   constructor(
     private readonly setFace: (face: Face | null) => void,
     private readonly play: (gesture: Gesture) => Promise<boolean>,
+    private readonly stopMotion: () => void,
   ) {}
 
   record(cue: string, result: string) {
@@ -24,8 +25,11 @@ export class PerformanceController {
   }
 
   beginTurn(id: string) {
+    if (id === this.turnId) return;
+    // A short line may finish before the requested page decodes. Allow its
+    // final beat until the next turn takes the stage, never into that turn.
+    this.cancel();
     this.turnId = id;
-    clearTimeout(this.release);
   }
 
   endTurn(id: string) {
@@ -72,6 +76,8 @@ export class PerformanceController {
   cancel() {
     this.turnId = null;
     this.motionSequence++;
-    this.face(null);
+    this.stopMotion();
+    if (this.state.name) this.face(null);
+    else clearTimeout(this.release);
   }
 }
