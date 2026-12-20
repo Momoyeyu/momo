@@ -5,6 +5,7 @@ import {getSettings} from "../lib/store";
 import type {PerformanceCue} from "../stage/performanceTypes";
 import {roomPhase} from "../stage/roomTime";
 import {streamSpeech, type SpeechIntent} from "../services/ttsClient";
+import {probeTts} from "../services/probe";
 import {cancelWarmup} from "../services/ttsWarmup";
 import type {AudioOutput} from "./audioOutput";
 import type {SpokenLines} from "./spokenLines";
@@ -60,15 +61,26 @@ export class SpeechQueue {
     if (!text.trim()) return;
     const {tts, general} = getSettings();
     if (!ttsConfigured(tts)) return;
-    cancelWarmup();
+    const priming = cancelWarmup();
     const language = resolveChatLang(general);
-    this.items.set(index, {
+    const item: Utterance = {
       capture: identity && this.recordings?.capture(identity, text, language),
       text, language, waitMs: firstAudioBudget(tts, text),
       intent: {mood: this.mood, scene: opening ? "intro" : roomPhase(new Date().getHours())},
       controller: new AbortController(), chunks: [], received: false, started: false, done: false,
-    });
+    };
+    this.items.set(index, item);
     this.prefetch();
+    // An immediate reply can replace the silent startup sample while the
+    // GPU is still loading. Only a reachable v1 gateway changes this one
+    // deadline. Offline and third-party endpoints keep their normal budget.
+    if (priming) {
+      const {signal} = item.controller;
+      void probeTts(tts, signal).then(({ok, resident}) => {
+        if (!ok || resident === undefined || item.done || item.received || signal.aborted) return;
+        item.waitMs = Math.max(item.waitMs, resident ? 6_000 : 45_000);
+      });
+    }
   }
 
   // Count prefetched audio, including completed clips awaiting their subtitle.

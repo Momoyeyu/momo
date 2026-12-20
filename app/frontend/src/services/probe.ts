@@ -23,15 +23,16 @@ export async function probeLlm(
   }
 }
 
-export async function probeTts(cfg: TtsConfig): Promise<ProbeResult> {
+export async function probeTts(cfg: TtsConfig, signal?: AbortSignal): Promise<ProbeResult & {resident?: boolean}> {
   if (!ttsEndpoint(cfg).url) return { ok: false, detail: "unconfigured" };
   try {
     const s = await apiJson<{
       configured: boolean;
       reachable: boolean;
+      resident?: boolean;
       detail: string;
-    }>(command("speech.status"));
-    if (s.configured && s.reachable) return { ok: true, detail: "" };
+    }>(command("speech.status"), {signal});
+    if (s.configured && s.reachable) return { ok: true, detail: "", resident: s.resident };
     return { ok: false, detail: s.detail || "未就绪" };
   } catch {
     return { ok: false, detail: "backend unreachable" };

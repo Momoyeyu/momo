@@ -1,5 +1,7 @@
 import {afterEach, expect, it, vi} from "vitest";
 import {forgetVoiceTiming, observeFirstAudio} from "../audio/voiceTiming";
+import {probeTts} from "../services/probe";
+import {cancelWarmup} from "../services/ttsWarmup";
 import {getSettings} from "../lib/store";
 import {streamSpeech} from "../services/ttsClient";
 import {SpokenLines} from "./spokenLines";
@@ -10,6 +12,7 @@ vi.mock("../lib/store", () => ({
   getSettings: () => ({tts:{engine:fixture.engine,url:"http://speech.test",indexUrl:"http://index.test",voice:"test"},general:{lang:"zh",chatLang:"zh"}}),
 }));
 vi.mock("../i18n", () => ({resolveChatLang: () => "zh"}));
+vi.mock("../services/probe", () => ({probeTts: vi.fn()}));
 vi.mock("../services/ttsClient", () => ({streamSpeech: vi.fn()}));
 vi.mock("../services/ttsWarmup", () => ({cancelWarmup: vi.fn()}));
 
@@ -331,4 +334,26 @@ it("bounds recent audio by bytes and count, invalidating in-flight captures on e
   draft.drained(32000);
   expect(recordings.find(id(32),"Hi","zh")).toBeUndefined();
   expect(recordings.find(id(31),"Hi","zh")).toBeUndefined();
+});
+
+it.each([
+  [{ok:true, detail:"", resident:false}, 45000],
+  [{ok:true, detail:"", resident:true}, 6000],
+  [{ok:true, detail:""}, AUDIO_GRACE_MS],
+  [{ok:false, detail:"unreachable"}, AUDIO_GRACE_MS],
+] as const)("only extends the interrupted startup sample after confirmation (%o)", async (result, limit) => {
+  vi.mocked(cancelWarmup).mockReturnValueOnce(true);
+  vi.mocked(probeTts).mockResolvedValueOnce(result);
+  const finish = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Already here?");
+  await Promise.resolve();
+  queue.enqueue(1, "Listen");
+  expect(probeTts).toHaveBeenCalledOnce();
+  expect(queue.firstAudioGrace).toBe(limit);
+  expect(queue.state(limit - 1)).toBe("waiting");
+  queue.clear();
+  expect(speech.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(vi.mocked(probeTts).mock.calls[0][1]?.aborted).toBe(true);
+  finish();
 });

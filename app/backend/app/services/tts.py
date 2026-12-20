@@ -170,6 +170,7 @@ async def status() -> dict:
             if caps is None:
                 out["reachable"], out["detail"] = await tts_legacy.readiness(client, target)
             else:
+                out["resident"] = caps.resident
                 out["reachable"] = caps.ready
                 out["detail"] = "ready" if caps.ready else "Not ready"
     except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, TtsError) as error:

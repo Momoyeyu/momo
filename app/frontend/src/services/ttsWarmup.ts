@@ -18,8 +18,10 @@ let flight: { key: string; controller: AbortController; sample: Sample; result: 
 let recent = { key: "", until: 0 };
 
 export function cancelWarmup() {
+  const waitingForVoice = !!flight && !flight.sample.chunks.length;
   flight?.controller.abort();
   flight = undefined;
+  return waitingForVoice;
 }
 
 export function invalidateWarmup() {

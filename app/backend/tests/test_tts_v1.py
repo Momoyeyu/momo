@@ -486,3 +486,11 @@ def test_fragmented_pcm_is_assembled_without_deferring_the_first_complete_sample
         assert head+b"".join(rest) == PCM
         assert not voice.deleted
     asyncio.run(run())
+
+
+def test_passive_readiness_distinguishes_cold_and_resident_v1(voice):
+    for resident in (False, True):
+        voice.capabilities["resident"] = resident
+        info = asyncio.run(tts.status())
+        assert info["reachable"] and info["resident"] is resident
+    assert not voice.references and not voice.speech
