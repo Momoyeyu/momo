@@ -44,6 +44,7 @@ def metadata(event):
     segments = event.get("parts")
     if isinstance(segments, list):
         parts, remaining = [], 10000
+        truncated = len(segments) > 128
         for part in segments[:128]:
             if not isinstance(part, dict):
                 continue
@@ -57,14 +58,27 @@ def metadata(event):
                     clean[key] = value
             for key in ("name", "text", "url"):
                 value = part.get(key)
-                if (isinstance(value, str) and value and remaining > 0
-                    and (key != "url" or value.lower().startswith(("http://", "https://")))):
-                    clean[key] = value[:min(remaining, 3000 if key == "text" else 2048 if key == "url" else 160)]
+                if not isinstance(value, str) or not value:
+                    continue
+                if key == "url" and not value.lower().startswith(("http://", "https://")):
+                    continue
+                limit = min(remaining, {"text": 3000, "url": 2048, "name": 160}[key])
+                if len(value) > limit:
+                    truncated = True
+                    # A shortened link can lead to a different destination.
+                    if key == "url":
+                        continue
+                if limit:
+                    clean[key] = value[:limit]
                     remaining -= len(clean[key])
             if isinstance(part.get("urls"), list):
                 urls = []
+                truncated |= len(part["urls"]) > 8
                 for link in part["urls"][:8]:
-                    if isinstance(link, str) and len(link) <= min(2048, remaining) and link.lower().startswith(("https://", "http://")):
+                    if isinstance(link, str) and link.lower().startswith(("https://", "http://")):
+                        if len(link) > min(2048, remaining):
+                            truncated = True
+                            continue
                         urls.append(link)
                         remaining -= len(link)
                 if urls:
@@ -76,7 +90,7 @@ def metadata(event):
             if part.get("contentStatus") == "unavailable":
                 clean["contentStatus"] = "unavailable"
             parts.append(clean)
-        if len(segments) > 128:
+        if truncated and (not parts or parts[-1]["type"] != "truncated"):
             parts.append({"type": "truncated", "contentStatus": "unavailable"})
         if parts:
             result["parts"] = parts

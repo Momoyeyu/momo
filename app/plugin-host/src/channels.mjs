@@ -11,9 +11,9 @@ const capabilities = Object.freeze({ receive: true, reply: true, proactive: true
 const disabledCapabilities = Object.freeze(Object.fromEntries(Object.keys(capabilities).map(key => [key, false])));
 // Reviewed adapter guidance only: never interpolate connection configuration,
 // account identifiers, message bodies, or third-party prompt/tool metadata.
-const privateChatContext = platform => `Current conversation channel: ${platform} ordinary personal-account private chat. You are using your own ${platform} account to exchange private text messages with the current conversation partner. Your final answer will automatically be delivered to this same conversation; do not call or invent an additional send tool. Reply naturally in plain text suitable for a messaging app. Do not include presentation cues, voice instructions, action tags, or stage directions. Additional QQ tools are available only if explicitly provided for this turn; do not claim unread contacts, history, media or performed actions without successful scoped tool results. Do not infer a person's identity or ownership, or physical phone/computer hardware, from channel or account identifiers. Follow the existing persona, privacy boundaries, and permissions; the channel does not replace them.`;
+const privateChatContext = platform => `Current conversation channel: ${platform} ordinary personal-account private chat. You are using your own ${platform} account to exchange private text messages with the current conversation partner. Final text is automatically delivered here. Use qq_send for requested stickers, attachments, or separate messages. Do not repeat final text with a tool. Reply naturally in plain text suitable for a messaging app. Do not include presentation cues, voice instructions, action tags, or stage directions. Additional QQ tools are available only if explicitly provided for this turn; do not claim unread contacts, history, media or performed actions without successful scoped tool results. Do not infer a person's identity or ownership, or physical phone/computer hardware, from channel or account identifiers. Follow the existing persona, privacy boundaries, and permissions; the channel does not replace them.`;
 const qqPromptContent = privateChatContext('QQ');
-const qqGroupPromptContent = 'Current conversation channel: QQ ordinary personal-account group chat. You are using your own QQ account to participate in the current group. Your final answer is automatically delivered to this same group; do not call a separate send tool for this reply. Group members share this group conversation only and are not the local owner. Do not reveal the owner’s private memories, other contacts, other groups, or unrelated history. Reply in plain text suitable for a group message; do not include presentation cues, voice instructions or stage directions. Additional scoped tools are available only when explicitly provided; use successful tool results as evidence and do not invent actions or permissions.';
+const qqGroupPromptContent = 'Current conversation channel: QQ ordinary personal-account group chat. You are using your own QQ account to participate in the current group. Final text is automatically delivered to this group. Use qq_send for requested stickers, attachments, or separate messages. Do not repeat final text with a tool. Group members share this group conversation only and are not the local owner. Do not reveal the owner’s private memories, other contacts, other groups, or unrelated history. Reply in plain text suitable for a group message; do not include presentation cues, voice instructions or stage directions. Additional scoped tools are available only when explicitly provided; use successful tool results as evidence and do not invent actions or permissions.';
 
 function accountConfig(config) {
   if (!opaque(config.accountId) || !opaque(config.expectedSelfId) || !Number.isSafeInteger(config.policyRevision) || config.policyRevision < 0) throw error('CONFIG', 'Configure the channel account identity and policy revision');
@@ -102,7 +102,7 @@ export class QQChannel extends PersonalChannel {
     accountConfig(this.config);
     if (typeof this.nativeRuntime?.requestChannel !== 'function' || typeof this.nativeRuntime.onNativeEvent !== 'function' || !this.nativeRuntime.status?.()?.connected) throw error('PLUGIN_UNAVAILABLE', 'Log in to the managed QQ account first');
     this.assertIdentity(this.nativeRuntime.status().actualSelfId);
-    this.unsubscribeNative = this.nativeRuntime.onNativeEvent(event => this.message(JSON.stringify(event)));
+    this.unsubscribeNative = this.nativeRuntime.onNativeEvent(event => this.acceptEvent(event));
     this.assertIdentity((await this.rpc('get_login_info', {})).user_id);
     this.state('connected');
   }
@@ -156,6 +156,12 @@ export class QQChannel extends PersonalChannel {
   message(raw) {
     if (typeof raw !== 'string' || raw.length > 16 * 1024 * 1024) return;
     let event; try { event = JSON.parse(raw); } catch { return; }
+    this.acceptEvent(event);
+  }
+  acceptEvent(event) {
+    // The managed runtime already validated frame length and decoded this
+    // object. Avoid JSON serialization and reparsing on every image or message.
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return;
     if (event.echo) {
       const entry = this.rpcPending.get(event.echo); if (!entry) return;
       this.rpcPending.delete(event.echo); clearTimeout(entry.timer); entry.cleanup?.();
@@ -177,7 +183,7 @@ export class QQChannel extends PersonalChannel {
     for(const item of parts.slice(0,256)){
       if(item?.type==='text'&&typeof item.data?.text==='string'){visible.push(item.data.text);original.push(item.data.text);continue;}
       const kind=item?.type,info=item?.data??{},label=labels[kind]??('消息类型 '+String(kind??'未知').slice(0,60));
-      const name=typeof info.name==='string'?info.name.slice(0,160):'';
+      const name=typeof info.name==='string'?info.name.slice(0,160).toWellFormed():'';
       const id=(typeof info.id==='string'||typeof info.id==='number')?String(info.id).slice(0,24):'';
       if(kind!=='image')original.push('['+label+(name?': '+name:id?' #'+id:'')+']');
       visible.push('[QQ'+label+(name?': '+name:id?' #'+id:'')+(this.config.permissions?.media!==true&&['image','audio','record','video','file'].includes(kind)?'；原始内容未授权读取':'; 内容以实际读取结果为准')+']');
@@ -186,6 +192,7 @@ export class QQChannel extends PersonalChannel {
     }
     if(!visible.length)visible.push('[QQ消息：内容暂无法读取]');
     let text=visible.join('');if(text.length>15900||parts.length>256)text=text.slice(0,15900)+'[QQ消息较长，部分内容未展开]';
+    text = text.toWellFormed();
     if(!text.trim())text='[QQ空白消息]';
     const display = {
       nickname: event.sender?.nickname,
@@ -200,7 +207,7 @@ export class QQChannel extends PersonalChannel {
       quotedSequence: event.quoted_sequence,
       quotedSenderId: event.quoted_sender_id,
     };
-    this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000),...(attachments.length?{attachments}:{} )});
+    this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000).toWellFormed(),...(attachments.length?{attachments}:{} )});
   }
   async send({ peerId, text, commandId, signal, beforeDispatch }) {
     if(qqGroup(peerId)){

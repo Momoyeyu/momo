@@ -64,6 +64,8 @@ def voice_schema():
 def store_voice(row, element_id, pcm):
     voice_schema()
     scope = dict(source=row['source'], accountId=row['account_id'], selfId=row['self_id'], peerId=row['peer_id'])
+    if 'sender_id' in row.keys() and row['sender_id']:
+        scope['senderId'] = row['sender_id']
     vision.check_media_scope(scope, row['audience'])
     with db.tx() as conn:
         if conn.execute('SELECT 1 FROM dialogue_voice WHERE run_id=? AND element_id=?',
@@ -120,11 +122,13 @@ def from_inbox(row, fetch_media):
     if row['source'] != 'qq':
         return content
     refs = json.loads(row['attachments'])
-    if any(ref['kind'] == 'video' for ref in refs):
-        content.notes.append('A QQ video attachment was received. Do not claim to have viewed it without decoded frames.')
+    videos = sum(ref['kind'] == 'video' for ref in refs)
+    if videos:
+        content.notes.append('A QQ video attachment was received. Only labelled frame samples are visible. '
+                             'Do not infer audio or events outside these samples.')
     errors = (HostError, CoordinationError, ValueError, asr.AsrError)
     with run_context.audience_scope(row['audience']):
-        if any(ref['kind'] == 'image' for ref in refs):
+        if videos or any(ref['kind'] == 'image' for ref in refs):
             try:
                 failures = []
                 ids = vision.qq_images(row, fetch_media, failures)
@@ -137,8 +141,8 @@ def from_inbox(row, fetch_media):
                         content.notes.append('Additional images were received beyond the current request limit.')
                 else:
                     content.notes.append('Images were received but vision is disabled. Do not claim to see them.')
-                if len(ids) < sum(ref['kind'] == 'image' for ref in refs):
-                    content.notes.append('Some image content was unavailable. Do not invent its contents.')
+                if len(ids) < videos + sum(ref['kind'] == 'image' for ref in refs):
+                    content.notes.append('Some image or video content was unavailable. Do not invent its contents.')
                     content.notes.extend(failures)
             except errors:
                 content.notes.append('Image content was unavailable. Do not guess the cause or its contents.')

@@ -167,3 +167,16 @@ def test_model_envelope_projects_ordered_text_once_and_retains_native_metadata()
             assert view["body"][start:end] == original[index]["text"]
     assert view["parts"][3]["text"] == original[3]["text"]
     assert original[0]["text"] == first
+
+
+def test_oversized_metadata_signals_truncation_without_turning_prefixes_into_links():
+    from app.services.qq_context import metadata
+    segments = [{"type":"text", "text":"中"*3000, "partIndex":i} for i in range(4)]
+    segments.append({"type":"link", "url":"https://example.org/long", "elementId":"target"})
+    parts = metadata({"parts":segments})["parts"]
+    assert sum(len(p.get("text", "")) for p in parts) == 10000
+    assert parts[-1] == {"type": "truncated", "contentStatus": "unavailable"}
+    assert parts[-2] == {"type":"link", "elementId":"target"}
+    limited = metadata({"parts":[{"type":"link", "url":"https://example.org/" + 'x'*2050}]})
+    assert 'url' not in limited['parts'][0]
+    assert limited['parts'][-1]['type']=='truncated'

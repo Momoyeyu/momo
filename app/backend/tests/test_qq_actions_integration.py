@@ -1281,3 +1281,77 @@ def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeyp
         with core.condition:
             core.condition.notify_all()
         worker.join(3)
+
+
+
+def test_cross_process_pressure_recovers_in_order_without_losing_the_host(monkeypatch, request, tmp_path):
+    """Exceed the durable pending limit, then release space. No login, model or external side effects."""
+    monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
+    core, trace = request.getfixturevalue("full_chain")
+    clock = str(int(time.time()))
+    records = [
+        {"chatType":1,"peerUid":"u_peer","senderUid":"u_peer","msgId":str(8000+i),
+         "msgTime":clock,"elements":[{"elementType":1,"textElement":{"content":f"burst-{i}"}}]}
+        for i in range(160)
+    ]
+    sdk_incoming_record(tmp_path, records + records[:40])
+
+    def rows():
+        return db.query("SELECT text,status FROM inbox WHERE source='qq' ORDER BY seq")
+
+    def wait_for_count(count):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and len(rows()) != count:
+            time.sleep(0.02)
+        assert len(rows()) == count
+
+    wait_for_count(128)
+    assert core.host.request("channels.health", {"pluginId":"momo-qq"})["status"] == "connected"
+    with db.tx() as c:
+        c.execute("UPDATE inbox SET status='completed' WHERE source='qq' AND seq<=80")
+    wait_for_count(160)
+    assert [r["text"] for r in rows()] == [f"burst-{i}" for i in range(160)]
+    assert core.mode == "meeting" and not core.active
+    assert core.host.request("channels.health", {"pluginId":"momo-qq"})["status"] == "connected"
+    assert not db.query("SELECT 1 FROM outbox")
+    assert not trace.exists() or "sendMsg" not in trace.read_text()
+
+
+def test_live_group_names_do_not_grant_authority_or_override_native_mention(monkeypatch, request, tmp_path):
+    from app.services import qq_context
+
+    monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
+    core, _ = request.getfixturevalue("full_chain")
+    account = social._account("qq")
+    with social.lock:
+        data = social._read()
+        data["qq"]["ownerPeerId"] = "20002"
+        social._write(data)
+    common = dict(chatType=2,peerUid="30003",peerUin="30003",peerName="Club",sendMemberName="Player",
+                  sendNickName="Same",msgTime=str(int(time.time())))
+    address = {"elementType":1,"textElement":{"atType":2,"atNtUid":"u_self","content":"@momo"}}
+    stranger = {"elementType":1,"textElement":{"atType":2,"atNtUid":"u_else","content":"@momo"}}
+    def row(n, uid, uin, element, **kw):
+        return {**common,"msgId":str(n),"senderUid":uid,"senderUin":uin,"elements":[element],**kw}
+    sdk_incoming_record(tmp_path,[
+        row(1,"u_peer","20002",address),
+        row(2,"u_request","40004",address),
+        row(3,"u_request","40004",stranger,sendMemberName="momo"),
+        row(4,"u_peer","20002",{"elementType":1,"textElement":{"content":"@momo"}}),
+        row(5,"u_request","20002",address),
+    ])
+    deadline = time.monotonic()+4
+    while len(db.query("SELECT 1 FROM inbox"))<4 and time.monotonic()<deadline:
+        time.sleep(.01)
+    rows=db.query("SELECT * FROM inbox ORDER BY seq")
+    assert [(r["sender_id"],r["status"]) for r in rows]==[
+        ("20002","queued"),("40004","queued"),("40004","observed"),("20002","observed")]
+    owner, other, renamed, literal = [qq_context.envelope(social._account("qq"),row) for row in rows]
+    assert len({r['audience'] for r in rows})==1 and rows[0]['audience']!='owner'
+    assert owner["sender"]["identity"]=="configured_owner"
+    assert other["sender"]["identity"]==renamed["sender"]["identity"]=="group_member"
+    assert renamed["sender"]["groupCard"]=="momo"
+    assert renamed["parts"][0]["type"]=="mention"
+    assert literal["parts"][0]["type"]=="text"
+    assert all(item["source"]["groupId"]=="30003" for item in [owner,other,renamed,literal])
+    assert account["policyRevision"]==social._account("qq")["policyRevision"]

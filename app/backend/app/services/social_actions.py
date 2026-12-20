@@ -275,7 +275,7 @@ def authorize_action(store, action, params, *, account_id=None, revision=None, a
             if (incoming['source'] != 'qq' or incoming['account_id'] != account['accountId']
                 or incoming['self_id'] != account['expectedSelfId'] or incoming['peer_id'] != peer
                 or incoming['audience'] != audience or str(account['policyRevision']) != incoming['policy_revision']
-                or not any(item.get('kind') in {'image','audio'} and item.get('elementId') == params['elementId']
+                or not any(item.get('kind') in {'image','audio','video'} and item.get('elementId') == params['elementId']
                     and str(item.get('messageId') or incoming['raw_external_id']) == params['messageId'] for item in refs)):
                 raise SocialError('Media is not part of the current admitted event')
         if action in {'media.send','message.send'}:

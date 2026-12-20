@@ -119,8 +119,9 @@ def build_messages(
     if source == "qq":
         current += ("\nQQ tool rounds are private working steps. Write only the message addressed to the recipient in "
                     "your final answer. Keep plans, tool-selection commentary and self-instructions out of it. "
-                    "Use an explicit QQ send for a separate message or attachment; if it already answers the request, "
-                    "you may finish without additional text.")
+                    "Final text goes to this conversation automatically. When sending a sticker or attachment, use qq_send "
+                    "once with the returned ID. Do not repeat confirmed operations. If it fulfills the request, "
+                    "you may finish without more text.")
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if on_stage(presentation) and not (observation or playing or compact_performance):

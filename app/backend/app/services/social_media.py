@@ -166,8 +166,9 @@ def store_result(result,*,audience,expected=None):
     elif result.get('kind') == 'video':
         from . import qq_video, vision
         try:
-            info = qq_video.inspect_mp4(data)
-            metadata.update(duration=info['duration'], frame='first',
+            info = qq_video.sample_mp4(data)
+            metadata.update(duration=info['duration'], sampleSeconds=info['sampleSeconds'],
+                            previewFormat='chronological frames from left to right, no audio',
                             **vision.prepare_qq_preview(info['thumbnail'], expected, {}))
             mime = 'video/mp4'
         except (ValueError, OSError):

@@ -736,3 +736,46 @@ test("the CLI starts when its runtime directory is a filesystem alias", async t 
   assert.equal(result.reason, "stop");
   assert.equal(result.requests.length, 1);
 });
+
+test("QQ never repeats a saved sticker or an identical delivered message across model steps and tool refresh", async t => {
+  const stickerId = "b".repeat(64);
+  const save = (id) => makeCall(id,"qq_manage",{
+    peerId:"42", operation:"collect_sticker", messageId:"103", elementId:"211",
+  });
+  const send = (id,peerId="42") => makeCall(id,"qq_send",{
+    peerId, parts:[id==="reordered" ? {stickerId,type:"sticker"} : {type:"sticker",stickerId}],
+  });
+  const r = await run(t,"qq-duplicate",{
+    start:{bindings:qqBindings}, tools:qqTools,
+    chunks:[
+      {parts:[{type:"tool_calls",calls:[save("collect")]}]},
+      {parts:[{type:"tool_calls",calls:[save("again"),send("send")]}]},
+      {parts:[{type:"tool_calls",calls:[send("reordered"),send("another","44")]}]},
+      {parts:[{type:"text",delta:"done"}]},
+    ],
+    prepare: ({round,messages}) => ({
+      tools:round===1 ? [...qqTools,tool] : qqTools,
+      messages,callbackModel:true,bindings:qqBindings,
+    }),
+    respond: call => JSON.stringify(call.function.name==="qq_manage"
+      ? {result:{status:"saved",stickerId},receipt:{status:"completed"}}
+      : {receipt:receiptFor(call.id)}),
+  });
+  assert.deepEqual(r.calls.map(call=>call.id),["collect","send","another"]);
+  assert.match(r.requests[2].messages.find(m=>m.tool_call_id==="again").content,/already saved/i);
+  assert.match(r.requests[3].messages.find(m=>m.tool_call_id==="reordered").content,/already delivered/i);
+});
+
+test("QQ cannot release another write to a peer whose receipt is uncertain in a later model step", async t=>{
+  const r = await run(t,"qq-unknown-step",{
+    start:{bindings:qqBindings},tools:qqTools,
+    chunks:[
+      {parts:[{type:"tool_calls",calls:[qqText("first")]}]},
+      {parts:[{type:"tool_calls",calls:[qqText("second")]}]},
+      {parts:[{type:"text",delta:"done"}]},
+    ],
+    respond:()=>JSON.stringify({receipt:{status:"unknown"}}),
+  });
+  assert.deepEqual(r.calls.map(call=>call.id),["first"]);
+  assert.match(r.requests[2].messages.find(m=>m.tool_call_id==="second").content,/not confirmed/i);
+});

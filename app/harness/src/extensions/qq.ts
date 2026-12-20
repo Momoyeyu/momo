@@ -35,18 +35,31 @@ export function qqPageContext(tool: string, wire: string) {
   return info;
 }
 
+// Build a request identity only from the original arguments. Object property
+// order can change between model steps. Array order is part of a QQ message.
+function operationKey(name: string, input) {
+  if (name === "qq_manage" && input?.operation === "collect_sticker") {
+    return JSON.stringify(["collect", input.peerId, input.messageId, input.elementId]);
+  }
+  if (name !== "qq_send" || !Array.isArray(input?.parts)) return;
+  return JSON.stringify(["send", input.peerId, input.parts.map((part) =>
+    part && typeof part === "object" ? Object.entries(part).sort(([a], [b]) => a.localeCompare(b)) : part
+  )]);
+}
+
 export function createQQExtension(host) {
   return function qq(pi) {
     const owned = new Set<string>();
     const plannedPreviews = new Set<string>();
-    const unconfirmedPeers = new Set<string>();
+    // Only broker receipts can settle a native write. A model may repeat a
+    // call even after the tool result leaves its short context window.
+    const outcomes: Map<string, string> = host.runState ?? new Map();
 
     // Arguments in the same model output are fixed before any tool runs. Even
     // sequential dispatch cannot let that output make a decision from a preview.
     pi.on("message_end", ({ message }) => {
       if (message.role !== "assistant") return;
       plannedPreviews.clear();
-      unconfirmedPeers.clear();
       for (const part of message.content) {
         if (
           part.type === "toolCall" &&
@@ -73,12 +86,15 @@ export function createQQExtension(host) {
     pi.on("tool_call", (event) => {
       if (!owned.has(event.toolName)) return;
       host.check(event.toolName);
+      const key = operationKey(event.toolName, event.input);
+      const previous = key && outcomes.get(key);
+      if (previous) return { block: true, reason: previous };
       if (event.toolName !== "qq_send") return;
-      if (unconfirmedPeers.has(event.input.peerId)) {
+      if (outcomes.has("unconfirmed:" + event.input.peerId)) {
         return {
           block: true,
           reason:
-            "Not sent. An earlier send to this conversation was not confirmed. Check its receipt before deciding what to do next.",
+            "Not sent. An earlier send to this conversation was not confirmed. Check its receipt and do not send again in this turn.",
         };
       }
       if (
@@ -104,10 +120,20 @@ export function createQQExtension(host) {
         result = { ok: false, code: "QQ_OPERATION_UNAVAILABLE" };
       }
       let ok = !event.isError && (result.ok ?? true) === true;
+      const key = operationKey(event.toolName, event.input);
+      if (event.toolName === "qq_manage" && key) {
+        const saved = ok && result.receipt?.status === "completed" &&
+          result.result?.status === "saved" && /^[0-9a-f]{64}$/.test(result.result.stickerId);
+        outcomes.set(key, saved
+          ? "Already saved in this turn. Use the returned stickerId for preview or send. Do not collect it again."
+          : "The save was not confirmed. Check favorites instead of retrying in this turn.");
+      }
       if (event.toolName === "qq_send") {
         const receipt = result.receipt;
-        if (!confirmedSend(receipt)) {
-          unconfirmedPeers.add(event.input.peerId);
+        if (confirmedSend(receipt) && key) {
+          outcomes.set(key, "Already delivered to this peer in this turn. Do not send it again. Finish with any requested final text.");
+        } else if (!confirmedSend(receipt)) {
+          outcomes.set("unconfirmed:" + event.input.peerId, "unknown");
           if (ok)
             result = {
               ...result,

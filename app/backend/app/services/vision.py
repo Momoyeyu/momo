@@ -227,7 +227,8 @@ def check_media_scope(scope, audience):
         from .social import social
         with social.lock:
             account = social._account('qq')
-            if (not account['enabled'] or not account['permissions'].get('receive')
+            if (not account['enabled'] or account.get('quarantined') or not account['permissions'].get('receive')
+                or (scope.get('senderId') and not social._peer_allowed(account, scope['senderId']))
                 or account['accountId'] != scope.get('accountId')
                 or account.get('expectedSelfId') != scope.get('selfId')
                 or not social._scope_allowed(account, scope.get('peerId', ''))
@@ -455,7 +456,12 @@ def materialize(messages, cfg, audience):
                 if not ref.startswith('momo-image:'): raise VisionError('vision.unavailable')
                 row = _row(ref.removeprefix('momo-image:'), audience, pixels=True)
                 pixels, mime = row['data'], row['mime']
-                from_qq, animated = json.loads(row['scope']).get('source') == 'qq', row['animated']
+                scope = json.loads(row['scope'])
+                from_qq, animated = scope.get('source') == 'qq', row['animated']
+                if from_qq and (video := scope.get('video')):
+                    message['content'].insert(-1, {'type': 'text', 'text':
+                        f"QQ video ({video['duration']} s). Sampled frames left to right at "
+                        f"{video['sampleSeconds']} s. Audio and unsampled events are unknown."})
             edge = part.pop('vision_max_edge', None)
             if from_qq and edge is not None:
                 if type(edge) is not int or edge not in (512, 1024):
@@ -522,8 +528,11 @@ async def probe(cfg):
 
 
 def qq_images(incoming, fetch_media, failures=None):
-    """Fetch only image elements in this already admitted event, not history."""
-    refs = [item for item in json.loads(incoming['attachments']) if item.get('kind') == 'image']
+    """Fetch only the current event. A video strip uses one of the existing image slots."""
+    elements = json.loads(incoming['attachments'])
+    include_video = any(item.get('kind') == 'video' for item in elements) and enabled()
+    refs = [item for item in elements if item.get('kind') == 'image' or
+            (include_video and item.get('kind') == 'video')]
     if not refs: return []
     from . import run_context
     from .run_context import CoordinationError
@@ -539,8 +548,14 @@ def qq_images(incoming, fetch_media, failures=None):
             return [item['id'] for item in for_run(incoming['run_id']) if not item.get('unavailable')]
         by_element = {row['element']: row['image_id'] for row in cached}
         ids = []
+        videos = 0
         for ref in refs:
             try:
+                video = ref['kind'] == 'video'
+                if video:
+                    if videos >= 2 or len(ids) >= MAX_COUNT or ref.get('size', 0) > MAX_BYTES:
+                        continue
+                    videos += 1
                 if ref['elementId'] in by_element:
                     image = metadata(by_element[ref['elementId']], incoming['audience'])
                     ids.append(image['id'])
@@ -548,14 +563,26 @@ def qq_images(incoming, fetch_media, failures=None):
                 result = fetch_media({
                     'peerId':incoming['peer_id'], 'messageId':ref.get('messageId') or incoming['raw_external_id'], 'elementId':ref['elementId']})['result']
                 raw = base64.b64decode(result['dataBase64'], validate=True)
-                image = store(raw, audience=incoming['audience'], scope={'source':'qq','accountId':incoming['account_id'],
-                              'selfId':incoming['self_id'],'peerId':incoming['peer_id'], 'elementId':ref['elementId']})
+                scope = {'source': 'qq', 'accountId': incoming['account_id'], 'selfId': incoming['self_id'],
+                         'peerId': incoming['peer_id'], 'elementId': ref['elementId']}
+                if 'sender_id' in incoming.keys() and incoming['sender_id']:
+                    scope['senderId'] = incoming['sender_id']
+                if video:
+                    from .qq_video import sample_mp4
+                    if result.get('kind') != 'video' or result.get('mime') != 'video/mp4':
+                        raise VisionError('video.format')
+                    info = sample_mp4(raw)
+                    scope['video'] = {key: info[key] for key in ('duration', 'sampleSeconds')}
+                    raw = info['thumbnail']
+                check_media_scope(scope, incoming['audience'])
+                image = store(raw, audience=incoming['audience'], scope=scope)
                 bind(incoming['run_id'], [image['id']], incoming['audience'])
                 phone_events.changed("conversation")
                 ids.append(image['id'])
-            except (ValueError, HostError, CoordinationError, KeyError) as error:
+            except (ValueError, HostError, CoordinationError, KeyError, OSError) as error:
                 if failures is not None:
                     reason = {
+                        'video.format': 'The QQ video was unavailable or used an unsupported format.',
                         'vision.format': 'The fetched file was corrupt or in an unsupported image format.',
                         'vision.size': 'The image exceeded the file or pixel limit.',
                         'vision.libraryFull': 'Image storage was full.',

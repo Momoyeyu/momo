@@ -202,7 +202,7 @@ def react(
     import logging
     import uuid
     from ..core import state as state_store
-    from . import capability, computer_tools, minecraft_targets, preferences_tools, state as settings
+    from . import capability, computer_tools, minecraft_targets, preferences_tools, qq_output, state as settings
     from .context_policy import fingerprint
     from .coordinator import runtime
     from .minecraft import minecraft
@@ -256,6 +256,7 @@ def react(
     qq_final_text: str | None = None
 
     round_limit = MAX_ROUNDS
+    qq_progress = qq_output.ReplyProgress() if source == 'qq' else None
     prefix_scope = None if observation_only else foreground_scope(source, audience, gen, rid)
     round_text = ""
     ack_only = False
@@ -362,13 +363,18 @@ def react(
         )
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
+        # Reserve the final bounded QQ step for a recipient-facing response.
+        finish_qq = bool(qq_progress and qq_progress.active and prepared_count == round_limit - 1)
+        if finish_qq:
+            messages.append({"role": "system", "content": qq_output.FINAL_REPLY})
+            domain_tools = []
         # The packaged sidecar offers only native read-only factories for this scope.
         # The host decides anew at every request and again immediately before reading.
         native_names = set(params.get("nativeReads", ()))
         domain_names = {d["function"]["name"] for d in domain_tools}
         native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] in native_names - domain_names]
         admitted_session_reads.clear()
-        if not ack_only and not observation_only and not intro.restricted():
+        if not ack_only and not finish_qq and not observation_only and not intro.restricted():
             admitted_session_reads.update(d["function"]["name"] for d in native_reads)
         live_tools = [] if ack_only else domain_tools + [d for d in native_reads if d["function"]["name"] in admitted_session_reads]
         while not runtime.reasoning_lock.acquire(timeout=.1):
@@ -431,6 +437,7 @@ def react(
 
     def dispatch(call, projection=None):
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
+        nonlocal round_limit
         name = call["function"]["name"]
         if (ack_only or observation_only or released or game_yielded or presenter.interrupted or cancelled(refresh=True)
                 or (name in computer_tools.NAMES and window_scope_changed())
@@ -480,6 +487,8 @@ def react(
         except (TypeError, ValueError):
             content = None
         if isinstance(content, dict):
+            if qq_progress and qq_progress.advanced(name, args, content):
+                round_limit += 1
             extras = []
             if name == "minecraft_action":
                 if game_event and args.get("action") == "stop" and content.get("active") is False:

@@ -28,3 +28,40 @@ def recipient_text(text: str) -> str:
         else:
             # Unterminated private output has no audience-facing suffix.
             return ""
+
+
+class ReplyProgress:
+    """One QQ turn may resolve a quote, inspect media, save, list, preview and send.
+
+    Only a new operation with a completed broker receipt earns a continuation.
+    Repeated reads and rejected actions consume the original allowance.
+    """
+
+    def __init__(self):
+        self._steps = set()
+        self._allowance = 3
+
+    def advanced(self, name, args, response):
+        if (not self._allowance or name not in {'qq_read', 'qq_manage', 'qq_send'}
+            or not isinstance(response, dict) or response.get('ok') is False):
+            return False
+        receipt = response.get('receipt')
+        if not isinstance(receipt, dict) or receipt.get('status') not in {'completed', 'delivered'}:
+            return False
+        operation = (name, args.get('operation') if name != 'qq_send' else None)
+        if not isinstance(operation[1], (type(None), str)) or operation in self._steps:
+            return False
+        self._steps.add(operation)
+        self._allowance -= 1
+        return True
+
+    @property
+    def active(self):
+        return bool(self._steps)
+
+
+FINAL_REPLY = (
+    "End the current QQ turn using only confirmed results. No more tools are available in this step. "
+    "Send only the requested final text. Do not repeat an attachment or message that was already delivered. "
+    "Do not claim that an unfinished or uncertain operation succeeded."
+)

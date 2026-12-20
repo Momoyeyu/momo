@@ -84,6 +84,9 @@ export class AgentSession extends SessionHooks {
   private loadedDomains = [];
   private nativeDefinitions = new Map();
   private resultContexts = new Map();
+  // Domains may be re-registered mid-run (e.g. after a result is paged).
+  // A session ends with this single model turn. Never carry state to another one.
+  private readonly domainState = new Map<string, Map<string, unknown>>();
   private _turnIndex = 0;
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
@@ -326,7 +329,9 @@ export class AgentSession extends SessionHooks {
         if (this.signal.aborted || !names.has(name) || !this.allowed.has(name))
           throw new Error("Tool no longer authorized");
       };
+      if (!this.domainState.has(id)) this.domainState.set(id, new Map());
       const host = {
+        runState: this.domainState.get(id),
         schemas: items,
         isReadOnly: (name) => parallelReads.has(name),
         check,
