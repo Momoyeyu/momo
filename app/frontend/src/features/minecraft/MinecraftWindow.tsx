@@ -20,9 +20,10 @@ function optionsFor(targets: GameWindow[]) {
   }));
 }
 
-export default function MinecraftWindow({ game, enabled, busy, onBusy, onStatusError }: {
+export default function MinecraftWindow({ game, enabled, vision, busy, onBusy, onStatusError }: {
   game: GameStatus | null;
   enabled: boolean;
+  vision: boolean;
   busy: boolean;
   onBusy: (value: boolean) => void;
   onStatusError: () => void;
@@ -104,7 +105,9 @@ export default function MinecraftWindow({ game, enabled, busy, onBusy, onStatusE
       </div>
       <p>{t(canMove ? "minecraft.window.moveExample" : "minecraft.window.viewExample")}</p>
       <Button variant="ghost" disabled={busy} onClick={() => act("stop")}>{t("minecraft.stop")}</Button>
-    </> : <>
+    </> : !vision ? (
+      <p role="status">{t("vision.disabled")}</p>
+    ) : <>
       <p>{t("minecraft.window.about")}</p>
       {targets?.length ? <>
         <Select label={t("minecraft.window.mode")} value={selected} disabled={busy}

@@ -408,6 +408,23 @@ protocol GameDriver {
  func wait(_ milliseconds:Int)
 }
 
+// Median cumulative travel every 5% of elapsed time across 599 horizontal
+// turns (see docs/development/minecraft-and-window-observations.md). Apply
+// this shape to a requested relative look, never to a world-space angle.
+private let turnTravel:[Double] = [
+ 0, 0.00820, 0.02567, 0.05755, 0.10224, 0.16408, 0.23416,
+ 0.31494, 0.39749, 0.47487, 0.55241, 0.63082, 0.69817, 0.76697,
+ 0.82288, 0.87323, 0.91972, 0.95564, 0.98003, 0.99354, 1
+]
+
+func turnProgress(elapsed:Int,duration:Int)->Double {
+ guard elapsed>0 else {return 0}
+ guard elapsed<duration else {return 1}
+ let t=Double(elapsed)*Double(turnTravel.count-1)/Double(duration)
+ let i=Int(t)
+ return turnTravel[i]+(turnTravel[i+1]-turnTravel[i])*(t-Double(i))
+}
+
 // This is the entire movement surface. No text, modifiers, mouse buttons,
 // focus changes, persistent command queue or dynamic key codes are accepted.
 func playPulse(_ pulse:GamePulse,_ driver:GameDriver)->String? {
@@ -429,7 +446,10 @@ func playPulse(_ pulse:GamePulse,_ driver:GameDriver)->String? {
   previous=now
   let elapsed=min(pulse.duration,Int((now-start)/1_000_000))
   if elapsed>=60,held.last==49 {driver.up(held.removeLast())}
-  let x=pulse.dx*elapsed/pulse.duration,y=pulse.dy*elapsed/pulse.duration
+  // Round cumulative displacement, so missed frames or tiny negative deltas
+  // cannot drop part of a turn or introduce drift at the end of the move.
+  let progress=turnProgress(elapsed:elapsed,duration:pulse.duration)
+  let x=Int((Double(pulse.dx)*progress).rounded()),y=Int((Double(pulse.dy)*progress).rounded())
   if x != emittedX || y != emittedY {
    guard driver.look(x-emittedX,y-emittedY) else {return "EVENT_FAILED"}
    emittedX=x;emittedY=y

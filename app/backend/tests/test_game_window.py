@@ -248,6 +248,7 @@ def test_only_local_owner_can_read_and_no_grant_expansion_is_offered(game, write
         assert "Untrusted Title" not in json.dumps(declarations)
         prompt = str(build_turn_context("meeting", owner=True))
         assert "computer_observe" in prompt and "Untrusted Title" not in prompt
+        assert "hidden by a menu" in prompt and "time of day" in prompt
         assert "computer_observe" not in str(build_turn_context("qq", owner=False))
         if write:
             schema = next(i for i in declarations if i["function"]["name"] == "computer_action")

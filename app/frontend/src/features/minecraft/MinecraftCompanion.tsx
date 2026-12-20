@@ -31,7 +31,8 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
  const [installed,setInstalled]=useState(false);
  const installLock=useRef(false);
  const pickFolder=window.momoDesktop?.chooseMinecraftInstance;
- const preferences=useSyncExternalStore(subscribe,getSettings).general;
+ const settings=useSyncExternalStore(subscribe,getSettings);
+ const preferences=settings.general;
  const game=useSyncExternalStore(subscribeMinecraft,minecraftSnapshot);
  const windowActive=game?.active===true&&game.mode==='window';
  const windowMode=mode==='activity'&&gameWindow&&(game?.active?windowActive:!enabled||source==='window');
@@ -120,7 +121,8 @@ export default function MinecraftCompanion({mode,onDismiss,onGameplayStarted,pac
    </Button>)}
   </div>}
   {windowMode?<MinecraftWindow key={windowActive?game.sessionId:meeting.lease?.leaseId} game={game}
-    enabled={!!game&&!error&&meeting.state==='active'&&!meeting.attention.focus} busy={busy} onBusy={setBusy}
+    enabled={!!game&&!error&&meeting.state==='active'&&!meeting.attention.focus} vision={settings.llm.vision===true}
+    busy={busy} onBusy={setBusy}
     onStatusError={()=>setError(true)}/> : <>
   {mode==='settings'&&windowActive&&<p className="extension-detail-notice">{t('minecraft.window.fabricBusy')}</p>}
   <section className="extension-detail-section">

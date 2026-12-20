@@ -164,6 +164,12 @@ precondition(!gameCrosshair(fixture(1,4,0),bounds:bounds))
 precondition(!gameCrosshair(fixture(2,4,35),bounds:bounds))
 precondition(!gameCrosshair(fixture(2,4,0,light:0.02),bounds:bounds))
 
+for duration in [80,81,280,499,900] {
+ let p=(0...duration).map {turnProgress(elapsed:$0,duration:duration)}
+ precondition(p.first==0 && p.last==1)
+ precondition(zip(p.dropFirst(),p).allSatisfy { $0.0 >= $0.1 })
+ precondition(p[duration/10]<0.05 && p[duration*9/10]>0.95)
+}
 let happy=Mock()
 precondition(playPulse(pulse,happy)==nil && happy.sumX==120 && happy.sumY == -67)
 precondition(happy.events==["down13","down49","up49","up13"] && happy.clock==900000000)
@@ -193,6 +199,7 @@ print("guard-tests-ok")
       assert.equal(run('command',{...command,movement,jump:false,dx:-240,dy:120,durationMs:80}),'OK -240 120 down'+key+',up'+key);
     }
     assert.equal(run('command',{...command,movement:'none',jump:false}),'OK 120 -67');
+    assert.equal(run('command',{...command,movement:'none',jump:false,dx:-1,dy:1,durationMs:299}),'OK -1 1');
   });
   await t.test('rejects arbitrary input and malformed or unbounded pulses',()=>{
     for(const patch of [{purpose:'computer'},{movement:'attack'},{text:'test'},{key:'chat'},{query:'test'},

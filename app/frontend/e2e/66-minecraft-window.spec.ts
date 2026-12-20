@@ -10,7 +10,7 @@ const windows = [
 ];
 const scope = { plugin: "computer", purpose: "minecraft" };
 
-async function openGame(page: Page, baseURL: string, lang: "zh" | "en" | "ja", fabric = false) {
+async function openGame(page: Page, baseURL: string, lang: "zh" | "en" | "ja", fabric = false, vision = true) {
   const copy = { zh, en, ja }[lang];
   const calls = {
     targets: [] as unknown[], starts: [] as unknown[], stops: [] as unknown[], checks: [] as string[],
@@ -38,6 +38,7 @@ async function openGame(page: Page, baseURL: string, lang: "zh" | "en" | "ja", f
     if (route.request().method() !== "GET") return route.fulfill({ status: 204 });
     const response = await route.fetch();
     const data = await response.json();
+    data.settings.llm.vision = vision;
     Object.assign(data.settings.general, { lang, minecraftPlay: true, petClickThrough: false });
     return route.fulfill({ response, json: data });
   });
@@ -98,11 +99,21 @@ async function openGame(page: Page, baseURL: string, lang: "zh" | "en" | "ja", f
     await panel.locator(".sel-face").click();
     await panel.getByRole("option", { name: windows[index].title, exact: true }).click();
   };
-  await expect(button(copy.minecraft.window.find)).toBeVisible();
+  if (vision) await expect(button(copy.minecraft.window.find)).toBeVisible();
   expect(calls.targets).toHaveLength(0);
   expect(calls.checks).toHaveLength(0);
   return { panel, button, choose, owner, calls, generation };
 }
+
+test("a disabled visual model gets guidance before window access and leaves Fabric available", async ({page, baseURL}) => {
+  const { panel, button, calls } = await openGame(page, baseURL!, "zh", true, false);
+  await expect(panel.getByText(zh.vision.disabled, { exact: true })).toBeVisible();
+  await expect(button(zh.minecraft.window.find)).toHaveCount(0);
+  await button(zh.minecraft.window.fabric).click();
+  await expect(panel.getByRole("switch", { name: zh.minecraft.play })).toBeVisible();
+  expect(calls.targets).toHaveLength(0);
+  expect(calls.checks).toHaveLength(0);
+});
 
 test("window-only sharing works without Fabric and stays confined to the game in the pet", async ({ page, baseURL }) => {
   const { panel, button, choose, owner, calls, generation } = await openGame(page, baseURL!, "zh");
