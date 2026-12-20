@@ -40,6 +40,7 @@ function formatTime(iso: string): string {
 export default function MemoryPanel() {
   const t = useT();
   const intro=useIntro();
+  const guidedName = intro.data?.phase === "memory" ? intro.data.memoryId : undefined;
 
   const [memories, setMemories] = useState<Memory[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -135,7 +136,7 @@ export default function MemoryPanel() {
 
   /** 非编辑态卡片可点开详情弹窗（操作钮 stopPropagation 不触发）。 */
   const memCard = (m: Memory) => (
-    <div key={m.id} className="memory-leaf" data-pinned={m.pinned} data-intro-memory={m.id===intro.data?.memoryId?"name":undefined}><EditableItem
+    <div key={m.id} className="memory-leaf" data-pinned={m.pinned} data-intro-memory={m.id===guidedName?"name":undefined}><EditableItem
       key={m.id}
       editing={editingId === m.id}
       onOpen={() => setDetail(m)}
@@ -145,8 +146,9 @@ export default function MemoryPanel() {
       // 图钉与编辑/删除同列：都是右侧图标操作，垂直居中对齐
       actions={
         <Button
-          aria-label={t("memory.pin")} data-tip={t("memory.pinTip")}
-          data-intro={m.id===intro.data?.memoryId?"name-pin":undefined}
+          aria-label={t("memory.pin")}
+          data-tip={m.id === guidedName ? undefined : t("memory.pinTip")}
+          data-intro={m.id===guidedName?"name-pin":undefined}
           aria-pressed={m.pinned}
           className={`mem-pinicon${m.pinned ? " on" : ""}`}
           onClick={(e) => {

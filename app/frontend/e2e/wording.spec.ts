@@ -113,9 +113,30 @@ for (const [locale, words, question, user, note] of [
       await control('tab-data').click();
       await step('name-pin');
       await expect(page.locator('.memory-leaf')).toContainText(note);
-      await control('name-pin').click();
+      const pin = control('name-pin');
+      const cue = guide.locator('p').first();
+      await expect(cue).toContainText(words.intro.pin);
+      await expect(proceed).toBeDisabled();
+      await pin.hover();
+      await expect(page.getByRole('tooltip',{name:words.memory.pinTip})).toHaveCount(0);
+      await pin.click();
       await expect(control('name-pin')).toHaveAttribute('aria-pressed','true');
-      await expect(control('name-pin')).toHaveAccessibleName(words.memory.pin);
+      await expect(pin).toHaveAccessibleName(words.memory.pin);
+      await expect(proceed).toBeEnabled();
+      await expect(cue).toContainText(words.intro.pinned);
+      await expect(cue).toBeInViewport({ratio:1});
+      await expect(pin).toBeInViewport({ratio:1});
+      await expect(cue).toContainText(words.intro.pinHelp);
+      // The instruction and the protection note each fit one line.
+      expect(await cue.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThan(2.1);
+      await expect(page.getByRole('tooltip',{name:words.memory.pinTip})).toHaveCount(0);
+      if (locale === 'zh') {
+        await pin.click();
+        await expect(cue).toContainText(words.intro.pin);
+        await expect(proceed).toBeDisabled();
+        await pin.click();
+        await expect(cue).toContainText(words.intro.pinned);
+      }
       await page.screenshot({path:info.outputPath('first-note-'+locale+'.png')});
       await proceed.click();
       await step('settings-back');
@@ -134,6 +155,8 @@ for (const [locale, words, question, user, note] of [
       await control('tab-data').click();
       await page.getByRole('button',{name:dictionaries[next].config.memoriesAction,exact:true}).click();
       await expect(page.locator('.memory-leaf')).toHaveCount(1);
+      await page.locator('.memory-leaf .mem-pinicon').hover();
+      await expect(page.getByRole('tooltip',{name:dictionaries[next].memory.pinTip})).toBeVisible();
       await expect(page.locator('.memory-leaf')).toContainText(note);
     } finally {
       await meeting.close(page);

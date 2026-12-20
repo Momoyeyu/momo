@@ -332,8 +332,8 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                 # The guide owns the next step. Give this reply no sample
                 # line and no directions to recite about the settings UI.
                 instruction = (
-                    "Nickname saved. Say the following name back to the player, once as written, "
-                    "in a short warm greeting. Nothing else. No tools. Name (data): "
+                    "Give a warm one-sentence greeting using the saved nickname exactly once. "
+                    "No other text or tools. Nickname (data): "
                     + json.dumps(name, ensure_ascii=False)
                 )
             elif (action == "skip" or stage == "clarifying") and not restricted:

@@ -11,7 +11,7 @@ import {getState,pausePersistence} from '../lib/store';
 import '../styles/intro.css';
 
 type Rect={x:number;y:number;width:number;height:number};
-type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean};
 
 // A first-run guide restricts navigation, but leaving the app remains available.
 function quitTicket(target: HTMLElement | null) {
@@ -53,7 +53,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    if(route==='chat'){anchor='chat-settings';message='memorySettings';}
    else if(route==='title'){anchor='settings';message='memorySettings';}
    else if(!dataTab){anchor='tab-data';message='memoryTab';}
-   else{anchor='name-pin';message='pin';}
+   else{anchor='name-pin';message=box?.namePinned?'pinned':'pin';}
  }else if(phase==='celebration'){anchor='celebration';message='celebrate';
  }else if(phase==='await_boot'||phase==='naming'){
    if(route==='settings'){anchor='settings-back';message='back';}
@@ -100,7 +100,13 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const next:Box={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height};
      const quit=quitTicket(el)?.getBoundingClientRect();
      if(quit)next.quit={x:quit.x-stage.x-2,y:quit.y-stage.y,width:quit.width+4,height:quit.height+2};
-     if(anchor==='name-pin'){const card=el.closest('[data-intro-memory]')?.getBoundingClientRect();if(card)next.dialog={x:card.x-stage.x-4,y:card.y-stage.y-4,width:card.width+8,height:card.height+8};}
+     if(anchor==='name-pin'){
+       // Read the confirmed state of the highlighted note, even after a reload.
+       // Keep the instruction and Continue button in the same render.
+       next.namePinned=el.getAttribute('aria-pressed')==='true';
+       const card=el.closest('[data-intro-memory]')?.getBoundingClientRect();
+       if(card)next.dialog={x:card.x-stage.x-4,y:card.y-stage.y-4,width:card.width+8,height:card.height+8};
+     }
      if(route==='chat'){
        const dialogue=document.querySelector('.page-wrap:not([aria-hidden]) .dialog-box')?.getBoundingClientRect();
        if(dialogue)next.dialog={x:dialogue.x-stage.x-4,y:dialogue.y-stage.y-4,width:dialogue.width+8,height:dialogue.height+8};
@@ -179,9 +185,12 @@ export default function IntroGuide({ready}:{ready:boolean}){
      {displayedAnchor==='llm'&&<button className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></button>}
      {displayedAnchor==='llm'&&helpOpen&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
 
-     <p>{t(!phase||intro.failed?'intro.loading':`intro.${shown?.message||message||'loading'}`)}</p>
+     <p>
+       {t(!phase||intro.failed?'intro.loading':`intro.${shown?.message||message||'loading'}`)}
+       {displayedAnchor==='name-pin'&&!intro.failed&&<><br/>{t('intro.pinHelp')}</>}
+     </p>
      {displayedAnchor==='tts'&&<><Button size="sm" disabled={intro.busy||ttsBusy||!box} onClick={()=>void continueTts().catch(()=>setTtsError(true))}>{t('intro.continue')}</Button><Button size="sm" variant="ghost" disabled={intro.busy||ttsBusy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>{ttsError&&<p role="alert">{t('intro.ttsError')}</p>}</>}
-     {displayedAnchor==='name-pin'&&<Button size="sm" disabled={intro.busy||!box||!document.querySelector('[data-intro="name-pin"][aria-pressed="true"]')} onClick={()=>void confirmIntroMemory().catch(()=>{})}>{t('intro.continue')}</Button>}
+     {displayedAnchor==='name-pin'&&<Button size="sm" disabled={intro.busy||!box?.namePinned} onClick={()=>void confirmIntroMemory().catch(()=>{})}>{t('intro.continue')}</Button>}
      {phase==='celebration'&&<Button size="sm" disabled={intro.busy} onClick={()=>void acknowledgeIntro().catch(()=>{})}>{t('intro.confirm')}</Button>}
      {intro.error&&<p role="alert" className="intro-error">{t('intro.error')}</p>}
      {shown?.confirm&&<Button size="sm" disabled={intro.busy||!box} onClick={()=>void confirmIntroLanguage().catch(()=>{})}>{t(intro.busy?'intro.checking':'intro.continue')}</Button>}

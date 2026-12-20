@@ -146,26 +146,38 @@ test('existing player is not redirected into a first meeting', async ({page}) =>
   expect(JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('legacy');
 });
 
-test('real LLM first meeting forms a real editable memory', async ({page},info) => {
-  test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
-  test.setTimeout(120_000);
-  await meeting.attach(page, {real: true});
-  await launch(page);
-  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
-  await waitForChatReady(page);
-  await page.locator('.input-row input').fill('你好 momo，叫我小星就好。');
-  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat');
-  await page.locator('.input-row input').press('Enter');
-  const body = await (await response).text();
-  expect(body).not.toContain('"t": "error"');
-  await expect.poll(async () => JSON.parse((await meeting.call('/api/onboarding', 'GET', undefined, {real:true})).body).stage, {timeout:90_000}).toBe('completed');
-  await expect.poll(async () => (await page.locator('.subtitle').innerText()).includes('小星'), {timeout:60_000}).toBe(true);
-  await expect(page.getByRole('button', {name:'发送', exact:true})).toBeVisible({timeout:60_000});
-  const memories = JSON.parse((await meeting.call('/api/memories', 'GET', undefined, {real:true})).body);
-  expect(JSON.stringify(memories)).toContain('第一次见面，你让我叫你「小星」。');
-  expect(JSON.stringify(memories)).toContain('小星');
-  await page.screenshot({path:info.outputPath('first-meeting.png')});
-});
+for (const [lang, question, message, name, note] of [
+  ['zh', '我该怎么称呼你呀？', '你好 momo，叫我小星就好。', '小星', '第一次见面，你让我叫你「小星」。'],
+  ['en', 'What should I call you?', 'You can call me Rain.', 'Rain', 'When we met, you asked me to call you Rain.'],
+  ['ja', 'なんて呼んだらいい？', 'ユウって呼んでね。', 'ユウ', '初めて会った日、「ユウ」って呼ぶことにした。'],
+] as const) {
+  test(`real LLM first meeting forms a real editable memory in ${lang}`, async ({page}, info) => {
+    test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');
+    test.setTimeout(120_000);
+    await meeting.attach(page, {real:true, lang});
+    await launch(page);
+    await expect(page.locator('.subtitle')).toHaveText(question);
+    await waitForChatReady(page);
+    const field = page.locator('.input-row input');
+    await field.fill(message);
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/chat');
+    await field.press('Enter');
+    const body = await (await response).text();
+    expect(body).not.toContain('"t": "error"');
+    await expect.poll(async () => JSON.parse((await meeting.call('/api/onboarding')).body).stage, {timeout:90_000}).toBe('completed');
+    await expect(page.locator('.subtitle')).toContainText(name, {timeout:60_000});
+    const send = {zh:'发送', en:'Send', ja:'送信'}[lang];
+    await expect(page.getByRole('button', {name:send, exact:true})).toBeVisible({timeout:60_000});
+    const memories = JSON.parse((await meeting.call('/api/memories')).body);
+    expect(memories).toMatchObject([{content:note}]);
+    const live = JSON.parse((await meeting.call('/api/checkpoints/live')).body);
+    const greeting = live.messages.filter((m:{role:string}) => m.role === 'assistant')
+      .slice(2).map((m:{text:string}) => m.text).join('');
+    expect(greeting.split(name)).toHaveLength(2);
+    expect(greeting).not.toMatch(/First meeting direction|<\|ACT|memory_add|设置|settings|設定/i);
+    await page.screenshot({path:info.outputPath('first-meeting-' + lang + '.png')});
+  });
+}
 
 
 test('typing before the model loads resolves the name without a late scripted intro', async ({page}) => {
