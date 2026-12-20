@@ -574,11 +574,11 @@ export const en: Dict = {
   minecraft: {
     window: {
       connection: "Connection", mode: "Game window", fabric: "Fabric enhanced",
-      about: "No mod needed. momo shares images of your selected Minecraft window with the vision model.",
+      about: "No mod needed. On request, momo shares an image of the Minecraft Java window you select with the vision model.",
       find: "Find game windows", choose: "Choose a Minecraft window", empty: "No game windows found. Open Minecraft and try again.",
       control: "Allow brief actions this session", viewAccess: "View only", moveAccess: "View and perform brief actions",
       viewExample: "Ask in your local chat, “What’s near my crosshair?”",
-      moveExample: "Try “Take one step forward” in your local chat. Each action is brief.",
+      moveExample: "Say “Take a step forward”, then switch back to the game. Keep the crosshair visible. Use your mouse or keyboard to take over.",
       focus: "Leave Focus mode to share a game window.",
       targetsError: "Couldn’t list game windows. Check permissions and try again.",
       statusError: "Can’t confirm the game connection right now.",

@@ -574,11 +574,11 @@ export const ja: Dict = {
   minecraft: {
     window: {
       connection: "接続方法", mode: "ゲームウィンドウ", fabric: "Fabric 拡張",
-      about: "MOD は不要です。選んだ Minecraft ウィンドウの画像だけを視覚モデルに送信します。",
+      about: "MOD は不要です。必要なときに、選んだ Minecraft Java のウィンドウ画像だけを視覚モデルに送ります。",
       find: "ゲームウィンドウを探す", choose: "Minecraft のウィンドウを選択", empty: "ゲームが見つかりません。Minecraft を開いて、もう一度お試しください。",
       control: "今回だけ短い操作を許可", viewAccess: "ゲーム画面の閲覧のみ", moveAccess: "画面の閲覧と短い操作",
       viewExample: "この端末のチャットで「照準の近くに何がある？」と聞いてみましょう。",
-      moveExample: "この端末のチャットで「一歩前に進んで」と頼めます。操作は短時間に限られます。",
+      moveExample: "「一歩進んで」と頼んでゲームに戻り、照準を表示してください。キーやマウスで操作を取り戻せます。",
       focus: "集中モードを終了してからゲーム画面を共有してください。",
       targetsError: "ウィンドウを取得できません。権限を確認してもう一度お試しください。",
       statusError: "ゲームの接続状態を確認できません。",

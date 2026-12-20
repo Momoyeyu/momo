@@ -575,11 +575,11 @@ export const zh = {
   minecraft: {
     window: {
       connection: "连接方式", mode: "游戏窗口", fabric: "Fabric 增强",
-      about: "无需模组。momo 只会将你选中的 Minecraft 窗口画面发给视觉模型。",
+      about: "无需安装模组。momo 会按需把你选中的 Minecraft Java 窗口画面发给视觉模型。",
       find: "查找游戏窗口", choose: "选择 Minecraft 窗口", empty: "没找到游戏窗口。请打开 Minecraft 后重试。",
       control: "本次允许短时操作", viewAccess: "仅查看游戏画面", moveAccess: "查看画面和短时操作",
       viewExample: "在本机对话里问「准星附近有什么？」",
-      moveExample: "在本机对话里说「向前走一步」。每次只操作片刻。",
+      moveExample: "试试说「向前走一步」，然后切回游戏。保持准星可见，动一下键鼠就能接手。",
       focus: "请先退出专注模式，再共享游戏窗口。",
       targetsError: "无法读取游戏窗口。请检查权限后重试。",
       statusError: "暂时无法确认游戏的连接状态。",
