@@ -97,9 +97,16 @@ async function stop() {
   if (!instance) return;
   const { child, browser } = instance;
   try {
-    if (page && !page.isClosed()) await page.close();
-    if (child.exitCode === null && !child.signalCode)
-      await once(child, "exit", { signal: AbortSignal.timeout(15000) });
+    if (child.exitCode === null && !child.signalCode) {
+      const exit = once(child, "exit", { signal: AbortSignal.timeout(20000) });
+      if (page && !page.isClosed()) {
+        const quit = page
+          .evaluate(() => window.momoDesktop.quit())
+          .catch(() => {});
+        await Promise.race([quit, exit]);
+      }
+      await exit;
+    }
   } finally {
     if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
     await browser.close().catch(() => {});
@@ -107,6 +114,7 @@ async function stop() {
   }
 }
 async function seed() {
+  console.log("Preparing disposable profile");
   await start();
   const guide = page.getByRole("dialog", { name: "桌面访问" });
   await guide.getByRole("button", { name: "暂不开启", exact: true }).click();
@@ -152,6 +160,7 @@ async function seed() {
       .status,
     204,
   );
+  console.log("Closing setup profile");
   await stop();
   completeIntro(profile);
   await verifyLease("gpt", false);
@@ -168,6 +177,10 @@ function monitor() {
         const clip = window.voiceClip;
         if (clip && packet.type === "push") {
           clip.frames += packet.samples.length;
+          if (clip.end !== undefined) {
+            clip.gapMs += Math.round(performance.now() - clip.start - clip.end);
+            delete clip.end;
+          }
           for (const sample of packet.samples) {
             clip.checksum = Math.imul(
               clip.checksum ^ Math.round(sample * 32768),
@@ -195,12 +208,20 @@ function monitor() {
 async function play(engine, scene, action) {
   console.log("Listening", engine, scene);
   await page.evaluate(() => {
+    document.addEventListener(
+      "click",
+      () => {
+        window.voiceClip.start = performance.now();
+      },
+      { capture: true, once: true },
+    );
     window.voiceClip = {
       start: performance.now(),
       windows: 0,
       peakRms: 0,
       frames: 0,
       checksum: 0,
+      gapMs: 0,
     };
   });
   await action();
@@ -209,6 +230,20 @@ async function play(engine, scene, action) {
     null,
     { timeout: scene === "preview" ? 130000 : 25000 },
   );
+  // A network gap can drain a packet before the stream ends. The app
+  // releases its presentation only after both synthesis and playback finish.
+  if (scene === "chat")
+    await expect(button("发送")).toBeVisible({ timeout: 30000 });
+  if (scene === "preview")
+    await expect(page.locator('[data-intro="tts"] .probe-btn')).toHaveAttribute(
+      "data-probe-state",
+      "passed",
+      { timeout: 30000 },
+    );
+  if (scene === "replay")
+    await expect(page.locator('.bl-replay[aria-busy="true"]')).toHaveCount(0, {
+      timeout: 30000,
+    });
   const clip = await page.evaluate(() => window.voiceClip);
   const { rate, windows, peakRms, first, end } = clip;
   assert.ok(clip.frames > 0);
@@ -222,6 +257,8 @@ async function play(engine, scene, action) {
       windows,
       peakRms,
       firstMs: first,
+      frames: clip.frames,
+      gapMs: clip.gapMs,
       drainMs: end,
     }),
   );
@@ -276,19 +313,26 @@ async function chat(engine) {
       timeout: 15000,
     });
   });
-  await expect(button("发送")).toBeVisible({ timeout: 20000 });
   await button("记录").click();
   const last = page
     .locator(".bl-item.assistant")
     .filter({ hasText: line })
     .last();
   await expect(last).toBeVisible();
+  await expect(
+    page.locator(".app-stage.tx-active, .page-wrap.is-leaving"),
+  ).toHaveCount(0);
+  await expect(last.locator(".bl-replay")).toBeEnabled();
   const replay = await play(engine, "replay", () =>
     last.locator(".bl-replay").click(),
   );
+  await expect(last.locator(".bl-replay")).toBeEnabled();
   assert.equal(replay.frames, original.frames);
   assert.equal(replay.checksum, original.checksum);
-  assert.ok(replay.first < 1000, "Expected the original recording in memory");
+  assert.ok(
+    replay.first < 1000,
+    "Replay took more than a second after a confirmed click",
+  );
   await button("返回对话").click();
   await verifyLease(engine, true);
 }
@@ -296,6 +340,7 @@ try {
   provider.listen(0, "127.0.0.1");
   await once(provider, "listening");
   await seed();
+  console.log("Starting configured profile");
   const startTime = mark();
   await start();
   await page.evaluate(monitor);
