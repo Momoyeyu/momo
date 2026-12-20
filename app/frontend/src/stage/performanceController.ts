@@ -1,4 +1,5 @@
 import { facePlate, gesturePlate, type Face, type Gesture } from "../portraits/cast";
+import { ExpressionBeats } from "./expressionBeats";
 import type { PerformanceCue, PresentationSnapshot } from "./performanceTypes";
 
 export interface PerformanceTrace { cue: string; result: string; at: number }
@@ -11,6 +12,7 @@ export class PerformanceController {
   private expiry?: ReturnType<typeof setTimeout>;
   private release?: ReturnType<typeof setTimeout>;
   private motionSequence = 0;
+  private readonly beats = new ExpressionBeats(cue => this.perform(cue));
 
   constructor(
     private readonly setFace: (face: Face | null) => void,
@@ -32,17 +34,31 @@ export class PerformanceController {
     this.turnId = id;
   }
 
+  beginSentence(turnId: string, holdMs: number) {
+    if (turnId === this.turnId) this.beats.reset(holdMs);
+  }
+
+  painted(face: Face | null) { this.beats.painted(face); }
+
+  finishBeats() { this.beats.finishImmediately(); }
+
+  pauseBeats(paused: boolean) {
+    if (this.turnId === null) this.beats.reset();
+    else this.beats.pause(paused);
+  }
+
   endTurn(id: string) {
     if (id !== this.turnId) return;
     this.turnId = null;
     // Let an explicit expiry win if it arrives before the final beat.
-    this.release = setTimeout(() => this.face(null), 1200);
+    this.release = setTimeout(() => {
+      this.beats.reset();
+      this.face(null);
+    }, 1200);
   }
 
   private face(request: PerformanceCue["expression"]) {
-    if (request && (!Object.hasOwn(facePlate, request.name) || !Number.isFinite(request.intensity))) return false;
     clearTimeout(this.expiry);
-    clearTimeout(this.release);
     const intensity = request ? Math.max(0, Math.min(1, request.intensity)) : 0;
     const name = request && intensity > 0 ? request.name as Face : null;
     this.state = { name, intensity };
@@ -50,14 +66,21 @@ export class PerformanceController {
     if (name && request?.duration !== undefined && Number.isFinite(request.duration)) {
       this.expiry = setTimeout(() => this.face(null), Math.min(30, Math.max(.1, request.duration)) * 1000);
     }
-    return true;
   }
 
   apply(cue: PerformanceCue, turnId: string) {
     if (turnId !== this.turnId) return this.record(cue.id, "stale-turn");
-    // Apply expression first. A compound cue takes its reaction time from this face.
-    let result = "applied";
-    if ("expression" in cue && !this.face(cue.expression)) result = "expression-unavailable";
+    const face = cue.expression;
+    if (face && (!Object.hasOwn(facePlate, face.name) || !Number.isFinite(face.intensity))) {
+      // An invalid face cannot prevent a valid companion prop.
+      return this.perform({ id: cue.id, offset: cue.offset, motion: cue.motion }, "expression-unavailable");
+    }
+    return "expression" in cue ? this.beats.add(cue) : this.perform(cue);
+  }
+
+  private perform(cue: PerformanceCue, result = "applied") {
+    // A compound cue takes its prop timing from the new face.
+    if ("expression" in cue) this.face(cue.expression);
     if (cue.motion) {
       if (Object.hasOwn(gesturePlate, cue.motion)) {
         const sequence = ++this.motionSequence;
@@ -75,9 +98,10 @@ export class PerformanceController {
 
   cancel() {
     this.turnId = null;
+    this.beats.reset();
+    clearTimeout(this.release);
     this.motionSequence++;
     this.stopMotion();
     if (this.state.name) this.face(null);
-    else clearTimeout(this.release);
   }
 }

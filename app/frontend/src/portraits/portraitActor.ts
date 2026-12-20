@@ -1,5 +1,6 @@
 import type { SceneEvent, StageFrame } from "../stage/actor";
 import { PerformanceController } from "../stage/performanceController";
+import type { PerformanceCue } from "../stage/performanceTypes";
 import type { SpeechMouth } from "../stage/speechMouth";
 import { facePlate, gesturePlate, gestureMs, type Face, type Gesture, type Plate, type PortraitId } from "./cast";
 import { Costume } from "./costume";
@@ -100,7 +101,7 @@ export class PortraitActor {
     if (!pen) throw new Error("Portrait canvas unavailable");
     this.pen = pen;
     this.canvas.dataset.renderer = "portrait";
-    this.reduced.addEventListener("change", this.refresh);
+    this.reduced.addEventListener("change", this.motionChanged);
     this.controller = new PerformanceController(
       face => {
         if (face) {
@@ -129,6 +130,21 @@ export class PortraitActor {
     );
   }
 
+  beginSentence(turn: string, hold: number, cues: PerformanceCue[]) {
+    this.controller.beginSentence(turn, this.reduced.matches ? 0 : hold);
+    if (!hold || this.reduced.matches) return;
+    // Warm at most the first two drawings. The costume owns in-flight decodes
+    // so a late image from a discarded outfit cannot replace the active page.
+    let first: string | undefined;
+    for (const cue of cues) {
+      const name = cue?.expression?.name;
+      if (!name || name === first || !Object.hasOwn(facePlate, name)) continue;
+      void this.costume.request(facePlate[name as Face]);
+      if (first) break;
+      first = name;
+    }
+  }
+
   fit(frame: StageFrame) {
     const resolution = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(frame.width * resolution), h = Math.round(frame.height * resolution);
@@ -140,6 +156,11 @@ export class PortraitActor {
     this.snapshot();
     this.refresh();
   }
+
+  private motionChanged = () => {
+    if (this.reduced.matches) this.controller.finishBeats();
+    this.refresh();
+  };
 
   private refresh = () => {
     if (!this.active || this.paint !== undefined) return;
@@ -170,7 +191,7 @@ export class PortraitActor {
   release() {
     this.active = false;
     this.unschedule();
-    this.reduced.removeEventListener("change", this.refresh);
+    this.reduced.removeEventListener("change", this.motionChanged);
     this.controller.cancel();
     this.costume?.release();
     this.canvas.width = this.canvas.height = 0;
@@ -256,6 +277,7 @@ export class PortraitActor {
       this.recalling = recall;
       this.snapshot();
     }
+    this.controller.painted(this.face);
     let next = Infinity;
     if (canBlink) next = this.blinkAt + (blink ? 115 : 0);
     if (playing && gesture.start !== undefined) {

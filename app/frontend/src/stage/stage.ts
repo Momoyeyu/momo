@@ -169,6 +169,8 @@ export class AvatarStage {
     return { avatarId: this.actor.id, revision: String(this.epoch), expressionState: this.actor.visibleExpression() };
   }
   beginPerformance(turnId: string) { this.actor?.controller.beginTurn(turnId); }
+  beginSentence(turnId: string, holdMs: number, cues: PerformanceCue[]) { this.actor?.beginSentence(turnId, holdMs, cues); }
+  pausePerformance(paused: boolean) { this.actor?.controller.pauseBeats(paused); }
   endPerformance(turnId: string) { this.actor?.controller.endTurn(turnId); }
   applyCue(cue: PerformanceCue, turnId: string, revision: string) {
     if (!this.actor || String(this.epoch) !== revision) {
