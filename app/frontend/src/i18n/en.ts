@@ -314,6 +314,12 @@ export const en: Dict = {
   "controlError": "Couldn’t change the status. Try again."
 },
   meeting: {
+    reading: "Finding where we left off…",
+    historyFailed: "Your chat history didn’t load. Please try again.",
+    disconnected: "The connection to momo was interrupted. Reconnect to continue.",
+    expired: "This session has expired. Reconnect to continue.",
+    reconnect: "Reconnect",
+    reload: "Reload",
     unavailable: "momo isn’t ready yet. Try again in a moment.",
     attentionFault: "Check the phone activity log in Settings before continuing.",
     ownerUnavailable: "momo is open in another window. Go back to its title screen first.",

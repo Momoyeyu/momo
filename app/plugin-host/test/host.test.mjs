@@ -312,3 +312,15 @@ test('tool catalog surfaces only an explicit true MCP read-only scheduling annot
   const page = await req('plugins.listTools');
   assert.deepEqual(page.tools.map(tool => tool.annotations), [{readOnlyHint:true}, undefined, undefined]);
 });
+
+test('a heartbeat racing revocation cannot extend a different epoch', async t => {
+  let now = 1000;
+  const { req, host } = await setup(t, { now: () => now });
+  now += 120;
+  await assert.rejects(req('heartbeat', {activityEpoch: 2}), {code:'EPOCH_MISMATCH'});
+  assert.equal(host.lastHeartbeat, 1000);
+  await req('revoke', {activityEpoch: 2});
+  await req('heartbeat', {activityEpoch: 2});
+  assert.equal(host.paused, true);
+  assert.equal(host.lastHeartbeat, now);
+});

@@ -52,7 +52,7 @@ const setScene = vi.fn();
 vi.mock("../stage/stage", () => ({
   getStage: () => ({
     setMouthOpen() {}, setScene,
-    cancelPerformance() {}, beginPerformance() {}, endPerformance() {}, applyCue() {},
+    cancelPerformance() {}, beginPerformance() {}, beginSentence() {}, pausePerformance() {}, endPerformance() {}, applyCue() {},
     getPresentation() { return { avatarId: "momo-k2", revision: "r1", expressionState: {name: null, intensity: 0} }; },
   }),
 }));

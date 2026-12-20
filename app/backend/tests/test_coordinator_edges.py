@@ -453,3 +453,15 @@ def test_asgi_send_disconnect_closes_chat_source_and_releases_attention(monkeypa
             await response({'type':'http','asgi':{'spec_version':'2.4'}}, receive, send)
         assert core.active is None and core.queue == []
     asyncio.run(exercise())
+
+
+def test_slow_control_operation_cannot_starve_an_owned_meeting(live_core):
+    """Hold the same dispatch barrier as a long game operation past the host watchdog."""
+    core = live_core
+    lease = core.enter("one-window")
+    with core.host.control:
+        for _ in range(3):
+            time.sleep(2)
+            assert core.heartbeat("one-window", lease["leaseId"])["mode"] == "meeting"
+        assert not core.host.request("status")["paused"]
+    assert core.epoch == lease["epoch"]

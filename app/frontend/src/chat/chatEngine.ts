@@ -10,7 +10,7 @@ import {meetingIdentity} from "../services/meetingClient";
 import {meetingGeneration} from "../services/onboardingClient";
 import {meetingBookmarks} from "../features/meeting/bookmarks";
 import {AudioOutput} from "./audioOutput";
-import {dueCues} from "./cueScheduler";
+import {dueCues, expressionHoldMs} from "./cueScheduler";
 import {DisplayClock} from "./displayClock";
 import {DisplayHistory, type DisplayedTurn} from "./displayHistory";
 import {DisplayReceipts} from "./displayReceipts";
@@ -383,7 +383,6 @@ export class ChatEngine {
     }
     if (hidden && turn?.presentationToken) {
       this.setPaused(true);
-      withStage(stage => stage.cancelPerformance());
       turn.receipts.suspend(turn, () => this.retry(turn, () => this.applyVisibility()));
       return;
     }
@@ -397,6 +396,7 @@ export class ChatEngine {
   private setPaused(paused: boolean) {
     if (paused === this.paused) return;
     this.paused = paused;
+    withStage(stage => stage.pausePerformance(paused));
     this.player.setPaused(paused);
     const turn = this.turn;
     const now = performance.now();
@@ -459,6 +459,7 @@ export class ChatEngine {
   finishMeeting() {
     this.recordings.clear();
     this.session++;
+    if (!this.turn) withStage(stage => stage.cancelPerformance());
     const replayStopped = this.stopReplay();
     const done = this.interruptNow(true);
     this.sendQueue = this.sendQueue.then(async () => { await Promise.all([done, replayStopped]); });
@@ -536,6 +537,10 @@ export class ChatEngine {
     const item = turn.sentences[disp.idx];
     if (!item) return this.maybeFinish(turn);
     const {textSpeed, sentenceSpeed} = getSettings().general;
+    if (disp.reveal === 0 && !disp.doneAt && turn.presentation) {
+      const hold = expressionHoldMs(item.cues, item.length, sentenceSpeed);
+      withStage(stage => stage.beginSentence(turn.id, hold, item.cues));
+    }
     const shown = revealFrame(disp, item, textSpeed, now, firstFrame);
     if (shown !== undefined) {
       if (shown && item.recalledPin) {

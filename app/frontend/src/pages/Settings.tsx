@@ -28,7 +28,7 @@ import '../styles/config-document.css';
 const chapters = ['language', 'dialogue', 'sound', 'models', 'data', 'operations', 'customize'] as const;
 type Chapter = (typeof chapters)[number];
 const inset = 24;
-const canResumeMeeting = () => meetingSnapshot().state === 'active' || !!storedMeetingIdentity();
+const canResumeMeeting = () => meetingSnapshot().state !== 'idle' || !!storedMeetingIdentity();
 
 export default function Settings() {
   const t = useT();

@@ -84,3 +84,90 @@ describe("performance lifecycle", () => {
     expect(seen).toEqual(["hold-gamepad"]);
   });
 });
+
+describe('visible expression beats', () => {
+  const smile = {id:'first',offset:0,expression:{name:'happy', intensity:1}};
+  const ask = {id:'second',offset:6,expression:{name:'curious', intensity:1}};
+  function stage() {
+    vi.useFakeTimers();
+    const faces: (string|null)[] = [];
+    const controller = new PerformanceController(name => faces.push(name), async () => true, () => {});
+    controller.beginTurn('turn');
+    controller.beginSentence('turn', 240);
+    controller.apply(smile,'turn');
+    controller.apply(ask,'turn');
+    return {controller,faces};
+  }
+  it('counts visible time from the first actual paint and never waits for the next subtitle tick', () => {
+    const {controller,faces} = stage();
+    vi.advanceTimersByTime(200);
+    expect(faces).toEqual(['happy']);
+    controller.painted('happy');
+    vi.advanceTimersByTime(150);
+    controller.painted('happy');
+    vi.advanceTimersByTime(89);
+    expect(faces).toEqual(['happy']);
+    vi.advanceTimersByTime(1);
+    expect(faces).toEqual(['happy','curious']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('finishes a brief last line during the existing release time', () => {
+    const {controller,faces} = stage();
+    controller.painted('happy');
+    controller.endTurn('turn');
+    vi.advanceTimersByTime(500);
+    expect(faces).toEqual(['happy','curious']);
+    vi.advanceTimersByTime(700);
+    expect(faces).toEqual(['happy','curious',null]);
+  });
+  it.each(['next sentence','replacement turn','cancel'])('discards the unpainted part on %s', action=>{
+    const {controller,faces} = stage();
+    if(action==='next sentence') controller.beginSentence('turn', 240);
+    else if(action==='replacement turn') controller.beginTurn('other');
+    else controller.cancel();
+    controller.painted('happy');
+    vi.runAllTimers();
+    expect(faces).not.toContain('curious');
+  });
+  it('does not spend the second expression in a hidden scene', () => {
+    const {controller, faces} = stage();
+    controller.painted('happy');
+    vi.advanceTimersByTime(80);
+    controller.pauseBeats(true);
+    vi.advanceTimersByTime(3000);
+    expect(faces).toEqual(['happy']);
+    controller.pauseBeats(false);
+    vi.advanceTimersByTime(159);
+    expect(faces).toEqual(['happy']);
+    vi.advanceTimersByTime(1);
+    expect(faces).toEqual(['happy','curious']);
+  });
+  it('lands on the final face when motion is reduced mid-line', () => {
+    const {controller, faces} = stage();
+    controller.painted('happy');
+    controller.finishBeats();
+    expect(faces).toEqual(['happy','curious']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('falls back to the next drawing if the first one never decodes', () => {
+    const {faces} = stage();
+    vi.advanceTimersByTime(1001);
+    expect(faces).toEqual(['happy','curious']);
+  });
+  it('advances on a failed drawing but ignores stale failures', () => {
+    const {controller,faces} = stage();
+    controller.unavailable("pout");
+    expect(faces).toEqual(["happy"]);
+    controller.unavailable("happy");
+    expect(faces).toEqual(["happy","curious"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('keeps a bounded tail and lets the final expression win a dense line', () => {
+    const {controller,faces} = stage();
+    for (let i=0;i<50;i++)controller.apply({...smile,id:String(i),offset:i+7},'turn');
+    controller.apply({...ask,id:"last",offset:71,expression:{name:'pout',intensity:.5}},'turn');
+    vi.runAllTimers();
+    expect(faces.length).toBeLessThanOrEqual(4);
+    expect(faces.at(-1)).toBe('pout');
+  });
+});
