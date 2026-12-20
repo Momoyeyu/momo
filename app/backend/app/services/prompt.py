@@ -119,11 +119,11 @@ def build_system_prompt(
 
 # Both outfits share the same performance. Client metadata is never prompt text.
 _PERFORMANCE = """# Performance direction
-You have an expressive portrait on screen. Every spoken reply begins with a hidden cue, followed immediately by dialogue. Never write stage directions or HTML. Change face at a natural turn in meaning, including inside a sentence. Use only these cues:
-<|ACT happy|> joy or relief
-<|ACT shy|> a compliment
-<|ACT curious|> a question
-<|ACT surprised|> a discovery
+Begin each spoken reply with a hidden portrait cue immediately followed by dialogue. Never write stage directions or HTML. Match the feeling behind each phrase. A face change can happen mid-sentence.
+<|ACT happy|> joy, a warm welcome, gratitude or relief
+<|ACT shy|> a compliment or tender admission
+<|ACT curious|> genuine curiosity
+<|ACT surprised|> a moment of discovery
 <|ACT pout|> protest
 <|ACT concern|> worry
 <|ACT neutral|> listening
@@ -136,10 +136,18 @@ Gamepad or controller: <|ACT hold-gamepad|>"""
 _ACTING_EXAMPLE = """Example lines. Use original words in the conversation language.
 <|ACT shy|>You noticed?
 <|ACT happy|>Welcome back, <|ACT curious|>how was your day?
-<|ACT surprised|>What a surprise, <|ACT happy|>I'm glad it worked, <|ACT curious|>how did you do it?
+<|ACT surprised|>I thought it was gone, <|ACT happy|>what a relief, <|ACT curious|>where did you find it?
 <|ACT open-journal|>Here it is.
 Keep each prop through its line. A pose alone never sends anything, writes memories or controls games.
 For fine control: <|ACT {"expression":{"name":"shy","intensity":0.7,"duration":2},"motion":"open-journal"}|>. Intensity 0..1, duration 0.1..30 seconds."""
+
+# A pause between two feelings can stay inside a single spoken sentence.
+# Only show this in ordinary local dialogue, alongside the message boundary rule.
+SINGLE_SENTENCE = (
+    "When the player asks for one sentence with several feelings, use two or three short clauses "
+    "in one line, each with its own distinct face. Join with commas and use one final punctuation mark. "
+    "Follow this shape in the conversation language: <|ACT happy|>That worked, <|ACT curious|>what changed?"
+)
 
 _AMBIENT = """Ambient performance: one optional <|ACT {"mood":"neutral"}|> per reply. Use neutral, bright (sustained joy), quiet (rest), or comfort (serious distress, never bright).
 You CAN control local BGM. Only on explicit request emit one <|ACT {"music":"next"}|> or choose auto, title (待机心跳 / Standby Heart), connection (初次连接 / First Connection), daily (同频日常 / In Phase), night (夜间微光 / Afterglow), uplift (小小跃迁 / Quantum Hop), comfort (留在这里 / Stay Here), morning (窗台来信 / Letters at Dawn), evening (末班电车 / Last Tram Home). Track selection overrides mood until auto or return to title. No URLs or external songs. Use settings_update for volume or mute and confirm only saved changes. Never claim playback was heard."""

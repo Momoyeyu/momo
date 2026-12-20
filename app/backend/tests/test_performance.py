@@ -76,6 +76,43 @@ def _presentation():
     }
 
 
+def test_stage_example_plays_two_expressions_in_one_utterance_across_stream_boundaries():
+    from app.core.state import normalize_state
+
+    messages = prompt_projection.build_messages(normalize_state({}), "hello", _presentation())
+    line = next(line for line in messages[0]["content"].splitlines() if line.startswith("<|ACT happy|>Welcome back,"))
+    for size in (1, 2, 7, len(line)):
+        stream = SentenceStream(model_boundaries=True)
+        parts = []
+        for i in range(0, len(line), size):
+            parts.extend(stream.push(line[i : i + size]))
+        parts.extend(stream.flush())
+        assert len(parts) == 1
+        sentence = parts[0]
+        assert sentence.text == "Welcome back, how was your day?"
+        assert [(cue.offset, cue.payload["expression"]["name"]) for cue in sentence.cues] == [
+            (0, "happy"), (sentence.text.index("how"), "curious")
+        ]
+        assert not sentence.starts_segment
+
+
+def test_single_sentence_direction_stays_local_and_does_not_survive_compaction():
+    from app.core.state import normalize_state
+    from app.services.prompt import SINGLE_SENTENCE
+
+    state = normalize_state({})
+
+    def directions(**options):
+        messages = prompt_projection.build_messages(state, "hello", _presentation(), **options)
+        return "\n".join(m["content"] for m in messages if m["role"] == "system")
+
+    assert directions().count(SINGLE_SENTENCE) == 1
+    assert SINGLE_SENTENCE not in directions(compact_performance=True)
+    assert SINGLE_SENTENCE not in directions(observation={"kind": "screen"})
+    assert "<|ACT " not in directions(source="qq")
+    assert "<|ACT " not in directions(source="virtual")
+
+
 def test_character_cues_use_only_fixed_names_and_keep_valid_channels():
     from app.core.performance import allowed_act
     from app.contracts.portraits import FACES, GESTURES, PORTRAITS

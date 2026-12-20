@@ -7,7 +7,7 @@ from ..core.reply_boundaries import INSTRUCTION as REPLY_BOUNDARY_INSTRUCTION
 from ..models import ChatMessage, State, StoredMessage
 from ..contracts.portraits import FACES, on_stage
 from . import checkpoint, intro, memory, message_display, vision
-from .prompt import build_system_prompt
+from .prompt import SINGLE_SENTENCE, build_system_prompt
 from .turn_context import build_turn_context
 
 SUMMARY_PREFIX = "以下是本次对话此前部分的摘要，其后的最新消息接在它之后继续：\n"
@@ -125,9 +125,7 @@ def build_messages(
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if on_stage(presentation) and not (observation or playing or compact_performance):
-        current += ("\nFor a single sentence with several feelings, put a new cue BEFORE each clause. "
-                    "Keep the clauses on ONE line with a comma between them: <|ACT happy|>words, "
-                    "<|ACT curious|>words? Use only ONE ending mark. Never split that line.")
+        current += "\n" + SINGLE_SENTENCE
     if observation is None and not intro.restricted():
         current += ("\nThis turn starts with new input. For references to an earlier exchange, a follow-up "
                     "without enough detail, or a question about what was said, first call history_read. Omit query for the last exchange. If a phrase search misses, try recent messages before concluding you cannot recall it. "
