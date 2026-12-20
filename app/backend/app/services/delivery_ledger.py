@@ -56,8 +56,6 @@ def ensure_schema() -> None:
         c.execute("""CREATE INDEX IF NOT EXISTS qq_contact_messages
             ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
         c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_retry ON inbox(source,retry_of) WHERE source='qq' AND retry_of!=''")
-        c.execute("""CREATE INDEX IF NOT EXISTS qq_inbox_lookup
-            ON inbox(source,run_id,account_id,self_id,peer_id) WHERE source='qq'""")
         qq_history_index.install(c)
         c.execute(f"CREATE INDEX IF NOT EXISTS pending_inbox ON inbox(account_id,self_id,peer_id,seq) WHERE {PENDING_SQL}")
         c.execute("CREATE INDEX IF NOT EXISTS queued_inbox ON inbox(seq) WHERE status='queued'")

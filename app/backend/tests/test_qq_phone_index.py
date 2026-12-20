@@ -63,7 +63,10 @@ def test_pre_index_history_backfills_once_and_can_be_reopened():
         c.execute("CREATE TABLE outbox(payload TEXT,at TEXT,status TEXT)")
         c.executemany("INSERT INTO inbox VALUES(1+?, 'a','me','friend',?,'qq')", [(0,"old"),(1,"empty")])
         c.executemany("INSERT INTO messages VALUES('old',?,'assistant',?)", [(1,1),(2,1),(3,0)])
+        c.execute("CREATE INDEX visible_replies ON messages(seq DESC,run_id) WHERE role='assistant' AND visible=1")
+        c.execute("CREATE INDEX qq_inbox_lookup ON inbox(source,run_id,account_id,self_id,peer_id) WHERE source='qq'")
         qq_history_index.install(c)
+        assert not c.execute("SELECT 1 FROM sqlite_master WHERE name IN ('visible_replies','qq_inbox_lookup')").fetchone()
         count = c.total_changes
         qq_history_index.install(c)
         assert c.total_changes == count

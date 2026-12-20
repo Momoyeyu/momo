@@ -13,8 +13,10 @@ def install(conn: sqlite3.Connection) -> None:
         json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),
         json_extract(payload,'$.peerId'),at DESC) WHERE status IN ('completed','delivered')
           AND json_extract(payload,'$.displayText')!=''""")
-    conn.execute("""CREATE INDEX IF NOT EXISTS qq_visible_run ON messages(run_id,seq DESC)
-                    WHERE role='assistant' AND visible=1""")
+    # inbox_run and the existing messages_run cover the old phone lookups.
+    # On upgrade, release the redundant pages for reuse by SQLite.
+    conn.execute("DROP INDEX IF EXISTS qq_inbox_lookup")
+    conn.execute("DROP INDEX IF EXISTS visible_replies")
 
     # Derive the last visible reply in the same transaction as a visibility
     # change. This covers late receipts, partial delivery and an interrupted run.
@@ -39,8 +41,15 @@ def install(conn: sqlite3.Connection) -> None:
         conn.execute(f"""CREATE TRIGGER IF NOT EXISTS qq_reply_{op} AFTER {event} ON inbox
             WHEN NEW.source='qq' AND NEW.qq_reply_seq IS NOT {newest('NEW.run_id')}
             BEGIN UPDATE inbox SET qq_reply_seq={newest('NEW.run_id')} WHERE seq=NEW.seq; END""")
+    # The common insert path does not have to read the message it just wrote.
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS qq_reply_insert AFTER INSERT ON messages
+        WHEN NEW.role='assistant' AND NEW.visible=1
+        BEGIN
+            UPDATE inbox SET qq_reply_seq=NEW.seq WHERE run_id=NEW.run_id AND source='qq'
+                AND (qq_reply_seq IS NULL OR qq_reply_seq<NEW.seq);
+        END""")
     for op, event, ref in (
-        ("insert", "INSERT", "NEW"), ("delete", "DELETE", "OLD"),
+        ("delete", "DELETE", "OLD"),
         ("show", "UPDATE OF visible,role,run_id,seq", "NEW"),
         ("hide", "UPDATE OF visible,role,run_id,seq", "OLD"),
     ):
