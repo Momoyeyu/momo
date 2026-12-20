@@ -111,6 +111,16 @@ func identity(_ name:String="java",_ title:String="Minecraft 1.21.1 - Singleplay
  minecraftBundle(name:name,title:title,executable:path,bundle:bundle)
 }
 precondition(identity()==javaGameIdentity)
+// macOS names the Java 8 application after its main class.
+for version in ["1.8.9", "1.12.2"] {
+ let title="Minecraft "+version
+ precondition(identity("Main",title,java,"net.java.openjdk.cmd")=="net.java.openjdk.cmd")
+ precondition(identity("Main",title,java,"")==nil)
+ precondition(identity("Main",title,java,"net.java.openjdk.cmd.other")==nil)
+ precondition(identity("Main",title,"/fixture/bin/Main","net.java.openjdk.cmd")==nil)
+}
+precondition(identity("Main","Minecraft Launcher",java,"net.java.openjdk.cmd")==nil)
+precondition(identity("Other","Minecraft 1.12.2",java,"net.java.openjdk.cmd")==nil)
 precondition(identity("Minecraft","Minecraft* 1.21.4 - 单人游戏")==javaGameIdentity)
 precondition(identity("Minecraft","Minecraft 1.21.1","/apps/Minecraft","com.mojang.minecraft")=="com.mojang.minecraft")
 precondition(identity("java","Minecraft 1.21.1",java,"org.openjdk.java")=="org.openjdk.java")

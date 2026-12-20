@@ -210,6 +210,9 @@ func minecraftBundle(name:String,title:String,executable:String,bundle:String)->
  let clientIDs=["com.mojang.minecraft","net.minecraft.client","com.mojang.minecraft.client"]
  let clientName=owner=="minecraft" || owner=="minecraft client"
  if path.lastPathComponent=="java" && path.deletingLastPathComponent().lastPathComponent=="bin" {
+  // Older AWT clients use the Java entry class as the window owner. Only
+  // accept that generic name with the matching OpenJDK command-line bundle.
+  if owner=="main" {return identifier=="net.java.openjdk.cmd" ? bundle : nil}
   guard owner=="java" || clientName else {return nil}
   if bundle.isEmpty {return javaGameIdentity}
   guard clientIDs.contains(identifier) || ["net.java.openjdk.","com.oracle.java.","org.openjdk.","org.eclipse.temurin."].contains(where:identifier.hasPrefix)
