@@ -1,0 +1,189 @@
+"""Proof of a picture is a local executor receipt, never a line of model text."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+from app.api import chat, meeting, onboarding
+from app.core import db, mcp, state
+from app.services import coordinator, intro, llm, memory, stage_activity as stage
+
+ACTOR = {"avatarId": "momo-k2", "revision": "local", "expressionState": {"name": None, "intensity": 0}}
+PRIVATE = "private-argument-keep-off-stage"
+
+
+def tool(name, arguments):
+    return {"type": "tool_calls", "calls": [{
+        "type": "function", "id": PRIVATE, "function": {"name": name, "arguments": json.dumps(arguments)}
+    }]}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    core = coordinator.Coordinator()
+    for module in (main, chat, meeting, onboarding, coordinator):
+        monkeypatch.setattr(module, "runtime", core)
+    config = state.load()
+    config["settings"]["llm"] = {"url": "https://example.test", "key": "synthetic", "model": "test"}
+    state.write_state(config)
+    with db.tx() as conn:
+        intro._save(conn, {"version": 1, "phase": "completed", "legacy": True, "languageConfirmed": True})
+    with TestClient(main.app) as api:
+        yield api
+
+
+def enter(client):
+    owner = {"clientId": "paper-owner"}
+    response = client.post("/api/meeting/enter", json=owner)
+    assert response.status_code == 200
+    return {**owner, "leaseId": response.json()["leaseId"]}, response.json()["roomMarks"]
+
+
+def invoke(client, owner, monkeypatch, name, args, **overrides):
+    def model(_config, messages, **kwargs):
+        if not any(row["role"] == "tool" for row in messages):
+            yield tool(name, args)
+            return
+        yield {"type": "text", "delta": "那就星期六吧。"}
+
+    monkeypatch.setattr(llm, "chat_stream", model)
+    body = {**owner, "text": "帮我看看。", "stageActivity": True, "presentation": ACTOR, **overrides}
+    response = client.post("/api/chat", json=body)
+    assert response.status_code == 200
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    assert events[-1]["t"] == "done", events
+    assert PRIVATE not in response.text
+    assert name not in response.text
+    return events
+
+
+def acknowledge(client, owner, events, outcome="completed"):
+    end = events[-1]
+    text = "".join(e["text"] for e in events if e["t"] == "sentence")
+    return client.post("/api/meeting/presentation", json={
+        **owner, "runId":end["runId"], "generation":end["generation"],
+        "token":end["presentationToken"], "text":text, "outcome":outcome,
+    })
+
+
+def test_pi_recall_is_live_but_the_first_mark_is_bound_to_the_display_receipt(client, monkeypatch):
+    owner, marks = enter(client)
+    assert marks == []
+    memory.add_memory(PRIVATE, pinned=True)
+    frames = invoke(client, owner, monkeypatch, "memory_search", {"query":PRIVATE})
+    assert frames[:2] == [stage.activity("recall", "started"), stage.activity("recall", "found")]
+    assert frames[2]["t"] == "sentence" and frames[2]["recalledPin"]
+    assert stage.souvenirs() == []
+    assert "stageProof" not in client.get("/api/meeting").text
+    assert acknowledge(client, {**owner,"leaseId":"invalid"}, frames).status_code == 409
+    assert stage.souvenirs() == []
+    result = acknowledge(client, owner, frames)
+    assert result.status_code == 200 and result.json()["newMarks"] == ["journal"]
+    assert acknowledge(client, owner, frames).status_code == 409
+    assert stage.souvenirs() == ["journal"]
+    assert client.post("/api/meeting/leave", json=owner).is_success
+    owner, marks = enter(client)
+    assert marks == ["journal"]
+    again = invoke(client, owner, monkeypatch, "memory_search", {"query":PRIVATE})
+    assert acknowledge(client, owner, again).json()["newMarks"] == []
+    history = client.get("/api/life/history")
+    assert history.is_success and "tool_activity" not in history.text and PRIVATE not in history.text
+
+
+def test_memory_write_has_no_visible_stamp_until_the_note_is_visible(client, monkeypatch):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "memory_add", {"content":PRIVATE})
+    assert frames[:2] == [stage.activity("note", "started"), stage.activity("note", "pending")]
+    assert memory.list_memories() == []
+    assert stage.souvenirs() == []
+    assert acknowledge(client, owner, frames).json()["newMarks"] == ["journal"]
+    assert memory.list_memories()[0]["content"] == PRIVATE
+
+
+@pytest.mark.parametrize("outcome", ["discarded","stopped"])
+def test_hidden_or_retired_presentation_cannot_award_anything(client, monkeypatch, outcome):
+    owner, _ = enter(client)
+    memory.add_memory(PRIVATE)
+    frames = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    assert acknowledge(client, owner, frames, outcome).is_success
+    assert stage.souvenirs() == []
+    assert client.post("/api/meeting/leave", json=owner).is_success
+    assert enter(client)[1] == []
+
+
+@pytest.mark.parametrize("overrides", [{"stageActivity":False},{"presentation":None}])
+def test_no_new_event_for_legacy_or_headless_clients(client, monkeypatch, overrides):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "common_time", {}, **overrides)
+    assert [e["t"] for e in frames] == ["sentence","done"]
+
+
+def test_real_settings_dispatch_and_its_write_receipt_are_separate(client, monkeypatch):
+    owner, _ = enter(client)
+    frames = invoke(client, owner, monkeypatch, "settings_update", {"avatarId":"momo-k2"})
+    assert [e["t"] for e in frames] == ["tool_activity","tool_activity","settings_changed","sentence","done"]
+    assert frames[1] == stage.activity("tune", "changed")
+    assert acknowledge(client, owner, frames).json()["newMarks"] == ["tune"]
+
+
+def test_search_miss_and_duplicate_add_are_not_successes(client, monkeypatch):
+    owner, _ = enter(client)
+    empty = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    assert empty[1] == stage.activity("recall","empty")
+    assert acknowledge(client, owner, empty).is_success
+    memory.add_memory(PRIVATE)
+    duplicate = invoke(client, owner, monkeypatch, "memory_add", {"content":PRIVATE})
+    assert duplicate[1] == stage.activity("note","failed")
+    assert acknowledge(client, owner, duplicate).is_success
+    assert stage.souvenirs() == []
+
+
+@pytest.mark.parametrize("name, kind, data, phase", [
+    ("minecraft_action","play",{"accepted":True,"task":{"state":"running"}},"pending"),
+    ("minecraft_action","play",{"accepted":False,"task":{"state":"completed"}},"failed"),
+    ("minecraft_action","play",{"task":{"state":"failed"}},"failed"),
+    ("minecraft_action","play",{"task":{"state":"completed"},"historical":True},"unconfirmed"),
+    ("computer_action","sight",{"executed":True,"verified":False},"unconfirmed"),
+    ("computer_observe","sight",{"ok":False, "pixelsFollow":True},"failed"),
+    ("common_time","clock",{"local_24h":"2026-12-20 12:01"},"returned"),
+    ("qq_send","letter",{"receipt":{"status":"unknown"}},"unconfirmed"),
+    ("qq_send","letter",{"receipt":{"status":"completed"}},"returned"),
+    ("settings_update","tune",{"ok":True},"returned"),
+    ("history_read","recall",{"messages":[]},"empty"),
+    ("unknown","tools",{"ok":True},"unconfirmed"),
+    ("unknown","tools",{"error":"pretend success"},"unconfirmed"),
+])
+def test_false_positives_have_no_durable_side_effect(name, kind, data, phase):
+    proof=stage.Proof()
+    assert stage.outcome(proof,name,kind,data,changed=False,mcp_ok=None)==phase
+    assert not proof.marks and not proof.wrote_note
+
+
+def test_mcp_text_cannot_fake_success(monkeypatch):
+    tools = mcp.ExtTools()
+    tools.add_source(mcp._Source("fixture","mock", [{"name":"example","inputSchema":{"type":"object"}}]),set())
+    for error in [True,False]:
+        monkeypatch.setattr(mcp.hub,"call_tool",lambda *a,**k:{"isError":error,"content":[{"type":"text","text":'{"ok":true}'}]})
+        with mcp.observe_call() as result:
+            assert tools.call("fixture_example", {}) == '{"ok":true}'
+        proof=stage.Proof()
+        status=stage.outcome(proof,"fixture_example","tools",{"ok":True},changed=False,mcp_ok=result[0])
+        assert status == ("failed" if error else "returned")
+        assert proof.marks == (set() if error else {"tools"})
+
+
+@pytest.mark.parametrize("kind, name", [("sight","screen_observe"),("play","computer_observe"),("play","minecraft_action")])
+def test_observations_record_only_the_family(kind, name):
+    proof=stage.Proof()
+    assert stage.outcome(proof,name,kind,{"pixelsFollow":True},changed=False,mcp_ok=None)=="returned"
+    assert proof.marks == {kind}
+    assert proof.confirm("invented",0)==[]
+    assert stage.souvenirs()==[]
+
+
+def test_a_restored_profile_can_only_supply_known_categories():
+    for value, expected in [("bad",[]), ('["tune","tune","foreign",{}]',["tune"]),('{"play":true}',[])]:
+        with db.tx() as conn:
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",("room.firsts.v1",value))
+        assert stage.souvenirs() == expected

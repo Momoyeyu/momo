@@ -10,7 +10,7 @@ from ..core.reply_boundaries import continuation_text
 from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
 from ..contracts.portraits import on_stage
-from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, vision
+from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, stage_activity, vision
 from .capability import TOOLS, builtin_names, run_call
 from .reply_presentation import ReplyPresenter
 from .run_context import CoordinationError, current_run
@@ -34,7 +34,7 @@ def _event_revoked(validate_event, *, refresh=False):
 def run_turn(
     text, presentation=None, first_meeting=False, *, run_id=None, source="meeting", external_message_id=None,
     audience="owner", retry_of=None, plugin_context=None, expected_generation=None, image_ids=None,
-    image_note=None, observation=None, validate_event=None,
+    image_note=None, observation=None, validate_event=None, stage_proof=None,
 ) -> Iterator[TurnEvent]:
     # ASGI may resume successive next() calls under different Context objects.
     # Bind privacy for each step, not across a suspended generator yield.
@@ -48,7 +48,7 @@ def run_turn(
     iterator = _run_turn(
         text, presentation, first_meeting, run_id=run_id, source=source, external_message_id=external_message_id,
         retry_of=retry_of, plugin_context=plugin_context, expected_generation=expected_generation, image_ids=image_ids,
-        image_note=image_note, speech=speech, observation=observation, validate_event=validate_event,
+        image_note=image_note, speech=speech, observation=observation, validate_event=validate_event, stage_proof=stage_proof,
     )
     sticker_previews = {}
     try:
@@ -81,6 +81,7 @@ def _run_turn(
     speech=None,
     observation=None,
     validate_event=None,
+    stage_proof=None,
 ) -> Iterator[TurnEvent]:
     """一回合：yield 增量/错误事件（结束即返回）。流程见 services/turn.py。"""
     gen = checkpoint.generation() if expected_generation is None else expected_generation
@@ -146,6 +147,7 @@ def _run_turn(
                 observation_only=observation is not None and not game_event, game_event=game_event,
                 validate_event=validate_event, player_text=model_text.strip() if local_chat else "", player_images=bool(image_ids),
                 naming=expects_name and observation is None and onboarding.pending_name(at),
+                stage_proof=stage_proof if local_chat and on_stage(presentation) else None,
             ):
                 if event['t'] == 'sentence' and event.get('text'):
                     spoken = True
@@ -194,7 +196,7 @@ def react(
     at: str,
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
-    player_text="", player_images=False, naming=False,
+    player_text="", player_images=False, naming=False, stage_proof: stage_activity.Proof | None = None,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
     import copy
@@ -277,6 +279,7 @@ def react(
     stream_local = False
     filtered = False
     settings_events = []
+    stage_events = []
     refresh_preferences = False
 
     def delta(text):
@@ -476,7 +479,18 @@ def react(
         # package binding and returns an unavailable receipt to Pi.
         if projection is not None and not name.startswith("mod_settings_") and bindings.get(name) != projection:
             raise llm.LlmError("Mismatched Pi extension binding")
-        with (memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
+        kind = None
+        if stage_proof is not None and runtime.owns_local_run(rid):
+            kind = stage_activity.category(name, extension=bindings.get(name, "").startswith("mcp."),
+                                           game_window=game_generation is not None)
+        if kind:
+            # No transaction, ContextVar token or dispatch lock spans an SSE yield.
+            yield stage_activity.activity(kind, "started")
+            if (not runtime.owns_local_run(rid) or cancelled(refresh=True)
+                    or name in computer_tools.NAMES and window_scope_changed()):
+                raise llm.LlmError("cancelled")
+        with (mcp.observe_call() if kind == "tools" else nullcontext() as mcp_status,
+              memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
               minecraft_targets.projected_targets(targets),
               preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append,
@@ -486,6 +500,10 @@ def react(
             content = json.loads(result["content"])
         except (TypeError, ValueError):
             content = None
+        if kind and runtime.owns_local_run(rid) and not cancelled():
+            phase = stage_activity.outcome(stage_proof, name, kind, content,
+                                           changed=bool(settings_events), mcp_ok=mcp_status[0] if mcp_status else None)
+            stage_events.append(stage_activity.activity(kind, phase))
         if isinstance(content, dict):
             if qq_progress and qq_progress.advanced(name, args, content):
                 round_limit += 1
@@ -534,7 +552,10 @@ def react(
                                    not released and not presenter.interrupted and not cancelled(refresh=True))
                         run.send("result", id=request_id, result={"allowed":allowed})
                     elif method == "tool":
-                        run.send("result", id=request_id, result=dispatch(params["call"],params.get("projection")))
+                        result = yield from dispatch(params["call"], params.get("projection"))
+                        run.send("result", id=request_id, result=result)
+                        yield from stage_events
+                        stage_events.clear()
                         for event in settings_events:
                             patch = event["patch"]
                             general = patch.get("general", {})

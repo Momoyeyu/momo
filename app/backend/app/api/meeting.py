@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from ..services.coordinator import runtime, CoordinationError
-from ..services import checkpoint, memory, pi_transport, tts_sessions
+from ..services import checkpoint, memory, pi_transport, stage_activity, tts_sessions
 
 router = APIRouter()
 
@@ -25,6 +25,7 @@ def require(client, lease):
 def enter(body: LeaseIn):
     try:
         result = runtime.enter(body.clientId, body.leaseId, restore=body.restore)
+        result["roomMarks"] = stage_activity.souvenirs()
         pi_transport.prewarm()
         tts_sessions.sessions.wake()
         return result
@@ -117,6 +118,9 @@ def presentation(body: PresentationAckIn):
             result = runtime.complete_presentation(body.clientId, body.leaseId, body.runId, body.token, body.generation, body.outcome)
         except CoordinationError as error:
             raise HTTPException(409, str(error)) from error
+        proof = item.get("stageProof")
+        if body.outcome == "completed" and body.text and proof and item.get("kind") != "replay":
+            result["newMarks"] = proof.confirm(body.runId, body.generation)
     memory.schedule_index()
     return result
 

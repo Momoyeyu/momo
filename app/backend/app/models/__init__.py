@@ -269,6 +269,16 @@ class SentenceEvent(TypedDict):
     recalledPin: NotRequired[bool]
 
 
+StageKind = Literal["recall", "note", "clock", "sight", "tune", "tools", "letter", "play"]
+StagePhase = Literal["started", "returned", "changed", "found", "empty", "failed", "pending", "unconfirmed"]
+
+
+class StageActivity(TypedDict):
+    t: Literal["tool_activity"]
+    kind: StageKind
+    phase: StagePhase
+
+
 class ReplyBoundaryFallback(TypedDict):
     """Private QQ event. A malformed model marker invalidates the grouping hints."""
 
@@ -296,5 +306,5 @@ class SettingsChangedEvent(TypedDict):
 
 
 #: agent 层产出的事件（done 由 api 层在回合成功后追加）。
-TurnEvent = SentenceEvent | ErrorEvent | ReplyBoundaryFallback | SettingsChangedEvent
-SseEvent = SentenceEvent | ErrorEvent | DoneEvent | SettingsChangedEvent
+TurnEvent = StageActivity | SentenceEvent | ErrorEvent | ReplyBoundaryFallback | SettingsChangedEvent
+SseEvent = StageActivity | SentenceEvent | ErrorEvent | DoneEvent | SettingsChangedEvent

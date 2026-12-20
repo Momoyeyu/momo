@@ -18,7 +18,7 @@ from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from anyio import CancelScope
 from pydantic import BaseModel, Field, ConfigDict
 
-from ..services import memory, turn, onboarding, vision
+from ..services import memory, turn, onboarding, vision, stage_activity
 from ..models import SseEvent
 from ..contracts.portraits import Face, PortraitId
 from ..services.coordinator import runtime, CoordinationError, current_run
@@ -64,6 +64,7 @@ class ChatIn(BaseModel):
     images: list[str] = Field(default_factory=list, max_length=4)
     firstMeeting: bool = False
     presentation: PresentationIn | None = None
+    stageActivity: bool = Field(default=False, strict=True)
     clientId: str | None = Field(default=None, max_length=128)
     leaseId: str | None = Field(default=None, max_length=128)
     messageId: str | None = Field(default=None, max_length=128)
@@ -96,6 +97,7 @@ class ScreenReactionIn(BaseModel):
     leaseId: str
     messageId: str | None = Field(default=None, max_length=128)
     presentation: PresentationIn | None = None
+    stageActivity: bool = Field(default=False, strict=True)
 
 
 @router.post("/api/chat/screen-reaction")
@@ -107,7 +109,7 @@ def screen_reaction(req: ScreenReactionIn) -> StreamingResponse:
         raise HTTPException(409, str(error)) from error
     if observation is None:
         return StreamingResponse(iter([_sse({"t":"done", "suppressed":True})]), media_type="text/event-stream")
-    return _chat(ChatIn(clientId=req.clientId, leaseId=req.leaseId, messageId=req.messageId, presentation=req.presentation), observation=observation)
+    return _chat(ChatIn(clientId=req.clientId, leaseId=req.leaseId, messageId=req.messageId, presentation=req.presentation, stageActivity=req.stageActivity), observation=observation)
 
 
 @router.post("/api/chat/minecraft-decision")
@@ -116,7 +118,7 @@ def minecraft_decision(req: ScreenReactionIn) -> StreamingResponse:
     try: observation=minecraft.claim_decision(req.generation,req.clientId,req.leaseId)
     except (MinecraftError,CoordinationError,vision.VisionError) as error:raise HTTPException(409,str(error)) from error
     if observation is None:return StreamingResponse(iter([_sse({"t":"done","suppressed":True})]),media_type="text/event-stream")
-    return _chat(ChatIn(clientId=req.clientId,leaseId=req.leaseId,messageId=req.messageId,presentation=req.presentation),observation=observation)
+    return _chat(ChatIn(clientId=req.clientId,leaseId=req.leaseId,messageId=req.messageId,presentation=req.presentation,stageActivity=req.stageActivity),observation=observation)
 
 
 def _chat(req: ChatIn, observation=None) -> StreamingResponse:
@@ -150,6 +152,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
 
     def stream() -> Iterator[str]:
         pin_search = memory.PinSearch() if observation is None else None
+        proof = stage_activity.Proof() if req.stageActivity and req.presentation else None
         errored = False
         iterator = None
         presentation_token = None
@@ -179,6 +182,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         run_id=inbox["run_id"],
                         observation=observed,
                         validate_event=validate_event,
+                        stage_proof=proof,
                     )
                 )
                 while True:
@@ -220,6 +224,12 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                     token=current_run.set(inbox['run_id'])
                     try:validate_event(refresh=True)
                     finally:current_run.reset(token)
+                if proof and not errored and presentation_token and (proof.marks or proof.wrote_note):
+                    with runtime.condition:
+                        item = runtime.presentation_item(presentation_token, "discarded")
+                        if (item and item.get("runId") == inbox["run_id"] and item.get("token") == presentation_token
+                                and item.get("leaseId") == req.leaseId and runtime.owns_local_run(inbox["run_id"])):
+                            item["stageProof"] = proof
                 generated = True
         except Exception as e:  # 兜底：agent 未捕获的异常也走 error 事件
             errored = True

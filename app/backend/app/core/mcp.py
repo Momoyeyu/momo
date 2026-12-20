@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+from contextvars import ContextVar
 from pathlib import Path
 import re
 import shlex
@@ -97,6 +98,20 @@ class _Source:
         self.fingerprint = fingerprint
 
 
+_call_status = ContextVar("mcp_call_status", default=None)
+
+
+@contextlib.contextmanager
+def observe_call():
+    """One scoped result bit, independent of the server's free-form text."""
+    result = []
+    token = _call_status.set(result)
+    try:
+        yield result
+    finally:
+        _call_status.reset(token)
+
+
 class ExtTools:
     def __init__(self):
         self.decls = []
@@ -131,10 +146,15 @@ class ExtTools:
             return f"未知工具：{name}"
         try:
             plugin_id, original_name, fingerprint = route
-            return result_text(
-                hub.call_tool(plugin_id, original_name, args, fingerprint=fingerprint)
-            )
+            result = hub.call_tool(plugin_id, original_name, args, fingerprint=fingerprint)
+            text = result_text(result)
+            if (status := _call_status.get()) is not None:
+                error = _field(result, "isError", _field(result, "is_error", False))
+                status.append(error is False and isinstance(_field(result, "content"), list))
+            return text
         except Exception:
+            if (status := _call_status.get()) is not None:
+                status.append(False)
             # Provider errors can contain headers, URLs, keys or private content.
             return "工具执行失败：当前工具不可用或授权已失效。"
 

@@ -139,6 +139,11 @@ export interface components {
             messageId?: string | null;
             presentation?: components["schemas"]["PresentationIn"] | null;
             /**
+             * Stageactivity
+             * @default false
+             */
+            stageActivity: boolean;
+            /**
              * Text
              * @default
              */
@@ -664,6 +669,11 @@ export interface components {
             /** Messageid */
             messageId?: string | null;
             presentation?: components["schemas"]["PresentationIn"] | null;
+            /**
+             * Stageactivity
+             * @default false
+             */
+            stageActivity: boolean;
         };
         /** Settings */
         Settings: {

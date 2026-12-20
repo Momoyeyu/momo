@@ -460,6 +460,11 @@
               }
             ]
           },
+          "stageActivity": {
+            "default": false,
+            "title": "Stageactivity",
+            "type": "boolean"
+          },
           "text": {
             "default": "",
             "maxLength": 65536,
@@ -1955,6 +1960,11 @@
                 "type": "null"
               }
             ]
+          },
+          "stageActivity": {
+            "default": false,
+            "title": "Stageactivity",
+            "type": "boolean"
           }
         },
         "required": [
