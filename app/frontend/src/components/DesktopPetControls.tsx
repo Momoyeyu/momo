@@ -4,7 +4,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useT} from '../i18n';
 import {useDesktopWindow,setDesktopMode,setDesktopClickThrough} from '../services/desktopWindow';
 import {useActivities} from '../services/extensionActivities';
-import {useMinecraftControlGeneration} from '../services/minecraftClient';
+import {readMinecraftStatus,useGameWindowActive,useMinecraftControlGeneration,watchSharedGameWindow} from '../services/minecraftClient';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import MinecraftPetActivity from '../features/minecraft/MinecraftPetActivity';
@@ -14,6 +14,13 @@ type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void
 export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic}:Props){
  const t=useT(),state=useDesktopWindow(),enabled=useActivities();
  const gameGeneration=useMinecraftControlGeneration(),playing=enabled.minecraft&&gameGeneration!==null;
+ const sharingWindow=useGameWindowActive();
+ useEffect(()=>{
+  if(!enabled.gameWindow||enabled.minecraft)return;
+  if(sharingWindow)return watchSharedGameWindow();
+  // A restored pet may already own a window without a Fabric decision watcher.
+  if(state.mode==='pet')void readMinecraftStatus().catch(()=>{});
+ },[state.mode,enabled.gameWindow,enabled.minecraft,sharingWindow]);
  useScene('game',playing && state.mode==='pet');
  const [host,setHost]=useState<HTMLElement|null>(null);
  useLayoutEffect(()=>setHost(document.getElementById('desktop-controls-host')),[]);
@@ -45,7 +52,7 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    <div className="tb-side">
     <Button className="tb tb-framing tip" aria-label={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip-detail={t('desktop.drag')} onClick={onFrame}><Icon name={closeUp?'frameFull':'frameClose'}/></Button>
     <ProactiveResponseToggle/>
-    <MinecraftPetActivity playing={playing}/>
+    <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
     <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')} data-tip={t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
     <Button className={`tb tip${!collapsed?' is-active':''}`} aria-expanded={!collapsed} aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} data-tip={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} onClick={onDialog}><Icon name="message"/></Button>
     <Button className={`tb tip${state.clickThrough?' is-active':''}`} aria-pressed={state.clickThrough} aria-label={t('desktop.clickThrough')} data-tip={t('desktop.clickThrough')} data-tip-detail={t('desktop.clickThroughHint')} disabled={busy} onClick={()=>void run(()=>setDesktopClickThrough(!state.clickThrough))}><Icon name="pointer"/></Button>

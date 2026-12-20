@@ -12,7 +12,7 @@ from ..core.plugin_host import HostError
 from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
-NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED'])
+NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED'])
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
@@ -176,13 +176,13 @@ def capture_budget(call,max_edge=1536):
     name=function.get('name')
     if name not in {'computer_observe','screen_observe','minecraft_action'}:return []
     if name=='computer_observe':
-        from .native_control import observation_command
+        from .native_control import native_control, observation_command
         try:
             raw=function.get('arguments') or '{}'
             command=observation_command(raw if isinstance(raw,dict) else json.loads(raw))
         except (ValueError,TypeError,AttributeError):return []
         if command.get('view')=='status':return []
-        if command.get('view','window')!='window':max_edge=512
+        if command.get('view','overview' if native_control.game_status() else 'window')!='window':max_edge=512
     if name=='minecraft_action':
         try:
             raw=function.get('arguments') or '{}'
@@ -393,6 +393,12 @@ def declarations(source='meeting'):
     from .native_control import native_control
     from .activities import snapshot
     enabled = snapshot()['enabled']
+    game=native_control.game_status()
+    if game:
+        from . import game_window
+        if enabled.get('computer') and not minecraft.binding:
+            game_window.declare(add,'game.move' in game['permissions'])
+        return rows
     visit = computer.pet_visit() if native_desktop() else None
     companion_only = bool(visit and not visit.observation)
     if not minecraft.binding and not companion_only and (enabled.get('computer',False) or enabled.get('browser',False)):
@@ -447,6 +453,11 @@ def execute(name,args):
     if name not in NAMES: return None
     game_dispatch=None
     try:
+        from .native_control import native_control, observation_command
+        from . import game_window
+        game=native_control.game_status()
+        if game and name not in ('computer_observe','computer_action','computer_release'):
+            raise ValueError('Application grant changed')
         if name == 'minecraft_action' and args.get('action') == 'stop':
             require_local(allow_focus=True)
             from .minecraft import minecraft
@@ -459,7 +470,7 @@ def execute(name,args):
         from .computer import computer
         from .app_permissions import native_desktop
         visit = computer.pet_visit() if native_desktop() else None
-        if visit and not visit.observation and name in {'screen_observe','computer_request','computer_observe','computer_action','computer_targets'}:
+        if not game and visit and not visit.observation and name in {'screen_observe','computer_request','computer_observe','computer_action','computer_targets'}:
             raise ValueError('computer.paused')
         if name == 'computer_targets':
             from .activities import snapshot
@@ -474,24 +485,24 @@ def execute(name,args):
             plugin = args.get('plugin') or (native_control.plugin if native_control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser'))
             result=native_control.start(args['windowId'],args['ownerPid'],args['permissions'],None,None,plugin)
         elif name == 'computer_release':
-            from .native_control import native_control
-            generation = native_control.generation
+            generation = game['generation'] if game else native_control.generation
             try:
-                result = native_control.stop('momo_released_window')
+                result = native_control.stop('momo_released_window',game_generation=generation if game else None)
             finally:
                 # The local grant ends even if the native stop acknowledgement is lost.
                 _discard_window_capture(native_control, generation)
         elif name in ('computer_observe','computer_action'):
-            from .native_control import native_control, observation_command
-            generation=native_control.generation
+            generation=game['generation'] if game else native_control.generation
             if name=='computer_observe':
                 native_control.retire_input()
                 discard_observation()
-                command=observation_command(args)
+                command=observation_command({'view':'overview',**args} if game else args)
                 # RequestBudget may have admitted only a smaller window. Limit
                 # native PNG transfer as well as the final provider image.
                 if command.get('view','window')=='window' and observation._capture_edge.get()<1536:
                     command['maxEdge']=observation._capture_edge.get()
+            elif game:
+                command=game_window.pulse(args)
             else:
                 if (args.get('action') not in ('click','scroll','type','key','focus')
                         or set(args)-{'action','version','x','y','text','key','delta'}):
@@ -518,6 +529,8 @@ def execute(name,args):
                         discard_observation()
                         raise
                     result['pixelsFollow']=True
+                if game:
+                    result=game_window.receipt(result)
         elif name == 'screen_observe':
             from .native_control import native_control
             native_control.retire_input(desktop=True)
@@ -664,6 +677,8 @@ def execute(name,args):
                         'Local active owner run required':'LOCAL_OWNER_RUN_REQUIRED',
                         'Application attention unavailable':'APPLICATION_ATTENTION_UNAVAILABLE',
                         'Interaction not granted':'INTERACTION_NOT_GRANTED',
+                        'Invalid game action':'ACTION_DENIED',
+                        'Game input interrupted':'GAME_INPUT_INTERRUPTED',
                         'vision.disabled':'VISION_DISABLED',
                         'computer.paused':'OBSERVATION_PAUSED',
                         'computer.revoked':'REVOKED',

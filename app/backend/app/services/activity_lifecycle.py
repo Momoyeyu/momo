@@ -18,6 +18,7 @@ class Controller:
     revoke: Callable[[str], None] | None = None
     reload: Callable[[], None] | None = None
     scope: Callable[[], str] | None = None
+    window_only: Callable[[], bool] | None = None
 
 
 _controllers: dict[Activity, Controller] = {}
@@ -31,6 +32,12 @@ def register(name: Activity, controller: Controller) -> None:
 
 def occupied(*names: Activity) -> bool:
     return any(name in _controllers and _controllers[name].busy() for name in names)
+
+
+def game_window_active() -> bool:
+    """A limited window grant excludes full desktop and browsing until stopped."""
+    native = _controllers.get("native")
+    return bool(native and native.window_only and native.window_only())
 
 
 def disable(name: Activity) -> None:

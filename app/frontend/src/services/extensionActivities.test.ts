@@ -1,13 +1,27 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { webRequest, type Address } from "../../../contracts/commands";
 import { apiJson } from "./http";
-import { activitySupported, setActivityEnabled } from "./extensionActivities";
+import { activitySupported, gameWindowAvailable, refreshActivities, setActivityEnabled } from "./extensionActivities";
 
 vi.mock("./http", async (original) => ({
   ...(await original<typeof import("./http")>()),
   apiJson: vi.fn(),
 }));
-afterEach(() => vi.resetAllMocks());
+afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
+
+it("requires an explicit desktop window capability and drops it on old service responses", async () => {
+  const enabled = { computer: false, browser: false, minecraft: false };
+  vi.mocked(apiJson).mockResolvedValue({ enabled, gameWindow: true });
+  vi.stubGlobal("window", {});
+  await refreshActivities();
+  expect(gameWindowAvailable()).toBe(false);
+  vi.stubGlobal("window", { momoDesktop: {} });
+  await refreshActivities();
+  expect(gameWindowAvailable()).toBe(true);
+  vi.mocked(apiJson).mockResolvedValue({ enabled });
+  await refreshActivities();
+  expect(gameWindowAvailable()).toBe(false);
+});
 
 it.each([true, false])(
   "re-reads activity support after a configuration request (success=%s)",

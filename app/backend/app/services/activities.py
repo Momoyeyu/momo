@@ -38,7 +38,8 @@ def snapshot():
                           else data.get(key, True) is True) and supported(key)
                     for key in IDS
                 },
-                'supported': {key: supported(key) for key in IDS}}
+                'supported': {key: supported(key) for key in IDS},
+                **({'gameWindow':True} if native_desktop() else {})}
 
 
 def require_enabled(key):

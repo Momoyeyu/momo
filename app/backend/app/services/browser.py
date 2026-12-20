@@ -41,7 +41,8 @@ class Browser:
         if not runtime.started or runtime.mode != 'meeting' or runtime.focus or runtime.restoring or runtime.interrupt_hold:
             raise BrowserError('Browser attention unavailable')
         other_presentation = runtime.presentation and (client is not None or runtime.presentation.get('runId') != run_id)
-        if (runtime.active and client is not None) or other_presentation or activity_lifecycle.occupied("computer", "minecraft"):
+        if ((runtime.active and client is not None) or other_presentation or activity_lifecycle.occupied("computer", "minecraft")
+                or activity_lifecycle.game_window_active()):
             raise BrowserError('Another activity owns attention')
         cfg = state.load()['settings']['llm']
         vision.require_enabled(cfg)

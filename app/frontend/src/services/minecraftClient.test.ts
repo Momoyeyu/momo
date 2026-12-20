@@ -89,6 +89,39 @@ it("a pre-mutation in-flight response cannot overwrite the fresh state", async (
   expect(client.minecraftSnapshot()?.active).toBe(false);
 });
 
+it("keeps the window stop control fresh without extra panel reads or polling after sharing ends", async () => {
+  vi.useFakeTimers();
+  const client = await import("./minecraftClient");
+  request.mockResolvedValue({ active: true, mode: "window", permissions: ["game.observe"] });
+  await client.readMinecraftStatus();
+  const dispose = client.watchSharedGameWindow();
+  for (let second = 1; second <= 15; second++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    if (second % 3 === 1) await client.readMinecraftStatus();
+  }
+  expect(request).toHaveBeenCalledTimes(6);
+  request.mockResolvedValue({ active: false });
+  await vi.advanceTimersByTimeAsync(30000);
+  expect(request).toHaveBeenCalledTimes(7);
+  expect(client.gameWindowActive()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+  dispose();
+});
+
+it("disposing a shared window watcher aborts its own status read and releases its timer", async () => {
+  vi.useFakeTimers();
+  const client = await import("./minecraftClient");
+  request.mockResolvedValueOnce({ active: true, mode: "window" }).mockImplementationOnce(() => new Promise(() => {}));
+  await client.readMinecraftStatus();
+  const dispose = client.watchSharedGameWindow();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(request).toHaveBeenCalledTimes(2);
+  dispose();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(request.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("bounds a shared request and never publishes a late value even before the next read", async () => {
   vi.useFakeTimers();
   const client = await import("./minecraftClient");

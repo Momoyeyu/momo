@@ -23,6 +23,20 @@
 .chat-game-activity .icon-btn{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:6px;border:none;border-radius:6px;background:transparent;color:var(--text-dim);cursor:pointer}
 .chat-game-activity .icon-btn:hover{color:var(--accent);background:var(--accent-soft)}
 .chat-game-activity .icon-btn svg{width:16px;height:16px}
+.minecraft-modes{display:flex;gap:4px;padding:4px;border-radius:var(--r-md);background:var(--input-bg)}
+.minecraft-modes button.ghost{flex:1;min-width:0;font-size:12px;line-height:1.4;letter-spacing:normal;padding:7px 4px;border-color:transparent;color:var(--text-dim)}
+.minecraft-modes button[aria-pressed=true]{border-color:var(--line-strong);background:var(--panel);color:var(--accent)}
+.minecraft-window{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0;--select-width:100%;font-size:13px;line-height:1.55}
+.minecraft-window p{margin:0;color:var(--text-dim)}
+.minecraft-window>button,.minecraft-window-control,.minecraft-window-access{display:flex;align-items:center;gap:8px}
+.minecraft-window>button{justify-content:center}
+.minecraft-window-control{justify-content:space-between}
+.minecraft-window-access{color:var(--accent)}
+.minecraft-window svg{flex-shrink:0}
+.minecraft-window-title{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.minecraft-window .extension-detail-actions{padding-top:0}
+.minecraft-window .extension-detail-actions button{padding-inline:12px}
+.minecraft-install>.extension-detail-notice{padding-top:12px}
 .extension-modal-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .extension-modal-heading h3{margin:0}
 .extension-modal .browser-preview{max-height:280px;object-fit:contain}

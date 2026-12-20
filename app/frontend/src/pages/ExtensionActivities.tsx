@@ -5,9 +5,9 @@ import {useActivities} from '../services/extensionActivities';
 
 /** Game control stays available independently of desktop access. */
 export default function ExtensionActivities() {
- const {minecraft} = useActivities();
+ const {minecraft, gameWindow} = useActivities();
  return <>
-  {desktopWindowAvailable() && <DesktopPetEntry/>}
-  {minecraft && <MinecraftChatActivity/>}
+  {desktopWindowAvailable() && <DesktopPetEntry gameWindow={gameWindow}/>}
+  {(minecraft || gameWindow) && <MinecraftChatActivity/>}
  </>;
 }

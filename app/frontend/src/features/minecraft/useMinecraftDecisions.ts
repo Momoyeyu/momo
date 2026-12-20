@@ -62,7 +62,7 @@ export function watchMinecraftDecisions(sendDecision: (generation: number) => vo
       }
       wake = undefined;
       const current = meetingSnapshot().attention;
-      if (!game.active || !game.autonomous || game.paused || !game.decisionNeeded || current.focus) return;
+      if (game.mode === "window" || !game.active || !game.autonomous || game.paused || !game.decisionNeeded || current.focus) return;
       if (current.busy) {
         waitingForIdle = true;
         wake = expected;
