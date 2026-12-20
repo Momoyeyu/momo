@@ -7,7 +7,7 @@ import ProductClosing from './ProductClosing.vue'
 import ProductSoundtrack from './ProductSoundtrack.vue'
 import { copy, localePath } from './product-copy.mjs'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { helpLinks } from './product-content.mjs'
+import { guidePath, helpLinks, pageLocale } from './product-content.mjs'
 import { clamp, meetingFrame } from './meeting-motion.mjs'
 import { createMeetingPixels } from './meeting-pixels.mjs'
 import { createScrollFollow } from './scroll-follow.mjs'
@@ -16,10 +16,10 @@ import { sceneProgress as sceneBeat } from './scroll-beats.mjs'
 const creditsOpen = ref(false)
 const active = ref(0)
 const { page } = useData()
-const locale = computed<'zh' | 'en' | 'ja'>(() => page.value.relativePath.startsWith('en/') ? 'en' : page.value.relativePath.startsWith('ja/') ? 'ja' : 'zh')
+const locale = computed(() => pageLocale(page.value.relativePath))
 const t = computed(() => copy[locale.value])
 const themes = computed(() => t.value.themes)
-const helpHref = (key: keyof typeof helpLinks) => withBase(helpLinks[key]) + (locale.value === 'zh' ? '' : `?lang=${locale.value}`)
+const helpHref = (key: keyof typeof helpLinks) => withBase(guidePath(locale.value, helpLinks[key]))
 const deck = ref<HTMLElement>()
 const runway = ref<HTMLElement>()
 const scene = ref<HTMLElement>()
@@ -35,8 +35,8 @@ const pageHidden = ref(false)
 const sceneProgress = ref(0)
 const sceneCopy = computed(() => ({
   zh: { skip: '直接看对话示例', scroll: '向下，走近一点', title: '先从一句「你好」开始。', body: '打字，或打开麦克风。她用表情和动作回应，聊过的小事，也可以留到下次。' },
-  en: { skip: 'Go to the conversation', scroll: 'Scroll a little closer', title: 'Start with a simple hello.', body: 'Type, or speak into your microphone. See her respond through expressions and motion. Keep little things for your next conversation.' },
-  ja: { skip: '会話を見る', scroll: 'スクロールして、もう少し近くへ', title: 'まずは、「こんにちは」から。', body: '文字でも、マイクでも。表情や動きで返事が届き、話した小さなことを、次の会話へ残せます。' },
+  en: { skip: 'Go to the conversation', scroll: 'Scroll a little closer', title: 'Start with a simple hello.', body: 'Type or use your mic. Watch her face when you mention something she wrote down.' },
+  ja: { skip: '会話を見る', scroll: 'スクロールして、もう少し近くへ', title: 'まずは、「こんにちは」から。', body: '文字でも、マイクでも。メモ帳に書いた約束を思い出したときの顔、見てみて。' },
 }[locale.value]))
 let sceneObserver: IntersectionObserver | undefined
 let resizeObserver: ResizeObserver | undefined
@@ -131,6 +131,14 @@ const video = ref<HTMLVideoElement>()
 const dragging = ref(false)
 const playing = ref(false)
 const hasSource = ref(false)
+// Match the dialogue and phone shots in the silent 20.25 s preview. Use media
+// time so pausing, seeking or switching languages never starts a second clock.
+const captionStarts = [0, 3.4, 7.2, 10.2, 14, 16.3]
+const captionIndex = ref(1) // The poster shows momo's first reply.
+function syncCaption() {
+  const seconds = video.value?.currentTime ?? 0
+  captionIndex.value = captionStarts.findLastIndex(start => seconds >= start)
+}
 // Only a deliberate visit to the animated landing can auto-play. On
 // static layouts the poster may be visible before the first interaction.
 const playback = ref<'automatic' | 'play' | 'pause'>('automatic')
@@ -294,14 +302,19 @@ onBeforeUnmount(() => {
             :aria-hidden="active !== 0" :inert="active !== 0" :aria-label="themes[0]">
             <div class="photo-mount">
               <video ref="video" data-testid="hero-video" :poster="withBase('/media/first-meeting.png')"
-                preload="none" muted loop playsinline :aria-label="t.video"
+                preload="none" muted loop playsinline :aria-label="t.video" aria-describedby="film-lines"
+                @timeupdate="syncCaption" @seeked="syncCaption" @loadeddata="syncCaption"
                 @play="playing = true" @pause="playing = false" @error="playback = 'pause'; playing = false" />
             </div>
             <div class="photo-caption">
-              <span>{{ t.caption }}</span>
+              <div class="film-label">
+                <span>{{ t.caption }}</span>
+                <span aria-hidden="true" data-testid="clip-subtitle">{{ t.clip[captionIndex] }}</span>
+              </div>
+              <span id="film-lines" hidden>{{ t.clip.join(' ') }}</span>
               <UiButton variant="bare" class="video-toggle" data-testid="video-toggle"
                 :aria-label="playing ? t.pause : t.play" @click="toggleVideo">
-                <span aria-hidden="true">{{ playing ? 'Ⅱ' : '▷' }}</span>{{ playing ? t.paused : t.play }}
+                <span aria-hidden="true">{{ playing ? 'Ⅱ' : '▷' }}</span>{{ playing ? t.paused : t.playShort }}
               </UiButton>
             </div>
           </article>

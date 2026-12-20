@@ -10,7 +10,7 @@
 </p>
 <p align="center">
   <a href="https://momoyeyu.github.io/momo/en/">Meet momo</a> ·
-  <a href="docs/usage/getting-started.md">Start guide</a> ·
+  <a href="docs/usage/en/getting-started.md">Start guide</a> ·
   <a href="https://github.com/Momoyeyu/momo/releases">Release status</a> ·
   <a href="CONTRIBUTING.md">Join in</a> ·
   <a href="https://momoyeyu.github.io/momo-ui/">momo-ui</a>
@@ -21,18 +21,20 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
 </p>
 
-The current desktop source includes continuous settings in English, Chinese, and Japanese. Use Settings → Customize → Mod library to install QQ or the optional Minecraft Fabric integration, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under Actions. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.0)
+The desktop preview has a single scrolling Settings page in English, Chinese and Japanese. Use Settings → Customize → Mods to install QQ or the optional Minecraft Fabric integration, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under App access. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases)
 
-## Start with “How was your day?”
+## Her name was in the code. Your story is still unwritten.
 
-You do not need a perfect question. Tell momo about your day, hear what she has to say, and watch her expressions and movements respond. When you return, your name, preferences, and little things you discussed can stay in memory.
+There’s a paper heart on the title screen. Follow the dots around its edge and you’ll find four letters. momo.
 
-momo has a consistent core personality, with room for shared experiences. We want to make a game you can settle into: revisit conversations, keep saves, change your settings, and decide what is worth remembering.
+She knows she’s a program. The first time you meet, she asks something no one could have written into her code. What should she call you?
+
+Tell her about your day, leave her a corner of your desktop or tackle a small task together. Once you close the game, only you can tell her what happened next.
 
 <p align="center">
   <a href="https://momoyeyu.github.io/momo/en/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="In her room at night, momo remembers a promise to see the sea on Saturday."></a>
 </p>
-<p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch real silent footage and turn through a few moments together</a></p>
+<p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch the silent demo and explore a few moments together</a></p>
 
 <sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release has different artwork. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
 
@@ -41,10 +43,10 @@ momo has a consistent core personality, with room for shared experiences. We wan
 | Experience | Available now |
 | --- | --- |
 | **A first hello** | An opening greeting, a question about your name, and your own conversations from there. |
-| **Text or microphone** | Type or speak; speech recognition comes with the app. |
+| **Text or microphone** | Type or speak. Speech recognition is built in. |
 | **A face that responds** | Watch her lean in, blush, or hold up a letter. Connect a speech service to hear her voice. |
 | **Memories you can shape** | View, edit, or delete memories, including little things she gets wrong. |
-| **Keep it, or take it with you** | Conversation history, saves, and data export / import for records you can restore. |
+| **History and backups** | Look up the exact words in History. Export a backup to pick up on another computer. |
 | **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
 | **Play Minecraft together** | On macOS, select your running Minecraft Java window from the gamepad in chat and ask “What’s ahead?” No mod is required. Sharing starts in view-only mode. You can also allow brief steps, jumps and turns. |
 
@@ -58,24 +60,24 @@ More natural long-term companionship, with shared experiences making a finer dif
 
 Desktop builds were tested on Apple Silicon macOS, Windows 11 x64, and Linux Mint 22.3 x64. macOS requires version 14 or later and uses a local development signature without Apple notarization. The Linux build was tested with glibc 2.39. See the release notes for setup and checksums, or the [development guide](docs/development/migration.md) for source builds.
 
-Once you have a preview build, start with three small things:
+In the desktop preview, your first meeting goes like this.
 
-1. Add a compatible conversation service URL, API key, and model in settings, then test the connection.
-2. Say hello through text or your microphone. Text chat does not require a speech synthesis deployment.
-3. If you want spoken replies, connect optional TTS and supply a reference recording you have the right to use, with its transcript.
+1. In **Settings → Models**, enter the URL and model name for a chat service that supports tool calls. Add a key if required, then test the connection.
+2. Go back to the title screen and select **Start**. Tell momo what to call you. Follow the guide to **Settings → Data**, check the new memory and pin it.
+3. Return to the title screen, dismiss the message and select **Start** again. Type or speak into your mic. To hear spoken replies, connect a text-to-speech service.
 
-Conversations are sent to the model provider you choose. When speech synthesis is enabled, your reference recording is also sent to your selected voice service. No default voice sample ships with the project; third-party services set their own prices and terms.
+Your chats go to the model provider you choose. With speech synthesis on, your reference recording also goes to your voice service. No sample is bundled. Choose a recording you have the right to use. Providers may charge for their services.
 
 | What you want to know | Where to start |
 | --- | --- |
-| First launch, conversation model, and avatar settings | [Getting started](docs/usage/getting-started.md) |
-| Reference audio, voice connections, and optional GPU deployment | [Voice setup](docs/usage/tts.md) |
-| Where records live, backups, and moving installations | [Backups and migration](docs/usage/data.md) |
+| First launch, conversation model, and avatar settings | [Getting started](docs/usage/en/getting-started.md) |
+| Reference audio, voice connections, and optional GPU deployment | [Voice setup](docs/usage/en/tts.md) |
+| Where records live, backups, and moving installations | [Backups and migration](docs/usage/en/data.md) |
 | Developing, running, and building from source | [Development guide](docs/development/migration.md) · [Runtime configuration](docs/development/configuration.md) |
 
-The detailed guides currently contain the Chinese originals. The website and application offer Chinese, English, and Japanese.
+[Player guides](https://momoyeyu.github.io/momo/en/help/getting-started) are available in Chinese, English and Japanese. The developer documentation is in Chinese.
 
-[Minecraft guide](docs/usage/game-observation.md) · Game window mode works across Java versions and looks only on request. The optional Fabric integration adds sustained following, gathering and building on Java 1.21.1. The desktop companion can stay visible in fullscreen.
+[Minecraft guide](docs/usage/en/game-observation.md) · Game window mode works across Java versions and looks only on request. The optional Fabric integration adds sustained following, gathering and building on Java 1.21.1. The desktop companion can stay visible in fullscreen.
 
 ## Help make this place better
 

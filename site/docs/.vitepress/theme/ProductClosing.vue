@@ -4,12 +4,12 @@ import { computed } from 'vue'
 import { withBase } from 'vitepress'
 import NightLake from './NightLake.vue'
 import { copy } from './product-copy.mjs'
-import { helpLinks, latestReleaseUrl } from './product-content.mjs'
+import { guidePath, latestReleaseUrl } from './product-content.mjs'
 
 const props = defineProps<{ locale: 'zh' | 'en' | 'ja' }>()
 const t = computed(() => copy[props.locale])
 const guide = computed(
-  () => withBase(helpLinks.start) + (props.locale === 'zh' ? '' : `?lang=${props.locale}`),
+  () => withBase(guidePath(props.locale)),
 )
 </script>
 

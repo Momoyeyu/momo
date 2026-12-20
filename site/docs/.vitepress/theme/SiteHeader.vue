@@ -3,7 +3,7 @@ import { Link as UiLink } from '@momoyeyu/momo-ui/vue'
 import { useData, withBase } from 'vitepress'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { copy, languages, localePath } from './product-copy.mjs'
-import { helpLinks } from './product-content.mjs'
+import { helpLinks, guidePath, pagePath } from './product-content.mjs'
 import './header-help.css'
 const props = defineProps<{ locale: 'zh' | 'en' | 'ja'; help?: boolean }>()
 const { page, hash: currentHash } = useData()
@@ -26,14 +26,12 @@ const navigation = computed(() => ({
   en: { home: 'Home', label: 'Main navigation' },
   ja: { home: 'ホーム', label: 'メインナビゲーション' },
 }[props.locale]))
-const guidePath = computed(() => `/${page.value.relativePath.replace(/\.md$/, '')}`)
-function guideHref(code: string, path = helpLinks.start) {
-  return withBase(path) + (code === 'zh' ? '' : `?lang=${code}`)
-}
+const article = computed(() => pagePath(page.value.relativePath))
 function languageHref(code: string) {
-  return props.help
-    ? guideHref(code, guidePath.value) + currentHash.value
-    : withBase(localePath(code)) + currentHash.value
+  const path = props.help && Object.values(helpLinks).includes(article.value)
+    ? guidePath(code, article.value)
+    : localePath(code)
+  return withBase(path) + currentHash.value
 }
 function selectLanguage() { if (menu.value) menu.value.open = false }
 function closeOutside(event: PointerEvent) {
@@ -66,7 +64,7 @@ onBeforeUnmount(() => {
     <nav ref="nav" class="primary-nav" :aria-label="navigation.label" data-testid="global-navigation">
       <span ref="indicator" class="nav-indicator" data-testid="nav-indicator" aria-hidden="true"></span>
       <UiLink variant="bare" :href="withBase(localePath(locale))" :aria-current="!help ? 'page' : undefined">{{ navigation.home }}</UiLink>
-      <UiLink variant="bare" :href="guideHref(locale)" :aria-current="help ? (guidePath === helpLinks.start ? 'page' : 'true') : undefined">{{ t.nav[3] }}</UiLink>
+      <UiLink variant="bare" :href="withBase(guidePath(locale))" :aria-current="help ? (article === helpLinks.start ? 'page' : 'true') : undefined">{{ t.nav[3] }}</UiLink>
     </nav>
     <div class="header-utilities">
       <details ref="menu" class="language-menu" @keydown="menuKey" data-testid="language-menu"><summary ref="summary" :aria-label="t.language"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 6h14M5 18h14"/></svg><span>{{ languages[locale] }}</span><span class="language-chevron" aria-hidden="true">⌄</span></summary><ul><li v-for="(label, code) in languages" :key="code"><a :href="languageHref(code)" :lang="copy[code].lang" :hreflang="copy[code].lang" :aria-current="locale === code ? 'true' : undefined" :data-testid="`locale-${code}`" @click="selectLanguage">{{ label }}<span v-if="locale === code" aria-hidden="true">✧</span></a></li></ul></details>

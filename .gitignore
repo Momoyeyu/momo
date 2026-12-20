@@ -43,6 +43,8 @@ site/playwright-report/
 
 # Site help pages are generated from canonical usage documents.
 site/docs/help/
+site/docs/en/help/
+site/docs/ja/help/
 site/.playwright-evidence/
 
 # Preserve local leftovers from the retired implementation without staging them.

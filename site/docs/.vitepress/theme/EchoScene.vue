@@ -9,6 +9,7 @@ const props = defineProps<{
   pinned: boolean
   question: string
   answer: string
+  tagline: string
 }>()
 const emit = defineEmits<{ unavailable: [] }>()
 const canvas = ref<HTMLCanvasElement>()
@@ -150,7 +151,7 @@ onBeforeUnmount(() => {
       <i aria-hidden="true" v-if="pinned" class="reply-bookmark"></i>
       {{ answer }}
     </p>
-    <p class="echo-question">Can you feel my heart<span>?</span></p>
+    <p class="echo-question">{{ tagline.slice(0, -1) }}<span>{{ tagline.slice(-1) }}</span></p>
   </div>
 </template>
 
