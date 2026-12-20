@@ -72,11 +72,14 @@ def test_qq_pressure_keeps_reader_alive_and_only_acknowledges_durable_rows(monke
         'policyRevision':1,'audience':'private','qqMetadata':{},'reviewGroupRelevance':False})
     replies = []
     complete = threading.Event()
+    capacity = threading.Event()
 
     def received(method, data):
         assert method == 'channels.ack'
         replies.extend(data.get('inboxIds') or [data['inboxId']])
-        if '128' in replies:
+        if '127' in replies:
+            capacity.set()
+        if '129' in replies:
             complete.set()
 
     def push(index):
@@ -86,15 +89,24 @@ def test_qq_pressure_keeps_reader_alive_and_only_acknowledges_durable_rows(monke
     try:
         for i in range(129):
             push(i)
+        assert capacity.wait(3)
         assert len(db.query("SELECT * FROM inbox")) == 128
         assert "128" not in replies
         # Capacity cannot prevent a duplicate ACK or force the host offline.
         push(1)
         delivery_ledger.set_inbox_status(db.query("SELECT id FROM inbox WHERE seq=1")[0][0], "completed", None)
+        # A slot opens between two pipe frames. The later frame must wait for
+        # the first declined ID to be retried by the channel, even if it fits.
+        push(129)
+        with core.qq_inbox._condition:
+            assert '129' not in core.qq_inbox._pending
+        assert len(db.query("SELECT id FROM inbox")) == 128
+        delivery_ledger.set_inbox_status(db.query("SELECT id FROM inbox WHERE seq=2")[0][0], "completed", None)
         push(128)
+        push(129)
         assert complete.wait(3)
-        assert set(replies) == {str(i) for i in range(129)}
-        assert [row[0] for row in db.query('SELECT raw_external_id FROM inbox ORDER BY seq')] == [str(i) for i in range(129)]
+        assert set(replies) == {str(i) for i in range(130)}
+        assert [row[0] for row in db.query('SELECT raw_external_id FROM inbox ORDER BY seq')] == [str(i) for i in range(130)]
     finally:
         core.close()
 
@@ -107,7 +119,8 @@ def test_ack_worker_batches_only_ids_and_cannot_take_over_after_profile_replacem
             self.start = lambda: pending.append(target)
 
     monkeypatch.setattr(channel_ingress.threading, 'Thread', DeferredThread)
-    sender = channel_ingress.InboxAcks()
+    recorded = []
+    sender = channel_ingress.QQInbox(lambda data, current: recorded.append(data['inboxId']))
 
     def submit(index):
         sender.submit(dict(pluginId='momo-qq',accountId='qa',inboxId=str(index),text='not published'), request)
@@ -124,6 +137,14 @@ def test_ack_worker_batches_only_ids_and_cannot_take_over_after_profile_replacem
     pending[0]()
     assert not calls
     pending[1]()
+    assert recorded == [str(i) for i in range(128)]
+    submit(256)  # Cannot overtake 128 while waiting for the ordered retry.
+    for index in range(128,257):
+        submit(index)
+    pending[2]()
+    submit(256)
+    pending[3]()
+    assert recorded == [str(i) for i in range(257)]
     assert [method for method, _ in calls] == ['channels.ack']*3
     assert all('text' not in data for _, data in calls)
     assert [len(data['inboxIds']) for _,data in calls[:2]] == [128,128]

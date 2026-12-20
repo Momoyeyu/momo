@@ -229,7 +229,10 @@ test('batch ACK validates the entire ID list and account before releasing any pe
   for(let i=0;i<100;i++) bot.push(incoming({message_id:i+1}));
   await until(()=>events.filter(e=>e.event==='inbox').length===100);
   const inboxIds=events.filter(e=>e.event==='inbox').map(e=>e.data.inboxId);
-  const batch={pluginId:'momo-qq',accountId:'qq-main',inboxIds};
+  const channelId=events.find(e=>e.event==='inbox').data.channelId;
+  assert.ok(channelId);
+  const batch={pluginId:'momo-qq',accountId:'qq-main',inboxIds,channelId};
+  await assert.rejects(req('channels.ack',{...batch,channelId:'retired'}),{code:'INPUT'});
   for(const changes of [{accountId:'other'},{inboxId:inboxIds[0]},{inboxIds:[inboxIds[0],null]},
                         {inboxIds:[]},{inboxIds:Array(129).fill(inboxIds[0])}]){
     await assert.rejects(req('channels.ack',{...batch,...changes}),{code:'INPUT'});

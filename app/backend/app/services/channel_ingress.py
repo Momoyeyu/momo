@@ -1,6 +1,7 @@
 """Map channel events to the durable inbox, and reconstruct a scoped QQ input."""
 
 import json
+import logging
 import threading
 import uuid
 
@@ -30,85 +31,110 @@ class InboxFull(CoordinationError):
     """The host retains this message until a durable slot is available."""
 
 
-class InboxAcks:
-    """One short-lived writer per host. Keep only IDs of committed/declined events.
+class QQInbox:
+    """Bounded serial persistence off the pipe that carries heartbeat replies.
 
-    The pipe reader delivers both events and RPC results. Waiting there would
-    deadlock. Missing ACKs can safely be retried by the host using the same ID.
+    The channel retains the originals and retries missing ACKs in order. At
+    capacity remember the first missing ID, so a later frame cannot take its
+    slot. Never retain an overflow copy or wait for space on the reader.
     """
 
-    def __init__(self):
+    LIMIT = 128
+
+    def __init__(self, record):
+        self._record = record
         self._condition = threading.Condition()
         self._pending = {}
         self._worker = None
-        self._generation = 0
+        self._channel = None
+        self._gap = None
 
     def submit(self, data, request):
-        try:
-            key = (request, data["pluginId"], data["accountId"], data["inboxId"])
-        except KeyError:
+        plugin, account, inbox_id = (data.get(key) for key in ("pluginId", "accountId", "inboxId"))
+        if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in (plugin, account, inbox_id)):
             return
-        if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in key[1:]):
-            return
+        channel = (request, plugin, account, data.get("channelId"))
         with self._condition:
-            if len(self._pending) >= 4096:
+            if channel != self._channel:
+                self.withdraw()
+                self._channel = channel
+            if inbox_id in self._pending or self._gap and self._gap != inbox_id:
                 return
-            self._pending[key] = None
+            if len(self._pending) >= self.LIMIT:
+                self._gap = inbox_id
+                return
+            self._gap = None
+            self._pending[inbox_id] = data
             if self._worker is None:
-                generation = self._generation
-                self._worker = threading.Thread(target=lambda: self._drain(generation),
-                                                name="momo-ingress-ack", daemon=True)
-                self._worker.start()
+                worker = threading.Thread(target=lambda: self._drain(worker, channel),
+                                          name="momo-qq-ingress", daemon=True)
+                self._worker = worker
+                worker.start()
             self._condition.notify()
 
     def withdraw(self):
         with self._condition:
             worker, self._worker = self._worker, None
-            self._generation += 1
             self._pending.clear()
+            self._gap = self._channel = None
             self._condition.notify_all()
             return worker
 
-    def _drain(self, generation):
-        with self._condition:
-            if generation != self._generation:
-                return
-            worker = self._worker
+    def _drain(self, worker, channel):
+        request, plugin, account, channel_id = channel
+
+        def current():
+            with self._condition:
+                return self._worker is worker
+
         try:
-            while True:
+            while current():
                 with self._condition:
                     if not self._pending:
-                        self._condition.wait_for(lambda: self._worker is not worker or self._pending, timeout=0.1)
-                    if self._worker is not worker:
+                        self._condition.wait_for(lambda: not current() or self._pending, timeout=.1)
+                    if not current() or not self._pending:
+                        if current():
+                            self._worker = None
                         return
-                    if not self._pending:
-                        self._worker = None
+                    self._condition.wait_for(lambda: not current() or len(self._pending) >= self.LIMIT, timeout=.005)
+                    batch = list(self._pending.items())
+                committed = []
+                for inbox_id, data in batch:
+                    if not current():
                         return
-                    self._condition.wait_for(lambda: self._worker is not worker or len(self._pending) >= 128,
-                                             timeout=0.005)
-                    if self._worker is not worker:
+                    try:
+                        self._record(data, current)
+                    except InboxFull:
+                        break
+                    except Exception as error:
+                        # Do not publish private payloads or ACK a failed write.
+                        logging.getLogger(__name__).warning("QQ ingress deferred (%s)", type(error).__name__)
+                        break
+                    committed.append(inbox_id)
+                with self._condition:
+                    if not current():
                         return
-                    request, plugin, account, _ = next(iter(self._pending))
-                    batch = []
-                    for item in self._pending:
-                        if item[:3] != (request, plugin, account) or len(batch) == 128:
-                            break
-                        batch.append(item)
-                    for item in batch:
-                        del self._pending[item]
-                ids = [item[3] for item in batch]
-                args = {"pluginId": plugin, "accountId": account}
-                if len(ids) == 1:
-                    args["inboxId"] = ids[0]
-                else:
-                    args["inboxIds"] = ids
-                try:
-                    request("channels.ack", args)
-                except HostError:
-                    pass
+                    if len(committed) < len(batch):
+                        self._gap = batch[len(committed)][0]
+                        self._pending.clear()
+                    else:
+                        for inbox_id in committed:
+                            del self._pending[inbox_id]
+                if committed:
+                    args = {"pluginId": plugin, "accountId": account}
+                    if channel_id is not None:
+                        args["channelId"] = channel_id
+                    if len(committed) == 1:
+                        args["inboxId"] = committed[0]
+                    else:
+                        args["inboxIds"] = committed
+                    try:
+                        request("channels.ack", args)
+                    except HostError:
+                        pass  # A retry resolves against the same durable ID.
         finally:
             with self._condition:
-                if self._worker is worker:
+                if current():
                     self._worker = None
 
 

@@ -332,6 +332,10 @@ test('QQ settings show native account, contact and group names while policy uses
   await page.route(/\/api\/social\/accounts\/qq\/names$/,route=>{
     const query=route.request().postDataJSON();
     expect(query.selfId).toBe('10001');
+    if(query.ownerPreview){
+      expect(query.peerIds).toEqual(['23456']);
+      return route.fulfill({json:{selfId:'10001',conversations:[{peerId:'23456',nickname:'新昵称'}]}});
+    }
     expect(query.peerIds).toContain('20002');
     return route.fulfill({json:{selfId:'10001',conversations:[
       {peerId:'20002',nickname:'原昵称',remark:'小岚'},
@@ -356,6 +360,7 @@ test('QQ settings show native account, contact and group names while policy uses
     const number=dialog.getByRole('textbox',{name:'我的 QQ 号',exact:true});
     await expect(number).toHaveValue('20002');
     await number.fill('23456');
+    await expect(accountPanel.locator('#qq-owner-preview')).toHaveText('新昵称');
     for(const label of ['保存','清除我的 QQ 号','取消']){
       await expect(dialog.getByRole('button',{name:label,exact:true})).toBeInViewport({ratio:1});
     }

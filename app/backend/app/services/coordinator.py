@@ -65,7 +65,7 @@ class Coordinator:
         self.worker_thread = None
         self.controls = {}
         self._plugin_configuration = plugin_commands.PluginConfiguration()
-        self.inbox_acks = channel_ingress.InboxAcks()
+        self.qq_inbox = channel_ingress.QQInbox(self._record_qq)
         self.qq = QQSession(SessionPorts(
             condition=self.condition, transition=self.transition, stop_timeout=STOP_SECONDS,
             host_lifetime=self._qq_host_lifetime, group_authority=self._qq_group_authority,
@@ -146,7 +146,7 @@ class Coordinator:
     def close(self):
         self.stop_inbox()
         with self.condition:
-            workers = (*self.qq.withdraw(), self.inbox_acks.withdraw(), self.worker_thread)
+            workers = (*self.qq.withdraw(), self.qq_inbox.withdraw(), self.worker_thread)
             self.mode = "paused"
             self.owner = None
             self.presentation = None
@@ -208,17 +208,11 @@ class Coordinator:
         elif name == "inbox":
             if data.get("source") == "qq":
                 request = origin_request or getattr(self.host, "request", None)
-                self.schema()
-                try:
-                    review = channel_ingress.record_qq(data, self.enqueue)
-                except channel_ingress.InboxFull:
-                    # Backpressure is local to this event. The host keeps it
-                    # pending and redelivers; never unwind the RPC reader.
-                    return
-                if review is not None:
-                    self.qq.schedule_review(review)
                 if data.get("inboxId") and request:
-                    self.inbox_acks.submit(data, request)
+                    if not self.closed.is_set() and not self.restoring:
+                        self.qq_inbox.submit(data, request)
+                else:
+                    self._record_qq(data, lambda: True)
             elif self.virtual_enabled and data.get("source") == "virtual":
                 channel_ingress.record_virtual(data, self.enqueue)
         elif name == "host.paused":
@@ -231,6 +225,20 @@ class Coordinator:
                     self._cancel_generation()
                     self.condition.notify_all()
                     phone_events.changed("reset")
+
+    def _record_qq(self, data, current):
+        def enqueue(*args, **kwargs):
+            with self.condition:
+                if not current() or self.closed.is_set() or self.restoring:
+                    raise channel_ingress.InboxFull("QQ session retired")
+                return self.enqueue(*args, **kwargs)
+
+        self.schema()
+        review = channel_ingress.record_qq(data, enqueue)
+        if review is not None:
+            with self.condition:
+                if current() and not self.closed.is_set() and not self.restoring:
+                    self.qq.schedule_review(review)
 
     def _pending_status(self, source):
         if source == "meeting":
@@ -889,7 +897,7 @@ class Coordinator:
             with self.condition:
                 self.restoring = True
                 self.qq.withdraw()
-                self.inbox_acks.withdraw()
+                self.qq_inbox.withdraw()
                 self.mode = "stopping"
             try:
                 self._revoke("data_maintenance")

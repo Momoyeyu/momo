@@ -412,11 +412,17 @@ export class PluginHost {
 
   async connectChannel(plugin) {
     if (!this.qqRuntime || this.retiringMods.has('momo.qq')) fail('MOD_DISABLED', 'Enable the QQ Mod first');
+    // Scope redelivery and delayed ACKs to this channel, even after a
+    // reconnect with identical account settings and provider message IDs.
+    plugin.channelId = randomUUID();
     plugin.channel = new this.qqModule.QQChannel(plugin.config, {
       nativeRuntime: this.qqRuntime,
       now: this.now,
       active: () => plugin.enabled && this.plugins.get(plugin.id) === plugin,
-      onInbox: data => this.event('inbox', data),
+      onInbox: data => {
+        if (plugin.enabled && this.plugins.get(plugin.id) === plugin)
+          this.event('inbox', { ...data, channelId: plugin.channelId });
+      },
       onState: data => {
         if (data.status === 'disconnected' || data.status === 'identity_mismatch') plugin.connected = false;
         this.event('channel.status', data);
@@ -459,9 +465,10 @@ export class PluginHost {
     return { pluginId, source, scope: 'current_turn', sections: plugin.channel.promptContext(peerId) };
   }
 
-  ackChannel({ pluginId, accountId, inboxId, inboxIds }) {
+  ackChannel({ pluginId, accountId, channelId, inboxId, inboxIds }) {
     const plugin = this.plugins.get(pluginId);
-    if (!plugin?.channel || plugin.config.accountId !== accountId) fail('INPUT', 'Unknown channel inbox acknowledgement');
+    if (!plugin?.channel || plugin.config.accountId !== accountId ||
+        (channelId !== undefined && channelId !== plugin.channelId)) fail('INPUT', 'Unknown channel inbox acknowledgement');
     if (inboxIds === undefined && opaque(inboxId)) return plugin.channel.ack(inboxId);
     if (inboxId !== undefined || !Array.isArray(inboxIds) || !inboxIds.length ||
         inboxIds.length > 128 || !inboxIds.every(opaque)) fail('INPUT', 'Invalid channel acknowledgement batch');

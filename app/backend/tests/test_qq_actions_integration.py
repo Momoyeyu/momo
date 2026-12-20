@@ -1407,3 +1407,34 @@ def test_title_owner_preview_has_no_effect_on_chat_grants(title_qq_client):
     assert not client.post(QQ_ENDPOINT+'/names',json=body).json()["conversations"]
     assert social._account("qq")==account
     assert social.host_configs()[0]['allowlist']==[]
+
+
+def test_slow_qq_write_does_not_block_the_host_reader(monkeypatch, request, tmp_path):
+    """A real pipe RPC must complete while inbox persistence is still waiting."""
+    import threading
+
+    monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
+    core, _ = request.getfixturevalue("full_chain")
+    started, release = threading.Event(), threading.Event()
+    enqueue = core.enqueue
+
+    def waiting(*args, **kwargs):
+        started.set()
+        assert release.wait(8)
+        return enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(core, "enqueue", waiting)
+    sdk_incoming_record(tmp_path, [{
+        "chatType": 1, "peerUid": "u_peer", "senderUid": "u_peer", "msgId": "60231",
+        "msgTime": str(int(time.time())), "elements": [{"elementType": 1, "textElement": {"content": "wait"}}],
+    }])
+    try:
+        assert started.wait(5)
+        health = core.host.request("channels.health", {"pluginId": "momo-qq"}, timeout=1)
+        assert health["status"] == "connected" and not db.query("SELECT 1 FROM inbox")
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while not db.query("SELECT 1 FROM inbox") and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert [r[0] for r in db.query("SELECT text FROM inbox")] == ["wait"]
