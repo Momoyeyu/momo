@@ -1,4 +1,4 @@
-import { NativeControl } from './native-control.mjs';
+import { CAPTURE_TIMEOUT_MS, NativeControl } from './native-control.mjs';
 import { isAbsolute, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -87,7 +87,9 @@ export class PluginHost {
       return { hostInstance: this.hostInstance, protocolVersion: HOST_PROTOCOL_VERSION, heartbeatMs: this.heartbeatMs };
     }
     this.authenticate(message.token);
-    this.nativeControl ??= new NativeControl(permit => this.checkPermit(permit));
+    this.nativeControl ??= new NativeControl(
+      permit => this.checkPermit(permit), null, permit => this.beginCapture(permit)
+    );
     if (message.method === 'mods.configure') {
       if (!['momo.qq', 'momo.minecraft'].includes(params.id)) fail('CONFIG', 'Unknown official Mod');
       if (this.configuringMods.has(params.id)) fail('BUSY', 'Mod lifecycle change in progress');
@@ -319,10 +321,26 @@ export class PluginHost {
     }
   }
 
-  checkPermit(permit) {
+  checkActivity(permit) {
     if (this.closed || this.paused || this.now() - this.lastHeartbeat > this.heartbeatMs) fail('PAUSED', 'Coordinator is paused or unavailable');
     if (!permit || permit.coreInstance !== this.coreInstance || permit.hostInstance !== this.hostInstance || permit.activityEpoch !== this.epoch) fail('STALE_PERMIT', 'Command belongs to a stale runtime');
+  }
+
+  checkPermit(permit) {
+    this.checkActivity(permit);
     if (!opaque(permit.runId) || !opaque(permit.commandId) || !Number.isFinite(permit.expiresAt) || permit.expiresAt <= this.now() || permit.expiresAt > this.now() + 30000) fail('INVALID_PERMIT', 'Command permit is invalid or expired');
+  }
+
+  beginCapture(permit) {
+    // The short permit must be live at dispatch. Its result may take as long
+    // as the helper timeout. A completion check cannot dispatch another command.
+    this.checkPermit(permit);
+    const { coreInstance, hostInstance, activityEpoch } = permit;
+    const deadline = this.now() + CAPTURE_TIMEOUT_MS;
+    return () => {
+      this.checkActivity({coreInstance, hostInstance, activityEpoch});
+      if (this.now() >= deadline) fail('INVALID_PERMIT', 'Capture deadline exceeded');
+    };
   }
 
   beginCommand(permit, kind) {

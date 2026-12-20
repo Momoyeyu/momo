@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+export const CAPTURE_TIMEOUT_MS = 12_000;
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
@@ -30,7 +31,22 @@ function locateResult(result) {
   return {match, bounds, view:'locate', sourceWidth, sourceHeight, labelRect, ...(sourceRect && {sourceRect})};
 }
 export class NativeControl {
- constructor(checkPermit,execute=null){this.checkPermit=checkPermit;this.execute=execute;this.children=new Set();this.pulses=new Set();this.gameReady=false;this.generation=0;this.version=0;this.observed=0;this.binding=null;this.busy=false;}
+ constructor(checkPermit,execute=null,beginCapture=null){
+  this.checkPermit=checkPermit;
+  this.beginCapture=beginCapture??(permit=>{
+   checkPermit(permit);
+   return ()=>checkPermit(permit);
+  });
+  this.execute=execute;
+  this.children=new Set();
+  this.pulses=new Set();
+  this.gameReady=false;
+  this.generation=0;
+  this.version=0;
+  this.observed=0;
+  this.binding=null;
+  this.busy=false;
+ }
  async invoke(input) {
   if (this.execute) return this.execute(input);
   const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;
@@ -38,7 +54,7 @@ export class NativeControl {
   const pulse=input.action==='game';
   const payload=JSON.stringify(input);
   return new Promise((resolve,reject)=>{
-   const child=execFile(binary,[],{timeout:pulse ? 4700 : 12000,maxBuffer:1024*1024},(error,stdout)=>{
+   const child=execFile(binary,[],{timeout:pulse ? 4700 : CAPTURE_TIMEOUT_MS,maxBuffer:1024*1024},(error,stdout)=>{
     this.children.delete(child);
     this.pulses.delete(child);
     let result;
@@ -67,9 +83,23 @@ export class NativeControl {
  async permissionStatus(kind){if(kind!==undefined&&!['screen','input'].includes(kind))throw new Error('INVALID_SCOPE');return this.invoke({action:'permissions',kind});}
  /** Read the composited display without creating an application binding or input version. */
  async screen(permit,blocked=[]){
-  this.checkPermit(permit);const root=await mkdtemp(join(tmpdir(),'momo-screen-'));
-  try{const output=join(root,'frame.png');const result=await this.invoke({action:'screen',output,blocked});this.checkPermit(permit);return {...result,data:(await readFile(output)).toString('base64')};}
-  finally{await rm(root,{recursive:true,force:true});}
+  this.checkPermit(permit);
+  const generation=this.generation;
+  const check=()=>{if(generation!==this.generation)throw new Error('REVOKED');};
+  const root=await mkdtemp(join(tmpdir(),'momo-screen-'));
+  let checkCapture,frame;
+  try{
+   check();
+   const output=join(root,'frame.png');
+   checkCapture=this.beginCapture(permit);
+   const result=await this.invoke({action:'screen',output,blocked});
+   check();
+   checkCapture();
+   frame={...result,data:(await readFile(output)).toString('base64')};
+  }finally{await rm(root,{recursive:true,force:true});}
+  check();
+  checkCapture();
+  return frame;
  }
 
  async start(params) {
@@ -125,9 +155,10 @@ export class NativeControl {
  }
  async run(command,permit,bindingId) {
   const generation=this.generation,binding=this.binding;
+  let verify=()=>this.checkPermit(permit);
   const check=()=>{
-   this.checkPermit(permit);
    if(generation!==this.generation||this.binding!==binding)throw new Error('REVOKED');
+   verify();
   };
   check();
   if(!binding||this.busy||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
@@ -188,6 +219,9 @@ export class NativeControl {
     input.output=join(root,'frame.png');
     check();
    }
+   // Only an already admitted pixel read may use the capture timeout.
+   // Actions, status checks, and preparation keep the original permit deadline.
+   if(reading && root)verify=this.beginCapture(permit);
    const at=Date.now();
    const {signature,geometry,...response}=await this.invoke(input);
    check();
@@ -213,13 +247,20 @@ export class NativeControl {
     }
     result.data=payload.toString('base64');
    }
+   // File cleanup is asynchronous. Check revocation after the final await
+   // so a stop during cleanup cannot publish pixels or a new input version.
+   const hasPixels=!!root&&!unchanged&&!missed;
+   if(root){
+    await rm(root,{recursive:true,force:true});
+    root=null;
+   }
    check();
    if(reading&&(Date.now()-at>15000||(input.previous&&Date.now()-baseTime>15000)))throw new Error('STALE_OBSERVATION');
    this.version++;
    this.observed=at;
    binding.bounds=reading?result.bounds:target.bounds;
    if(reading) {
-    this.imageVersion=root&&!unchanged&&!missed?this.version:null;
+    this.imageVersion=hasPixels?this.version:null;
     this.gameReady=game && this.imageVersion!==null && !!result.data && canSteer(view,result);
     this.locateMiss=missed;
     this.geometry=geometry;
