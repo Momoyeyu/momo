@@ -1,3 +1,4 @@
+import {ambient} from "../audio/ambient";
 import {useEffect, useState} from "react";
 import {type Bookmark, meetingBookmarks} from "../features/meeting/bookmarks";
 import {useT} from "../i18n";
@@ -10,6 +11,7 @@ export default function MemoryBookmark() {
   useEffect(() => meetingBookmarks()?.watch(setMark), []);
   useEffect(() => {
     if (!mark) return;
+    ambient.sound(mark === "saved" ? "memory-save" : "memory-recall");
     const timer = window.setTimeout(() => setMark(null), 4000);
     return () => window.clearTimeout(timer);
   }, [mark]);

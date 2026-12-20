@@ -46,7 +46,7 @@ export class HistoryReplay {
       this.output.stop();
       this.output.setPaused(false);
       await streamSpeech(permit.text, {
-        lang: resolveChatLang(settings.general),
+        lang: resolveChatLang(settings.general), intent: {scene: "replay"},
         signal,
         onSampleRate: hz => { if (!signal.aborted && this.current === replay) this.output.sampleRate(hz); },
         onChunk: pcm => { if (!signal.aborted && this.current === replay) this.output.push(pcm); },

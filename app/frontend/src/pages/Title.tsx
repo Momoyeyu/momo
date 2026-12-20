@@ -70,6 +70,7 @@ export default function Title({active}: {active:boolean}) {
             key={action}
             data-intro={action}
             className="menu-item"
+            sound={false}
             style={{ animationDelay: `${0.12 + i * 0.08}s` }}
             onClick={() => void choose(action)}
             disabled={busy}

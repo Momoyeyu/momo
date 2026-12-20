@@ -5,6 +5,7 @@ import {ttsConfigured} from '../../lib/asr';
 import {ServiceError} from '../../lib/errors';
 import {updateGeneral} from '../../lib/store';
 import type {Settings} from '../../lib/types';
+import {SpeechError} from '../../services/ttsClient';
 import {auditionVoice} from '../../services/ttsWarmup';
 import FieldRow from '../../ui/FieldRow';
 import IconButton from '../../ui/IconButton';
@@ -59,7 +60,7 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
         const key = error instanceof ServiceError && (error.failure === 'unreachable' || error.detail?.startsWith('TTS 连接失败'))
           ? 'config.unreachable'
           : error instanceof DOMException && error.name === 'TimeoutError' ? 'config.timeout' : 'settings.audioPreviewError';
-        setFailure({channel:channel.id,key});
+        setFailure({channel:channel.id,key: error instanceof SpeechError ? error.key : key});
       }
     } finally {
       if (preview.current?.controller === controller) {

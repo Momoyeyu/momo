@@ -1,6 +1,23 @@
 // 中文（基准字典——key 结构的单一来源，其他语言需与之同形）。
 
 export const zh = {
+  speech: {
+    speakerReading: "默默",
+    unauthorized: "语音服务密钥无效，请检查密钥。",
+    invalid_request: "语音请求无效，请检查服务版本。",
+    invalid_reference: "无法读取参考音频，请更换清晰的单人录音。",
+    reference_duration: "请使用 3 至 10 秒的清晰单人录音",
+    reference_missing: "找不到参考音频，请重新上传。",
+    reference_too_large: "参考音频过大，请换用更小的文件。",
+    engine_mismatch: "服务地址与所选语音引擎不匹配。",
+    engine_unavailable: "语音引擎尚未就绪，请检查服务状态。",
+    busy: "语音服务繁忙，请稍后再试。",
+    timeout: "语音合成超时，请稍后再试。",
+    cancelled: "语音合成已取消。",
+    duplicate_request: "这句话已在合成中。",
+    synthesis_failed: "未能合成语音，请检查服务状态。",
+    unsupported_language: "当前语音引擎不支持该对话语言。",
+  },
   config: {
     notSet: "未配置",
     dialogue: "对话",
@@ -492,7 +509,7 @@ export const zh = {
     ttsUpload: "上传",
     ttsReupload: "重新上传",
     ttsUploading: "上传中…",
-    ttsRefAudioHint: "支持 wav、mp3、m4a、flac、ogg、aac，单个文件不超过 10MB。时长 3~10 秒。",
+    ttsRefAudioHint: "支持 wav、mp3、m4a、flac、ogg、aac，单个文件不超过 10MB。建议使用 3 至 10 秒清晰人声，具体时长以语音服务为准。",
     ttsRefAudio: "参考音频",
     ttsRefText: "参考文本",
     ttsRefTextPh: "参考音频里说的话，可留空",

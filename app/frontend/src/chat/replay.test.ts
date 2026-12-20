@@ -56,6 +56,7 @@ it("waits for the actual player to drain and shares a terminal acknowledgement",
   await Promise.resolve();
   await Promise.resolve();
   expect(ack).not.toHaveBeenCalled();
+  expect(speech).toHaveBeenCalledWith(permit.text,expect.objectContaining({intent:{scene:"replay"}}));
   output.playing = false;
   replay.drained();
   await Promise.resolve();

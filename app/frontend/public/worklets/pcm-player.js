@@ -1,80 +1,221 @@
-// 下行 PCM 播放 worklet：主线程推入的 Float32 chunk 按 FIFO 逐帧排播，
-// 每 RMS_BLOCKS 个渲染块上报一次输出 RMS（lipsync 驱动），队列播空上报 drain。
-//
-// 协议（port message）：
-//   in : { type: "push", sequence, samples: Float32Array }  追加一段单声道采样
-//   in : { type: "pause", paused: boolean }        保留游标，暂停 / 继续排播
-//   in : { type: "clear" }                          清空缓冲（barge-in / stop）
-//   out: { type: "rms", sequence, rms: number }     输出能量
-//   out: { type: "drain", sequence }                队列播空，标明最后播完的音频块
+// One mono voice for live speech, history replay and settings audition.
+// All timing uses the synthesis rate, never the transport's packet boundaries.
 
-// 8 块 × 128 采样 ≈ 42.7ms @24kHz：嘴型更新 ~23Hz，够顺滑又不过载 port。
-var RMS_BLOCKS = 8;
+// Transposed direct form II. Coefficients are fixed for the life of the device.
+class Biquad {
+  constructor(b0, b1, b2, a0, a1, a2) {
+    this.b0 = b0 / a0;
+    this.b1 = b1 / a0;
+    this.b2 = b2 / a0;
+    this.a1 = a1 / a0;
+    this.a2 = a2 / a0;
+    this.reset();
+  }
+
+  reset() {
+    this.s1 = this.s2 = 0;
+  }
+
+  tick(input) {
+    const out = this.b0 * input + this.s1;
+    this.s1 = this.b1 * input - this.a1 * out + this.s2;
+    this.s2 = this.b2 * input - this.a2 * out;
+    return out;
+  }
+
+  static highPass(hz) {
+    const w = 2 * Math.PI * hz / sampleRate;
+    const c = Math.cos(w), alpha = Math.sin(w) / Math.SQRT2;
+    return new Biquad((1 + c) / 2, -1 - c, (1 + c) / 2, 1 + alpha, -2 * c, 1 - alpha);
+  }
+
+  static presence(hz, q, db) {
+    const w = 2 * Math.PI * hz / sampleRate;
+    const c = Math.cos(w), alpha = Math.sin(w) / (2 * q), a = 10 ** (db / 40);
+    return new Biquad(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a);
+  }
+}
+
+// Use queued PCM as a short look-ahead. The mean gain over the next 3 ms
+// anticipates peaks without a delay line at the output or per-sample clipping.
+class PeakGuard {
+  constructor(frames) {
+    this.samples = new Float32Array(frames);
+    this.gains = new Float64Array(frames);
+    this.release = 1 - Math.exp(-1 / (.115 * sampleRate));
+    this.reset();
+  }
+
+  reset() {
+    this.read = this.count = this.total = 0;
+    this.gain = 1;
+  }
+
+  push(x) {
+    const peak = Math.abs(x);
+    this.gain += (1 - this.gain) * this.release;
+    if (peak * this.gain > .77) this.gain = .77 / peak;
+    const index = (this.read + this.count) % this.samples.length;
+    this.samples[index] = x;
+    this.gains[index] = this.gain;
+    this.total += this.gain;
+    this.count++;
+  }
+
+  shift() {
+    const x = this.samples[this.read] * (this.total / this.count);
+    this.total -= this.gains[this.read];
+    this.read = (this.read + 1) % this.samples.length;
+    this.count--;
+    return x;
+  }
+}
+
+function smooth(x) {
+  return x * x * (3 - 2 * x);
+}
+
+// Estimate the louder syllables, not the overall average that falls as
+// pauses grow. Ignore silence and steady tones, and leave normal input alone.
+// The 35 ms histogram needs 12 active frames before any boost (max 4.5 dB).
+class SpeechLevel {
+  constructor() {
+    this.length = Math.round(.035 * sampleRate);
+    this.rise = 1 - Math.exp(-1 / (.24 * sampleRate));
+    this.fall = 1 - Math.exp(-1 / (.16 * sampleRate));
+    this.levels = new Uint32Array(40);
+    this.reset();
+  }
+
+  reset() {
+    this.levels.fill(0);
+    this.count = this.frames = this.sum = 0;
+    this.gain = this.target = 1;
+  }
+
+  percentile(p) {
+    let index = Math.ceil(this.frames * p);
+    for (let i = 0; i < this.levels.length; i++) {
+      if ((index -= this.levels[i]) <= 0) return i - 40;
+    }
+    return 0;
+  }
+
+  tick(sample) {
+    this.sum += sample * sample;
+    if (++this.count === this.length) {
+      const level = Math.round(10 * Math.log10(this.sum / this.count));
+      this.count = this.sum = 0;
+      if (level >= -38) {
+        this.levels[Math.min(39, level + 40)]++;
+        this.frames++;
+        if (this.frames >= 12) {
+          const upper = this.percentile(.9);
+          const varied = upper - this.percentile(.25) >= 5;
+          const lift = varied ? Math.min(4.5, Math.max(0, (-16 - upper) * .9)) : 0;
+          this.target = 10 ** (lift / 20);
+        }
+      }
+    }
+    this.gain += (this.target - this.gain) * (this.target > this.gain ? this.rise : this.fall);
+    return sample * this.gain;
+  }
+}
 
 class PcmPlayerProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.chunks = []; // Float32Array 队列
-    this.offset = 0; // 队首已消费偏移
-    this.blocks = 0; // 距上次 RMS 上报的块数
-    this.sumSq = 0; // 累计平方和
-    this.count = 0; // 累计采样数
+    this.rumble = Biquad.highPass(48);
+    this.clarity = Biquad.presence(2400, .85, 1.15);
+    this.edge = Math.round(.003 * sampleRate);
+    this.peaks = new PeakGuard(this.edge);
+    this.level = new SpeechLevel();
+    this.startup = Math.round(.032 * sampleRate);
+    this.maxWait = Math.round(.022 * sampleRate);
     this.sequence = 0;
     this.paused = false;
-    this.port.onmessage = (event) => {
-      var msg = event.data;
-      if (msg && msg.type === "push" && msg.samples) {
-        this.sequence = msg.sequence;
-        this.chunks.push(msg.samples);
-      } else if (msg && msg.type === "pause") {
-        this.paused = !!msg.paused;
-        this.blocks = 0;this.sumSq = 0;this.count = 0;
-      } else if (msg && msg.type === "clear") {
-        this.chunks = [];
-        this.offset = 0;
-        this.blocks = 0;this.sumSq = 0;this.count = 0;
+    this.last = 0;
+    this.reset();
+    this.port.onmessage = ({data}) => {
+      if (data.type === "push" && data.samples?.length) {
+        this.sequence = data.sequence;
+        this.queue.push(data.samples);
+        this.buffered += data.samples.length;
+      } else if (data.type === "pause" && this.paused !== data.paused) {
+        this.paused = data.paused;
+        if (this.paused) this.release();
+      } else if (data.type === "clear") {
+        this.reset();
       }
     };
   }
 
+  reset() {
+    this.queue = [];
+    this.head = this.offset = this.buffered = 0;
+    this.waited = 0;
+    this.started = false;
+    this.rumble.reset();
+    this.clarity.reset();
+    this.peaks.reset();
+    this.level.reset();
+    this.release();
+  }
+
+  // Ramp the last output to zero on interruption, without consuming more PCM.
+  release() {
+    this.tail = this.last;
+    this.remaining = this.tail ? this.edge : 0;
+    this.attack = this.sum = this.count = 0;
+    this.meter = Math.round(.012 * sampleRate);
+  }
+
   process(_inputs, outputs) {
-    var out = outputs[0][0];
-    if (this.paused) {out.fill(0);return true;}
-    var n = out.length;
-    var written = 0;
-    while (written < n && this.chunks.length > 0) {
-      var head = this.chunks[0];
-      var take = Math.min(n - written, head.length - this.offset);
-      out.set(head.subarray(this.offset, this.offset + take), written);
-      this.offset += take;
-      written += take;
-      if (this.offset >= head.length) {
-        this.chunks.shift();
-        this.offset = 0;
+    const out = outputs[0][0];
+    out.fill(0);
+    // A normal TTS packet starts immediately. For tiny fragments allow at most
+    // one short lead-in so network jitter doesn't chop individual phonemes.
+    if (!this.started && this.buffered > 0 && !this.paused) {
+      this.started = this.buffered >= this.startup || this.waited >= this.maxWait;
+      this.waited += out.length;
+    }
+    const frames = this.paused || !this.started ? 0 : Math.min(this.buffered, out.length);
+    for (let i = 0; i < frames; i++) {
+      const ahead = Math.min(this.edge, this.buffered);
+      while (this.peaks.count < ahead) {
+        const chunk = this.queue[this.head];
+        const equalized = this.clarity.tick(this.rumble.tick(chunk[this.offset++]));
+        this.peaks.push(this.level.tick(equalized));
+        if (this.offset === chunk.length) {
+          this.queue[this.head++] = null;
+          this.offset = 0;
+        }
+      }
+      this.buffered--;
+      // Only taper the outer edges. Crossing a packet must not reset a filter
+      // or apply an envelope to another syllable in the same utterance.
+      this.attack = Math.min(this.edge, this.attack + 1, this.buffered);
+      const level = this.attack === this.edge ? 1 : smooth(this.attack / this.edge);
+      const value = this.peaks.shift() * level;
+      out[i] = value;
+      this.sum += value * value;
+      if (++this.count === this.meter) {
+        const rms = Math.sqrt(this.sum / this.count);
+        this.port.postMessage({type: "rms", sequence: this.sequence, rms});
+        this.count = this.sum = 0;
+        this.meter = Math.round((rms > .001 ? .025 : .012) * sampleRate);
       }
     }
-    if (written < n) out.fill(0, written);
-
-    var sum = 0;
-    for (var i = 0; i < n; i++) sum += out[i] * out[i];
-    this.sumSq += sum;
-    this.count += n;
-    this.blocks += 1;
-    if (this.blocks >= RMS_BLOCKS) {
-      this.port.postMessage({
-        type: "rms",
-        sequence: this.sequence,
-        rms: this.count > 0 ? Math.sqrt(this.sumSq / this.count) : 0,
-      });
-      this.blocks = 0;
-      this.sumSq = 0;
-      this.count = 0;
+    for (let i = 0; i < out.length && this.remaining > 0; i++) {
+      out[i] += this.tail * smooth(--this.remaining / this.edge);
     }
-
-    // Even a short clip can begin and end in one render block. A clear or
-    // idle block consumes no samples and must never acknowledge another clip.
-    if (written > 0 && this.chunks.length === 0) {
-      this.port.postMessage({ type: "drain", sequence: this.sequence });
+    this.last = out[out.length - 1];
+    if (frames && !this.buffered) {
+      this.port.postMessage({type: "drain", sequence: this.sequence});
+      this.reset();
+    } else if (this.head >= 128 && this.head >= this.queue.length / 2) {
+      this.queue = this.queue.slice(this.head);
+      this.head = 0;
     }
     return true;
   }

@@ -1,15 +1,12 @@
-"""/api/tts：TTS 合成代理（前端按 OpenAI 形状说话，后端翻译成 GPT-SoVITS）。
-
-    POST /api/tts/speech  {input, lang?} → audio/pcm 流
-                         响应头 X-Sample-Rate = 实际采样率（前端据此建 AudioContext）
-    POST /api/tts/ref     上传参考音频（multipart，重复上传覆盖）
-    GET  /api/tts/status  → 配置与上游可达性（设置页「测试」用）
-"""
+"""Speech IPC shared by the desktop port and standalone HTTP adapter."""
 from __future__ import annotations
+
+import asyncio
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..services import tts, tts_sessions
 from ..services.prompt import conversation_lang
@@ -17,34 +14,75 @@ from ..services.prompt import conversation_lang
 router = APIRouter()
 
 
+class SpeechIntent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mood: Literal["neutral", "bright", "quiet", "comfort"] | None = None
+    scene: Literal["chat", "morning", "day", "evening", "night", "intro", "preview", "replay"] | None = None
+    pace: Literal["natural", "slower", "faster"] | None = None
+
+
+Reading = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z一-鿿ぁ-ゟァ-ヿ々ー ]+$")]
+
+
 class SpeechIn(BaseModel):
     input: str
     lang: str | None = None
+    intent: SpeechIntent | None = None
+    pronunciations: dict[Reading, Reading] | None = Field(default=None, max_length=1)
+
+
+class _SpeechResponse(StreamingResponse):
+    """Observe disconnects while the provider is still generating its first byte."""
+
+    def __init__(self, body: SpeechIn):
+        self.speech = body
+        super().__init__((), media_type="audio/pcm", headers={"Cache-Control": "no-store"})
+
+    async def stream_response(self, send):
+        body = self.speech
+        options = {}
+        if body.intent:
+            options["intent"] = body.intent.model_dump(exclude_none=True)
+        if body.pronunciations:
+            options["pronunciations"] = body.pronunciations
+        try:
+            rate, chunks = await tts.synthesize(body.input, body.lang or conversation_lang(), **options)
+        except tts.TtsError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        self.headers["X-Sample-Rate"] = str(rate)
+        self.body_iterator = chunks
+        try:
+            await super().stream_response(send)
+        finally:
+            await chunks.aclose()
+
+    async def __call__(self, scope, receive, send):
+        # The desktop port and recent ASGI servers both signal http.disconnect.
+        # Cancel precisely the producer, leaving its upstream DELETE free to run.
+        producer = asyncio.create_task(self.stream_response(send))
+        disconnect = asyncio.create_task(self.listen_for_disconnect(receive))
+        try:
+            done, _ = await asyncio.wait((producer, disconnect), return_when=asyncio.FIRST_COMPLETED)
+            if producer in done:
+                await producer
+        finally:
+            disconnect.cancel()
+            producer.cancel()
+            await asyncio.gather(disconnect, producer, return_exceptions=True)
 
 
 @router.post("/api/tts/speech")
 async def speech(body: SpeechIn) -> StreamingResponse:
     if not body.input.strip():
         raise HTTPException(status_code=400, detail="input 为空")
-    lang = body.lang or conversation_lang()
-    try:
-        sample_rate, chunks = await tts.synthesize(body.input, lang)
-    except tts.TtsError as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
-    return StreamingResponse(
-        chunks,
-        media_type="audio/pcm",
-        headers={
-            "X-Sample-Rate": str(sample_rate),
-            "Cache-Control": "no-store",
-        },
-    )
+    return _SpeechResponse(body)
 
 
 @router.post("/api/tts/ref")
 async def upload_ref(file: UploadFile = File(...)) -> dict:
     """上传参考音频。重复上传覆盖旧文件（state 里只记文件名）。"""
-    data = await file.read()
+    data = await file.read(tts.MAX_REF_BYTES + 1)
     try:
         info = tts.save_ref(file.filename or "", data)
     except tts.TtsError as e:

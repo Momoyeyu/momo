@@ -1,6 +1,23 @@
 import type { Dict } from "./zh";
 
 export const en: Dict = {
+  speech: {
+    speakerReading: "",
+    unauthorized: "Check the voice service key.",
+    invalid_request: "Check the voice service version.",
+    invalid_reference: "Choose a clear recording of one speaker.",
+    reference_duration: "Use 3 to 10 seconds of clear speech from one speaker.",
+    reference_missing: "Upload the missing voice reference again.",
+    reference_too_large: "Choose a smaller voice recording.",
+    engine_mismatch: "The service address does not match the selected voice engine.",
+    engine_unavailable: "The voice engine is unavailable. Check the service status.",
+    busy: "The voice service is busy. Try again shortly.",
+    timeout: "Speech synthesis timed out. Please try again.",
+    cancelled: "Speech synthesis cancelled.",
+    duplicate_request: "This line is already being synthesized.",
+    synthesis_failed: "Speech synthesis failed. Check the voice service.",
+    unsupported_language: "This voice engine does not support the dialogue language.",
+  },
   config: {
     notSet: "Not set up",
     dialogue: "Conversation",
@@ -491,7 +508,7 @@ export const en: Dict = {
     ttsUpload: "Upload",
     ttsReupload: "Replace",
     ttsUploading: "Uploading…",
-    ttsRefAudioHint: "Supports wav, mp3, m4a, flac, ogg and aac, up to 10 MB per file. Duration: 3–10 seconds.",
+    ttsRefAudioHint: "Supports wav, mp3, m4a, flac, ogg and aac, up to 10 MB per file. Use 3–10 seconds of clear speech. Duration limits depend on the voice service.",
     ttsRefAudio: "Reference audio",
     ttsRefText: "Reference text",
     ttsRefTextPh: "What the reference clip says, optional",

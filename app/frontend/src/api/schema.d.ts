@@ -694,8 +694,22 @@ export interface components {
         SpeechIn: {
             /** Input */
             input: string;
+            intent?: components["schemas"]["SpeechIntent"] | null;
             /** Lang */
             lang?: string | null;
+            /** Pronunciations */
+            pronunciations?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** SpeechIntent */
+        SpeechIntent: {
+            /** Mood */
+            mood?: ("neutral" | "bright" | "quiet" | "comfort") | null;
+            /** Pace */
+            pace?: ("natural" | "slower" | "faster") | null;
+            /** Scene */
+            scene?: ("chat" | "morning" | "day" | "evening" | "night" | "intro" | "preview" | "replay") | null;
         };
         /**
          * StoredMessage

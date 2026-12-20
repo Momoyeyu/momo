@@ -1,11 +1,34 @@
+import type {components} from "../api/schema";
+import {t, tFor} from "../i18n";
+import {SPEAKER_NAME} from "../lib/settingsSchema";
 import { command } from "../../../contracts/commands";
 import { runtimeFetch } from "./runtime";
 // The service handles both voice engines. The client uses the returned PCM sample rate.
 import { ServiceError } from "../lib/errors";
 
+export class SpeechError extends ServiceError {
+  constructor(public readonly key: string, status: number) {
+    super("tts", "http", status, t(key));
+  }
+}
+
+export type SpeechIntent = components["schemas"]["SpeechIntent"];
+type SpeechRequest = components["schemas"]["SpeechIn"];
+
+/** The script, subtitle and ledger remain byte-for-byte unchanged. */
+function speechRequest(input: string, lang: string, intent?: SpeechIntent): SpeechRequest {
+  const body: SpeechRequest = {input, lang, intent};
+  const reading = lang === "zh" || lang === "ja" || lang === "en" ? tFor(lang, "speech.speakerReading") : "";
+  if (reading && input.toLowerCase().includes(SPEAKER_NAME.toLowerCase())) {
+    body.pronunciations = {[SPEAKER_NAME]: reading};
+  }
+  return body;
+}
+
 interface SpeakOptions {
   /** 合成语言 = 对话语言（调用方用 resolveChatLang(cfg.general) 解析）。 */
   lang: string;
+  intent?: SpeechIntent;
   signal?: AbortSignal;
   /** 收到采样率（每个响应一次，早于任何 onChunk）。 */
   onSampleRate?: (sampleRate: number) => void;
@@ -27,7 +50,7 @@ function isAbort(err: unknown, signal?: AbortSignal): boolean {
 
 /**
  * 合成一段文本并把流式 PCM 块回调出去。
- * 请求体：{input, lang}（OpenAI /v1/audio/speech 形状的子集；参考音频由后端管理）。
+ * 正文、语言和演出元数据分开，服务端独立处理发音。
  * HTTP 错误 → throw ServiceError（带 status 与 detail）。
  * signal abort → 静默结束（不 throw）。
  */
@@ -35,18 +58,18 @@ export async function streamSpeech(
   text: string,
   opts: SpeakOptions,
 ): Promise<void> {
+  const budget = AbortSignal.timeout(120_000);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, budget]) : budget;
   let res: Response;
   try {
     res = await runtimeFetch(command("speech.synthesize"), {
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        input: text,
-        lang: opts.lang,
-      }),
-      signal: opts.signal ?? null,
+      body: JSON.stringify(speechRequest(text, opts.lang, opts.intent)),
+      signal,
     });
   } catch (err) {
     if (isAbort(err, opts.signal)) return;
+    budget.throwIfAborted();
     throw new ServiceError("tts", "unreachable");
   }
 
@@ -58,6 +81,7 @@ export async function streamSpeech(
     } catch {
       // 非 JSON 错误体：用 statusText
     }
+    if (/^speech\.[a-z_]+$/.test(detail) && t(detail) !== detail) throw new SpeechError(detail, res.status);
     throw new ServiceError(
       "tts",
       "http",
@@ -91,6 +115,7 @@ export async function streamSpeech(
     }
   } catch (err) {
     if (isAbort(err, opts.signal)) return;
+    budget.throwIfAborted();
     throw err;
   } finally {
     // A playback callback can fail before the PCM producer sends its final frame.

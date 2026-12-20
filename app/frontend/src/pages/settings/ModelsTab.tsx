@@ -7,7 +7,7 @@ import { getState, subscribe, update } from "../../lib/store";
 import { probeLlm } from "../../services/probe";
 import { meetingIdentity } from "../../services/meetingClient";
 import { desktop } from "../../services/runtime";
-import { uploadRefAudio } from "../../services/ttsClient";
+import { SpeechError, uploadRefAudio } from "../../services/ttsClient";
 import { auditionVoice, invalidateWarmup, warmVoice } from "../../services/ttsWarmup";
 import { useRoute } from "../../router";
 import type { ProbeResult } from "../../services/probe";
@@ -85,8 +85,9 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
         response = await probeLlm(settings.llm, controller.signal);
       }
       if (!controller.signal.aborted) setProbe({signature, result: response});
-    } catch {
-      if (!controller.signal.aborted) setProbe({signature, result: {ok: false, detail: ""}});
+    } catch (error) {
+      const detail = error instanceof SpeechError ? error.key : "";
+      if (!controller.signal.aborted) setProbe({signature, result: {ok: false, detail}});
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -99,6 +100,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       return ms ? t("settings.probe.latency", {ms}) : undefined;
     }
     if (result.detail === "unconfigured" || result.detail.startsWith("未配置服务地址")) return t("settings.testNeedUrl");
+    if (section === "tts" && result.detail.startsWith("speech.")) return t(result.detail);
     if (result.detail === "未上传参考音频") return t("settings.ttsNeedRef");
     if (result.detail === "timeout") return t("config.timeout");
     if (["unreachable", "backend unreachable"].includes(result.detail)) return t("config.unreachable");

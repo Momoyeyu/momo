@@ -14,7 +14,7 @@ export class AudioOutput {
     unavailable(): void;
     drained(): void;
   }) {
-    this.player.onMouthOpen = value => events.mouth(value, this.playing);
+    this.player.onMouthOpen = value => events.mouth(value, this.player.audible);
     this.player.onUnavailable = events.unavailable;
     this.player.onDrain = events.drained;
   }

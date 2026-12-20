@@ -1,3 +1,4 @@
+import {ambient} from "../audio/ambient";
 import {musicDirector} from "../audio/director";
 import {ServiceError} from "../lib/errors";
 import {getSettings, newId, subscribe, updateGeneral} from "../lib/store";
@@ -16,7 +17,7 @@ import {DisplayReceipts} from "./displayReceipts";
 import {Microphone} from "./microphone";
 import {dwellMs, sentencePauseMs} from "./pacing";
 import {HistoryReplay} from "./replay";
-import {AUDIO_GRACE_MS, SpeechQueue} from "./speech";
+import {AUDIO_GRACE_MS, sameVoice, SpeechQueue} from "./speech";
 import {advanceSubtitle, appendSubtitle, revealFrame, seenText} from "./subtitles";
 import {consumeTurn, type TurnRequest} from "./turnStream";
 
@@ -132,8 +133,15 @@ export class ChatEngine {
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
     this.applyVisibility();
     this.applyVolume();
+    let voice = getSettings().tts;
     this.unsubscribe = subscribe(() => {
-      this.setMuted(getSettings().general.voiceMuted === true);
+      const {tts, general} = getSettings();
+      if (!sameVoice(voice, tts)) {
+        if (this.turn) this.stopSpeech(this.turn);
+        else void this.stopReplay();
+      }
+      voice = tts;
+      this.setMuted(general.voiceMuted === true);
       this.applyVolume();
       if (this.turn) this.wake(this.turn);
     });
@@ -282,6 +290,7 @@ export class ChatEngine {
       finished: false,
     };
     this.turn = turn;
+    if (user && !this.paused) ambient.sound("send");
     turn.speech.pause(this.paused);
     withStage(stage => {
       stage.beginPerformance(turn.id);
@@ -340,8 +349,8 @@ export class ChatEngine {
         if (index === 0 && turn.userMessage && event.text) turn.clock.firstPaint();
         else if (index === turn.disp.idx) turn.clock.schedule();
       }
-      if (event.text && !turn.silentGame && !turn.audioUnavailable && !this.voiceMuted) {
-        turn.speech.enqueue(index, event.text);
+      if (!turn.silentGame && !turn.audioUnavailable && !this.voiceMuted) {
+        turn.speech.enqueue(index, event.text, event.cues, turn.opening);
       }
     } else if (event.suppressed && typeof turn.screenGeneration === "object") {
       this.silenceGame(turn);

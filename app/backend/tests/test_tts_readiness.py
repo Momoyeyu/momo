@@ -19,6 +19,7 @@ def test_status_uses_readiness_and_only_falls_back_for_missing_endpoint(monkeypa
     monkeypatch.setattr(tts, 'ref_path', lambda cfg: ref)
     requests = []
     def handler(request):
+        if request.url.path == "/v1/capabilities": return httpx.Response(404)
         requests.append(request)
         if request.url.path == '/readyz': return httpx.Response(ready_status, json=payload)
         return httpx.Response(docs_status, text='documentation')
@@ -41,6 +42,7 @@ def test_index_requires_readyz_without_probing_gpt_docs(monkeypatch, tmp_path):
     calls = []
 
     def handler(request):
+        if request.url.path == "/v1/capabilities": return httpx.Response(405)
         calls.append((str(request.url), request.headers["Authorization"]))
         return httpx.Response(404)
 

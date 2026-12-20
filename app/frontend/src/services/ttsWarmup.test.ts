@@ -61,3 +61,56 @@ it("keeps a cold synthesis alive past the initial model load", async () => {
     vi.useRealTimers();
   }
 });
+
+it("plays the shared warm stream once and waits for the last audio callback", async () => {
+  const audioNodes: {pushes: number[]; drained(): void}[] = [];
+  const rates: number[] = [];
+  vi.stubGlobal("AudioContext", class {
+    constructor(options: AudioContextOptions) { rates.push(options.sampleRate!); }
+    state = "running";
+    audioWorklet = {addModule: async () => {}};
+    close = async () => {};
+    createGain = () => ({gain:{value:1},connect(){},disconnect(){}});
+  });
+  vi.stubGlobal("AudioWorkletNode", class {
+    constructor() { audioNodes.push(this); }
+    pushes: number[] = [];
+    port = {
+      onmessage: null as null | ((event: {data: unknown}) => void),
+      postMessage: (message: {type: string; sequence: number}) => {
+        if (message.type === "push") this.pushes.push(message.sequence);
+      },
+      close() {},
+    };
+    connect() {}
+    disconnect() {}
+    drained() {
+      this.port.onmessage!({data:{type:"drain",sequence:this.pushes.at(-1)}});
+    }
+  });
+  let finish!: () => void;
+  vi.mocked(streamSpeech).mockImplementation(async (_text, options) => {
+    options.onSampleRate?.(32000);
+    options.onChunk(new Uint8Array([1,2]));
+    await new Promise<void>(resolve => {finish = resolve;});
+    options.onChunk(new Uint8Array([3,4]));
+  });
+  const warm = warmVoice();
+  await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect(rates).toEqual([]);
+  let settled = false;
+  const preview = auditionVoice(new AbortController().signal).then(result => {
+    settled = true;
+    return result;
+  });
+  await vi.waitFor(() => expect(audioNodes[0].pushes).toEqual([1]));
+  expect(rates.at(-1)).toBe(32000);
+  audioNodes[0].drained();
+  finish();
+  await warm;
+  expect(streamSpeech).toHaveBeenCalledOnce();
+  expect(audioNodes[0].pushes).toEqual([1,2]);
+  expect(settled).toBe(false);
+  audioNodes[0].drained();
+  await expect(preview).resolves.toMatchObject({ok:true});
+});

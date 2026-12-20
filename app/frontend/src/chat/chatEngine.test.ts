@@ -815,3 +815,51 @@ it('retires queued game commentary when the server suppresses a revoked decision
   expect(eng.status).toBe('idle');expect(interruptMock).not.toHaveBeenCalled();
  }finally{eng.dispose();}
 });
+
+it("retiring a voice cancels pending speech without replaying its text through the next engine", async () => {
+  const {streamSpeech} = await import("../services/ttsClient");
+  const speech = vi.mocked(streamSpeech);
+  const saved = getSettings();
+  const push = vi.spyOn(TtsPlayer.prototype, "push");
+  update({settings:{
+    ...saved, general:{...saved.general,voiceMuted:false,textSpeed:100},
+    tts:{...saved.tts,engine:"gpt-sovits",voice:"reference.wav",indexUrl:"https://index.test"},
+  }});
+  chatMock.mockImplementationOnce(async function* () {
+    yield {t:"sentence",no:0,text:"",cues:[{id:"act",offset:0,mood:"quiet"}],at:"t"};
+    for(let i=1;i<=12;i++) yield {t:"sentence",no:i,text:"Part "+i,cues:[],at:"t"};
+    yield {t:"done"};
+  });
+  speech.mockImplementationOnce(async (_, callbacks) => {
+    callbacks.onChunk(Uint8Array.of(2,0));
+    await untilAborted(callbacks.signal);
+  });
+  speech.mockImplementationOnce((_, callbacks)=>untilAborted(callbacks.signal));
+  speech.mockImplementationOnce((_, callbacks)=>untilAborted(callbacks.signal));
+  const {eng} = makeEngine();
+  try {
+    eng.sendText("One");
+    await vi.waitFor(()=>expect(speech).toHaveBeenCalledTimes(3));
+    const queued = speech.mock.calls.slice();
+    expect(queued.map(([text,opts])=>[text,opts.intent?.mood])).toEqual([
+      ["Part 1","quiet"],["Part 2","quiet"],["Part 3","quiet"],
+    ]);
+    const change = (patch:Partial<typeof saved.tts>)=>{
+      const current=getSettings();
+      update({settings:{...current,tts:{...current.tts,...patch}}});
+    };
+    change({indexKey:"fixture"});
+    expect(queued.some(([,opts])=>opts.signal?.aborted)).toBe(false);
+    change({engine:"index-tts"});
+    expect(queued.every(([,opts])=>opts.signal?.aborted)).toBe(true);
+    push.mockClear();
+    for(const [,opts] of queued) opts.onChunk(Uint8Array.of(99,0));
+    await tick();
+    expect(push).not.toHaveBeenCalled();
+    expect(speech).toHaveBeenCalledTimes(3);
+  } finally {
+    eng.dispose();
+    update({settings:saved});
+    push.mockRestore();
+  }
+});

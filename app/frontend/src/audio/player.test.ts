@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { TtsPlayer } from './player';
-afterEach(() => vi.unstubAllGlobals());
+import {TtsPlayer} from './player';
+import {ambient} from './ambient';
+vi.mock('./ambient', () => ({ambient:{speech:vi.fn()}}));
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 it('releases the playback queue when browser autoplay remains suspended', async () => {
   vi.stubGlobal('AudioContext', class {
     state = 'suspended';
@@ -20,6 +22,7 @@ it('releases the playback queue when browser autoplay remains suspended', async 
 });
 
 class TestNode {
+  onprocessorerror: (()=>void) | null = null;
   frames:{type:string;sequence?:number}[]=[];
   port={
     onmessage:null as null | ((event:{data:unknown})=>void),
@@ -34,14 +37,16 @@ class TestNode {
 function fixture() {
   const addModule=vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const rates:number[]=[];
+  const gain = {value:1,cancelAndHoldAtTime:vi.fn(),setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn()};
   const nodes:TestNode[]=[];
   vi.stubGlobal('AudioContext', class {
     constructor({sampleRate}:{sampleRate:number}) { rates.push(sampleRate); }
     state='running';
+    currentTime = 1;
     audioWorklet={addModule};
     resume=async()=>{};
     close=async()=>{this.state='closed';};
-    createGain=()=>({gain:{value:1},connect(){},disconnect(){}});
+    createGain=()=>({gain,connect(){},disconnect(){}});
   });
   vi.stubGlobal('AudioWorkletNode',class extends TestNode {
     constructor(){super();nodes.push(this);}
@@ -51,7 +56,7 @@ function fixture() {
   player.onUnavailable=unavailable;
   player.onDrain=drain;
   player.onMouthOpen=mouth;
-  return {player,addModule,rates,nodes,unavailable,drain,mouth};
+  return {player,addModule,rates,nodes,unavailable,drain,mouth,gain};
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve,0));
@@ -115,4 +120,87 @@ it('accepts only a drain for the last pushed chunk on the current worklet',async
   expect(player.playing).toBe(false);
   expect(drain).toHaveBeenCalledOnce();
   player.dispose();
+});
+
+it('ducks only audible output and ramps a live mute without letting stale meters reopen the mouth', async () => {
+  const {player,nodes,mouth,gain} = fixture();
+  player.push(new Uint8Array(1000));
+  await flush();
+  const node = nodes[0];
+  const energy = (rms: number) => node.port.onmessage!({data:{type:'rms',sequence:node.lastPush().sequence,rms}});
+  expect(ambient.speech).not.toHaveBeenCalled();
+  energy(.0005);
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,false);
+  energy(.16);
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,true);
+  expect(mouth.mock.lastCall![0]).toBeGreaterThan(0);
+  player.setVolume(0);
+  expect(gain.cancelAndHoldAtTime).toHaveBeenCalledWith(1);
+  expect(gain.setValueAtTime).toHaveBeenCalledWith(1,1);
+  expect(player.audible).toBe(false);
+  expect(player.playing).toBe(true);
+  expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0,1.005);
+  energy(.3);
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,false);
+  expect(mouth).toHaveBeenLastCalledWith(0);
+  player.setVolume(.8);
+  energy(.3);
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,true);
+  player.setPaused(true);
+  energy(.3);
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,false);
+  expect(mouth).toHaveBeenLastCalledWith(0);
+  player.dispose();
+});
+
+it('releases a failed processor and retries on a fresh device without accepting old callbacks', async () => {
+  const {player,nodes,unavailable} = fixture();
+  player.push(new Uint8Array(1000));
+  await flush();
+  const fail = nodes[0].onprocessorerror!;
+  fail();
+  expect(player.playing).toBe(false);
+  expect(unavailable).toHaveBeenCalledOnce();
+  player.push(new Uint8Array(1000));
+  await flush();
+  expect(nodes).toHaveLength(2);
+  fail();
+  expect(player.playing).toBe(true);
+  expect(unavailable).toHaveBeenCalledOnce();
+  player.dispose();
+});
+
+it('does not mark a later turn unavailable when a cancelled device fails to load', async () => {
+  const {player,addModule,unavailable} = fixture();
+  let fail!: (error: Error) => void;
+  addModule.mockReturnValueOnce(new Promise((_,reject) => { fail = reject; }));
+  player.push(new Uint8Array(480));
+  player.stop();
+  fail(new Error('cancelled'));
+  await flush();
+  expect(unavailable).not.toHaveBeenCalled();
+  player.push(new Uint8Array(480));
+  await flush();
+  expect(player.playing).toBe(true);
+  player.dispose();
+});
+
+it('never leaves speech ducking active if the device is suspended or lost', async () => {
+  const {player,nodes,unavailable} = fixture();
+  const ctx = player.activate();
+  player.push(new Uint8Array(480));
+  await flush();
+  const energy = () => nodes[0].port.onmessage!({data:{type:'rms',sequence:1,rms:.1}});
+  energy();
+  expect(player.audible).toBe(true);
+  Object.defineProperty(ctx, 'state',{value:'suspended',writable:true,configurable:true});
+  ctx.onstatechange?.(new Event('statechange'));
+  energy();
+  expect(ambient.speech).toHaveBeenLastCalledWith(player,false);
+  expect(player.audible).toBe(false);
+  expect(player.playing).toBe(true);
+  Object.defineProperty(ctx, 'state',{value:'closed'});
+  ctx.onstatechange?.(new Event('statechange'));
+  expect(player.playing).toBe(false);
+  expect(unavailable).toHaveBeenCalledOnce();
 });

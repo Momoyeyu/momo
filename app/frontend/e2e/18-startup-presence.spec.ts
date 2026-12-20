@@ -194,7 +194,7 @@ for (const warmup of ['success', 'error', 'timeout'] as const) {
     const voiceRequest=page.waitForRequest('**/api/tts/speech');
     try {
       await page.goto('/', {waitUntil:'domcontentloaded'});
-      expect((await voiceRequest).postDataJSON()).toEqual({input:'Hi，我是 momo',lang:'zh'});
+      expect((await voiceRequest).postDataJSON()).toEqual({input:'Hi，我是 momo',lang:'zh',intent:{scene:'preview'},pronunciations:{momo:'默默'}});
       await expect(page.locator('#startup')).toHaveAttribute('data-stage','voice');
       await expect(page.locator('.startup-message')).toHaveText('正在加载语音模型');
       await expect(page.locator('#root')).toHaveAttribute('inert','');

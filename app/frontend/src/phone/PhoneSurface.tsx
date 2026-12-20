@@ -192,6 +192,7 @@ export default function PhoneSurface({
                   variant="ghost"
                   className="phone-nav phone-close tip"
                   data-tip={t('phone.close')}
+                  sound={false}
                   onClick={toggle}
                   aria-label={t('phone.close')}
                 >
@@ -274,6 +275,7 @@ export default function PhoneSurface({
       <Button
         className={`tb phone-toggle tip${open ? ' is-active' : ''}`}
         data-tip={t('phone.title')}
+        sound={false}
         onClick={toggle}
         aria-label={t('phone.title')}
         aria-expanded={open}

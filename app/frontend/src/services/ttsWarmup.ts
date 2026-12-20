@@ -1,14 +1,14 @@
-import {ambient} from '../audio/ambient';
+import {SPEAKER_NAME} from "../lib/settingsSchema";
+import {TtsPlayer} from "../audio/player";
 // One short synthesis per effective voice. Keep PCM only while a listener is
 // waiting: a silent warmup never enters playback, history or persistent state.
-import { s16leToFloat32 } from "../audio/pcm";
 import { getState, flushPendingState, subscribe } from "../lib/store";
 import { ttsConfigured, ttsEndpoint } from "../lib/asr";
 import { streamSpeech } from "./ttsClient";
 
 const freshnessMs = 5 * 60_000;
 const retryMs = 15_000;
-const auditionText = "Hi，我是 momo";
+const auditionText = `Hi，我是 ${SPEAKER_NAME}`;
 // Match the backend speech budget so an idle GPU has time to load the model.
 const synthesisTimeoutMs = 120_000;
 type Listener = (chunk: Uint8Array, rate: number) => void;
@@ -46,7 +46,7 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
     await flushPendingState(); // speech reads the committed configuration on the server
     signal.throwIfAborted();
     await streamSpeech(auditionText, {
-      lang: "zh", signal,
+      lang: "zh", intent: {scene: "preview"}, signal,
       onSampleRate: rate => { sample.rate = rate; },
       onChunk: chunk => { sample.chunks.push(chunk); sample.listener?.(chunk, sample.rate); },
     });
@@ -73,62 +73,44 @@ export async function auditionVoice(signal: AbortSignal) {
   if (!ttsEndpoint(tts).url.trim()) return { ok: false, detail: "unconfigured" };
   if (!tts.voice) return { ok: false, detail: "未上传参考音频" };
   signal.throwIfAborted();
-  const audio = new AudioContext();
-  const gain = audio.createGain();
-  gain.connect(audio.destination);
+  const voice = new TtsPlayer();
+  voice.activate();
   const syncVolume = () => {
     const preferences = getState().settings.general;
-    gain.gain.value = preferences.voiceMuted ? 0 : preferences.voiceVolume / 100;
-    if (!gain.gain.value) ambient.speech(audio,false);
+    voice.setVolume(preferences.voiceMuted ? 0 : preferences.voiceVolume / 100);
   };
   syncVolume();
   const unsubscribe = subscribe(syncVolume);
   let ownedFlight: typeof flight;
-  let rejectAbort: (reason: unknown) => void = () => {};
-  const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
-  const stop = () => { ambient.speech(audio,false); if (audio.state !== "closed") void audio.close().catch(() => {}); };
-  const onAbort = () => {
-    stop();
-    if (ownedFlight && flight === ownedFlight) {
-      ownedFlight.sample.listener = undefined;
-      cancelWarmup();
-    }
-    rejectAbort(signal.reason);
+  let reject!: (reason: unknown) => void;
+  const stopped = new Promise<never>((_, fail) => { reject = fail; });
+  const onAbort = () => reject(signal.reason);
+  voice.onUnavailable = () => reject(new Error("Voice playback unavailable"));
+  signal.addEventListener("abort", onAbort, {once: true});
+  const play = (chunk: Uint8Array, rate: number) => {
+    if (signal.aborted) return;
+    voice.setSampleRate(rate);
+    voice.push(chunk);
   };
-  signal.addEventListener("abort", onAbort, { once: true });
   try {
-    let endAt = 0;
-    let lastSource: AudioBufferSourceNode | undefined;
-    const play = (chunk: Uint8Array, rate: number) => {
-      if (signal.aborted) return;
-      const buffer = audio.createBuffer(1, chunk.length / 2, rate);
-      buffer.getChannelData(0).set(s16leToFloat32(chunk));
-      const source = audio.createBufferSource();
-      source.buffer = buffer;
-      source.connect(gain);
-      const start = Math.max(audio.currentTime, endAt);
-      source.start(start);
-      if(audio.state==="running" && gain.gain.value>0)ambient.speech(audio,true);
-      endAt = start + buffer.duration;
-      lastSource = source;
-    };
     const prepared = prepareVoice(play);
     ownedFlight = flight;
-    const [sample] = await Promise.race([Promise.all([prepared, audio.resume()]), aborted]);
+    const sample = await Promise.race([prepared, stopped]);
     signal.throwIfAborted();
-    if (!sample || !lastSource) throw new Error("Missing voice");
-    if (endAt > audio.currentTime) {
-      const last = lastSource;
-      await new Promise<void>(resolve => {
-        last.onended = () => resolve();
-        signal.addEventListener("abort", () => resolve(), { once: true });
-      });
+    if (!sample) throw new Error("Missing voice");
+    if (voice.playing) {
+      const drained = new Promise<void>(resolve => { voice.onDrain = resolve; });
+      await Promise.race([drained, stopped]);
     }
-    return { ok: !signal.aborted, detail: "" };
+    signal.throwIfAborted();
+    return {ok: true, detail: ""};
   } finally {
     unsubscribe();
     signal.removeEventListener("abort", onAbort);
-    if (ownedFlight) ownedFlight.sample.listener = undefined;
-    stop();
+    if (ownedFlight?.sample.listener === play) {
+      ownedFlight.sample.listener = undefined;
+      if (flight === ownedFlight) cancelWarmup();
+    }
+    voice.dispose();
   }
 }

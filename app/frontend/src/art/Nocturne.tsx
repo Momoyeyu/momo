@@ -1,3 +1,4 @@
+import {ambient} from "../audio/ambient";
 import {useEffect, useRef, type CSSProperties} from 'react';
 import {useT} from '../i18n';
 import {PRESENCE_URL, TITLE_PRESENCE} from '../lib/presenceTransition';
@@ -15,7 +16,7 @@ export default function Nocturne({active}: {active: boolean}) {
   const scene = useRef<HTMLDivElement>(null);
   const signal = useRef<Signal | undefined>(undefined);
   useEffect(() => {
-    signal.current = mountSignal(scene.current!);
+    signal.current = mountSignal(scene.current!, () => ambient.sound('heart'));
     return () => {
       signal.current?.dispose();
       signal.current = undefined;

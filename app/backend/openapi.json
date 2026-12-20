@@ -2032,6 +2032,16 @@
             "title": "Input",
             "type": "string"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeechIntent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lang": {
             "anyOf": [
               {
@@ -2042,12 +2052,97 @@
               }
             ],
             "title": "Lang"
+          },
+          "pronunciations": {
+            "anyOf": [
+              {
+                "maxProperties": 1,
+                "patternProperties": {
+                  "^[A-Za-z一-鿿ぁ-ゟァ-ヿ々ー ]+$": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z一-鿿ぁ-ゟァ-ヿ々ー ]+$",
+                    "type": "string"
+                  }
+                },
+                "propertyNames": {
+                  "maxLength": 64,
+                  "minLength": 1
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pronunciations"
           }
         },
         "required": [
           "input"
         ],
         "title": "SpeechIn",
+        "type": "object"
+      },
+      "SpeechIntent": {
+        "additionalProperties": false,
+        "properties": {
+          "mood": {
+            "anyOf": [
+              {
+                "enum": [
+                  "neutral",
+                  "bright",
+                  "quiet",
+                  "comfort"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mood"
+          },
+          "pace": {
+            "anyOf": [
+              {
+                "enum": [
+                  "natural",
+                  "slower",
+                  "faster"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pace"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chat",
+                  "morning",
+                  "day",
+                  "evening",
+                  "night",
+                  "intro",
+                  "preview",
+                  "replay"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
+          }
+        },
+        "title": "SpeechIntent",
         "type": "object"
       },
       "StoredMessage": {

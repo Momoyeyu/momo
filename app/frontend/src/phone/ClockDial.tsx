@@ -1,3 +1,4 @@
+import {ambient} from "../audio/ambient";
 import {useEffect, useState, type CSSProperties} from 'react';
 import {ClockFace} from '@momoyeyu/momo-ui';
 import {useT} from '../i18n';
@@ -43,7 +44,10 @@ export default function ClockDial({time, dateTime, date}: {time: string; dateTim
     <div className="phone-dial">
       <ClockFace time={time} dateTime={dateTime} date={date} />
       <button type="button" className="phone-dial-trigger" aria-label={t('phone.echoClock')}
-        onClick={() => setPlay(value => value + 1)}>
+        onClick={() => {
+          setPlay(value => value + 1);
+          ambient.sound('clock');
+        }}>
         <svg viewBox="0 0 200 200" fill="none" aria-hidden="true">
           {dialMarks}
           <g className="phone-minute" transform={`rotate(${signal.minuteAngle} 100 100)`}>

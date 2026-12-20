@@ -117,7 +117,7 @@ function paint(pen: Pen, p: number, ink: Inks) {
 
 /** The web and desktop hosts supply markup, visibility and translated copy.
  * Canvas is only allocated and animated while the player asks for the print. */
-export function mountSignal(root: HTMLElement): Signal | undefined {
+export function mountSignal(root: HTMLElement, onStart?: () => void): Signal | undefined {
   const canvas = root.querySelector<HTMLCanvasElement>('.sky-lights');
   const button = root.querySelector<HTMLButtonElement>('.heartlight');
   if (!button || !canvas) return;
@@ -176,6 +176,7 @@ export function mountSignal(root: HTMLElement): Signal | undefined {
     button.setAttribute('aria-pressed', 'true');
     stopTimer = window.setTimeout(finish, signalDuration);
     render(start);
+    onStart?.();
   };
   const sync = () => {
     root.toggleAttribute('data-frozen', !canShow() || !!still());

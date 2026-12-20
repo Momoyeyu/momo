@@ -33,6 +33,7 @@ def test_renews_and_releases_on_provider_change_leave_and_shutdown(monkeypatch):
         calls = []
 
         async def gateway(request):
+            if request.url.path == "/v1/capabilities": return httpx.Response(404)
             calls.append((request.method, request.url.host, request.url.path, request.headers.get("authorization")))
             return httpx.Response(204)
 
@@ -88,7 +89,7 @@ def test_legacy_404_uses_one_capability_check_and_no_release(monkeypatch):
         async with lifecycle.running(transport=httpx.MockTransport(unsupported)):
             await _until(lambda: calls)
             await asyncio.sleep(.035)
-        assert calls == ["PUT"]
+        assert calls == ["GET", "PUT"]
 
     asyncio.run(exercise())
 
@@ -154,6 +155,7 @@ def test_desktop_session_sleeps_until_configuration_or_renewal(monkeypatch):
             return selected
 
         async def gateway(request):
+            if request.url.path == "/v1/capabilities": return httpx.Response(404)
             calls.append(request.method)
             return httpx.Response(204)
 

@@ -134,3 +134,93 @@ test("切换语音引擎后各自保留地址与密钥", async ({page, request})
     tts: {engine:"index-tts", indexUrl:"http://index.test", indexKey:"index-key", url:"http://gpt.test", key:"gpt-key"},
   });
 });
+
+test("v1 keeps the selected voice and script across preview, chat and replay", async ({page,request}) => {
+  const {createServer} = await import("node:http");
+  const audio = Buffer.alloc(4800);
+  for (let i = 0; i < audio.length / 2; i++) audio.writeInt16LE(Math.round(1600 * Math.sin(i * .07)), 2 * i);
+  const calls: {engine:string; operation:string; data:Record<string,any>; authorized:boolean}[] = [];
+  let failReference = true;
+  const server = createServer(async (req, res) => {
+    const [,engine,version,operation] = req.url!.split("/");
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const data = parts.length ? JSON.parse(Buffer.concat(parts).toString()) : {};
+    calls.push({engine, operation, data, authorized:req.headers.authorization === "Bearer " + engine + "-fixture"});
+    const json = (status:number, value:unknown) => {
+      res.writeHead(status,{"content-type":"application/json"});
+      res.end(JSON.stringify(value));
+    };
+    if (version !== "v1") return json(404,{});
+    if (operation === "capabilities") return json(200,{protocol:"momo-tts/v1",engine,ready:true,resident:true});
+    if (operation === "sessions") return json(200,{});
+    if (operation === "references") {
+      if (failReference) return json(422,{error:{code:"reference_duration",message:"Provider details are private"}});
+      return json(200,{reference_id:"fixture-" + engine});
+    }
+    if (operation === "speech") {
+      res.writeHead(200,{"Content-Type":"audio/pcm","X-Momo-Protocol":"momo-tts/v1","X-Sample-Rate":"24000"});
+      res.write(audio.subarray(0,37));
+      res.end(audio.subarray(37));
+      return;
+    }
+    json(404,{});
+  });
+  await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No test listener");
+    const base = "http://127.0.0.1:" + address.port;
+    const fixture = Buffer.from("synthetic reference for loopback only");
+    const uploaded = await request.post("/api/tts/ref",{multipart:{
+      file:{name:"synthetic.flac",mimeType:"audio/flac",buffer:fixture},
+    }});
+    expect(uploaded.ok()).toBe(true);
+    const configure = async (engine:string) => {
+      const state = await readState(request);
+      const settings = state.settings as {tts:object;general:object};
+      Object.assign(settings.tts,{engine,url:base+"/gpt",indexUrl:base+"/index",
+        key:"gpt-fixture",indexKey:"index-fixture",voice:"synthetic.flac"});
+      Object.assign(settings.general,{lang:"zh",chatLang:"zh",voiceMuted:false,voiceVolume:50});
+      await writeState(request,state);
+    };
+    await configure("gpt-sovits");
+    await gotoRoute(page,"settings");
+    await page.locator("[data-intro=tab-models]").click();
+    await page.getByRole("button",{name:"配置语音"}).click();
+    const preview = page.locator('[data-intro="tts"] .probe-btn');
+    await preview.click();
+    await expect(preview).toHaveAttribute("data-tip","请使用 3 至 10 秒的清晰单人录音");
+    expect(calls.some(call=>call.operation==="speech")).toBe(false);
+    failReference = false;
+    await preview.click();
+    await expect(preview).toHaveAttribute("data-probe-state","passed");
+    const spoken = () => calls.filter(call=>call.operation==="speech");
+    expect(spoken()[0].data).toMatchObject({
+      text:"Hi，我是 momo", reference_id:"fixture-gpt",language:"zh",
+      intent:{scene:"preview"},pronunciations:{momo:"默默"},
+    });
+    await page.keyboard.press("Escape");
+    await gotoRoute(page,"chat");
+    await page.locator(".input-row input").fill(PROMPT);
+    await page.getByLabel("发送").click();
+    await expect.poll(()=>spoken().some(({data})=>["day","morning","evening","night"].includes(data.intent?.scene)))
+      .toBe(true);
+    await expect(page.getByLabel("发送",{exact:true})).toBeVisible();
+    await gotoRoute(page,"backlog");
+    await expect(page.locator(".bl-replay:not([disabled])").first()).toBeVisible();
+    await configure("index-tts");
+    await page.reload();
+    await page.locator(".bl-replay:not([disabled])").first().click();
+    await expect.poll(()=>spoken().at(-1)?.data.intent.scene).toBe("replay");
+    expect(spoken().at(-1)?.data.reference_id).toBe("fixture-index");
+    const refs = calls.filter(call=>call.operation==="references");
+    expect(refs.map(ref=>ref.engine)).toEqual(["gpt","gpt","index"]);
+    expect(refs.every(ref=>ref.data.language==="auto" && ref.data.audio_base64===fixture.toString("base64"))).toBe(true);
+    expect(calls.every(call=>call.authorized)).toBe(true);
+    expect(spoken().every(call=>!("audio_base64" in call.data))).toBe(true);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+  }
+});

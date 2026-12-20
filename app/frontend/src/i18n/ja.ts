@@ -1,6 +1,23 @@
 import type { Dict } from "./zh";
 
 export const ja: Dict = {
+  speech: {
+    speakerReading: "モモ",
+    unauthorized: "音声サービスのキーを確認してください。",
+    invalid_request: "音声サービスのバージョンを確認してください。",
+    invalid_reference: "聞き取りやすい一人分の音声に変更してください。",
+    reference_duration: "一人の声がはっきり聞こえる 3〜10 秒の録音を使ってください。",
+    reference_missing: "参照音声が見つかりません。再度アップロードしてください。",
+    reference_too_large: "容量の小さい音声ファイルに変更してください。",
+    engine_mismatch: "サービスのアドレスが選択した音声エンジンと一致しません。",
+    engine_unavailable: "音声エンジンを利用できません。サービスの状態を確認してください。",
+    busy: "音声サービスが混み合っています。しばらくしてからお試しください。",
+    timeout: "音声合成がタイムアウトしました。もう一度お試しください。",
+    cancelled: "音声合成をキャンセルしました。",
+    duplicate_request: "この台詞はすでに合成中です。",
+    synthesis_failed: "音声合成に失敗しました。サービスの状態を確認してください。",
+    unsupported_language: "この音声エンジンは現在の会話言語に対応していません。",
+  },
   config: {
     notSet: "未設定",
     dialogue: "会話",
@@ -491,7 +508,7 @@ export const ja: Dict = {
     ttsUpload: "アップロード",
     ttsReupload: "再アップロード",
     ttsUploading: "アップロード中…",
-    ttsRefAudioHint: "wav、mp3、m4a、flac、ogg、aac に対応。1 ファイル 10MB まで。長さは 3〜10 秒。",
+    ttsRefAudioHint: "wav、mp3、m4a、flac、ogg、aac に対応。1 ファイル 10MB まで。3〜10 秒の明瞭な声をおすすめします。対応時間はサービスによって異なります。",
     ttsRefAudio: "参照音声",
     ttsRefText: "参照テキスト",
     ttsRefTextPh: "参照音声で話している内容、空でも可",

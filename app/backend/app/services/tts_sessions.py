@@ -13,12 +13,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..core import desktop_auth, runtime_link
-from . import tts
+from . import tts, tts_legacy, tts_v1
+from .tts_protocol import Endpoint, TtsError, clear_connections, connection, discover, json_object
 from .coordinator import runtime
 
 _RENEW_SECONDS = 10
 _CHECK_SECONDS = .5
 _REQUEST_SECONDS = 2
+_WARMUP_GRACE = 2
 
 
 @dataclass(frozen=True)
@@ -53,15 +55,81 @@ def _target() -> Target | None:
     return Target(owner_id, tts.engine(config), base_url, headers.get("Authorization"))
 
 
-async def _request(client: httpx.AsyncClient, method: str, target: Target, session_id: str) -> int | None:
-    headers = {"Authorization": target.authorization} if target.authorization else {}
-    try:
-        async with asyncio.timeout(_REQUEST_SECONDS):
-            async with client.stream(method, f"{target.base_url}/session/{session_id}", headers=headers) as response:
-                return response.status_code
-    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):
-        # A dropped client is cleaned up by the upstream session TTL.
-        return None
+@dataclass
+class _Lease:
+    target: Target
+    session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    path: str = ""
+    resident: bool | None = None
+    first_renewal: bool = True
+    unsupported: bool = False
+    warmup: asyncio.Task | None = None
+
+    @property
+    def endpoint(self) -> Endpoint:
+        return Endpoint(self.target.engine, self.target.base_url, self.target.authorization)
+
+    async def _request(self, client: httpx.AsyncClient, method: str) -> httpx.Response | None:
+        try:
+            async with asyncio.timeout(_REQUEST_SECONDS):
+                return await client.request(method, self.endpoint.base + self.path, headers=self.endpoint.headers)
+        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, ValueError):
+            return None  # Upstream session TTL also covers a lost connection.
+
+    async def renew(self, client: httpx.AsyncClient, selected: Callable[[], Target | None]):
+        if not self.path:
+            try:
+                caps = await discover(client, self.endpoint, refresh=True)
+            except (httpx.HTTPError, httpx.InvalidURL, TtsError, TimeoutError, ValueError):
+                return
+            adapter = tts_v1 if caps else tts_legacy
+            self.path = adapter.session_path(self.session_id)
+            self.resident = caps.resident if caps else None
+
+        response = await self._request(client, "PUT")
+        if response is None:
+            return
+        if response.status_code in (404, 405):
+            self.unsupported = True
+            return
+        if not response.is_success or self.resident is None:
+            return
+
+        # A cold first lease, or a warm → cold transition after a service
+        # restart, qualifies once. Repeated cold heartbeats never retry a load.
+        previous = self.resident
+        reported = json_object(response).get("resident")
+        if isinstance(reported, bool):
+            self.resident = reported
+        if not self.resident and (self.first_renewal or previous):
+            if not self.warmup or self.warmup.done():
+                self.warmup = asyncio.create_task(self._warm_if_idle(client, selected))
+        self.first_renewal = False
+
+    async def _warm_if_idle(self, client: httpx.AsyncClient, selected: Callable[[], Target | None]):
+        # The renderer normally primes the selected voice with actual speech.
+        # Check identity after the grace period, even for a silent web expiry.
+        since = asyncio.get_running_loop().time() - _WARMUP_GRACE
+        await asyncio.sleep(_WARMUP_GRACE)
+        if await asyncio.to_thread(selected) != self.target or self.resident:
+            return
+        state = connection(self.endpoint)
+        if state.speech_started >= since:
+            return
+        try:
+            state.warming = asyncio.current_task()
+            await tts_v1.warmup(client, self.endpoint, self.session_id)
+        except (httpx.HTTPError, httpx.InvalidURL, TtsError, TimeoutError):
+            pass  # A real utterance can also start the worker.
+        finally:
+            state.warming = None
+
+    async def release(self, client: httpx.AsyncClient):
+        if self.warmup:
+            self.warmup.cancel()
+            await asyncio.gather(self.warmup, return_exceptions=True)
+        if self.path and not self.unsupported:
+            await self._request(client, "DELETE")
 
 
 class VoiceSessions:
@@ -95,17 +163,17 @@ class VoiceSessions:
                 self._notify = None
                 stopping.set()
                 wake.set()
-                await task
+                try:
+                    await task
+                finally:
+                    clear_connections()
 
     async def _run(self, stack: AsyncExitStack, transport, wake: asyncio.Event, stopping: asyncio.Event) -> None:
         # The installed app receives settings commits directly. A standalone
         # server also needs to notice hand edits to its YAML and lost leases.
         native = runtime_link.managed()
         client = None
-        target = None
-        session_id = ""
-        attempted = False
-        unsupported = False
+        lease = None
         next_renewal = 0.0
         clock = asyncio.get_running_loop().time
         try:
@@ -114,31 +182,27 @@ class VoiceSessions:
                 selected = await asyncio.to_thread(self._selected)
                 if stopping.is_set():
                     break
-                if selected != target:
-                    if target is not None and attempted and not unsupported:
-                        await _request(client, "DELETE", target, session_id)
-                    target = selected
-                    session_id = str(uuid.uuid4()) if target is not None else ""
-                    attempted = unsupported = False
+                if selected != (lease.target if lease else None):
+                    if lease:
+                        await lease.release(client)
+                    lease = _Lease(selected) if selected else None
                     next_renewal = 0.0
-                if target is not None and not unsupported and not stopping.is_set() and clock() >= next_renewal:
+                if lease and not lease.unsupported and not stopping.is_set() and clock() >= next_renewal:
                     if client is None:
                         client = await stack.enter_async_context(httpx.AsyncClient(trust_env=False, transport=transport))
-                    attempted = True
-                    code = await _request(client, "PUT", target, session_id)
-                    unsupported = code in (404, 405)
+                    await lease.renew(client, self._selected)
                     next_renewal = clock() + _RENEW_SECONDS
                 if not stopping.is_set():
                     deadline = _CHECK_SECONDS
                     if native:
-                        deadline = None if target is None or unsupported else max(0, next_renewal - clock())
+                        deadline = None if lease is None or lease.unsupported else max(0, next_renewal - clock())
                     try:
                         await asyncio.wait_for(wake.wait(), timeout=deadline)
                     except TimeoutError:
                         pass
         finally:
-            if target is not None and attempted and not unsupported:
-                await _request(client, "DELETE", target, session_id)
+            if lease and client:
+                await lease.release(client)
 
 
 sessions = VoiceSessions(_target)

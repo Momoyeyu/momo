@@ -151,3 +151,36 @@ describe("streamSpeech", () => {
     expect(calls[0]).toEqual({ input: "你好", lang: "ja" });
   });
 });
+
+it.each([
+  ["zh", {"momo":"默默"}], ["ja", {"momo":"モモ"}], ["en", undefined],
+] as const)("keeps the original script and sends only a localized speaker reading for %s", async (lang, expected) => {
+  const text = "Hi，我是 momo。See MoMo and https://example.test/momo";
+  const intent = {mood:"comfort",scene:"night"} as const;
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => streamResponse([Uint8Array.of(1, 0)]));
+  vi.stubGlobal("fetch", fetch);
+  await streamSpeech(text,{lang,intent,onChunk:()=>{}});
+  const body = JSON.parse(String(fetch.mock.calls[0][1].body));
+  expect(body.input).toBe(text);
+  expect(body.intent).toEqual(intent);
+  expect(body.pronunciations).toEqual(expected);
+  expect(Object.keys(body).sort()).toEqual((expected
+    ? ["input","lang","intent","pronunciations"] : ["input","lang","intent"]).sort());
+});
+
+it("cancels the original request on timeout without starting another synthesis", async () => {
+  const ctl = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(ctl.signal);
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+    const signal = options.signal!;
+    ctl.abort(new DOMException("deadline", "TimeoutError"));
+    signal.throwIfAborted();
+  });
+  vi.stubGlobal("fetch",fetch);
+  try {
+    await expect(streamSpeech("hi", {lang:"en", onChunk:()=>{}})).rejects.toMatchObject({name:"TimeoutError"});
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally {
+    timeout.mockRestore();
+  }
+});

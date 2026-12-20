@@ -1,35 +1,29 @@
-import {ambient} from './ambient';
-// TTS 下行播放：s16le 24kHz mono → AudioWorklet(public/worklets/pcm-player.js)
-// 环形缓冲排播；worklet 上报输出 RMS → 平滑 → onMouthOpen(0..1) 驱动口型；
-// 队列播空上报 drain → onDrain。
+import {ambient} from "./ambient";
+import {s16leToFloat32} from "./pcm";
 
-import { s16leToFloat32 } from "./pcm";
-
-/** 口型平滑系数：张开快（attack）、收拢慢（release）。 */
-const MOUTH_ATTACK = 0.6;
-const MOUTH_RELEASE = 0.25;
-/** RMS→口型增益：小音量也能把嘴张开到可见幅度。 */
+const MOUTH_ATTACK = .60;
+const MOUTH_RELEASE = .25;
 const MOUTH_GAIN = 3;
+const VOLUME_RAMP_SEC = .005;
 
 interface WorkletOutMsg {
-  type?: string;
+  type: "rms" | "drain";
   rms?: number;
   sequence: number;
 }
 
+/** A mono PCM output shared by live speech, replay and voice audition.
+ * Use the engine's rate throughout. Web Audio handles the final conversion
+ * to the hardware clock, including on a 22.05 kHz IndexTTS response. */
 export class TtsPlayer {
-  /** 嘴型输出（0..1），接到 AvatarStage.setMouthOpen。 */
   onMouthOpen: ((value: number) => void) | null = null;
-  /** 播放队列播空（一句话/一轮播完）。 */
   onDrain: (() => void) | null = null;
-  /** Autoplay blocked or worklet unavailable: caller falls back to subtitles. */
   onUnavailable: (() => void) | null = null;
 
   private ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
   private gain: GainNode | null = null;
   private initPromise: Promise<void> | null = null;
-  /** worklet 就绪前积压的 Float32 chunk。 */
   private pending: Float32Array[] = [];
   private pushed = 0;
   private clearedThrough = 0;
@@ -37,147 +31,159 @@ export class TtsPlayer {
   private _playing = false;
   private volume = 1;
   private paused = false;
-  /** 当前音频采样率（GPT-SoVITS 随模型版本变化，由 TTS 响应头决定）。 */
   private rate = 24000;
 
-  /** 设置采样率；与当前 AudioContext 不一致时重建成新上下文。 */
-  setSampleRate(hz: number): void {
+  setSampleRate(hz: number) {
     if (!hz || hz === this.rate) return;
+    if (this.ctx) this.dispose();
     this.rate = hz;
-    if (this.ctx) {
-      // 队列里的旧采样与旧 ctx 同源，直接丢弃重建
-      this.dispose();
+  }
+
+  setVolume(level: number) {
+    if (!Number.isFinite(level)) return;
+    const volume = Math.max(0, Math.min(1, level));
+    if (this.volume === volume) return;
+    this.volume = volume;
+    const gain = this.gain?.gain;
+    if (gain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const current = gain.value;
+      if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(now);
+      else gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current, now);
+      gain.linearRampToValueAtTime(volume, now + VOLUME_RAMP_SEC);
     }
+    if (!volume) this.quiet();
   }
 
-  /** 语音音量 0..1，即时生效（含播放中）。 */
-  setVolume(v: number): void {
-    this.volume = Math.max(0, Math.min(1, v));
-    if (this.gain) this.gain.gain.value = this.volume;
+  /** A settings click can precede the first PCM by a cold model startup. */
+  activate() {
+    const ctx = this.ctx ??= new AudioContext({sampleRate: this.rate});
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    return ctx;
   }
 
-  /**
-   * 推入一段 s16le mono PCM（内部转 Float32 入 worklet；速率见 setSampleRate）。
-   * AudioContext 需要用户手势后才能 resume —— init 在首次 push 时 lazy 进行。
-   */
-  push(pcm: Uint8Array): void {
+  push(pcm: Uint8Array) {
     const samples = s16leToFloat32(pcm);
     if (!samples.length) return;
-    this.ensure();
-    if (this.node) {
-      this.postSamples(this.node, samples);
-    } else {
-      this.pending.push(samples);
-    }
     this._playing = true;
+    if (this.node) {
+      this.activate();
+      this.postSamples(this.node, samples);
+      return;
+    }
+    this.pending.push(samples);
+    if (!this.initPromise) {
+      const loading: Promise<void> = this.init().catch(() => {
+        if (this.initPromise !== loading) return;
+        this.unavailable();
+      });
+      this.initPromise = loading;
+    }
   }
 
-  /** Keep queued PCM and its sample cursor when the meeting scene is hidden. */
-  setPaused(paused: boolean): void {
-    this.paused=paused;
-    this.node?.port.postMessage({type:"pause",paused});
-    if(paused)ambient.speech(this,false);
-    if(paused){this.mouth=0;this.onMouthOpen?.(0);}
+  setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.node?.port.postMessage({type: "pause", paused});
+    if (paused) this.quiet();
+    else if (this.ctx && this._playing) this.activate();
   }
 
-  /** barge-in / stop：清空播放缓冲并立即静音，口型复位。 */
-  stop(): void {
-    this.pending = [];
-    this.clearedThrough = this.pushed;
-    this.node?.port.postMessage({ type: "clear" });
-    ambient.speech(this,false);
-    this._playing = false;
+  private quiet() {
+    ambient.speech(this, false);
     this.mouth = 0;
     this.onMouthOpen?.(0);
   }
 
-  /** 是否仍有待播音频（近似：push 置位，drain/stop 复位）。 */
-  get playing(): boolean {
-    return this._playing;
+  stop() {
+    this.pending = [];
+    this.clearedThrough = this.pushed;
+    this.node?.port.postMessage({type: "clear"});
+    this._playing = false;
+    this.quiet();
   }
 
-  /** 释放 AudioContext（页面卸载）。 */
-  dispose(): void {
+  get playing() { return this._playing; }
+  get audible() { return this._playing && !this.paused && this.volume > 0 && this.ctx?.state === "running"; }
+
+  private unavailable() {
+    const inUse = this._playing;
+    this.dispose();
+    if (inUse) this.onUnavailable?.();
+  }
+
+  dispose() {
+    const {ctx, node, gain} = this;
+    const releasing = node && ctx?.state === "running";
     this.stop();
-    if (this.node) {
-      this.node.port.onmessage = null;
-      this.node.port.close();
-      this.node.disconnect();
+    if (ctx) ctx.onstatechange = null;
+    if (node) {
+      node.port.onmessage = null;
+      node.onprocessorerror = null;
     }
     this.node = null;
-    this.gain?.disconnect();
     this.gain = null;
-    if (this.ctx && this.ctx.state !== "closed") {
-      void this.ctx.close().catch(() => {});
-    }
     this.ctx = null;
     this.initPromise = null;
+    const close = () => {
+      node?.port.close();
+      node?.disconnect();
+      gain?.disconnect();
+      if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
+    };
+    // Let the worklet finish the 3 ms release it started on clear. It owns
+    // no queued samples or UI callbacks once detached.
+    if (releasing) setTimeout(close, 16);
+    else close();
   }
 
-  /** lazy init + 每次 push 尝试 resume（首次 push 通常发生在用户手势回调里）。 */
-  private ensure(): void {
-    if (!this.initPromise) {
-      const loading: Promise<void> = this.init().catch(() => {
-        if (this.initPromise !== loading) return;
-        // 加载失败（如 worklet 404）：重置允许下次 push 重试，ctx 复用。
-        this.initPromise = null;
-        this.stop();
-        this.onUnavailable?.();
-      });
-      this.initPromise = loading;
-    }
-    if (this.ctx && this.ctx.state !== "closed") {
-      void this.ctx.resume().catch(() => {});
-    }
-  }
-
-  private async init(): Promise<void> {
-    const ctx = this.ctx ?? new AudioContext({ sampleRate: this.rate });
-    this.ctx = ctx;
+  private async init() {
+    const ctx = this.activate();
     await ctx.audioWorklet.addModule("/worklets/pcm-player.js");
-    // init 期间被 dispose → ctx 已换主，放弃建图。
     if (this.ctx !== ctx) return;
-    if (ctx.state !== "running") {
-      this.initPromise = null;
-      this.stop();
-      this.onUnavailable?.();
-      return;
-    }
+    if (ctx.state !== "running") throw new Error("Voice playback blocked");
+
     const node = new AudioWorkletNode(ctx, "pcm-player");
     node.port.onmessage = (ev: MessageEvent<WorkletOutMsg>) => {
       if (this.node === node) this.onWorkletMsg(ev.data);
     };
-    node.port.postMessage({type:"pause",paused:this.paused});
+    node.onprocessorerror = () => {
+      if (this.node !== node) return;
+      this.unavailable();
+    };
+    ctx.onstatechange = () => {
+      if (this.ctx !== ctx || ctx.state === "running") return;
+      if (ctx.state === "closed") this.unavailable();
+      else this.quiet();
+    };
+    node.port.postMessage({type: "pause", paused: this.paused});
     const gain = ctx.createGain();
     gain.gain.value = this.volume;
     node.connect(gain);
     gain.connect(ctx.destination);
     this.gain = gain;
     this.node = node;
-    // 补推就绪前积压的 chunk（保持顺序）。
-    const queued = this.pending;
+    for (const samples of this.pending) this.postSamples(node, samples);
     this.pending = [];
-    for (const samples of queued) this.postSamples(node, samples);
   }
 
   private postSamples(node: AudioWorkletNode, samples: Float32Array) {
-    node.port.postMessage({ type: "push", sequence: ++this.pushed, samples }, [samples.buffer]);
+    node.port.postMessage({type: "push", sequence: ++this.pushed, samples}, [samples.buffer]);
   }
 
-  private onWorkletMsg(msg: WorkletOutMsg): void {
+  private onWorkletMsg(msg: WorkletOutMsg) {
     if (!msg || !this._playing || msg.sequence <= this.clearedThrough) return;
-    if (msg.type === "rms" && !this.paused) {
-      ambient.speech(this,(msg.rms??0)>.001 && this.volume>0);
-      const target = Math.min(1, (msg.rms ?? 0) * MOUTH_GAIN);
-      const k = target > this.mouth ? MOUTH_ATTACK : MOUTH_RELEASE;
-      this.mouth += (target - this.mouth) * k;
+    if (msg.type === "rms" && this.audible) {
+      const rms = msg.rms ?? 0;
+      ambient.speech(this, rms * this.volume > .001);
+      const target = Math.min(1, rms * MOUTH_GAIN);
+      this.mouth += (target - this.mouth) * (target > this.mouth ? MOUTH_ATTACK : MOUTH_RELEASE);
       this.onMouthOpen?.(this.mouth);
     } else if (msg.type === "drain" && msg.sequence === this.pushed) {
-      // The device may have drained while another push was already in transit.
-      ambient.speech(this,false);
+      // A drain can cross a newer push in transit to the audio thread.
       this._playing = false;
-      this.mouth = 0;
-      this.onMouthOpen?.(0);
+      this.quiet();
       this.onDrain?.();
     }
   }

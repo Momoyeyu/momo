@@ -7,10 +7,26 @@ test('all three previews play through the inline controls', async ({page,request
   Object.assign(state.settings.tts,{url:'http://tts.test',voice:'ref.wav'});
   await request.put('/api/state',{data:state});
   let connected = false;
+  const speech = Buffer.alloc(6400);
+  for (let i = 0; i < speech.length / 2; i++) {
+    speech.writeInt16LE(Math.round(1800 * Math.sin(2 * Math.PI * 440 * i / 32000)), i * 2);
+  }
   await page.route('**/api/tts/speech', route => connected ? route.fulfill({
-    contentType:'audio/pcm', headers:{'X-Sample-Rate':'32000'}, body:Buffer.alloc(6400),
+    contentType:'audio/pcm', headers:{'X-Sample-Rate':'32000'}, body:speech,
   }) : route.fulfill({status:503,json:{detail:'TTS 连接失败：fixture connection reset'}}));
   await page.addInitScript(() => {
+    const VoiceNode = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends VoiceNode {
+      constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
+        super(context, name, options);
+        if (name === 'pcm-player') {
+          this.port.addEventListener('message', ({data}) => {
+            if (data.type === 'rms' && data.rms > .005) document.documentElement.dataset.voiceRate = String(context.sampleRate);
+            if (data.type === 'drain') document.documentElement.dataset.voiceDrained = 'true';
+          });
+        }
+      }
+    };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (!this.loop) {
@@ -29,7 +45,10 @@ test('all three previews play through the inline controls', async ({page,request
   expect(await voice.boundingBox()).toEqual(beforeFailure);
   connected = true;
   const played = async () => Number(await page.locator('html').getAttribute('data-sound-starts') || 0);
-  for (const name of ['试听语音','试听音效','试听音乐']) {
+  await voice.click();
+  await expect(page.locator('html')).toHaveAttribute('data-voice-rate', '32000');
+  await expect(page.locator('html')).toHaveAttribute('data-voice-drained', 'true');
+  for (const name of ['试听音效','试听音乐']) {
     const before = await played();
     await sound.getByRole('button', {name, exact:true}).click();
     await expect.poll(played).toBeGreaterThan(before);

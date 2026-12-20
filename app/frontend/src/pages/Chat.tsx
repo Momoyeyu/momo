@@ -265,6 +265,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
             <Button
               variant="solid"
               className={`send-btn${busy ? " is-stopping" : ""}`}
+              sound={busy ? "tap" : false}
               onClick={busy ? () => getChatEngine().interrupt() : send}
               disabled={!busy && (imageSending||(!input.trim()&&!drafts.items.length)||(drafts.items.length>0&&!drafts.ready))}
               aria-label={t(busy ? "chat.stop" : "chat.send")}

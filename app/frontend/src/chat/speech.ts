@@ -1,28 +1,43 @@
 import {resolveChatLang} from "../i18n";
-import {ttsConfigured} from "../lib/asr";
+import {ttsConfigured, ttsEndpoint} from "../lib/asr";
 import {getSettings} from "../lib/store";
-import {streamSpeech} from "../services/ttsClient";
+import type {PerformanceCue} from "../live2d/performanceTypes";
+import {roomPhase} from "../live2d/roomTime";
+import {streamSpeech, type SpeechIntent} from "../services/ttsClient";
 import {cancelWarmup} from "../services/ttsWarmup";
 import type {AudioOutput} from "./audioOutput";
 
 interface Utterance {
+  text: string;
+  language: string;
+  intent: SpeechIntent;
   controller: AbortController;
   chunks: Uint8Array[];
-  releaseFirst?: () => void;
+  started: boolean;
   sampleRate?: number;
   received: boolean;
   done: boolean;
 }
 
 export const AUDIO_GRACE_MS = 1500;
+const PREFETCH_LINES = 2;
+
+/** Changing the inactive engine's saved URL must not interrupt this voice. */
+export function sameVoice(a: ReturnType<typeof getSettings>["tts"], b: ReturnType<typeof getSettings>["tts"]) {
+  if (a === b) return true;
+  const first = ttsEndpoint(a), next = ttsEndpoint(b);
+  return (a.engine ?? "gpt-sovits") === (b.engine ?? "gpt-sovits")
+    && first.url === next.url && first.key === next.key && a.voice === b.voice
+    && (a.engine === "index-tts" || a.prompt === b.prompt);
+}
 
 /** Synthesize ahead, but feed the player only in subtitle order. One queue per turn. */
 export class SpeechQueue {
   private readonly items = new Map<number, Utterance>();
   private current = 0;
-  private firstChunk?: Promise<void>;
   private paused = false;
   private reported = false;
+  private mood: NonNullable<SpeechIntent["mood"]> = "neutral";
 
   constructor(
     private readonly output: Pick<AudioOutput, "push" | "playing" | "sampleRate">,
@@ -30,36 +45,51 @@ export class SpeechQueue {
     private readonly error: (reason: unknown) => void,
   ) {}
 
-  enqueue(index: number, text: string) {
+  enqueue(index: number, text: string, cues: readonly PerformanceCue[] = [], opening = false) {
+    // Pi emits one ACT mood for a whole reply, possibly in a control-only
+    // event. Keep it local to this turn, including any prefetched sentences.
+    const mood = cues.find(cue => cue?.mood)?.mood;
+    if (mood === "neutral" || mood === "bright" || mood === "quiet" || mood === "comfort") this.mood = mood;
+    if (!text.trim()) return;
     const {tts, general} = getSettings();
     if (!ttsConfigured(tts)) return;
     cancelWarmup();
-    const item: Utterance = {
-      controller: new AbortController(), chunks: [], received: false, done: false,
-    };
-    this.items.set(index, item);
-    // Preserve first-audio priority without serializing all subsequent synthesis.
-    const ahead = this.firstChunk;
-    if (!ahead) this.firstChunk = new Promise(resolve => { item.releaseFirst = resolve; });
-    void this.synthesize(item, text, resolveChatLang(general), ahead);
+    this.items.set(index, {
+      text, language: resolveChatLang(general),
+      intent: {mood: this.mood, scene: opening ? "intro" : roomPhase(new Date().getHours())},
+      controller: new AbortController(), chunks: [], received: false, started: false, done: false,
+    });
+    this.prefetch();
   }
 
-  private async synthesize(item: Utterance, text: string, lang: string, ahead?: Promise<void>) {
+  // Count prefetched audio, including completed clips awaiting their subtitle.
+  // Limit GPU work and queued PCM even when the entire reply arrives in a burst.
+  private prefetch() {
+    let position = 0;
+    for (const item of this.items.values()) {
+      if (position > PREFETCH_LINES) break;
+      if (!item.started) {
+        item.started = true;
+        void this.synthesize(item);
+      }
+      if (position === 0 && !item.received && !item.done) break;
+      position++;
+    }
+  }
+
+  private async synthesize(item: Utterance) {
     const {signal} = item.controller;
     try {
-      if (ahead) await ahead;
-      if (signal.aborted) return;
-      await streamSpeech(text, {
-        lang, signal,
+      await streamSpeech(item.text, {
+        lang: item.language, intent: item.intent, signal,
         onSampleRate: hz => { item.sampleRate = hz; },
         onChunk: pcm => {
           if (signal.aborted || item.done) return;
-          if (!item.received) {
-            item.received = true;
-            item.releaseFirst?.();
-          }
+          const first = !item.received;
+          item.received = true;
           item.chunks.push(pcm);
           if (this.items.get(this.current) === item) this.flush();
+          if (first) this.prefetch();
         },
       });
     } catch (reason) {
@@ -68,8 +98,8 @@ export class SpeechQueue {
         this.error(reason);
       }
     } finally {
-      item.releaseFirst?.();
       item.done = true;
+      if (!signal.aborted && !item.received) this.prefetch();
       if (!signal.aborted && this.items.get(this.current) === item) this.changed();
     }
   }
@@ -98,6 +128,7 @@ export class SpeechQueue {
     if (item.received) return item.done && !this.output.playing ? "drained" : "playing";
     if (!item.done && fullyVisibleMs < AUDIO_GRACE_MS) return "waiting";
     this.retire(this.current);
+    this.prefetch();
     return "silent";
   }
 
@@ -106,6 +137,7 @@ export class SpeechQueue {
     this.retire(this.current);
     this.current = index;
     this.flush();
+    this.prefetch();
   }
 
   private retire(index: number) {
@@ -113,12 +145,10 @@ export class SpeechQueue {
     if (!item) return;
     this.items.delete(index);
     item.chunks.length = 0;
-    item.releaseFirst?.();
     if (!item.done) item.controller.abort();
   }
 
   clear() {
     for (const index of this.items.keys()) this.retire(index);
-    this.firstChunk = undefined;
   }
 }
