@@ -71,6 +71,28 @@ test('settings spotlight persists CP1 and naming memory completes only after ret
  await expect(page.locator('.intro-guide')).toHaveCount(0);
 });
 
+test('the highlighted language picker accepts the very first interaction after the transition', async ({page}) => {
+ await meeting.attach(page,{configured:false,intro:true});
+ await page.goto('/');
+ await expect(page.locator('.intro-guide[data-step=settings]')).toHaveAttribute('data-ready','true');
+ await page.evaluate(() => {
+  const observer = new MutationObserver(() => {
+   const guide = document.querySelector('.intro-guide[data-step=language][data-ready=true]');
+   const picker = document.querySelector<HTMLButtonElement>('[data-intro=language] .sel-face');
+   if (!guide || !picker || picker.closest('[inert]')) return;
+   observer.disconnect();
+   // Same instant the cutout is visible, without a wait for the next focus poll.
+   picker.click();
+  });
+  observer.observe(document.body,{subtree:true,attributes:true,childList:true});
+ });
+ await page.locator('[data-intro=settings]').click();
+ const language = page.locator('[data-intro=language] .sel-face');
+ await expect(language).toHaveAttribute('aria-expanded','true',{timeout:3500});
+ await page.getByRole('option',{name:'English',exact:true}).click();
+ await expect(page.locator('.intro-guide')).toContainText('language');
+});
+
 test('language step traps focus, disables off-path interactions and resumes after reload',async({page},info)=>{
  await meeting.attach(page,{configured:false,intro:true});await page.goto('/');
  await expect(page.locator('.intro-guide')).toContainText('设置');

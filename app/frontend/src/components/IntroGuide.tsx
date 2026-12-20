@@ -80,7 +80,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    if(!setup && phase==='return_title' && (!['title','chat','settings'].includes(route)||route==='chat'&&meetingSnapshot().state!=='active'))navigate('title');
    if(!setup && ['await_boot','naming'].includes(phase) && route==='backlog')navigate('title');
  },[phase,restricted,route,setup]);
- useEffect(()=>{
+ useLayoutEffect(()=>{
    if(!ready||!restricted)return;
    let previous:HTMLElement|null=null;
    const fit=()=>{
@@ -110,7 +110,9 @@ export default function IntroGuide({ready}:{ready:boolean}){
    fit();const timer=setInterval(fit,100);window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);
    return()=>{clearInterval(timer);window.removeEventListener('resize',fit);document.removeEventListener('scroll',fit,true);target.current=null;};
  },[ready,restricted,anchor,route]);
- useEffect(()=>{
+ // Install the focus and input boundary in the same commit as the cutout.
+ // An immediately clicked picker must not see the previous step's handlers.
+ useLayoutEffect(()=>{
    if(!ready||!restricted)return;
    const activeTarget=target.current;
    const structuralTarget=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
@@ -127,7 +129,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    const click=(e:MouseEvent)=>{if(!permits(e.target)){e.preventDefault();e.stopPropagation();}};
    document.addEventListener('focusin',focus,true);document.addEventListener('keydown',key,true);document.addEventListener('click',click,true);focus();
    return()=>{for(const [el,inert]of changed){el.inert=inert;delete el.dataset.introInert;}document.removeEventListener('focusin',focus,true);document.removeEventListener('keydown',key,true);document.removeEventListener('click',click,true);};
- },[ready,restricted,anchor,!!box]);
+ },[ready,restricted,anchor,route,!!box]);
  useEffect(()=>{
    if(!ready||phase!=='return_title'||route!=='title'||intro.busy||finishing.current)return;
    let cancelled=false;
