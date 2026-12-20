@@ -56,3 +56,38 @@ def test_local_uploads_and_fetched_files_stay_in_their_own_scopes():
     (social_media._root()/(manual["mediaId"]+".bin")).write_bytes(b"other")
     with pytest.raises(SocialError):
         social_media.payload(manual["mediaId"])
+
+
+def test_hidden_fetches_cannot_permanently_fill_the_players_library(monkeypatch):
+    configured_native_social(social)
+    monkeypatch.setattr(social_media, "MAX_TOTAL", 12)
+    owner = social_media.store("draft.txt", "text/plain", b"keep")
+    def fetch(message_id):
+        return social_media.store("source.txt", "text/plain", b"file", audience="friend",
+                                  source_ref=["20002", message_id, "3"])
+
+    first, second = fetch("1"), fetch("2")
+    assert fetch("1") == first
+    root = social_media._root()
+    os.utime(root / (first["mediaId"] + ".bin"), (1, 1))
+    updated = social_media.store("new.txt", "text/plain", b"next")
+    assert {item["mediaId"] for item in social_media.listing()} == {owner["mediaId"], updated["mediaId"]}
+    assert social_media.payload(owner["mediaId"])["dataBase64"] == "a2VlcA=="
+    assert social_media.payload(second["mediaId"], audience="friend")["dataBase64"] == "ZmlsZQ=="
+    with pytest.raises(SocialError):
+        social_media.payload(first["mediaId"], audience="friend")
+    # A request that could never fit must leave the remaining cache alone.
+    with pytest.raises(SocialError):
+        social_media.store("too-big.txt", "text/plain", b"123456")
+    assert fetch("2") == second
+
+
+def test_qq_media_cache_never_trusts_or_removes_an_altered_copy(monkeypatch):
+    configured_native_social(social)
+    item = social_media.store("incoming.txt", "text/plain", b"file", source_ref=["20002", "1", "3"])
+    path = social_media._root() / (item["mediaId"] + ".bin")
+    path.write_bytes(b"edit")
+    monkeypatch.setattr(social_media, "MAX_TOTAL", 4)
+    with pytest.raises(SocialError):
+        social_media.store("incoming.txt", "text/plain", b"file", source_ref=["20002", "1", "3"])
+    assert path.read_bytes() == b"edit"

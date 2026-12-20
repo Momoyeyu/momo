@@ -54,9 +54,45 @@ def _read(path,limit):
 
 def _metadata(root,media_id):
     item=json.loads(_read(root/(media_id+'.json'),4096))
-    if item.get('mediaId')!=media_id:
+    if not isinstance(item, dict) or item.get('mediaId')!=media_id:
         raise SocialError('Invalid media resource')
     return item
+
+
+def _public(item):
+    return {key: item[key] for key in ('mediaId', 'name', 'mime', 'size')}
+
+
+def _make_room(root, size):
+    """Expire only intact QQ downloads, oldest first. Never reclaim player uploads."""
+    files = [(path.lstat(), path) for path in root.glob('*.bin')]
+    count = len(files) + 1
+    total = sum(info.st_size for info, _ in files) + size
+    expired = []
+    for info, path in sorted(files, key=lambda pair: pair[0].st_mtime_ns):
+        if count <= 200 and total <= MAX_TOTAL:
+            break
+        if not stat.S_ISREG(info.st_mode) or not re.fullmatch('[a-f0-9]{32}', path.stem):
+            continue
+        try:
+            item = _metadata(root, path.stem)
+            source = item.get('sourceRef')
+            if (not isinstance(source, list) or len(source) != 3
+                    or not all(isinstance(part, str) and part for part in source)
+                    or item.get('size') != info.st_size
+                    or item.get('sha256') != hashlib.sha256(_read(path, MAX_BYTES)).hexdigest()):
+                continue
+        except (OSError, ValueError):
+            continue
+        expired.append(path)
+        count -= 1
+        total -= info.st_size
+    if count > 200 or total > MAX_TOTAL:
+        raise SocialError('Attachment library is full; remove files first')
+    for path in expired:
+        path.unlink()
+        path.with_suffix('.json').unlink()
+
 
 def listing(audience='owner'):
     with social.lock, lock:
@@ -66,8 +102,9 @@ def listing(audience='owner'):
             try:
                 row=_metadata(root,entry.stem)
                 if row.get('audience')==audience and 'sourceRef' not in row:
-                    items.append({k:row[k] for k in ('mediaId','name','mime','size')})
-            except (OSError,ValueError,SocialError):continue
+                    items.append(_public(row))
+            except (OSError, ValueError, KeyError):
+                continue
         return items[:200]
 
 def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
@@ -77,26 +114,25 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
         raise SocialError('Use a plain attachment filename')
     if mime not in MIMES or not isinstance(data,bytes) or not 0<len(data)<=MAX_BYTES:
         raise SocialError('Unsupported attachment or size exceeds 8 MiB')
+    digest = hashlib.sha256(data).hexdigest()
     with social.lock, lock:
         root=_root(expected)
         if source_ref:
-            digest = hashlib.sha256(data).hexdigest()
             for entry in root.glob('*.json'):
                 if not re.fullmatch('[a-f0-9]{32}', entry.stem):
                     continue
                 try:
                     old = _metadata(root, entry.stem)
                     if (old.get('sourceRef') == source_ref and old.get('sha256') == digest
-                            and old.get('audience') == audience and (root / (entry.stem + '.bin')).is_file()):
-                        return {key: old[key] for key in ('mediaId', 'name', 'mime', 'size')}
-                except (OSError, ValueError, SocialError):
+                            and old.get('audience') == audience and old.get('size') == len(data)
+                            and _read(entry.with_suffix('.bin'), MAX_BYTES) == data):
+                        return _public(old)
+                except (OSError, ValueError, KeyError):
                     continue
-        sizes=[f.lstat().st_size for f in root.glob('*.bin')]
-        if len(sizes)>=200 or sum(sizes)+len(data)>MAX_TOTAL:
-            raise SocialError('Attachment library is full; remove files first')
+        _make_room(root, len(data))
         media_id=uuid.uuid4().hex
         item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience,
-              'sha256':digest if source_ref else hashlib.sha256(data).hexdigest()}
+              'sha256':digest}
         if source_ref:
             item.update(sourceRef=source_ref)
         paths=[]
@@ -108,7 +144,7 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
         except Exception:
             for path in paths:path.unlink(missing_ok=True)
             raise
-    return {k:item[k] for k in ('mediaId','name','mime','size')}
+    return _public(item)
 
 def payload(media_id,*,audience='owner',expected=None):
     with social.lock, lock:
