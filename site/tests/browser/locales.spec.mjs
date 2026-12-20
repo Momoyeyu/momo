@@ -117,3 +117,30 @@ for (const code of ['zh', 'en', 'ja']) {
     }
   })
 }
+
+for (const code of ['zh', 'en', 'ja']) {
+  test(`reduced motion: ${code} cover keeps its line breaks and single-line action across widths`, async ({page}) => {
+    await page.emulateMedia({reducedMotion:'reduce'})
+    await page.goto('/momo' + localePath(code))
+    await page.evaluate(() => document.fonts.ready)
+    const intro = page.locator('.first-meeting .intro')
+    for (const width of [320, 390, 600, 601, 801, 900, 1101, 1220, 1938]) {
+      await page.setViewportSize({width, height:844})
+      const layout = await intro.evaluate(el => {
+        const lines = selector => {
+          const node = el.querySelector(selector)
+          return Math.round(node.offsetHeight / parseFloat(getComputedStyle(node).lineHeight))
+        }
+        const ticket = el.querySelector('a.primary')
+        const range = document.createRange()
+        range.selectNodeContents(ticket.firstChild)
+        return {
+          title: lines('h1'), description: lines('p:not(.intro-note)'), note: lines('.intro-note'),
+          action: range.getClientRects().length,
+          fits: ticket.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1,
+        }
+      })
+      expect(layout, code + ' at ' + width).toEqual({title:2,description:3,note:2,action:1,fits:true})
+    }
+  })
+}

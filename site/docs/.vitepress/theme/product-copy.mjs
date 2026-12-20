@@ -5,7 +5,7 @@ export const copy = {
   zh: {
     lang: 'zh-CN', title: 'momo · 在这里，慢慢熟悉彼此', description: 'momo 是住在电脑里的 AI 伙伴。聊聊今天，留下一件小事，或一起玩一局 Minecraft。她的名字早就写好了，你们的事还没有。',
     home: 'momo 首页', skip: '跳到正文', nav: ['相处日常', '记忆与记录', '开始之前', '使用帮助'], github: '在 GitHub 查看源代码', language: '选择语言',
-    hero: ['在这里，', '慢慢熟悉彼此。'], intro: ['momo 是住在电脑里的 AI 伙伴。', '她的名字早就写好了。', '你们的事还没有。'], meet: '与 momo 相遇', note: ['第一次见面，', '告诉她怎么叫你就好。'],
+    hero: ['在这里，', '慢慢熟悉彼此。'], intro: ['momo 是你的桌面 AI 伙伴。', '她的名字早就写好了。', '你们的事还没有。'], meet: '与 momo 相遇', note: ['第一次见面，', '告诉她怎么叫你就好。'],
     themes: ['周六的约定', '慢慢积累的记忆', '你的相处方式'], carousel: '与 momo 相处的片刻', carouselRole: '轮播', video: 'momo 房间里的真实演示片刻，无声视频', play: '播放演示', pause: '暂停演示', paused: '暂停', playShort: '播放', caption: 'K1 · 开发版示例',
     taglineQuestion: '你能感受到我的心吗？',
     clip: [
@@ -71,7 +71,7 @@ export const copy = {
   en: {
     lang: 'en', title: 'momo · A little more familiar, every day', description: 'Meet momo, an AI companion on your desktop. Talk about your day, save a memory or play Minecraft together. Her name was in the code. Your story starts here.',
     home: 'momo home', skip: 'Skip to content', nav: ['Life together', 'Your memories', 'Before you begin', 'Guides'], github: 'View source on GitHub', language: 'Choose language',
-    hero: ['Come as you are.', 'Get to know momo.'], intro: ['An AI companion on your desktop.', 'Her name was in the code.', 'Your story is still unwritten.'], meet: 'Meet momo', note: ['For your first hello,', 'tell her what to call you.'],
+    hero: ['Come as you are.', 'Stay for a chat.'], intro: ['momo, your AI companion.', 'Her name was in the code.', 'The next line is yours.'], meet: 'Meet momo', note: ['When you first meet,', 'tell her what to call you.'],
     themes: ['A promise for Saturday', 'Memories to keep', 'Your way to spend time'], carousel: 'Moments with momo', carouselRole: 'carousel', video: 'A real, silent demonstration of momo in her room', play: 'Play this moment', pause: 'Pause this moment', paused: 'Pause', playShort: 'Play', caption: 'K1 · Scripted preview',
     taglineQuestion: 'Can you feel my heart?',
     clip: [
@@ -137,7 +137,7 @@ export const copy = {
   ja: {
     lang: 'ja', title: 'momo · 少しずつ、お互いを知っていく', description: 'パソコンに暮らす AI パートナー、momo。今日のことを話したり、思い出を残したり、一緒に Minecraft で遊んだり。ふたりの物語は、これから。',
     home: 'momo ホーム', skip: '本文へ移動', nav: ['一緒の日常', '記憶と履歴', 'はじめる前に', '使い方'], github: 'GitHubでソースを見る', language: '言語を選択',
-    hero: ['ここで、少しずつ。', '一緒の時間を。'], intro: ['パソコンに暮らす AI パートナー、momo。', '彼女の名前は、もう書いてある。', 'ふたりの物語は、まだ白紙。'], meet: 'momoに会う', note: ['はじめましてのあとは、', '呼んでほしい名前を教えてあげて。'],
+    hero: ['少しずつ、', '仲良くなろう。'], intro: ['パソコンに住む AI、momo。', '彼女の名前は、コードの中。', 'ふたりの続きは、これから。'], meet: 'momoに会う', note: ['はじめましてのあとで、', '呼んでほしい名前を教えてね。'],
     themes: ['土曜日の約束', '残しておきたい記憶', 'あなたらしい過ごし方'], carousel: 'momoと過ごすひととき', carouselRole: 'カルーセル', video: 'momoの部屋での実際のデモ映像・音声なし', play: 'デモを再生', pause: 'デモを一時停止', paused: '一時停止', playShort: '再生', caption: 'K1 · 開発版の会話例',
     taglineQuestion: '私の心、感じる？',
     clip: [
