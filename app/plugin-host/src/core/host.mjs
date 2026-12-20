@@ -153,9 +153,9 @@ export class PluginHost {
       case 'heartbeat': {
         if (!Number.isSafeInteger(params.activityEpoch) || params.activityEpoch < this.epoch) fail('STALE_EPOCH', 'Activity epoch is stale');
         // Heartbeats extend an existing grant, never unpause after failure/revocation.
-        this.lastHeartbeat = this.now();
         if (!this.boundEpoch) { this.epoch = params.activityEpoch; this.boundEpoch = true; this.paused = false; }
         else if (params.activityEpoch !== this.epoch) fail('EPOCH_MISMATCH', 'Revoke before changing activity epoch');
+        this.lastHeartbeat = this.now();
         return { hostInstance: this.hostInstance, activityEpoch: this.epoch, paused: this.paused };
       }
       case 'revoke': {

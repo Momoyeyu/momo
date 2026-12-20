@@ -250,10 +250,10 @@ class PluginHost:
     def _heartbeat(self):
         while not self.closed.wait(1):
             try:
-                with self.control:
-                    self.request(
-                        "heartbeat", {"activityEpoch": self.epoch()}, timeout=2
-                    )
+                # A long native action or mod transition can hold control past
+                # the watchdog. Liveness uses the independent request mailbox.
+                # The host checks the epoch and never grants via a renewal.
+                self.request("heartbeat", {"activityEpoch": self.epoch()}, timeout=2)
             except HostError as error:
                 if str(error) in {"EPOCH_MISMATCH", "STALE_EPOCH"}:
                     continue
