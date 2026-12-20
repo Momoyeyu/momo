@@ -20,7 +20,7 @@ English and Japanese contributions are welcome. You can write issues and pull re
 | 官网与品牌 | [产品官网](site/) · [品牌 SVG](brand/) |
 | 可选 GPU 语音服务 | [TTS 部署目录](deploy/tts/) |
 
-环境准备、源码运行、打包与测试命令统一放在 [开发指南](docs/development/migration.md)，运行配置见 [配置说明](docs/development/configuration.md)。请同时阅读根目录 [AGENTS.md](AGENTS.md) 中的项目边界。
+环境准备、源码运行、打包与测试命令统一放在 [开发指南](docs/development/migration.md)，运行配置见 [配置说明](docs/development/configuration.md)。多会话并行开发见 [协作约定](AGENTS.md)。
 
 ## 提交一个可以评审的改动
 
