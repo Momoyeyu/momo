@@ -297,6 +297,12 @@ export const ja: Dict = {
   "controlError": "状態を変更できませんでした。もう一度お試しください。"
 },
   meeting: {
+    reading: "前回の会話を開いています…",
+    historyFailed: "会話の記録を読み込めませんでした。もう一度お試しください。",
+    disconnected: "momo との接続が切れました。再接続すると会話を続けられます。",
+    expired: "接続の有効期限が切れました。再接続すると会話を続けられます。",
+    reconnect: "再接続",
+    reload: "再読み込み",
     unavailable: "まだ準備中です。少し待ってからもう一度お試しください。",
     attentionFault: "先に「設定」でスマホの操作履歴を確認してください。",
     ownerUnavailable: "別のウィンドウで momo を使用中です。そちらでタイトルに戻ってください。",

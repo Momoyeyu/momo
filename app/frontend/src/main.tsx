@@ -48,7 +48,7 @@ void runtime()
     }
   })
   .then(() =>
-    historyPage()
+    historyPage(undefined, AbortSignal.timeout(5000))
       .then((t) => {
         if (t.messages.length) loadTranscript(t.messages);
       })

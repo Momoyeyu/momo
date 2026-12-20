@@ -1,4 +1,5 @@
 import { command } from "../../../contracts/commands";
+import { retryDelay, transientMeetingError } from "./meetingRecovery";
 import { runtimeFetch } from "./runtime";
 import { observePhoneVersion, subscribePhoneChanges } from "./phoneEvents";
 
@@ -31,7 +32,7 @@ const DORMANT: AttentionState = {
   activity: null,
   presentation: null,
 };
-type Failure = "owned" | "unavailable";
+type Failure = "owned" | "unavailable" | "disconnected" | "expired";
 export type MeetingSnapshot = {
   state: "idle" | "entering" | "active" | "failed";
   lease: Lease | null;
@@ -39,7 +40,10 @@ export type MeetingSnapshot = {
   attention: AttentionState;
 };
 class MeetingError extends Error {
-  constructor(public reason: Failure) {
+  constructor(
+    public reason: Failure,
+    public status = 0,
+  ) {
     super("Meeting is unavailable");
   }
 }
@@ -56,6 +60,7 @@ let departing: Promise<void> | null = null;
 let generation = 0;
 let attentionRead = 0;
 let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+let renewal: AbortController | undefined;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 function stored(): Partial<Lease> | null {
   try {
@@ -94,6 +99,8 @@ function attentionOf(data: unknown): AttentionState {
   };
 }
 function clearTimers(): void {
+  renewal?.abort();
+  renewal = undefined;
   if (heartbeatTimer) clearTimeout(heartbeatTimer);
   if (expiryTimer) clearTimeout(expiryTimer);
   heartbeatTimer = null;
@@ -144,25 +151,33 @@ type MeetingAction =
   | "control"
   | "presentation"
   | "replay";
-async function post(path: MeetingAction, body: unknown): Promise<Response> {
+async function post(
+  path: MeetingAction,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(8000);
   const response = await runtimeFetch(command(`session.${path}`), {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     keepalive: true,
-    signal: AbortSignal.timeout(8000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
       detail?: unknown;
     } | null;
-    const owned =
-      typeof body?.detail === "string" &&
-      /Another window|meeting_owned/i.test(body.detail);
-    throw new MeetingError(owned ? "owned" : "unavailable");
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    const reason = /^Another window|meeting_owned/i.test(detail)
+      ? "owned"
+      : path === "heartbeat" && response.status === 409
+        ? "expired"
+        : "unavailable";
+    throw new MeetingError(reason, response.status);
   }
   return response;
 }
-function parseLease(data: unknown, id: string): Lease {
+function parseLease(data: unknown, id: string, sentAt: number): Lease {
   const value = data as {
     leaseId?: unknown;
     epoch?: unknown;
@@ -171,16 +186,23 @@ function parseLease(data: unknown, id: string): Lease {
   if (
     !value ||
     typeof value.leaseId !== "string" ||
+    !value.leaseId.trim() ||
     typeof value.epoch !== "number" ||
+    !Number.isSafeInteger(value.epoch) ||
     typeof value.expiresIn !== "number" ||
+    !Number.isFinite(value.expiresIn) ||
     value.expiresIn <= 0
   )
     throw new Error("Invalid meeting lease");
+  // Transport and suspended windows cannot add time to the server grant.
+  const expiresAt = sentAt + value.expiresIn * 1000;
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now())
+    throw new MeetingError("expired");
   return {
     clientId: id,
     leaseId: value.leaseId,
     epoch: value.epoch,
-    expiresAt: Date.now() + value.expiresIn * 1000,
+    expiresAt,
   };
 }
 function observeLeaseVersion(data: unknown): void {
@@ -190,49 +212,74 @@ function schedule(lease: Lease, version: number): void {
   clearTimers();
   const remaining = lease.expiresAt - Date.now();
   expiryTimer = setTimeout(() => {
-    if (version === generation) fail();
+    if (version === generation && snapshot.lease === lease) fail("expired");
   }, remaining);
   heartbeatTimer = setTimeout(
-    () => void heartbeat(version),
+    () => void heartbeat(lease, version),
     Math.max(500, Math.min(5000, remaining / 3)),
   );
 }
-async function heartbeat(version: number): Promise<void> {
-  const lease = snapshot.lease;
-  if (!lease || version !== generation) return;
+
+async function heartbeat(
+  lease: Lease,
+  version: number,
+  attempt = 0,
+): Promise<void> {
+  const current = () => version === generation && snapshot.lease === lease;
+  if (!current()) return;
+  const sentAt = Date.now();
+  if (sentAt >= lease.expiresAt) return fail("expired");
   const read = ++attentionRead;
+  const controller = new AbortController();
+  renewal = controller;
   let data: unknown;
   try {
-    const response = await post("heartbeat", {
-      clientId: lease.clientId,
-      leaseId: lease.leaseId,
-    });
+    const response = await post(
+      "heartbeat",
+      {
+        clientId: lease.clientId,
+        leaseId: lease.leaseId,
+      },
+      controller.signal,
+    );
     data = await response.json();
   } catch (error) {
-    // Reload can cancel a response body before the old document is destroyed.
-    // Disable local sending, but retain proof for a new server-validated restore.
-    if (version === generation)
-      fail(
-        error instanceof MeetingError ? error.reason : "unavailable",
-        !(error instanceof MeetingError),
+    if (!current()) return;
+    if (Date.now() >= lease.expiresAt) return fail("expired");
+    if (!transientMeetingError(error)) {
+      return fail(error instanceof MeetingError ? error.reason : "unavailable");
+    }
+    const delay = retryDelay[attempt];
+    // Keep the original expiry timer. Only a valid reply can renew the lease.
+    if (delay !== undefined && Date.now() + delay < lease.expiresAt) {
+      heartbeatTimer = setTimeout(
+        () => void heartbeat(lease, version, attempt + 1),
+        delay,
       );
+    } else {
+      // A reload can interrupt the response. Only a server-validated restore can resume.
+      fail("disconnected", true);
+    }
     return;
+  } finally {
+    if (renewal === controller) renewal = undefined;
   }
+  if (!current()) return;
+  if (Date.now() >= lease.expiresAt) return fail("expired");
+  let renewed: Lease;
   try {
-    const renewed = parseLease(data, lease.clientId);
-    if (version !== generation || snapshot.state !== "active") return;
-    write(renewed);
-    publish({
-      state: "active",
-      lease: renewed,
-      attention:
-        read === attentionRead ? attentionOf(data) : snapshot.attention,
-    });
-    observeLeaseVersion(data);
-    schedule(renewed, version);
+    renewed = parseLease(data, lease.clientId, sentAt);
   } catch {
-    if (version === generation) fail();
+    return fail("unavailable");
   }
+  if (renewed.leaseId !== lease.leaseId) return fail("unavailable");
+  schedule(renewed, version);
+  publish({
+    state: "active",
+    lease: renewed,
+    attention: read === attentionRead ? attentionOf(data) : snapshot.attention,
+  });
+  observeLeaseVersion(data);
 }
 /** The App owns one meeting through chat/settings/backlog. Enter is a server gate. */
 export function enterMeeting(restore = false): Promise<Lease> {
@@ -248,7 +295,9 @@ export function enterMeeting(restore = false): Promise<Lease> {
     typeof saved?.clientId === "string" ? saved.clientId : crypto.randomUUID();
   const id = clientId,
     version = ++generation;
+  clearTimers();
   publish({ state: "entering", lease: null, attention: DORMANT });
+  const sentAt = Date.now();
   const request = post("enter", {
     clientId: id,
     ...(typeof saved?.leaseId === "string" ? { leaseId: saved.leaseId } : {}),
@@ -256,7 +305,7 @@ export function enterMeeting(restore = false): Promise<Lease> {
   })
     .then(async (response) => {
       const data: unknown = await response.json();
-      const lease = parseLease(data, id);
+      const lease = parseLease(data, id, sentAt);
       if (version !== generation) {
         await post("leave", {
           clientId: lease.clientId,
@@ -266,8 +315,8 @@ export function enterMeeting(restore = false): Promise<Lease> {
       }
       observeLeaseVersion(data);
       write(lease);
-      publish({ state: "active", lease, attention: attentionOf(data) });
       schedule(lease, version);
+      publish({ state: "active", lease, attention: attentionOf(data) });
       return lease;
     })
     .catch((error) => {
@@ -370,12 +419,26 @@ export function watchAttention() {
     }, 16);
   }
 
+  // A laptop can wake before the document's suspended timers resume.
+  const checkExpiry = () => {
+    if (snapshot.lease && snapshot.lease.expiresAt <= Date.now()) fail("expired");
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", checkExpiry);
+    window.addEventListener("pageshow", checkExpiry);
+    window.addEventListener("focus", checkExpiry);
+  }
   const unsubscribe = subscribePhoneChanges(({ kind }) => {
     if (kind === "activity" || kind === "attention" || kind === "reset")
       schedule();
   });
   return () => {
     stopped = true;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", checkExpiry);
+      window.removeEventListener("pageshow", checkExpiry);
+      window.removeEventListener("focus", checkExpiry);
+    }
     unsubscribe();
     clearTimeout(timer);
     pending?.abort();

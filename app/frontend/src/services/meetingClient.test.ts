@@ -87,9 +87,11 @@ describe('meeting lease client',()=>{
     fetch.mockResolvedValueOnce(Response.json({leaseId:'lease-before-reload',epoch:4,expiresIn:30}));
     await enterMeeting();
     const stored=values.get('momo.meeting-owner.v1')!;
-    if(failure==='transport')fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    else fetch.mockResolvedValueOnce(new Response(new ReadableStream({start(controller){controller.error(new DOMException('Response body aborted during navigation','AbortError'));}})));
-    await vi.advanceTimersByTimeAsync(5000);
+    if(failure==='transport')fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+    else fetch.mockImplementation(async () => new Response(new ReadableStream({start(controller){controller.error(new DOMException('Response body aborted during navigation','AbortError'));}})));
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(meetingSnapshot().reason).toBe('disconnected');
     expect(meetingSnapshot().state).toBe('failed');
     expect(meetingIdentity()).toBeUndefined();
     expect(values.get('momo.meeting-owner.v1')).toBe(stored);
@@ -160,4 +162,100 @@ it('releases an owned persisted lease after a subpage document reload',async()=>
   expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toEqual({clientId:'stored-client',leaseId:'stored-lease'});
   expect(values.has('momo.meeting-owner.v1')).toBe(false);
   vi.unstubAllGlobals();
+});
+
+describe('meeting continuity', () => {
+  const lease = {leaseId: 'active-meeting', epoch: 8, expiresIn: 15};
+  const renewed = () => Response.json({...lease, focus: true});
+  it.each(['offline', 'timeout', 408, 429, 503])('survives one transient %s on the same lease', async failure => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    const owner = meetingIdentity();
+    if (typeof failure === 'number') fetch.mockResolvedValueOnce(new Response(null, {status: failure}));
+    else fetch.mockRejectedValueOnce(failure === 'timeout' ? new DOMException('Took too long', 'TimeoutError') : new Error('Application disconnected'));
+    fetch.mockResolvedValueOnce(renewed());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(meetingIdentity()).toEqual(owner);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(meetingSnapshot().attention.focus).toBe(true);
+    expect(meetingSnapshot().state).toBe('active');
+    expect(fetch.mock.calls.slice(1).map(([address, init]) => [address, JSON.parse(String(init?.body))]))
+      .toEqual([1,2].map(() => [command('session.heartbeat'), owner]));
+  });
+
+  it('never renews across a missed deadline, even when timers did not run during sleep', async () => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    let finish!: (response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+    await vi.advanceTimersByTimeAsync(5000);
+    vi.setSystemTime(Date.now() + 11000);
+    finish(renewed());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(meetingIdentity()).toBeUndefined();
+    expect(meetingSnapshot().state).toBe('failed');
+  });
+
+  it('rejects a heartbeat for an unrelated identity', async () => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    fetch.mockResolvedValueOnce(Response.json({...lease, leaseId:'surprise'}));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(meetingIdentity()).toBeUndefined();
+    expect(meetingSnapshot().state).toBe('failed');
+  });
+
+  it('cancels a scheduled retry on the way home', async () => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(5000);
+    fetch.mockResolvedValueOnce(new Response(null, {status: 204}));
+    await leaveMeeting();
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(fetch.mock.calls.map(([address]) => address)).toEqual([command('session.enter'),command('session.heartbeat'),command('session.leave')]);
+    expect(meetingSnapshot().state).toBe('idle');
+  });
+
+  it('checks the confirmation deadline on wake, even before the first timer fires', async () => {
+    const lifecycle = new EventTarget();
+    vi.stubGlobal("window", Object.assign(lifecycle, {momoDesktop: {onPhoneChanged: () => () => {}}}));
+    vi.stubGlobal("document", new EventTarget());
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    const unwatch = watchAttention();
+    try {
+      vi.setSystemTime(Date.now()+14000);
+      lifecycle.dispatchEvent(new Event("focus"));
+      expect(meetingSnapshot().state).toBe("active");
+      vi.setSystemTime(Date.now()+1100);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(meetingSnapshot().reason).toBe("expired");
+      expect(meetingIdentity()).toBeUndefined();
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {unwatch();}
+  });
+
+  it('shares one retry after losing ownership and ignores the old client on leave', async () => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    fetch.mockResolvedValueOnce(Response.json({detail:"meeting_owned"}, {status:409}));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(meetingSnapshot().reason).toBe("owned");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValueOnce(Response.json({...lease, leaseId:"explicit-retry"}));
+    const a = enterMeeting(), b = enterMeeting();
+    await Promise.all([a, b]);
+    expect(meetingIdentity()?.leaseId).toBe("explicit-retry");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('never replays a control mutation when the service goes away', async () => {
+    fetch.mockResolvedValueOnce(Response.json(lease));
+    await enterMeeting();
+    fetch.mockResolvedValueOnce(new Response(null, {status:503}));
+    await expect(controlAttention('focus_on')).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 });

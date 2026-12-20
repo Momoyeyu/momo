@@ -6,13 +6,13 @@ import {useMinecraftDecisions} from '../features/minecraft/useMinecraftDecisions
 import {desktopWindowAvailable, setDesktopMode, type DesktopWindowState} from '../services/desktopWindow';
 import {useActivities} from '../services/extensionActivities';
 import {historyPage} from '../services/lifeClient';
-import {enterMeeting, leaveMeeting, meetingSnapshot, storedMeetingIdentity, subscribeMeeting, watchAttention} from '../services/meetingClient';
+import {enterMeeting, leaveMeeting, meetingIdentity, meetingSnapshot, storedMeetingIdentity, subscribeMeeting, watchAttention} from '../services/meetingClient';
 import {useMinecraftControlGeneration} from '../services/minecraftClient';
 import type {Route} from '../router';
 
 const historyProjection: MeetingHistoryProjection = {
-  read: signal => historyPage(undefined, signal),
-  currentLease: () => meetingSnapshot().lease?.leaseId,
+  read: signal => historyPage(undefined, AbortSignal.any([signal, AbortSignal.timeout(5000)])),
+  currentLease: () => meetingIdentity()?.leaseId,
   isIdle: () => getChatEngine().status === 'idle',
   present: loadTranscript,
 };
@@ -59,8 +59,8 @@ export function useMeetingSession(route: Route, ready: boolean, desktopMode: Des
   useEffect(() => {
     if (route === "title") {
       void leaveMeeting(getChatEngine().finishMeeting());
-    } else if (meetingSnapshot().state === "active") {
-      // Settings and history retain an already active brain; they never boot it.
+    } else if (meetingSnapshot().state !== "idle") {
+      // A subpage never boots another meeting or masks an explicit recovery action.
     } else if (storedMeetingIdentity()) {
       void enterMeeting(true).then(() => {if (location.hash.replace(/^#\/?/,"") === "title") void leaveMeeting(getChatEngine().finishMeeting());}).catch(() => {});
     } else if (route === "chat") {
@@ -72,7 +72,7 @@ export function useMeetingSession(route: Route, ready: boolean, desktopMode: Des
     if (meeting.state === "failed" || attentionFault) {getChatEngine().interrupt();getChatEngine().suspendMic();}
   },[meeting.state,attentionFault]);
   const retry = () => {
-    if (historyFailed) setHistoryRetry(value => value + 1);
+    if (historyFailed && meetingIdentity()) setHistoryRetry(value => value + 1);
     else void enterMeeting().catch(() => {});
   };
   return {meeting, activeLease, meetingReady, attentionFault, historyFailed, retry};

@@ -405,8 +405,22 @@ textarea::placeholder {
   color: var(--text-dim);
 }
 
-/* The lease gate covers only the incoming meeting; navigation retains RoPE. */
+/* Keep the scene mounted during a bounded reconnect. */
 .meeting-gate {position:absolute;inset:0;z-index:80;display:grid;place-items:center;background:rgba(20,17,26,.66);backdrop-filter:blur(10px);}
-.meeting-gate-panel {max-width:440px;margin:24px;padding:24px 28px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);text-align:center;color:var(--text);}
-.meeting-gate-panel p {line-height:1.75;margin:0;}
-.meeting-gate-actions {display:flex;justify-content:center;gap:12px;margin-top:20px;}
+.meeting-gate-panel {
+  position: relative;
+  max-width: 410px;
+  margin: 24px;
+  padding: 20px 34px 26px;
+  border: 1px solid var(--sky-rim);
+  border-radius: 4px 12px 5px 8px;
+  background: var(--sky-grain, none), var(--ink-base);
+  box-shadow: 0 6px 0 -3px var(--ink-base), 0 7px 0 -3px var(--sky-rim), 0 10px 32px #15101b55;
+  text-align: center;
+  color: var(--ink-paper);
+}
+.meeting-thread {display: block; width: 96px; margin: 0 auto 10px;}
+.meeting-gate-panel p {line-height: 1.7; margin: 0; text-wrap: balance;}
+.meeting-gate-actions {display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin-top: 20px;}
+.meeting-gate-actions button {min-height: 34px; min-width: 88px;}
+.desktop-pet .meeting-gate-panel {max-height: calc(100vh - 24px); margin: 12px; padding: 12px; overflow: auto;}

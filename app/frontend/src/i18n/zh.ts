@@ -297,6 +297,12 @@ export const zh = {
   "controlError": "未能更改状态，请重试。"
 },
   meeting: {
+    reading: "正在翻到上次的对话…",
+    historyFailed: "没能读到上次的对话，请重新加载。",
+    disconnected: "和 momo 的连接中断了，请重新连接。",
+    expired: "这次连接已结束。重新连接后可以继续对话。",
+    reconnect: "重新连接",
+    reload: "重新加载",
     unavailable: "momo 还没准备好，请稍后重试。",
     attentionFault: "请先在「设置」中核对手机活动记录。",
     ownerUnavailable: "另一个窗口正在使用 momo。请先在那个窗口返回标题。",
