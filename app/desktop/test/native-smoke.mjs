@@ -453,7 +453,8 @@ c.commit()`,
   }
   const reminder = page.getByRole("dialog", { name: "桌面访问", exact: true });
   await page.addLocatorHandler(reminder, async () => {
-    await reminder.locator("footer")
+    await reminder
+      .locator("footer")
       .getByRole("button", { name: /^(关闭|暂不开启)$/ })
       .click();
   });

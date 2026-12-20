@@ -162,7 +162,7 @@ test('real LLM first meeting forms a real editable memory', async ({page},info) 
   await expect.poll(async () => (await page.locator('.subtitle').innerText()).includes('小星'), {timeout:60_000}).toBe(true);
   await expect(page.getByRole('button', {name:'发送', exact:true})).toBeVisible({timeout:60_000});
   const memories = JSON.parse((await meeting.call('/api/memories', 'GET', undefined, {real:true})).body);
-  expect(JSON.stringify(memories)).toContain('初次见面，你说叫你「小星」就好。');
+  expect(JSON.stringify(memories)).toContain('第一次见面，你让我叫你「小星」。');
   expect(JSON.stringify(memories)).toContain('小星');
   await page.screenshot({path:info.outputPath('first-meeting.png')});
 });

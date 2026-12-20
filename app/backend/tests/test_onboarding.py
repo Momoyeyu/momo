@@ -328,12 +328,12 @@ def test_session_switch_during_prompt_build_cannot_land_old_turn(monkeypatch):
 @pytest.mark.parametrize(
     ("ui", "dialog", "name", "note"),
     [
-        ("zh", "auto", "小雨", "初次见面，你说叫你「小雨」就好。"),
-        ("en", "auto", "Rain", "When we met, you asked me to call you “Rain”."),
+        ("zh", "auto", "小雨", "第一次见面，你让我叫你「小雨」。"),
+        ("en", "auto", "Rain", "When we met, you asked me to call you Rain."),
         ("ja", "auto", "ユウ", "初めて会った日、「ユウ」って呼ぶことにした。"),
-        ("zh", "en", "小雨", "When we met, you asked me to call you “小雨”."),
+        ("zh", "en", "小雨", "When we met, you asked me to call you 小雨."),
         ("en", "ja", "Rain", "初めて会った日、「Rain」って呼ぶことにした。"),
-        ("ja", "zh", "ユウ", "初次见面，你说叫你「ユウ」就好。"),
+        ("ja", "zh", "ユウ", "第一次见面，你让我叫你「ユウ」。"),
     ],
 )
 def test_first_name_is_a_single_localized_note(monkeypatch, ui, dialog, name, note):

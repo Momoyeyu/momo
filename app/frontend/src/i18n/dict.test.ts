@@ -10,7 +10,7 @@ import type { QQRuntimeState } from "../services/qqRuntimeClient";
 
 import { en } from "./en";
 import { ja } from "./ja";
-import { t } from "./index";
+import { t, tFor } from "./index";
 import { zh, type Dict } from "./zh";
 
 function keyPaths(value: unknown, prefix = ""): string[] {
@@ -90,4 +90,18 @@ it("keeps named placeholders and accessible labels in every language", () => {
     expect(dict.desktop.return).toEqual(dict.common.backChat);
     expect(dict.chat.voiceNeedCfg).toEqual(dict.backlog.replayNeedTts);
   }
+});
+
+it("keeps punctuation and placeholder-like text in names exactly as entered", () => {
+  const name = "星 $& $' $` $$ {name}";
+  for (const lang of ["zh", "en", "ja"] as const) {
+    const expected = DICTS[lang].common.detailsName.split("{name}").join(name);
+    expect(tFor(lang, "common.detailsName", { name })).toBe(expected);
+    const permission = "App {action}";
+    const action = "Open";
+    const translated = DICTS[lang].desktopAccess.actionLabel;
+    expect(tFor(lang, "desktopAccess.actionLabel", { permission, action }))
+      .toBe(translated.replace("{action}", action).replace("{permission}", permission));
+  }
+  expect(t("common.detailsName", { name })).toContain(name);
 });
