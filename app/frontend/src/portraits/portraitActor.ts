@@ -277,7 +277,8 @@ export class PortraitActor {
       this.recalling = recall;
       this.snapshot();
     }
-    this.controller.painted(this.face);
+    if (name && this.costume.failed.has(facePlate[name])) this.controller.unavailable(name);
+    else this.controller.painted(this.face);
     let next = Infinity;
     if (canBlink) next = this.blinkAt + (blink ? 115 : 0);
     if (playing && gesture.start !== undefined) {

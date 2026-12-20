@@ -39,6 +39,7 @@ export class PerformanceController {
   }
 
   painted(face: Face | null) { this.beats.painted(face); }
+  unavailable(face: Face) { this.beats.unavailable(face); }
 
   finishBeats() { this.beats.finishImmediately(); }
 

@@ -143,7 +143,7 @@ test("a slow first drawing cannot lose its visible hold to decode time", async (
   try {
     await send();
     await expect.poll(() => acks, { intervals: [10, 20] }).toEqual([text]);
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(610);
     await expect(canvas).toHaveAttribute("data-plate", "listen");
   } finally {
     release();

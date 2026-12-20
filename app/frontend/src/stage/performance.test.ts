@@ -151,8 +151,16 @@ describe('visible expression beats', () => {
   });
   it('falls back to the next drawing if the first one never decodes', () => {
     const {faces} = stage();
-    vi.advanceTimersByTime(600);
+    vi.advanceTimersByTime(1001);
     expect(faces).toEqual(['happy','curious']);
+  });
+  it('advances on a failed drawing but ignores stale failures', () => {
+    const {controller,faces} = stage();
+    controller.unavailable("pout");
+    expect(faces).toEqual(["happy"]);
+    controller.unavailable("happy");
+    expect(faces).toEqual(["happy","curious"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
   it('keeps a bounded tail and lets the final expression win a dense line', () => {
     const {controller,faces} = stage();

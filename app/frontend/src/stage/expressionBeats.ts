@@ -1,6 +1,8 @@
 import type { PerformanceCue } from "./performanceTypes";
 
-const DECODE_LIMIT_MS = 440;
+// A request can outlive the subtitle. A new line cancels it first; this
+// deadline only protects the current line from a decoder that never settles.
+const DECODE_LIMIT_MS = 1000;
 const MAX_PENDING = 3;
 
 /** This clock owns only the drawing. Audio and subtitle progress never wait
@@ -40,6 +42,12 @@ export class ExpressionBeats {
     if (!beat || beat.painted || name !== beat.name) return;
     beat.painted = true;
     beat.until = this.now() + this.hold;
+    this.advance();
+  }
+
+  unavailable(name: string) {
+    if (!this.current || this.current.painted || this.current.name !== name) return;
+    this.current = undefined;
     this.advance();
   }
 
