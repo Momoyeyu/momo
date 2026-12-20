@@ -5,6 +5,7 @@ import ProductHome from './ProductHome.vue'
 import HelpPage from './HelpPage.vue'
 import SiteHeader from './SiteHeader.vue'
 import { copy } from './product-copy.mjs'
+import { helpLinks } from './product-content.mjs'
 import './page-switch.css'
 const { page } = useData()
 const router = useRouter()
@@ -26,7 +27,7 @@ function tabFor(href: string) {
   if (url.origin !== location.origin || !url.pathname.startsWith(withBase('/'))) return -1
   const path = url.pathname.slice(withBase('/').length).replace(/\.html$/, '').replace(/\/$/, '')
   if (/^(?:(?:en|ja)(?:\/index)?|index)?$/.test(path)) return 0
-  if (/^help\/(?:getting-started|voice|data)$/.test(path)) return 1
+  if (Object.values(helpLinks).includes(`/${path}`)) return 1
   return -1
 }
 async function navigate(href: string, scrollPosition?: number) {
