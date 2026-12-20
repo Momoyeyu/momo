@@ -48,7 +48,7 @@ momo 有一份稳定的核心人格，也为共同经历留出空间。我们希
 | **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
 | **一起玩 Minecraft** | macOS 上授权后，momo 可以用你已有的 Minecraft Java 1.21.1 Fabric 角色探索、采集和建造。全屏时也能看到桌宠。 |
 
-[在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录六首完整的原创器乐曲。
+[在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录八首完整的原创器乐曲。
 
 让长期相处更自然、让共同经历带来更细腻的回应，是接下来继续打磨的方向。当前可体验的能力以版本说明为准。
 

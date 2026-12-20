@@ -5,7 +5,7 @@ export type Sound =
   | 'boot' | 'home' | 'complete' | 'notify'
   | 'memory-save' | 'memory-recall' | 'heart' | 'clock' | 'send';
 export type Palette = 'warm' | 'glass';
-export const tempo = {title: 76, connection: 76, daily: 84, night: 64, uplift: 96, comfort: 68};
+export const tempo = {title: 76, connection: 76, daily: 84, night: 64, uplift: 96, comfort: 68, morning: 88, evening: 72};
 export type Music = keyof typeof tempo;
 type Cue = Sound | 'tap-2' | 'tap-3' | 'tap-4';
 type Asset = Music | `${Palette}-${Cue}`;

@@ -186,6 +186,7 @@ test("the installer accepts only desktop outputs backed by production source", (
     "/.desktop/desktop/main/index.js",
     "/.desktop/desktop/preload/index.js",
     "/frontend/dist/assets/app.js",
+    "/frontend/dist/audio/title.flac",
     "/desktop/assets/icon.png",
     "/desktop/permission-guide/index.html",
   ])

@@ -48,7 +48,7 @@ momo has a consistent core personality, with room for shared experiences. We wan
 | **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
 | **Play Minecraft together** | On macOS, let momo explore, gather, and build with your existing Minecraft Java 1.21.1 Fabric character. The desktop companion stays visible in fullscreen. |
 
-[Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), six original instrumentals in their full album arrangements.
+[Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), eight original instrumentals in their full album arrangements.
 
 More natural long-term companionship, with shared experiences making a finer difference to your conversations, is a direction we are still working on. Release notes describe what you can experience now.
 

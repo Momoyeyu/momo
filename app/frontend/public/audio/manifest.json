@@ -1,178 +1,366 @@
 {
-  "version": 2,
-  "status": "complete first production version; listening acceptance pending",
+  "version": 3,
   "sfx": {
     "warm/tap": {
       "file": "warm-tap.wav",
-      "frames": 1800,
-      "sampleRate": 24000,
-      "peak": 0.10099,
-      "rms": 0.04731
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.214142,
+      "rms": 0.028546,
+      "lufs": -32.5,
+      "truePeak": -13.357
+    },
+    "warm/tap-2": {
+      "file": "warm-tap-2.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.205872,
+      "rms": 0.028848,
+      "lufs": -32.5,
+      "truePeak": -13.723
+    },
+    "warm/tap-3": {
+      "file": "warm-tap-3.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.230103,
+      "rms": 0.028518,
+      "lufs": -32.5,
+      "truePeak": -12.749
+    },
+    "warm/tap-4": {
+      "file": "warm-tap-4.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.227753,
+      "rms": 0.028675,
+      "lufs": -32.5,
+      "truePeak": -12.845
     },
     "warm/confirm": {
       "file": "warm-confirm.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.21847,
-      "rms": 0.08026
+      "frames": 15120,
+      "sampleRate": 48000,
+      "peak": 0.294739,
+      "rms": 0.037725,
+      "lufs": -27.0,
+      "truePeak": -10.606
     },
     "warm/cancel": {
       "file": "warm-cancel.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.21767,
-      "rms": 0.08027
+      "frames": 12192,
+      "sampleRate": 48000,
+      "peak": 0.347748,
+      "rms": 0.036922,
+      "lufs": -28.0,
+      "truePeak": -9.111
     },
     "warm/on": {
       "file": "warm-on.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.21413,
-      "rms": 0.08026
+      "frames": 9504,
+      "sampleRate": 48000,
+      "peak": 0.273468,
+      "rms": 0.034761,
+      "lufs": -29.5,
+      "truePeak": -11.243
     },
     "warm/off": {
       "file": "warm-off.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.21767,
-      "rms": 0.08027
+      "frames": 9264,
+      "sampleRate": 48000,
+      "peak": 0.249786,
+      "rms": 0.033576,
+      "lufs": -30.0,
+      "truePeak": -12.032
     },
     "warm/phone-in": {
       "file": "warm-phone-in.wav",
-      "frames": 6480,
-      "sampleRate": 24000,
-      "peak": 0.24961,
-      "rms": 0.08304
+      "frames": 19680,
+      "sampleRate": 48000,
+      "peak": 0.183472,
+      "rms": 0.037153,
+      "lufs": -26.0,
+      "truePeak": -14.718
     },
     "warm/phone-out": {
       "file": "warm-phone-out.wav",
-      "frames": 6480,
-      "sampleRate": 24000,
-      "peak": 0.23026,
-      "rms": 0.08301
+      "frames": 18336,
+      "sampleRate": 48000,
+      "peak": 0.182434,
+      "rms": 0.034121,
+      "lufs": -27.0,
+      "truePeak": -14.772
     },
     "warm/boot": {
       "file": "warm-boot.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.24961,
-      "rms": 0.08753
+      "frames": 42720,
+      "sampleRate": 48000,
+      "peak": 0.262512,
+      "rms": 0.046575,
+      "lufs": -24.0,
+      "truePeak": -11.611
     },
     "warm/home": {
       "file": "warm-home.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.25035,
-      "rms": 0.08751
+      "frames": 32688,
+      "sampleRate": 48000,
+      "peak": 0.284668,
+      "rms": 0.033098,
+      "lufs": -26.0,
+      "truePeak": -10.908
     },
     "warm/complete": {
       "file": "warm-complete.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.25194,
-      "rms": 0.08789
+      "frames": 42240,
+      "sampleRate": 48000,
+      "peak": 0.255676,
+      "rms": 0.040832,
+      "lufs": -24.8,
+      "truePeak": -11.83
     },
     "warm/notify": {
       "file": "warm-notify.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.21847,
-      "rms": 0.08026
+      "frames": 20880,
+      "sampleRate": 48000,
+      "peak": 0.204742,
+      "rms": 0.034128,
+      "lufs": -26.5,
+      "truePeak": -13.767
+    },
+    "warm/memory-save": {
+      "file": "warm-memory-save.wav",
+      "frames": 26064,
+      "sampleRate": 48000,
+      "peak": 0.245087,
+      "rms": 0.029221,
+      "lufs": -26.8,
+      "truePeak": -12.196
+    },
+    "warm/memory-recall": {
+      "file": "warm-memory-recall.wav",
+      "frames": 23040,
+      "sampleRate": 48000,
+      "peak": 0.201447,
+      "rms": 0.027251,
+      "lufs": -29.0,
+      "truePeak": -13.911
+    },
+    "warm/heart": {
+      "file": "warm-heart.wav",
+      "frames": 44064,
+      "sampleRate": 48000,
+      "peak": 0.325806,
+      "rms": 0.040805,
+      "lufs": -25.2,
+      "truePeak": -9.735
+    },
+    "warm/clock": {
+      "file": "warm-clock.wav",
+      "frames": 36384,
+      "sampleRate": 48000,
+      "peak": 0.219849,
+      "rms": 0.029296,
+      "lufs": -26.7,
+      "truePeak": -13.152
+    },
+    "warm/send": {
+      "file": "warm-send.wav",
+      "frames": 12048,
+      "sampleRate": 48000,
+      "peak": 0.209106,
+      "rms": 0.027114,
+      "lufs": -30.5,
+      "truePeak": -13.587
     },
     "glass/tap": {
       "file": "glass-tap.wav",
-      "frames": 1800,
-      "sampleRate": 24000,
-      "peak": 0.06312,
-      "rms": 0.02957
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.175568,
+      "rms": 0.025748,
+      "lufs": -32.5,
+      "truePeak": -15.056
+    },
+    "glass/tap-2": {
+      "file": "glass-tap-2.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.192169,
+      "rms": 0.026696,
+      "lufs": -32.5,
+      "truePeak": -14.203
+    },
+    "glass/tap-3": {
+      "file": "glass-tap-3.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.196899,
+      "rms": 0.026031,
+      "lufs": -32.5,
+      "truePeak": -14.051
+    },
+    "glass/tap-4": {
+      "file": "glass-tap-4.wav",
+      "frames": 7104,
+      "sampleRate": 48000,
+      "peak": 0.225464,
+      "rms": 0.026676,
+      "lufs": -32.5,
+      "truePeak": -12.906
     },
     "glass/confirm": {
       "file": "glass-confirm.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.13587,
-      "rms": 0.05012
+      "frames": 15120,
+      "sampleRate": 48000,
+      "peak": 0.340027,
+      "rms": 0.035946,
+      "lufs": -27.0,
+      "truePeak": -9.364
     },
     "glass/cancel": {
       "file": "glass-cancel.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.13285,
-      "rms": 0.05012
+      "frames": 12192,
+      "sampleRate": 48000,
+      "peak": 0.302277,
+      "rms": 0.034939,
+      "lufs": -28.0,
+      "truePeak": -10.386
     },
     "glass/on": {
       "file": "glass-on.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.13554,
-      "rms": 0.05013
+      "frames": 9504,
+      "sampleRate": 48000,
+      "peak": 0.245697,
+      "rms": 0.030689,
+      "lufs": -29.5,
+      "truePeak": -12.186
     },
     "glass/off": {
       "file": "glass-off.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.13285,
-      "rms": 0.05012
+      "frames": 9264,
+      "sampleRate": 48000,
+      "peak": 0.257812,
+      "rms": 0.031103,
+      "lufs": -30.0,
+      "truePeak": -11.768
     },
     "glass/phone-in": {
       "file": "glass-phone-in.wav",
-      "frames": 6480,
-      "sampleRate": 24000,
-      "peak": 0.15408,
-      "rms": 0.05232
+      "frames": 19680,
+      "sampleRate": 48000,
+      "peak": 0.214661,
+      "rms": 0.035851,
+      "lufs": -26.0,
+      "truePeak": -13.35
     },
     "glass/phone-out": {
       "file": "glass-phone-out.wav",
-      "frames": 6480,
-      "sampleRate": 24000,
-      "peak": 0.13328,
-      "rms": 0.05225
+      "frames": 18336,
+      "sampleRate": 48000,
+      "peak": 0.203156,
+      "rms": 0.033274,
+      "lufs": -27.0,
+      "truePeak": -13.825
     },
     "glass/boot": {
       "file": "glass-boot.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.15408,
-      "rms": 0.05503
+      "frames": 42720,
+      "sampleRate": 48000,
+      "peak": 0.314667,
+      "rms": 0.045749,
+      "lufs": -24.0,
+      "truePeak": -9.992
     },
     "glass/home": {
       "file": "glass-home.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.14933,
-      "rms": 0.05497
+      "frames": 32688,
+      "sampleRate": 48000,
+      "peak": 0.31839,
+      "rms": 0.032724,
+      "lufs": -26.0,
+      "truePeak": -9.923
     },
     "glass/complete": {
       "file": "glass-complete.wav",
-      "frames": 7800,
-      "sampleRate": 24000,
-      "peak": 0.15771,
-      "rms": 0.05493
+      "frames": 42240,
+      "sampleRate": 48000,
+      "peak": 0.27597,
+      "rms": 0.039473,
+      "lufs": -24.8,
+      "truePeak": -11.164
     },
     "glass/notify": {
       "file": "glass-notify.wav",
-      "frames": 4680,
-      "sampleRate": 24000,
-      "peak": 0.13587,
-      "rms": 0.05012
+      "frames": 20880,
+      "sampleRate": 48000,
+      "peak": 0.280731,
+      "rms": 0.033721,
+      "lufs": -26.5,
+      "truePeak": -11.024
+    },
+    "glass/memory-save": {
+      "file": "glass-memory-save.wav",
+      "frames": 26064,
+      "sampleRate": 48000,
+      "peak": 0.213135,
+      "rms": 0.028833,
+      "lufs": -26.8,
+      "truePeak": -13.411
+    },
+    "glass/memory-recall": {
+      "file": "glass-memory-recall.wav",
+      "frames": 23040,
+      "sampleRate": 48000,
+      "peak": 0.161285,
+      "rms": 0.026303,
+      "lufs": -29.0,
+      "truePeak": -15.797
+    },
+    "glass/heart": {
+      "file": "glass-heart.wav",
+      "frames": 44064,
+      "sampleRate": 48000,
+      "peak": 0.268799,
+      "rms": 0.037398,
+      "lufs": -25.2,
+      "truePeak": -11.406
+    },
+    "glass/clock": {
+      "file": "glass-clock.wav",
+      "frames": 36384,
+      "sampleRate": 48000,
+      "peak": 0.226624,
+      "rms": 0.02883,
+      "lufs": -26.7,
+      "truePeak": -12.868
+    },
+    "glass/send": {
+      "file": "glass-send.wav",
+      "frames": 12048,
+      "sampleRate": 48000,
+      "peak": 0.174072,
+      "rms": 0.025954,
+      "lufs": -30.5,
+      "truePeak": -15.154
     }
   },
   "music": {
     "title": {
-      "file": "title.wav",
-      "title": "\u5f85\u673a\u5fc3\u8df3",
+      "file": "title.flac",
+      "title": "待机心跳",
       "titleEn": "Standby Heart",
+      "titleJa": "待機の鼓動",
       "bpm": 76,
       "key": "D major",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 2425263,
+      "sampleRate": 48000,
+      "frames": 4850526,
       "loopStart": 0,
-      "loopEnd": 2425263,
-      "peak": 0.3229465186595917,
-      "rms": 0.06499999761581421,
-      "seam": 0.0049669984728097916,
+      "loopEnd": 4850526,
+      "peak": 0.448792,
+      "rms": 0.06404,
+      "seam": 0.0018005,
       "switchBars": [
         0,
         4,
@@ -183,35 +371,29 @@
         24,
         28
       ],
-      "ostSeconds": 155.5789375,
+      "sha256": "5e60cf21b6ac075a18105e4b5d3c756f361e544bc29d9eb2c19c89ec8fa876a1",
       "loudness": {
-        "input_i": "-21.65",
-        "input_tp": "-9.13",
-        "input_lra": "4.50",
-        "input_thresh": "-31.92",
-        "output_i": "-23.03",
-        "output_tp": "-10.30",
-        "output_lra": "5.00",
-        "output_thresh": "-33.21",
-        "normalization_type": "dynamic",
-        "target_offset": "0.03"
-      }
+        "input_i": -21.7,
+        "input_tp": -6.96
+      },
+      "ostSeconds": 155.5789375
     },
     "connection": {
-      "file": "connection.wav",
-      "title": "\u521d\u6b21\u8fde\u63a5",
+      "file": "connection.flac",
+      "title": "初次连接",
       "titleEn": "First Connection",
+      "titleJa": "初めての接続",
       "bpm": 76,
       "key": "D major",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 2425263,
+      "sampleRate": 48000,
+      "frames": 4850526,
       "loopStart": 0,
-      "loopEnd": 2425263,
-      "peak": 0.3436771631240845,
-      "rms": 0.0650000050663948,
-      "seam": 0.004971757531166077,
+      "loopEnd": 4850526,
+      "peak": 0.454193,
+      "rms": 0.065105,
+      "seam": 0.001709,
       "switchBars": [
         0,
         4,
@@ -222,35 +404,29 @@
         24,
         28
       ],
-      "ostSeconds": 155.5789375,
+      "sha256": "5985edd57ed78b28f0f0672f7b418dd3506104c13200ba29b9fe19dd8ae61ba5",
       "loudness": {
-        "input_i": "-21.57",
-        "input_tp": "-8.80",
-        "input_lra": "4.40",
-        "input_thresh": "-31.84",
-        "output_i": "-23.05",
-        "output_tp": "-10.31",
-        "output_lra": "5.00",
-        "output_thresh": "-33.22",
-        "normalization_type": "dynamic",
-        "target_offset": "0.05"
-      }
+        "input_i": -21.7,
+        "input_tp": -6.85
+      },
+      "ostSeconds": 155.5789375
     },
     "daily": {
-      "file": "daily.wav",
-      "title": "\u540c\u9891\u65e5\u5e38",
+      "file": "daily.flac",
+      "title": "同频日常",
       "titleEn": "In Phase",
+      "titleJa": "同じ波長の日々",
       "bpm": 84,
       "key": "D major",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 2194286,
+      "sampleRate": 48000,
+      "frames": 4388571,
       "loopStart": 0,
-      "loopEnd": 2194286,
-      "peak": 0.33496302366256714,
-      "rms": 0.06499999761581421,
-      "seam": 0.0007875114679336548,
+      "loopEnd": 4388571,
+      "peak": 0.476471,
+      "rms": 0.065113,
+      "seam": 0.0014648,
       "switchBars": [
         0,
         4,
@@ -261,35 +437,29 @@
         24,
         28
       ],
-      "ostSeconds": 141.14285416666667,
+      "sha256": "64032214e8d5ebc402bb67ef66674fc0c427b42c984a725925c60347ddba4c61",
       "loudness": {
-        "input_i": "-21.66",
-        "input_tp": "-8.93",
-        "input_lra": "4.40",
-        "input_thresh": "-31.92",
-        "output_i": "-23.10",
-        "output_tp": "-10.38",
-        "output_lra": "4.50",
-        "output_thresh": "-33.27",
-        "normalization_type": "dynamic",
-        "target_offset": "0.10"
-      }
+        "input_i": -21.7,
+        "input_tp": -6.42
+      },
+      "ostSeconds": 141.14285416666667
     },
     "night": {
-      "file": "night.wav",
-      "title": "\u591c\u95f4\u5fae\u5149",
+      "file": "night.flac",
+      "title": "夜间微光",
       "titleEn": "Afterglow",
+      "titleJa": "夜の残光",
       "bpm": 64,
       "key": "B minor",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 2880000,
+      "sampleRate": 48000,
+      "frames": 5760000,
       "loopStart": 0,
-      "loopEnd": 2880000,
-      "peak": 0.33530718088150024,
-      "rms": 0.06499999761581421,
-      "seam": 0.002294624224305153,
+      "loopEnd": 5760000,
+      "peak": 0.467316,
+      "rms": 0.064463,
+      "seam": 0.0006409,
       "switchBars": [
         0,
         4,
@@ -300,35 +470,29 @@
         24,
         28
       ],
-      "ostSeconds": 184.0,
+      "sha256": "5b3c9409b649d4b1ab5bdf343f374a78ffae0ae91ededd0b86838a68cd3ec0bf",
       "loudness": {
-        "input_i": "-21.98",
-        "input_tp": "-8.84",
-        "input_lra": "4.90",
-        "input_thresh": "-32.25",
-        "output_i": "-23.38",
-        "output_tp": "-10.17",
-        "output_lra": "4.90",
-        "output_thresh": "-33.54",
-        "normalization_type": "dynamic",
-        "target_offset": "0.38"
-      }
+        "input_i": -21.7,
+        "input_tp": -6.61
+      },
+      "ostSeconds": 184.0
     },
     "uplift": {
-      "file": "uplift.wav",
-      "title": "\u5c0f\u5c0f\u8dc3\u8fc1",
+      "file": "uplift.flac",
+      "title": "小小跃迁",
       "titleEn": "Quantum Hop",
+      "titleJa": "小さな跳躍",
       "bpm": 96,
       "key": "D major",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 1920000,
+      "sampleRate": 48000,
+      "frames": 3840000,
       "loopStart": 0,
-      "loopEnd": 1920000,
-      "peak": 0.30146926641464233,
-      "rms": 0.0650000050663948,
-      "seam": 0.00901716947555542,
+      "loopEnd": 3840000,
+      "peak": 0.468933,
+      "rms": 0.064118,
+      "seam": 0.0016785,
       "switchBars": [
         0,
         4,
@@ -339,35 +503,29 @@
         24,
         28
       ],
-      "ostSeconds": 124.0,
+      "sha256": "7b5cf4fb22af7b7586a51e1593afb7a7322d84dda68ef457352718307c6e17e4",
       "loudness": {
-        "input_i": "-21.84",
-        "input_tp": "-9.81",
-        "input_lra": "5.20",
-        "input_thresh": "-32.13",
-        "output_i": "-23.04",
-        "output_tp": "-10.65",
-        "output_lra": "5.90",
-        "output_thresh": "-33.25",
-        "normalization_type": "dynamic",
-        "target_offset": "0.04"
-      }
+        "input_i": -21.7,
+        "input_tp": -6.52
+      },
+      "ostSeconds": 124.0
     },
     "comfort": {
-      "file": "comfort.wav",
-      "title": "\u7559\u5728\u8fd9\u91cc",
+      "file": "comfort.flac",
+      "title": "留在这里",
       "titleEn": "Stay Here",
+      "titleJa": "ここにいて",
       "bpm": 68,
       "key": "D major",
       "bars": 32,
       "beatsPerBar": 4,
-      "sampleRate": 24000,
-      "frames": 2710588,
+      "sampleRate": 48000,
+      "frames": 5421176,
       "loopStart": 0,
-      "loopEnd": 2710588,
-      "peak": 0.3571164011955261,
-      "rms": 0.06499999761581421,
-      "seam": 0.002285965718328953,
+      "loopEnd": 5421176,
+      "peak": 0.419098,
+      "rms": 0.064176,
+      "seam": 0.0007935,
       "switchBars": [
         0,
         4,
@@ -378,32 +536,93 @@
         24,
         28
       ],
-      "ostSeconds": 173.41177083333332,
+      "sha256": "58070e5e9118de0c20ea596bf5621313743949171dac788164137a5462a3d329",
       "loudness": {
-        "input_i": "-22.12",
-        "input_tp": "-8.36",
-        "input_lra": "3.70",
-        "input_thresh": "-32.36",
-        "output_i": "-23.27",
-        "output_tp": "-9.47",
-        "output_lra": "4.10",
-        "output_thresh": "-33.43",
-        "normalization_type": "dynamic",
-        "target_offset": "0.27"
-      }
+        "input_i": -21.7,
+        "input_tp": -7.55
+      },
+      "ostSeconds": 173.41177083333332
+    },
+    "morning": {
+      "file": "morning.flac",
+      "title": "窗台来信",
+      "titleEn": "Letters at Dawn",
+      "titleJa": "窓辺の手紙",
+      "bpm": 88,
+      "key": "G major",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 4189091,
+      "loopStart": 0,
+      "loopEnd": 4189091,
+      "peak": 0.444855,
+      "rms": 0.063883,
+      "seam": 0.0010681,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "7f821403177cbca6dc3e5c4ce5bfe413b043b5cda7e1f2c3ed7de3a5acb6d2cb",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -7.03
+      },
+      "ostSeconds": 134.90908333333334
+    },
+    "evening": {
+      "file": "evening.flac",
+      "title": "末班电车",
+      "titleEn": "Last Tram Home",
+      "titleJa": "終電の帰り道",
+      "bpm": 72,
+      "key": "B minor",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 5120000,
+      "loopStart": 0,
+      "loopEnd": 5120000,
+      "peak": 0.474396,
+      "rms": 0.064917,
+      "seam": 0.0005188,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "c86b5e75a9dc44151a049cb5bf15d42127bbe7bb2db3c1c9e9c6f3576aaf054a",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -6.47
+      },
+      "ostSeconds": 164.0
     }
   },
   "album": [
     {
       "number": 1,
       "id": "title",
-      "title": "\u5f85\u673a\u5fc3\u8df3",
+      "title": "待机心跳",
       "titleEn": "Standby Heart",
+      "titleJa": "待機の鼓動",
       "seconds": 155.5789375,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "title-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "prelude",
           "startBar": 0,
           "bars": 4
         },
@@ -418,14 +637,19 @@
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "window",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "reprise",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
+        },
+        {
+          "section": "postlude",
+          "startBar": 36,
+          "bars": 4
         },
         {
           "section": "coda",
@@ -433,35 +657,33 @@
           "bars": 8
         }
       ],
-      "sha256": "21db44b74cc292c76ab3ce2edc44e9697c21764abd78dd6e028f8c8a426f9da5",
+      "sha256": "fb66a800dc48d4141d79566e406b016d661ccc072ee5a9f3c5709959330d77ba",
       "qc": {
-        "input_i": "-21.65",
-        "input_tp": "-9.13",
-        "input_lra": "4.50",
-        "input_thresh": "-31.92",
-        "output_i": "-23.03",
-        "output_tp": "-10.30",
-        "output_lra": "5.00",
-        "output_thresh": "-33.21",
-        "normalization_type": "dynamic",
-        "target_offset": "0.03"
+        "seconds": 155.578937,
+        "peak": 0.602642,
+        "rms": 0.080181,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.39,
+        "monoLossDB": -0.933
       }
     },
     {
       "number": 2,
       "id": "connection",
-      "title": "\u521d\u6b21\u8fde\u63a5",
+      "title": "初次连接",
       "titleEn": "First Connection",
+      "titleJa": "初めての接続",
       "seconds": 155.5789375,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "connection-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "envelope",
           "startBar": 0,
           "bars": 4
         },
         {
-          "section": "theme",
+          "section": "call",
           "startBar": 4,
           "bars": 8
         },
@@ -471,245 +693,370 @@
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "hands",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "both",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
         },
         {
-          "section": "coda",
+          "section": "signature",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "seal",
           "startBar": 40,
           "bars": 8
         }
       ],
-      "sha256": "be4052b822bf8ed1b8c3c86022e479aeb96e10a2a8d197726cecf0a19e39d99f",
+      "sha256": "91d3c414010ca77489bce724fbcc5204b9153f12366c3265e43664033ee6b323",
       "qc": {
-        "input_i": "-21.57",
-        "input_tp": "-8.80",
-        "input_lra": "4.40",
-        "input_thresh": "-31.84",
-        "output_i": "-23.05",
-        "output_tp": "-10.31",
-        "output_lra": "5.00",
-        "output_thresh": "-33.22",
-        "normalization_type": "dynamic",
-        "target_offset": "0.05"
+        "seconds": 155.578937,
+        "peak": 0.59347,
+        "rms": 0.082133,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.53,
+        "monoLossDB": -0.678
       }
     },
     {
       "number": 3,
       "id": "daily",
-      "title": "\u540c\u9891\u65e5\u5e38",
+      "title": "同频日常",
       "titleEn": "In Phase",
+      "titleJa": "同じ波長の日々",
       "seconds": 141.14285416666667,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "daily-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "count in",
           "startBar": 0,
           "bars": 4
         },
         {
-          "section": "theme",
+          "section": "table",
           "startBar": 4,
           "bars": 8
         },
         {
-          "section": "answer",
+          "section": "crossing",
           "startBar": 12,
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "offbeat",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "middle eight",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
         },
         {
-          "section": "coda",
+          "section": "head",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "last cup",
           "startBar": 40,
           "bars": 8
         }
       ],
-      "sha256": "b7b0d4c8ebf42dc6fd7ae97c25e98dc1d41c0c140b5c0935c7c1e9d3b2977146",
+      "sha256": "d3ce812d17c56fe196ccc19fc3a0d61ec9d408a2b8ec1fed09d0f58c8bc863fc",
       "qc": {
-        "input_i": "-21.66",
-        "input_tp": "-8.93",
-        "input_lra": "4.40",
-        "input_thresh": "-31.92",
-        "output_i": "-23.10",
-        "output_tp": "-10.38",
-        "output_lra": "4.50",
-        "output_thresh": "-33.27",
-        "normalization_type": "dynamic",
-        "target_offset": "0.10"
+        "seconds": 141.142854,
+        "peak": 0.652667,
+        "rms": 0.081548,
+        "integratedLUFS": -19.58,
+        "truePeak": -3.69,
+        "monoLossDB": -0.312
       }
     },
     {
       "number": 4,
       "id": "night",
-      "title": "\u591c\u95f4\u5fae\u5149",
+      "title": "夜间微光",
       "titleEn": "Afterglow",
+      "titleJa": "夜の残光",
       "seconds": 184.0,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "night-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "dim",
           "startBar": 0,
           "bars": 4
         },
         {
-          "section": "theme",
+          "section": "windowsill",
           "startBar": 4,
           "bars": 8
         },
         {
-          "section": "answer",
+          "section": "sky",
           "startBar": 12,
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "hush",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "main theme",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
         },
         {
-          "section": "coda",
+          "section": "moonset",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "light out",
           "startBar": 40,
           "bars": 8
         }
       ],
-      "sha256": "aae8aaa578182925faad61bae19ec6dfadf928f6a15fb9ecc8a123eb00da755b",
+      "sha256": "c3f9ced28a7f6004318a5c714be44fb5e4aabb88ca223228ca4ad3e29b6f1d32",
       "qc": {
-        "input_i": "-21.98",
-        "input_tp": "-8.84",
-        "input_lra": "4.90",
-        "input_thresh": "-32.25",
-        "output_i": "-23.38",
-        "output_tp": "-10.17",
-        "output_lra": "4.90",
-        "output_thresh": "-33.54",
-        "normalization_type": "dynamic",
-        "target_offset": "0.38"
+        "seconds": 184.0,
+        "peak": 0.648238,
+        "rms": 0.081386,
+        "integratedLUFS": -19.58,
+        "truePeak": -3.77,
+        "monoLossDB": -0.633
       }
     },
     {
       "number": 5,
       "id": "uplift",
-      "title": "\u5c0f\u5c0f\u8dc3\u8fc1",
+      "title": "小小跃迁",
       "titleEn": "Quantum Hop",
+      "titleJa": "小さな跳躍",
       "seconds": 124.0,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "uplift-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "count",
           "startBar": 0,
           "bars": 4
         },
         {
-          "section": "theme",
+          "section": "tap",
           "startBar": 4,
           "bars": 8
         },
         {
-          "section": "answer",
+          "section": "jump",
           "startBar": 12,
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "backwards",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "land",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
         },
         {
-          "section": "coda",
+          "section": "hopscotch",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "bow",
           "startBar": 40,
           "bars": 8
         }
       ],
-      "sha256": "68ac460df9b2c2454510ec76cf5ed68dd62cd36fcfdf36c011800a0af564b6c7",
+      "sha256": "978e81eb46209d3ccee310f9d65ab257853ceaa3d05746bc5b23ee7ae0c1c5f6",
       "qc": {
-        "input_i": "-21.84",
-        "input_tp": "-9.81",
-        "input_lra": "5.20",
-        "input_thresh": "-32.13",
-        "output_i": "-23.04",
-        "output_tp": "-10.65",
-        "output_lra": "5.90",
-        "output_thresh": "-33.25",
-        "normalization_type": "dynamic",
-        "target_offset": "0.04"
+        "seconds": 124.0,
+        "peak": 0.567147,
+        "rms": 0.07997,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.9,
+        "monoLossDB": -0.519
       }
     },
     {
       "number": 6,
       "id": "comfort",
-      "title": "\u7559\u5728\u8fd9\u91cc",
+      "title": "留在这里",
       "titleEn": "Stay Here",
+      "titleJa": "ここにいて",
       "seconds": 173.41177083333332,
-      "format": "48000 Hz / 16-bit PCM + lossless FLAC",
+      "file": "comfort-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
       "sections": [
         {
-          "section": "intro",
+          "section": "chair",
           "startBar": 0,
           "bars": 4
         },
         {
-          "section": "theme",
+          "section": "beside",
           "startBar": 4,
           "bars": 8
         },
         {
-          "section": "answer",
+          "section": "listen",
           "startBar": 12,
           "bars": 8
         },
         {
-          "section": "bridge",
+          "section": "answer",
           "startBar": 20,
           "bars": 8
         },
         {
-          "section": "return",
+          "section": "lean",
           "startBar": 28,
-          "bars": 12
+          "bars": 8
         },
         {
-          "section": "coda",
+          "section": "sleeve",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "stay",
           "startBar": 40,
           "bars": 8
         }
       ],
-      "sha256": "bfa917aebffa96325bcf68aac0afd67f1f122c3fce3e3616aa06595551f116a4",
+      "sha256": "3f247a1e75cb225c4b2def433c87d650dc272bc1f9c37b88e57db811a442fb27",
       "qc": {
-        "input_i": "-22.12",
-        "input_tp": "-8.36",
-        "input_lra": "3.70",
-        "input_thresh": "-32.36",
-        "output_i": "-23.27",
-        "output_tp": "-9.47",
-        "output_lra": "4.10",
-        "output_thresh": "-33.43",
-        "normalization_type": "dynamic",
-        "target_offset": "0.27"
+        "seconds": 173.411771,
+        "peak": 0.562569,
+        "rms": 0.08013,
+        "integratedLUFS": -19.58,
+        "truePeak": -5.0,
+        "monoLossDB": -0.754
+      }
+    },
+    {
+      "number": 7,
+      "id": "morning",
+      "title": "窗台来信",
+      "titleEn": "Letters at Dawn",
+      "titleJa": "窓辺の手紙",
+      "seconds": 134.90908333333334,
+      "file": "morning-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "first light",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "open the window",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "read",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "fold",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "birdsong",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "word by word",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "reply",
+          "startBar": 40,
+          "bars": 8
+        }
+      ],
+      "sha256": "23a14c81cb9e1e8b10a4694329ea66ed19c1a2775dcc8407d7394a860e6f10f5",
+      "qc": {
+        "seconds": 134.909083,
+        "peak": 0.64919,
+        "rms": 0.079919,
+        "integratedLUFS": -19.58,
+        "truePeak": -3.75,
+        "monoLossDB": -0.965
+      }
+    },
+    {
+      "number": 8,
+      "id": "evening",
+      "title": "末班电车",
+      "titleEn": "Last Tram Home",
+      "titleJa": "終電の帰り道",
+      "seconds": 164.0,
+      "file": "evening-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "station",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "tram",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "lights",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "empty seat",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "bridge",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "last stop",
+          "startBar": 36,
+          "bars": 4
+        },
+        {
+          "section": "walk home",
+          "startBar": 40,
+          "bars": 8
+        }
+      ],
+      "sha256": "e1c5732e318ea18d99576daaa9cf58b27fe661657bdce3415c38e8e7b75fea4c",
+      "qc": {
+        "seconds": 164.0,
+        "peak": 0.571294,
+        "rms": 0.082253,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.86,
+        "monoLossDB": -0.443
       }
     }
   ]

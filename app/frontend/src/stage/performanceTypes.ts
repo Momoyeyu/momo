@@ -1,10 +1,11 @@
+import type { Music } from "../audio/ambientAssets";
 import type { FaceIn, PresentationIn } from "../api/types";
 
 export interface ExpressionRequest { name: string; intensity: number; duration?: number }
 export interface PerformanceCue {
   id: string;
   offset: number;
-  music?: "next" | "auto" | "title" | "connection" | "daily" | "night" | "uplift" | "comfort";
+  music?: "next" | "auto" | Music;
   mood?: "neutral" | "bright" | "quiet" | "comfort";
   expression?: ExpressionRequest | null;
   motion?: string;

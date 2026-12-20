@@ -12,7 +12,7 @@ export function registerProtocol(rendererRoot: string) {
     try {
       const root = (resolvedRoot ??= await realpath(rendererRoot));
       const asset = assetPath(root, request.url);
-      // Built-in audio keeps the renderer's WAV URLs. Mods use the runtime API.
+      // Short sound effects retain their WAV URLs. Music already uses FLAC. Mods use the runtime API.
       const packagedClip =
         app.isPackaged &&
         path.dirname(asset) === path.join(root, "audio") &&

@@ -13,7 +13,7 @@ from typing import Any
 from ..contracts.portraits import FACES, GESTURES, on_stage
 
 PREFIX = '<|ACT '
-MUSIC_COMMANDS = ('next', 'auto', 'title', 'connection', 'daily', 'night', 'uplift', 'comfort')
+MUSIC_COMMANDS = ('next', 'auto', 'title', 'connection', 'daily', 'night', 'uplift', 'comfort', 'morning', 'evening')
 LIMIT = 2048
 log = logging.getLogger(__name__)
 

@@ -4,6 +4,7 @@ import {activeResource,observeMods,subscribeMods} from '../services/mods';
 import {readModAsset} from '../services/resourceClient';
 import RoomAir from '../art/RoomAir';
 import {ambient} from '../audio/ambient';
+import {musicDirector} from '../audio/director';
 
 const backgroundUrl=()=>activeResource('background');
 const musicUrl=()=>activeResource('bgm');
@@ -33,12 +34,13 @@ export default function RoomBackground({active}:{active:boolean}){
  const url=useSyncExternalStore(subscribeMods,backgroundUrl);
  const music=useSyncExternalStore(subscribeMods,musicUrl);
  useEffect(observeMods,[]);
- useEffect(()=>{ambient.dailyTrack(music);},[music]);
+ useEffect(()=>{ambient.dailyTrack(music);musicDirector.syncRoom(!!music);},[music]);
  const [phase,setPhase]=useState<RoomPhase>('day');
  useEffect(()=>{
   let disposed=false,revision=0;
   const sync=()=>{
    if(document.hidden)return;
+   musicDirector.syncRoom();
    const target=roomPhase(new Date().getHours());const rev=++revision;
    const image=new Image();image.src=roomImages[target];
    void image.decode().then(()=>{if(!disposed&&rev===revision)setPhase(target);}).catch(()=>{});

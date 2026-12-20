@@ -192,19 +192,23 @@ async function verifyPackagedAudio(page) {
       ...Object.values(manifest.music),
       ...Object.values(manifest.sfx),
     ];
-    const context = new OfflineAudioContext(2, 1, clips[0].sampleRate);
+    const context = new OfflineAudioContext(2, 1, 48000);
     for (const clip of clips) {
       const response = await fetch("/audio/" + clip.file);
       if (!response.ok) throw Error("Missing packaged clip: " + clip.file);
       const audio = await context.decodeAudioData(await response.arrayBuffer());
-      if (audio.sampleRate !== clip.sampleRate || audio.length !== clip.frames)
+      if (
+        audio.sampleRate !== clip.sampleRate ||
+        audio.length !== clip.frames ||
+        audio.numberOfChannels !== 2
+      )
         throw Error(
           "Packaged sample rate or frame count changed: " + clip.file,
         );
     }
     return clips.length;
   });
-  assert.ok(decoded > 0);
+  assert.equal(decoded, 46);
   console.log("PASS packaged Web Audio clips:", decoded);
 }
 

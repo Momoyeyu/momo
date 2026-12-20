@@ -45,9 +45,9 @@ test('three complete locale dictionaries keep the same product structure', async
 })
 
 
-test('the soundtrack stages all six desktop OST tracks byte for byte', () => {
+test('the soundtrack stages all eight desktop OST tracks byte for byte', () => {
   prepareSoundtrack()
-  assert.equal(soundtrackTracks.length, 6)
+  assert.equal(soundtrackTracks.length, 8)
   for (const [id] of soundtrackTracks) {
     const name = `${id}-ost.mp3`
     const file = readFileSync(new URL(`../docs/public/soundtrack/${name}`, import.meta.url))

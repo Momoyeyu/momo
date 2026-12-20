@@ -57,7 +57,7 @@ function packageIgnore(root) {
       name === "/frontend/dist/live2d"
     )
       return true;
-    // Lossless audio is staged by afterCopy. OST mixes and the listening
+    // Effects are encoded by afterCopy. Music is already FLAC. OST mixes and the listening
     // page are distributed only through the web build.
     return /^\/frontend\/dist\/audio\/(listen\.html|[^/]+-ost\.mp3|[^/]+\.wav)$/.test(
       name,

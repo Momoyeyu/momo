@@ -5,4 +5,6 @@ export const soundtrackTracks = [
   ['night', '夜间微光', 'Afterglow', '夜の残光', '3:04'],
   ['uplift', '小小跃迁', 'Quantum Hop', '小さな跳躍', '2:04'],
   ['comfort', '留在这里', 'Stay Here', 'ここにいて', '2:53'],
+  ['morning', '窗台来信', 'Letters at Dawn', '窓辺の手紙', '2:14'],
+  ['evening', '末班电车', 'Last Tram Home', '終電の帰り道', '2:44'],
 ]

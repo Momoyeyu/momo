@@ -27,3 +27,42 @@ it('rejects unknown, subpage and intro music commands',()=>{
  d.page('chat',false);d.command('https://example.com','c');d.command({},'d');expect(chosen.at(-1)).toBe('daily');
  d.page('settings',false);d.command('night','e');expect(chosen.at(-1)).toBe('daily');
 });
+
+it("follows the four light phases without interrupting explicit selections, comfort or subpages", () => {
+  let hour = 5;
+  const chosen: string[] = [];
+  const d = new MusicDirector(id => chosen.push(id), () => 0, () => hour);
+  d.page("chat", false);
+  hour = 10;
+  d.syncRoom();
+  hour = 17;
+  d.syncRoom();
+  d.page("settings", false);
+  hour = 20;
+  d.syncRoom();
+  expect(chosen).toEqual(["morning", "daily", "evening"]);
+  d.page("chat", false);
+  d.command("morning", "first");
+  hour = 18;
+  d.syncRoom();
+  expect(chosen.slice(-2)).toEqual(["night", "morning"]);
+  d.command("auto", "second");
+  expect(chosen.at(-1)).toBe("evening");
+  d.cue("comfort", "third");
+  hour = 22;
+  d.syncRoom();
+  expect(chosen.at(-1)).toBe("comfort");
+});
+
+it("keeps a mod's daytime soundtrack across the morning and evening", () => {
+  let hour = 6;
+  const chosen: string[] = [];
+  const d = new MusicDirector(id => chosen.push(id), () => 0, () => hour);
+  d.syncRoom(true);
+  d.page("chat", false);
+  hour = 18;
+  d.syncRoom();
+  expect(chosen).toEqual(["daily"]);
+  d.syncRoom(false);
+  expect(chosen).toEqual(["daily", "evening"]);
+});

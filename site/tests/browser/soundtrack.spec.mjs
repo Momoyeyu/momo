@@ -14,7 +14,7 @@ for (const [name, width, height] of [
     const section = page.locator('#soundtrack')
     await section.scrollIntoViewIfNeeded()
     const tracks = section.getByRole('list').getByRole('button')
-    await expect(tracks).toHaveCount(6)
+    await expect(tracks).toHaveCount(8)
     expect(fetched).toEqual([])
     const audio = section.locator('audio')
     const successful = page.waitForResponse(
