@@ -225,7 +225,7 @@ packages:
 
   '@momoyeyu/momo-ui@https://momoyeyu.github.io/momo-ui/packages/momo-ui-0.4.0.tgz':
     resolution: {integrity: sha512-x9Wl+wl9HTMBm6XWVsuGCjN9Tjzm2MEFYKIlTUG/Bsw5R0eFARLr+AuW4t+agddUXFc4YNGJWZg5+JYutAbgOA==, tarball: https://momoyeyu.github.io/momo-ui/packages/momo-ui-0.4.0.tgz}
-    version: 0.3.0
+    version: 0.4.0
     engines: {node: '>=22.12'}
     peerDependencies:
       react: ^19.0.0
