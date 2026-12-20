@@ -58,8 +58,9 @@ if not request.get('real'):
             return {'tool_calls':[{'function':{'name':'intro_connection_check','arguments':'{"ok":true}'}}]}
         text = a[1][-1]['content']
         if text == '模拟失败': raise llm.LlmError('simulated failure')
-        action = 'name' if text.startswith('叫我') else 'clarify' if text == '你猜' else 'skip'
-        return {'tool_calls': [{'function': {'name': 'first_meeting_result', 'arguments': json.dumps({'action': action, 'name': text[2:] if action == 'name' else '', 'quote': text if action == 'name' else ''})}}]}
+        name = text[2:] if text.startswith('叫我') else {'Call me Rain': 'Rain', 'ユウって呼んで': 'ユウ'}.get(text, '')
+        action = 'name' if name else 'clarify' if text == '你猜' else 'skip'
+        return {'tool_calls': [{'function': {'name': 'first_meeting_result', 'arguments': json.dumps({'action': action, 'name': name, 'quote': text if name else ''})}}]}
     def stream(*a, **k):
         messages = a[1]
         query = request.get('searchQuery')
@@ -73,7 +74,12 @@ if not request.get('real'):
         saved = next((r['content'] for r in db.query('SELECT content FROM memories')), '')
         text = ('小星，我记住啦。你现在想聊什么？' if saved else '没关系，我们先聊聊吧。')
         if request.get('intro'):
-            text='小星，我记住啦。请先返回标题。' if saved else '那给我一个喜欢的昵称好吗？'
+            language = state.section('general')['lang']
+            text = {
+                'zh': '你好呀，小星。' if saved else '那给我一个喜欢的昵称好吗？',
+                'en': 'Nice to meet you, Rain.' if saved else 'A nickname is fine.',
+                'ja': 'ユウ、よろしくね。' if saved else 'ニックネームでいいよ。',
+            }[language]
         yield {'type': 'text', 'delta': text}
     llm.chat_completion = classify
     llm.chat_stream = stream

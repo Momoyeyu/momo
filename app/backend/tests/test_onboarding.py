@@ -323,3 +323,49 @@ def test_session_switch_during_prompt_build_cannot_land_old_turn(monkeypatch):
     )
     list(turn.run_turn("你好", first_meeting=True))
     assert len(checkpoint.live_messages()) == 2
+
+
+@pytest.mark.parametrize(
+    ("ui", "dialog", "name", "note"),
+    [
+        ("zh", "auto", "小雨", "初次见面，你说叫你「小雨」就好。"),
+        ("en", "auto", "Rain", "When we met, you asked me to call you “Rain”."),
+        ("ja", "auto", "ユウ", "初めて会った日、「ユウ」って呼ぶことにした。"),
+        ("zh", "en", "小雨", "When we met, you asked me to call you “小雨”."),
+        ("en", "ja", "Rain", "初めて会った日、「Rain」って呼ぶことにした。"),
+        ("ja", "zh", "ユウ", "初次见面，你说叫你「ユウ」就好。"),
+    ],
+)
+def test_first_name_is_a_single_localized_note(monkeypatch, ui, dialog, name, note):
+    configured()
+    cfg = state.load()
+    cfg["settings"]["general"].update(lang=ui, chatLang=dialog)
+    state.write_state(cfg)
+    seen_opening()
+    decision(monkeypatch, "name", name, name)
+    gen = checkpoint.generation()
+    hint = onboarding.resolve(name, gen)
+    assert hint.count(json.dumps(name, ensure_ascii=False)) == 1
+    assert len(hint) - len(json.dumps(name, ensure_ascii=False)) < 205
+    assert "settings" not in hint.lower()
+    assert "memory_add" not in hint
+    assert onboarding.resolve(name, gen) is None
+    cfg["settings"]["general"].update(lang="zh", chatLang="en")
+    state.write_state(cfg)
+    assert [item["content"] for item in memory.list_memories()] == [note]
+    for channel in ("meeting", "qq"):
+        for compact in (False, True):
+            messages = prompt_projection.build_messages(
+                cfg, "Hello", source=channel, for_compact=compact
+            )
+            assert "First meeting direction" not in str(messages)
+
+
+def test_nickname_is_data_and_survives_punctuation(monkeypatch):
+    configured()
+    seen_opening()
+    name = 'O"Neil {A} / 月'
+    decision(monkeypatch, "name", name, name)
+    hint = onboarding.resolve(name, checkpoint.generation())
+    assert hint.endswith(json.dumps(name, ensure_ascii=False))
+    assert name in memory.list_memories()[0]["content"]
