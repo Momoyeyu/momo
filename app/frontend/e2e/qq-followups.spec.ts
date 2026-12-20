@@ -61,6 +61,7 @@ test('owner editing shows the matching native name in place and ignores stale re
   const dialog=await openModSettings(page,'QQ');
   const owner=dialog.locator('.qq-owner');
   await expect(owner.getByRole('button',{name:'编辑'})).toBeVisible();
+  await expect(owner.getByRole('status')).toHaveText('未匹配到名称');
   const original=await owner.boundingBox();
   await owner.getByRole('button',{name:'编辑'}).click();
   const input=owner.locator('#qq-owner-number');
@@ -76,4 +77,44 @@ test('owner editing shows the matching native name in place and ignores stale re
   await expect(owner.getByRole('status')).toHaveCount(0);
   await expect(owner.getByRole('button',{name:'保存'})).toBeDisabled();
   expect(writes).toBe(0);
+});
+
+test('local QQ library uploads and removes a file without granting proactive contact',async({page,request},info)=>{
+  const endpoint='/api/social/accounts/qq';
+  const before=(await(await request.get('/api/social/accounts')).json()).accounts[0];
+  expect(before.enabled).toBe(false);
+  expect(before.ownerPeerId).toBeNull();
+  const snapshot={expectedSelfId:before.expectedSelfId};
+  let uploadedId:string|undefined;
+  const items=async()=>(await (await request.get(endpoint+'/media')).json()).items;
+  await mockEnabledMod(page,'QQ');
+  try {
+    expect((await request.put(endpoint,{data:{expectedSelfId:'10001'}})).ok()).toBe(true);
+    expect(await items()).toHaveLength(0);
+    const dialog=await openModSettings(page,'QQ');
+    await dialog.getByRole('tab',{name:'权限',exact:true}).click();
+    const more=dialog.getByRole('button',{name:'更多权限'});
+    await expect(dialog.locator('.social-file-picker')).toHaveCount(0);
+    await more.click();
+    const library=dialog.getByRole('region',{name:'可发送的附件'});
+    const upload=library.locator('input[type=file]');
+    await expect(library.getByRole('button',{name:'添加附件'})).toBeEnabled();
+    await upload.setInputFiles({name:'readme.txt',mimeType:'text/plain',buffer:Buffer.from('For this profile only.')});
+    await expect(library.getByText('readme.txt')).toBeVisible();
+    await expect.poll(async()=> (await items()).map((r:{name:string})=>r.name)).toEqual(['readme.txt']);
+    uploadedId=(await items())[0].mediaId;
+    await more.click();
+    await more.click();
+    await expect(library.getByText('readme.txt')).toBeVisible();
+    await library.scrollIntoViewIfNeeded();
+    await page.screenshot({path:info.outputPath('qq-uploaded.png')});
+    await library.getByRole('button',{name:'移除附件 readme.txt'}).click();
+    await expect.poll(items).toEqual([]);
+    uploadedId=undefined;
+    await expect(library.getByText('readme.txt')).toHaveCount(0);
+    expect((await(await request.get('/api/social/accounts')).json()).accounts[0].permissions).toEqual(before.permissions);
+  } finally {
+    if(uploadedId)await request.delete(endpoint+'/media/'+uploadedId);
+    expect((await request.put(endpoint,{data:snapshot})).ok()).toBe(true);
+  }
 });

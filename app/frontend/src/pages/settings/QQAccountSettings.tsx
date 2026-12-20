@@ -90,12 +90,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
     else if(event.key==='Home')next=0;else if(event.key==='End')next=TABS.length-1;else return;
     event.preventDefault();setTab(TABS[next]!);buttons.current[next]?.focus();
   };
-  const visibleIds=tab==='permissions'?[
-    ...draft.allowlist.map(row=>row.peerId),
-    ...draft.proactivePolicy.recipientIds,
-    ...draft.groupAllowlist.map(row=>'group:'+row.peerId),
-  ]:tab==='account'&&account.ownerPeerId?[account.ownerPeerId]:[];
-  const names=useQQNames(account,visibleIds);
+  const names=useQQNames(account,tab==='account'&&account.ownerPeerId?[account.ownerPeerId]:[]);
   const recordLabel=(record:SocialRecord)=>{
     const peer=record.peerId;
     const name=qqDisplayName(peer,record.peerName)||(peer?t(peer.startsWith('group:')?'phone.group':'phone.contact'):'');
@@ -129,7 +124,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
             <Choice id="qq-people-label" current={people} options={['onlyMe','listed','everyone']}
               change={value=>patch({ownerOnly:value==='onlyMe',allowlistEnabled:value==='listed'})}/>
           </div>
-          <div className="social-allowlist"><QQScopeEditor paged names={names} id="social-peer-input" disabled={people!=='listed'} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
+          <div className="social-allowlist"><QQScopeEditor account={account} active={tab==='permissions'} id="social-peer-input" disabled={people!=='listed'} label={t('social.allowlistIds')} hint={t('social.contactHint')} emptyHint={t('social.allowlistEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.contactList')} removeLabel={t('social.removeContact')} value={draft.allowlist} onChange={allowlist=>patch({allowlist})}/></div>
           <p className="qq-scope-note" role="status">{people==='onlyMe'&&!account.ownerPeerId?t('social.needOwner'):people==='listed'&&!draft.allowlist.length?t('social.allowlistEmpty'):null}</p>
         </section>
         <section className="social-permission-group social-group-policy" aria-labelledby="qq-groups-label">
@@ -140,7 +135,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
             <Choice id="qq-groups-label" current={trigger} options={['off','mentions','relevant']}
               change={value=>patch({permissions:{groups:value!=='off',groupProactiveReply:value==='relevant'}})}/>
           </div>
-          <QQScopeEditor paged names={names} kind="group" disabled={!draft.permissions.groups} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
+          <QQScopeEditor account={account} active={tab==='permissions'} kind="group" disabled={!draft.permissions.groups} id="social-group-input" label={t('social.groupIds')} hint={t('social.groupInputHint')} emptyHint={t('social.groupsEmpty')} placeholder={t('social.groupPlaceholder')} listLabel={t('social.groupList')} removeLabel={t('social.removeGroup')} value={draft.groupAllowlist} onChange={groupAllowlist=>patch({groupAllowlist})}/>
           <p className="qq-scope-note" role="status">{trigger!=='off'&&!draft.groupAllowlist.length?t('social.groupsEmpty'):null}</p>
         </section>
         <Button variant="ghost" size="sm" className="qq-more" aria-expanded={more}
@@ -153,7 +148,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         <section className="social-permission-group social-proactive-policy" aria-label={t('social.proactiveSettings')}>
           <div className="social-permission-heading"><h3>{t('social.proactiveSettings')}</h3><Hint text={t('social.proactiveSettingsHint')} side="down"/></div>
           <div className="social-permission-grid">{permissionSwitch('proactive')}</div>
-          <QQScopeEditor paged names={names} id="social-proactive-input" disabled={!draft.permissions.proactive} label={t('social.proactiveRecipients')} hint={t('social.contactHint')} emptyHint={t('social.proactiveEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.proactiveRecipientList')} removeLabel={t('social.removeProactiveRecipient')} value={draft.proactivePolicy.recipientIds.map(peerId=>({peerId}))} onChange={peers=>patch({proactivePolicy:{recipientIds:peers.map(peer=>peer.peerId)}})}/>
+          <QQScopeEditor account={account} active={tab==='permissions'&&more} id="social-proactive-input" disabled={!draft.permissions.proactive} label={t('social.proactiveRecipients')} hint={t('social.contactHint')} emptyHint={t('social.proactiveEmpty')} placeholder={t('social.contactPlaceholder')} listLabel={t('social.proactiveRecipientList')} removeLabel={t('social.removeProactiveRecipient')} value={draft.proactivePolicy.recipientIds.map(peerId=>({peerId}))} onChange={peers=>patch({proactivePolicy:{recipientIds:peers.map(peer=>peer.peerId)}})}/>
           <div className="social-policy-grid">
             <FieldRow label={t('social.proactiveMaxPerHour')} hint={t('social.proactiveMaxPerHourHint')}><Select label={t('social.proactiveMaxPerHour')} disabled={!draft.permissions.proactive} value={String(draft.proactivePolicy.maxPerHour)} options={[...new Set([1,3,6,12,30,60,draft.proactivePolicy.maxPerHour])].sort((a,b)=>a-b).map(value=>({value:String(value),label:t('social.perHour',{value:String(value)})}))} onChange={value=>patch({proactivePolicy:{maxPerHour:Number(value)}})}/></FieldRow>
             <FieldRow label={t('social.proactiveInterval')} hint={t('social.proactiveIntervalHint')}><Select label={t('social.proactiveInterval')} disabled={!draft.permissions.proactive} value={String(draft.proactivePolicy.minIntervalSeconds)} options={[...new Set([0,30,60,300,900,3600,draft.proactivePolicy.minIntervalSeconds])].sort((a,b)=>a-b).map(value=>({value:String(value),label:t('social.seconds',{value:String(value)})}))} onChange={value=>patch({proactivePolicy:{minIntervalSeconds:Number(value)}})}/></FieldRow>

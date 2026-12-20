@@ -42,7 +42,8 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
     },400);
     return () => { clearTimeout(timer); controller.abort(); };
   },[account.expectedSelfId,key,target]);
-  const preview = peer === account.ownerPeerId ? ownerName
+  const resolvedOwner = online && ownerName === '' ? t('social.ownerUnmatched') : ownerName;
+  const preview = peer === account.ownerPeerId ? resolvedOwner
     : lookup?.key === key ? lookup.name || t('social.ownerUnmatched') : undefined;
   const save = async (peerId:string|null) => {
     if (saving || (peerId !== null && !valid)) return;
@@ -69,7 +70,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
   if (account.ownerPeerId && !editing) {
     return <section className="qq-owner" aria-label={label}>
       <FieldRow label={label} hint={t('social.ownerHint')}>
-        <p className="qq-account-value qq-owner-name" role="status">{qqDisplayName(account.ownerPeerId,ownerName) || t('social.ownerConfigured')}</p>
+        <p className="qq-account-value qq-owner-name" role="status">{qqDisplayName(account.ownerPeerId,resolvedOwner) || t('social.ownerConfigured')}</p>
         <IconButton icon="edit" label={t('common.edit')} tip={t('common.edit')} onClick={()=>{
           setNumber(account.ownerPeerId!);
           setError('');
