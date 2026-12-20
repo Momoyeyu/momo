@@ -29,7 +29,20 @@
 
 `MOMO_E2E_SETUP=1` 启用 `setup.e2e.mjs` 的首次连接验证，需单独选择该 spec，并使用全新的测试 identifier / 数据目录；不能接入已有玩家档。先验证错误模型不保存、不进入对话，再用上述私有 LLM 配置验证真实健康检查与后续对话。
 
-`MOMO_E2E_TTS_CONFIG` 可单独启用原生真实 GPU 语音测试，JSON 字段为 `url`、可选 `key` / `prompt`、本地参考音绝对路径 `reference` 与可选文件名 `referenceName`。它使用固定对话供应商，观测实际 PCM 播放、采样率、播放完成和打断恢复，并将受控合成语音送入打包后的 SenseVoice 验证识别；不需要调用付费 LLM。运行时只使用隔离测试档。这些文件不属于玩家配置，不随安装包或测试报告交付。
+## 语音验收
+
+先在 [momo-tts](https://github.com/Momoyeyu/momo-tts) 的专用测试实例发布两个引擎。两边都应没有活跃会话，模型均已休眠。准备好有权使用的单声道 WAV 和逐字文本。测试密钥目录中分别放置 `gpt-key` 和 `index-key`，每个文件只含对应的合成密钥，权限设为 `0600`。密钥、参考音和台词全部放在 Git 工作区之外。
+
+从 `app/` 运行下列命令。将 `MOMO_E2E_APP` 设为打包后的可执行文件。第一个参数是管理服务的回环地址或 HTTPS 基址，不带引擎后缀。用自己的专用测试路径替换三个文件参数。
+
+```sh
+pnpm exec tsc -p desktop/tsconfig.json
+pnpm test:voice http://127.0.0.1:19890 "$TEST_KEYS" "$TEST_WAV" "$TEST_TRANSCRIPT"
+```
+
+测试创建临时存档，固定对话模型的台词，不使用付费 LLM。点击游戏里的试听、聊天、记录回放与双向切换，核对实际音频线程的采样率、非静音、电平、播放结束及回放数据一致性，最后确认退出释放租约。测试期间关闭 Chromium 的扬声器输出，仍然检查音频线程。不要将密钥、玩家录音或真实配置附到测试报告。
+
+口型检查单独在配置了真实引擎的隔离浏览器实例中启用 `MOMO_REAL_TTS_E2E=1`，运行 `frontend/e2e/14-control-semantics.spec.ts`。默认浏览器套件使用合成数据。实测内容与判断方法见[语音验收指南](https://github.com/Momoyeyu/momo-tts/blob/main/docs/testing.md)。
 
 ## Electron profile
 

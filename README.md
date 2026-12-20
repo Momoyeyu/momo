@@ -71,7 +71,7 @@
 | 你想了解 | 入口 |
 | --- | --- |
 | 第一次打开、模型与形象设置 | [初次见面](docs/usage/getting-started.md) |
-| 参考音、语音连接与可选 GPU 部署 | [让 momo 开口说话](docs/usage/tts.md) |
+| 参考音、试听、切换与回放 | [让 momo 开口说话](docs/usage/tts.md) · [自行部署 momo-tts](https://github.com/Momoyeyu/momo-tts) |
 | 记录在哪里，怎样备份与迁移 | [备份与迁移](docs/usage/data.md) |
 | 从源码开发、运行与构建 | [开发指南](docs/development/migration.md) · [运行配置](docs/development/configuration.md) |
 

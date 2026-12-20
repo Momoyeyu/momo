@@ -26,6 +26,11 @@ test('help is generated from actual usage documents and shipped with the site', 
       assert.equal(anchors.length, new Set(anchors).size)
       if (code === 'zh') ids.push(...anchors)
       else assert.deepEqual(anchors, ids)
+      if (path === helpLinks.voice) {
+        assert.ok(text.includes('https://github.com/Momoyeyu/momo-tts#readme'))
+        assert.ok(text.includes('Hi，我是 momo'))
+        assert.doesNotMatch(text, /make (?:deploy|upgrade)|admin-key/)
+      }
       if (path === helpLinks.start) {
         assert.match(text, /\]\(\.\/voice\)/)
         assert.match(text, /\]\(\.\/data\)/)

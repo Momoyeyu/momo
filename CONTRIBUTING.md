@@ -18,7 +18,8 @@ English and Japanese contributions are welcome. You can write issues and pull re
 | 记忆、存档与语音 | [应用后端](app/backend/) · [备份与迁移](docs/usage/data.md) · [语音设置](docs/usage/tts.md) |
 | 界面翻译与文案 | 应用前端中的三语文案 · [官网三语内容](site/docs/.vitepress/theme/product-copy.mjs) · 三份 README |
 | 官网与品牌 | [产品官网](site/) · [品牌 SVG](brand/) |
-| 可选 GPU 语音服务 | [TTS 部署目录](deploy/tts/) |
+| 可选 GPU 语音服务 | [momo-tts 服务与开发文档](https://github.com/Momoyeyu/momo-tts) · [客户端实机测试](docs/development/configuration.md#语音验收) |
+| 游戏音乐与音效 | [配乐制作与验收](app/scripts/sound/score/README.md) · [交互音效](app/scripts/sound/foley/README.md) |
 
 环境准备、源码运行、打包与测试命令统一放在 [开发指南](docs/development/migration.md)，运行配置见 [配置说明](docs/development/configuration.md)。多会话并行开发见 [协作约定](AGENTS.md)。
 

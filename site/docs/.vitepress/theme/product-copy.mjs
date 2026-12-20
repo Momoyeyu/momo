@@ -39,7 +39,7 @@ export const copy = {
     voice: {
       title: ['字还没读完，', '先看见她笑了。'], heading: '你说，她在听。',
       body: '打字，或打开麦克风。她回话的时候，一封小小的金色回信会顺着灯串跑回来。',
-      detail: '应用自带语音识别。想听她开口，开发版可以连接 IndexTTS 或 GPT-SoVITS，再上传一段有权使用的参考音。',
+      detail: '语音识别已内置。想听她开口，可以接入 IndexTTS 或 GPT-SoVITS，也可以自己部署。',
       link: '设置语音', note: '项目不附带默认音色。合成时，参考音会发给你选的语音服务。',
     },
     extensions: {
@@ -105,7 +105,7 @@ export const copy = {
     voice: {
       title: ['More than words.', 'A face that responds.'], heading: 'You speak. She listens.',
       body: 'Type or use your mic. A tiny gold envelope travels back along the lights as she replies. You might catch her smiling before you finish reading.',
-      detail: 'Speech recognition is built in. For spoken replies in the preview build, connect IndexTTS or GPT-SoVITS and add a recording you have permission to use.',
+      detail: 'Speech recognition is built in. For spoken replies, connect IndexTTS or GPT-SoVITS, or host your own service.',
       link: 'Set up voice', note: 'No voice sample is bundled. Your recording goes to your chosen service for speech synthesis.',
     },
     extensions: {
@@ -171,7 +171,7 @@ export const copy = {
     voice: {
       title: ['読み終わる前に、', '笑顔が見えた。'], heading: 'あなたが話す。彼女が聞く。',
       body: '文字でも、マイクでも。返事が届くと、小さな金色の手紙がランプを伝って戻ってきます。',
-      detail: '音声認識はアプリに内蔵されています。開発版で声を聞くには、IndexTTS または GPT-SoVITS に接続し、使用許可のある録音を登録してください。',
+      detail: '音声認識は内蔵しています。声での返事には IndexTTS や GPT-SoVITS を接続できます。ご自身での運用も可能です。',
       link: '音声を設定する', note: '音声サンプルは付属しません。合成時に、登録した録音が選択したサービスに送られます。',
     },
     extensions: {

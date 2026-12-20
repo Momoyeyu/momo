@@ -71,7 +71,7 @@ Apple Silicon 搭載の Mac、Windows 11 x64、Linux Mint 22.3 x64 で動作を�
 | 知りたいこと | 案内 |
 | --- | --- |
 | 初回起動、会話モデルと姿の設定 | [はじめ方](docs/usage/ja/getting-started.md) |
-| 参考音声、音声の接続、任意のGPU構築 | [音声の設定](docs/usage/ja/tts.md) |
+| 声の設定、試聴、再生 | [momo の声を聞く](docs/usage/ja/tts.md) · [momo-tts を自分で運用する](https://github.com/Momoyeyu/momo-tts) |
 | 記録の保存先、バックアップと移行 | [バックアップと移行](docs/usage/ja/data.md) |
 | ソースからの開発・実行・ビルド | [開発ガイド](docs/development/migration.md) · [実行時の設定](docs/development/configuration.md) |
 

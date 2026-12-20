@@ -134,7 +134,10 @@ test('mobile: both global routes and the language menu remain keyboard usable wi
   await expect(nav.getByRole('link', { name: 'Home', exact: true })).toBeVisible()
   await expect(nav.getByRole('link', { name: 'Guides', exact: true })).toBeVisible()
   await noOverflow(page)
-  await page.locator('.help-page article pre').first().scrollIntoViewIfNeeded()
+  const service = page.locator('.help-page article a[href="https://github.com/Momoyeyu/momo-tts#readme"]')
+  await service.scrollIntoViewIfNeeded()
+  await expect(service).toBeInViewport()
+  await expect(page.locator('.help-page article')).toContainText('Hi，我是 momo')
   await noOverflow(page)
 })
 
@@ -174,16 +177,16 @@ test('desktop: a legacy guide bookmark keeps its section on redirect and languag
   const heading = page.locator('article h2[id="' + anchor + '"]')
   await page.goto('/momo/help/voice?lang=en&from=setup#' + encodeURIComponent(anchor))
   await expect(page).toHaveURL(guidePath('voice', 'en') + '?from=setup#' + encodeURIComponent(anchor))
-  await expect(heading).toContainText('Manage the service')
+  await expect(heading).toContainText('Listen, switch and replay')
   await expect(heading).toBeInViewport()
   await page.getByTestId('language-menu').locator('summary').click()
   await page.getByTestId('locale-ja').click()
   await expect(page).toHaveURL(guidePath('voice', 'ja') + '#' + encodeURIComponent(anchor))
-  await expect(heading).toContainText('管理画面を使う')
+  await expect(heading).toContainText('試聴と切り替え、もう一度聞く方法')
   await expect(heading).toBeInViewport()
 })
 
-test('mobile: all translated articles fit a narrow phone, including the command examples', async ({ page }) => {
+test('mobile: all translated articles fit a narrow phone, including setup and troubleshooting', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 })
   for (const code of Object.keys(headings)) {
     for (const slug of ['getting-started', 'voice', 'data', 'game-observation']) {

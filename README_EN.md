@@ -71,7 +71,7 @@ Your chats go to the model provider you choose. With speech synthesis on, your r
 | What you want to know | Where to start |
 | --- | --- |
 | First launch, conversation model, and avatar settings | [Getting started](docs/usage/en/getting-started.md) |
-| Reference audio, voice connections, and optional GPU deployment | [Voice setup](docs/usage/en/tts.md) |
+| Voice setup, preview and replay | [Give momo a voice](docs/usage/en/tts.md) · [Self-host momo-tts](https://github.com/Momoyeyu/momo-tts) |
 | Where records live, backups, and moving installations | [Backups and migration](docs/usage/en/data.md) |
 | Developing, running, and building from source | [Development guide](docs/development/migration.md) · [Runtime configuration](docs/development/configuration.md) |
 

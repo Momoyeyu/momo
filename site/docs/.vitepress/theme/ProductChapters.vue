@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
           <h2 id="voice-title">{{ t.voice.title[0] }}<br />{{ t.voice.title[1] }}</h2>
           <p class="chapter-lead">{{ t.voice.heading }}</p>
           <p>{{ t.voice.body }}</p>
-          <p class="chapter-aside">{{ t.voice.detail }}</p>
+          <p class="chapter-aside">{{ t.voice.detail }} <UiLink class="voice-service-link" href="https://github.com/Momoyeyu/momo-tts">momo-tts ↗</UiLink></p>
           <UiLink class="text-link" :href="helpHref('voice')">{{ t.voice.link }}</UiLink>
         </div>
         <EchoScene

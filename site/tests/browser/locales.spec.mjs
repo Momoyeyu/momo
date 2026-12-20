@@ -35,6 +35,7 @@ for (const code of ['zh','en','ja']) {
     await expect(github.locator('svg')).toHaveCount(1)
     await expect(github).toHaveAttribute('href','https://github.com/Momoyeyu/momo')
     expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true)
+    await expect(page.locator('#voice .voice-service-link')).toHaveAttribute('href','https://github.com/Momoyeyu/momo-tts')
     await page.getByTestId('deck-next').click()
     await expect(page.getByTestId('deck-status')).toHaveText(t.themes[1])
     expect(await page.locator('[data-position="active"]').evaluate(el=>el.scrollHeight<=el.clientHeight+2)).toBe(true)

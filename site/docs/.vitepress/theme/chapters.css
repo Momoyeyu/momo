@@ -110,6 +110,12 @@
   font-size: 14px;
   color: var(--secondary);
 }
+.chapter-aside .voice-service-link {
+  color: var(--accent);
+  white-space: nowrap;
+  font: inherit;
+  text-underline-offset: .22em;
+}
 .chapter-copy > .text-link {
   margin-top: 26px;
 }

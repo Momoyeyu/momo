@@ -1,49 +1,28 @@
 # Giving momo a voice
 
-You can type or use your microphone without setting up text-to-speech (TTS). To hear momo speak, you need a TTS service and a recording you have permission to use. Your chosen service receives the lines to read and the reference recording.
+Typing and microphone input work without text-to-speech (TTS). To hear replies, connect a speech service and choose a recording you have permission to use. Your chosen service receives the lines and the reference recording.
 
 ## Connect a voice service
 
-1. Open **Settings → Models → Speech synthesis** and select IndexTTS or GPT-SoVITS.
-2. Enter the service URL and its API key from the management page. Each engine keeps its own URL and key. Use the synthesis key in the app. The admin key is only for managing the service.
-3. Upload a clear recording of one speaker with no music. A 3–10 second WAV file up to 10 MB works well. For GPT-SoVITS, you can also enter the words from the recording under **Transcript**.
-4. Use the play icon beside the URL to listen. Spoken replies follow the chat language, which can differ from the interface language.
+Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key.
 
-For a management page at `http://192.168.1.20:19890`, the example URLs are `http://192.168.1.20:19890/index` for IndexTTS and `http://192.168.1.20:19890/gpt` for GPT-SoVITS. Use your own server address.
+For [momo-tts](https://github.com/Momoyeyu/momo-tts), copy the address from the connection panel, including the final `/gpt` or `/index`. Keep the admin key private. If you already use a compatible service, keep its existing address.
 
-If the preview works but replies are silent, check the voice toggle on the chat toolbar and the **Voice** level in **Settings → Sound**. The microphone controls input separately.
+## Choose a reference recording
 
-For Mandarin examples with transcripts, see [AISHELL-3](https://www.openslr.org/93/). Check its license before use.
+Use a clear recording of one speaker, without background music or long pauses. A 3–10 second mono WAV up to 10 MiB is a good starting point. With GPT-SoVITS, enter the words in the recording under **Transcript**, including punctuation where the speaker pauses. IndexTTS does not need a transcript.
 
-## Host an engine
+If the voice sounds flat, try a recording with the energy and rhythm you want. Keep the transcript faithful to the recording.
 
-Skip this section if you already have a service URL and key. Self-hosting requires an x86_64 Linux machine with an NVIDIA GPU. Follow the [momo-tts setup guide](https://github.com/Momoyeyu/momo-tts#readme) and run this in the momo-tts repository.
+## Listen, switch and replay
 
-```sh
-make deploy
-```
+Click the play icon beside the URL, or preview the voice in **Settings → Sound**. The test line is “Hi，我是 momo” in every interface language. Replies follow the conversation language.
 
-The default data folder is `~/.local/share/momo-tts-data`. To use another drive, choose a folder on the management page before configuring your first engine, or run `make deploy DATA_ROOT=/path/to/data`. The service organizes its own subfolders.
+After switching engines, preview again. The first request may take longer while the model loads. Use **Replay** in the chat history to hear a line again. During the same chat, recent lines can reuse the original performance. Changing voices, switching engines or entering a new chat can cause older lines to be synthesized again.
 
-## Manage the service
+## If the voice is silent
 
-Open the URL printed in the terminal. Sign in with the admin key from `~/.config/momo-tts/admin-key` on the server. Choose the engine and GPU, prepare the model and start the gateway. Use a 3–10 second mono PCM16 WAV for the deployment test. GPT-SoVITS also needs its language and transcript. Once the test passes and the engine is live, enter its URL and synthesis key in momo.
-
-The default LAN endpoint uses HTTP. For an encrypted connection, see the HTTPS instructions in the setup guide.
-
-## Use the command line
-
-To configure IndexTTS from the server, run `nvidia-smi -L` to find your GPU UUID. Replace the UUID and the file path below.
-
-```sh
-make configure ENGINE=index GPU=GPU-your-device-uuid
-make prepare ENGINE=index
-make bootstrap ENGINE=index
-make set-reference ENGINE=index REFERENCE=/path/to/reference.wav LANGUAGE=zh
-make deploy ENGINE=index
-make probe ENGINE=index OUTPUT_LANGUAGE=zh
-```
-
-For GPT-SoVITS, use `ENGINE=gpt` and add `PROMPT='exact transcript'` to `make set-reference`. This sample tests the deployment. For conversations, momo uses the recording you select in the app.
-
-To check the service, restart it or roll back an update, run `make status`, `make restart` or `make rollback` with the same `ENGINE` argument.
+- **Preview works, but chat is quiet.** Check the voice button in chat and the voice volume in Sound. The mic controls input only.
+- **Connection or key error.** Check the selected engine, the address suffix and the synthesis key. Use an address reachable from the computer running momo.
+- **Busy service or slow first line.** Wait for the current request to finish. If you host the service, check GPU memory and recent operations on the management page.
+- **Need a service?** Follow the [momo-tts setup guide](https://github.com/Momoyeyu/momo-tts#readme).
