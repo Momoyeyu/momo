@@ -18,14 +18,45 @@ flowchart LR
     K[已启用的内容模组] -->|仅替换对应图片| I
 ```
 
-请求只传 `{"avatarId":"momo-k1","revision":"1","expressionState":{"name":null,"intensity":0}}`。动作词表由[共享契约](../../app/backend/app/contracts/portraits.py)定义。玩家配置、图片名、模组文案不能更改词表。远端消息和没有舞台的请求不接收这套演出指令。
+本地请求里的 `presentation` 形如 `{"avatarId":"momo-k1","revision":"1","expressionState":{"name":null,"intensity":0}}`。动作词表由[共享契约](../../app/backend/app/contracts/portraits.py)定义。玩家配置、图片名、模组文案不能更改词表。远端消息和没有舞台的请求不接收这套演出指令。
 
 示例输出为 `<|ACT happy|>回来了，<|ACT curious|>今天去哪儿了？`。切句器移除指令，用 Unicode 码点记录位置。第一个表情在开头出现，第二个落在第 4 个码点之后。需要强度或同时配合道具时使用 `<|ACT {"expression":{"name":"shy","intensity":0.7},"motion":"open-journal"}|>`。音量、实际写入记忆和游戏操作仍由独立工具执行。
 
-- [字幕时钟](../../app/frontend/src/chat/cueScheduler.ts)按实际显示进度投递。一次跳过多个位置时，同一通道采用最后的值。旧回合、无效名称不参与当前演出。
+- [字幕时钟](../../app/frontend/src/chat/cueScheduler.ts)按实际显示进度投递。同一位置的表情取最后一条。不同位置即使同帧到期，也会交给[表情时钟](../../app/frontend/src/stage/expressionBeats.ts)依次画出。音乐和氛围各只执行一次，最后一个道具跟随相应的表情。
 - [角色](../../app/frontend/src/portraits/portraitActor.ts)保留一次对话的画布、口型、取景与动作计时。更换服装时继续画旧稿，新的静止页和当前姿势解码完成后再交接。旧请求晚到也不能覆盖新选择。
 - 表情优先于环境姿势。组合时先给情绪一个停顿，再切到道具图并保留脸红等细节。减少动态模式直接展示结果。回看记录不会重放工具调用。
 - [画稿缓存](../../app/frontend/src/portraits/costume.ts)按需加载，保留常态、当前姿势等最多四页。关闭或替换模组时取消读取并释放对象 URL。更换图片不需要模型请求。
+
+## 让表情跟上文字
+
+玩家把文字速度拉到 100% 时，整句立即可读。一句里有多次表情变化时，每次从画布绘出该表情才开始计时，间隔按现有阅读时间分配，约 165–290 ms。未解码的图片最多等待 1 秒，明确失败就直接让位。最多缓存三个待演表情，超出时保留结尾。下一句、打断和退出优先。暂停不消耗演出时间。字幕、语音和显示回执无需等待表情。
+
+## 哪些事会留在房间
+
+本机有立绘且请求带有 `stageActivity: true` 时，Pi 只有在校验工具和当前会话后才发出开始信号。例如 `{"t":"tool_activity","kind":"recall","phase":"started"}`。这条通道只传类别和阶段，不带工具名、参数、原始结果、聊天正文或思考内容。操作超过 180 ms 才切换道具姿势。手机手记和台词要求的表情有优先权。
+
+| 玩家看见 | 判定依据 |
+|---|---|
+| 书本 | 检索命中，或这一轮新增或修改的记忆已经可见 |
+| 滑杆 | 设置确实写入且存在变化 |
+| 眼睛 | 获得新的桌面或应用画面 |
+| 链环 | 连接的 MCP 工具返回有效结果。失败、待处理和未确认的回执不计入 |
+| 手柄 | 获得新的游戏画面，或当次提交的游戏动作被接受且完成 |
+
+[工具回执](../../app/backend/app/services/stage_activity.py)产生候选项。只有当前会话确认整段答复展示完毕后，才会在 SQLite 的 `room.firsts.v1` 中加入对应类别。第一次会盖章，之后只在原位显示。标记与权限无关。切换背景模组后仍能在手机记事本查看。
+
+[显示回执](../../app/backend/app/services/presentation_receipts.py)以 `requestId` 去重。丢失响应时重试同一操作，服务端只回读结果。旧请求不会再次暂停、恢复或写入记忆。最近 64 个请求只在当前会话内保留标识、正文摘要及新增类别。切换会话或恢复备份会清空。
+
+## 在安装包里复验
+
+从 `app/` 运行以下命令。测试使用临时资料、回环模型和示例船期服务，无需提供个人密钥。它依次检查满速双表情、置顶检索、换装、MCP 调用和重启后记事本的三个印记。
+
+```sh
+pnpm build:shell
+MOMO_E2E_APP=/Applications/momo.app/Contents/MacOS/momo pnpm test:stage
+```
+
+[浏览器专项](../../app/frontend/e2e/76-room-activity.spec.ts)额外覆盖切页、回执丢失、失败、减少动态与自定义背景。[会话测试](../../app/backend/tests/test_stage_activity.py)检查过期、重复及错序回执。
 
 ## 自制一套立绘
 

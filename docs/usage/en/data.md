@@ -8,6 +8,8 @@ History shows the words you exchanged. Memory holds things worth keeping, such a
 
 A backup includes settings, conversations, memories, reference audio and your portrait selection. The preview restores K1 or K2. Older avatars fall back to K1. Old attachments travel with a full backup, but the game no longer opens them. Keep a separate copy of any custom portrait mod in its original `.momomod` file.
 
+In the preview build, the first time you recall a memory together, change a setting in chat or use a connected tool, a small stamp appears on a flag in the room. Find it under **Things we’ve done together** in Notes on momo’s phone. Backups keep the category of each stamp. Stamps contain no tool arguments and grant no permissions.
+
 ## Move to another computer
 
 1. On the original computer, open **Settings → Data** and select the export icon beside **Backup**. Save the ZIP.
