@@ -51,14 +51,15 @@ def benchmark(case, messages, replies, repeats):
         phone.mods.integration_root = lambda _: profile
         try:
             delivery_ledger.ensure_schema()
+            label = "{}" if case == "nameless" else '{"nickname":"Friend"}'
             start = perf_counter()
             with db.tx() as conn:
                 conn.executemany("""
                     INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,
                                       peer_id,self_id,qq_metadata,sender_id)
-                    VALUES(?,'qq','bench',?,?,'completed',?,?,?,'10001','{"nickname":"Friend"}',?)
+                    VALUES(?,'qq','bench',?,?,'completed',?,?,?,'10001',?,?)
                 """, ((str(i), str(i), f"Incoming {i}", str(i), f"{i:09}", str(20000+i%100),
-                       str(20000+i%100)) for i in range(messages)))
+                       label, str(20000+i%100)) for i in range(messages)))
                 conn.executemany("""
                     INSERT INTO messages(session_id,seq,role,text,event_id,run_id,source,visible,at)
                     VALUES('live',?,'assistant','Reply',?,?,'qq',1,?)
@@ -79,7 +80,7 @@ def benchmark(case, messages, replies, repeats):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    cases = {"small": (1000, 500), "dense": (10000, 10000), "sparse": (100000, 50)}
+    cases = {"small": (1000, 500), "dense": (10000, 10000), "sparse": (100000, 50), "nameless": (100000, 50)}
     parser.add_argument("case", choices=cases)
     parser.add_argument("--samples", type=int, default=7)
     args = parser.parse_args()

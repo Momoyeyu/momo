@@ -67,26 +67,29 @@ def recorded_names(account_id, self_id, targets):
     targets = list(dict.fromkeys((peer, sender) for peer, sender in targets if peer))
     if not targets or not self_id:
         return {}
-    rows = db.query("""
-        WITH targets AS (
-          SELECT json_extract(value,'$[0]') AS peer, json_extract(value,'$[1]') AS sender FROM json_each(?)
-        ), labels AS (
-          SELECT seq,peer_id,sender_id,
-                 nullif(nullif(nullif(trim(json_extract(qq_metadata,'$.groupName')),''),peer_id),substr(peer_id,7)) AS group_name,
-                 nullif(nullif(trim(json_extract(qq_metadata,'$.remark')),''),coalesce(nullif(sender_id,''),peer_id)) AS remark,
-                 nullif(nullif(trim(json_extract(qq_metadata,'$.nickname')),''),coalesce(nullif(sender_id,''),peer_id)) AS nickname,
-                 nullif(nullif(trim(json_extract(qq_metadata,'$.groupCard')),''),coalesce(nullif(sender_id,''),peer_id)) AS card
-          FROM inbox WHERE source='qq' AND account_id=? AND self_id=?
+    from .qq_history_index import HAS_GROUP_NAME, HAS_SENDER_NAME, SENDER
+
+    # A group title and a group member are different lookups. Private chat
+    # titles share the sender lookup (legacy rows may lack a sender_id).
+    rows = db.query(f"""
+        WITH target AS (
+          SELECT json_extract(value,'$[0]') AS peer, json_extract(value,'$[1]') AS sender FROM json_each(:ids)
         )
-        SELECT peer,sender,(
-          SELECT json_object('groupName',group_name,'remark',remark,'nickname',nickname,'groupCard',card)
-          FROM labels WHERE peer_id=targets.peer AND (targets.sender='' OR sender_id=targets.sender)
-            AND CASE WHEN targets.sender='' AND targets.peer LIKE 'group:%' THEN group_name IS NOT NULL
-                     ELSE coalesce(remark,nickname,card) IS NOT NULL END
-          ORDER BY seq DESC LIMIT 1
-        ) AS display FROM targets
-    """, (json.dumps(targets), account_id, self_id))
-    return {(row["peer"], row["sender"]): json.loads(row["display"]) for row in rows if row["display"]}
+        SELECT peer, sender, qq_metadata FROM target JOIN inbox i ON i.seq=(
+          CASE WHEN sender='' AND peer LIKE 'group:%' THEN (
+            SELECT max(seq) FROM inbox WHERE source='qq' AND account_id=:account AND self_id=:self
+              AND peer_id=target.peer AND substr(peer_id,1,6)='group:' AND {HAS_GROUP_NAME}
+          ) ELSE (
+            SELECT max(seq) FROM inbox WHERE source='qq' AND account_id=:account AND self_id=:self
+              AND peer_id=target.peer AND {SENDER}=coalesce(nullif(target.sender,''),target.peer)
+              AND {HAS_SENDER_NAME}
+          ) END
+        )
+    """, {"account":account_id, "self":self_id, "ids":json.dumps(targets)})
+    return {(row["peer"], row["sender"]): {
+        field: value for field, value in json.loads(row["qq_metadata"]).items()
+        if field in {"groupName", "nickname", "remark", "groupCard"}
+    } for row in rows}
 
 
 class NameCache:

@@ -60,8 +60,10 @@ def test_pre_index_history_backfills_once_and_can_be_reopened():
     try:
         c.execute("CREATE TABLE messages(run_id TEXT, seq INTEGER, role TEXT, visible INTEGER)")
         c.execute("CREATE TABLE inbox(seq INTEGER PRIMARY KEY,account_id TEXT,self_id TEXT,peer_id TEXT,run_id TEXT,source TEXT)")
+        c.execute("ALTER TABLE inbox ADD COLUMN sender_id TEXT DEFAULT ''")
+        c.execute("ALTER TABLE inbox ADD COLUMN qq_metadata TEXT DEFAULT '{}'")
         c.execute("CREATE TABLE outbox(payload TEXT,at TEXT,status TEXT)")
-        c.executemany("INSERT INTO inbox VALUES(1+?, 'a','me','friend',?,'qq')", [(0,"old"),(1,"empty")])
+        c.executemany("INSERT INTO inbox(seq,account_id,self_id,peer_id,run_id,source) VALUES(1+?,'a','me','friend',?,'qq')", [(0,"old"),(1,"empty")])
         c.executemany("INSERT INTO messages VALUES('old',?,'assistant',?)", [(1,1),(2,1),(3,0)])
         c.execute("CREATE INDEX visible_replies ON messages(seq DESC,run_id) WHERE role='assistant' AND visible=1")
         c.execute("CREATE INDEX qq_inbox_lookup ON inbox(source,run_id,account_id,self_id,peer_id) WHERE source='qq'")
@@ -118,3 +120,34 @@ def test_unrelated_accounts_busy_groups_and_reads_do_not_evict_a_private_send():
     assert [item["text"] for item in view.outgoing] == ["out-0"]
     assert [item["id"] for item in view.operations] == ["0"]
     assert not phone_history.read("account", "me", "friend", 42).outgoing
+
+
+def test_missing_display_names_seek_past_placeholders_without_scanning_all_history():
+    from app.services.qq_names import recorded_names
+
+    delivery_ledger.ensure_schema()
+    with db.tx() as c:
+        def add(i, peer, sender, metadata, identity='me'):
+            c.execute("""
+                INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,self_id,sender_id,qq_metadata)
+                VALUES(?,'qq','qa',?,'hello','completed',?,'t',?,?,?,?)
+            """, (str(i), str(i), str(i), peer, identity, sender, json.dumps(metadata)))
+        add(0,'20002','20002',{'nickname':'Rin'})
+        add(1,'group:42','20002',{'groupName':'Board games','remark':'Star'})
+        add(2,'group:42','20002',{'groupName':'Other','nickname':'Wrong account'},identity='other')
+        add(7000,'20003','',{'nickname':'Legacy','parts':[{'type':'text','text':'never show'}]})
+        for i in range(3,3003):
+            add(i,'20002','20002',{'nickname':'20002','remark':' '})
+            add(i+3000,'group:42','20003',{'groupName':'42','nickname':'Someone else'})
+    conn = db.conn()
+    conn.set_progress_handler(lambda: 1, 8000)
+    try:
+        rows = recorded_names('qa', 'me', [('20002',''), ('20002','20002'), ('group:42',''),
+                                            ('group:42','20002'), ('group:42','20004'), ('20003','')])
+    finally:
+        conn.set_progress_handler(None, 0)
+    assert rows['20002','']['nickname'] == rows['20002','20002']['nickname'] == 'Rin'
+    assert rows['group:42','']['groupName'] == 'Board games'
+    assert rows['group:42','20002']['remark'] == 'Star'
+    assert ('group:42','20004') not in rows
+    assert rows['20003',''] == {'nickname':'Legacy'}

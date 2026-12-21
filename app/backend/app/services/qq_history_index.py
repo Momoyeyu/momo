@@ -3,6 +3,17 @@
 import sqlite3
 
 
+# The fallback query uses these exact predicates, so a numeric placeholder or
+# a long stretch of anonymous events never hides an older useful label.
+SENDER = "coalesce(nullif(sender_id,''),peer_id)"
+HAS_GROUP_NAME = """nullif(nullif(nullif(trim(json_extract(qq_metadata,'$.groupName')),''),
+                                  peer_id),substr(peer_id,7)) IS NOT NULL"""
+HAS_SENDER_NAME = "coalesce(" + ",".join(
+    f"nullif(nullif(trim(json_extract(qq_metadata,'$.{field}')),''),{SENDER})"
+    for field in ("remark", "nickname", "groupCard")
+) + ") IS NOT NULL"
+
+
 def install(conn: sqlite3.Connection) -> None:
     # All runs (including local tools) are looked up by run ID for authorization.
     conn.execute("CREATE INDEX IF NOT EXISTS inbox_run ON inbox(run_id, seq DESC)")
@@ -17,6 +28,11 @@ def install(conn: sqlite3.Connection) -> None:
     # On upgrade, release the redundant pages for reuse by SQLite.
     conn.execute("DROP INDEX IF EXISTS qq_inbox_lookup")
     conn.execute("DROP INDEX IF EXISTS visible_replies")
+
+    conn.execute(f"""CREATE INDEX IF NOT EXISTS qq_named_groups ON inbox(account_id,self_id,peer_id,seq DESC)
+        WHERE source='qq' AND substr(peer_id,1,6)='group:' AND {HAS_GROUP_NAME}""")
+    conn.execute(f"""CREATE INDEX IF NOT EXISTS qq_named_senders ON inbox(account_id,self_id,peer_id,{SENDER},seq DESC)
+        WHERE source='qq' AND {HAS_SENDER_NAME}""")
 
     # Derive the last visible reply in the same transaction as a visibility
     # change. This covers late receipts, partial delivery and an interrupted run.

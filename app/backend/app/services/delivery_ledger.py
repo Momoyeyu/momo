@@ -107,15 +107,19 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
     key = (source, account, canonical)
     observed = status == "observed"
     with db.tx() as conn:
-        duplicate = conn.execute("SELECT id FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
-        if not observed and not duplicate and not _inbox_has_room(conn, str(text)):
+        duplicate = conn.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
+        if duplicate:
+            return dict(duplicate) | {"acceptedNew": False}
+        if not observed and not _inbox_has_room(conn, str(text)):
             return None
-        inserted = conn.execute("""
-            INSERT OR IGNORE INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,
-                sender_id,self_id,audience,policy_revision,raw_external_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        row = conn.execute("""
+            INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,
+                sender_id,self_id,audience,policy_revision,raw_external_id,attachments,display_text,qq_metadata)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *
         """, (uuid.uuid4().hex, *key, text, status, uuid.uuid4().hex, db.now_iso(),
-              peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id)))
-        if inserted.rowcount and observed:
+              peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id),
+              json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False))).fetchone()
+        if observed:
             scope = (account, self_id, peer_id)
             conn.execute("""
                 DELETE FROM inbox WHERE source='qq' AND status='observed'
@@ -124,15 +128,9 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
                     AND account_id=? AND self_id=? AND peer_id=? ORDER BY seq DESC LIMIT 100
                 )
             """, (*scope, *scope))
-        if inserted.rowcount:
-            conn.execute("""UPDATE inbox SET attachments=?,display_text=?,qq_metadata=?
-                            WHERE source=? AND account_id=? AND external_id=?""",
-                         (json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False), *key))
-        row = conn.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
-    accepted = inserted.rowcount == 1
-    if source == "qq" and accepted:
+    if source == "qq":
         phone_events.changed("message")
-    return dict(row) | {"acceptedNew": accepted}
+    return dict(row) | {"acceptedNew": True}
 
 
 def queue_observed_if_room(inbox_id: str, text: str) -> bool:
