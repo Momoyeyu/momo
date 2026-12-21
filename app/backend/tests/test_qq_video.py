@@ -127,3 +127,50 @@ def test_current_qq_video_checks_identity_turn_and_revocation(with_vision, enabl
             vision.materialize([msg],cfg,audience)
     finally:
         current_run.reset(token)
+
+
+def test_video_audio_is_only_transcribed_on_demand_and_never_replaces_the_original(monkeypatch):
+    import av
+    import base64
+    from PIL import Image
+    from app.services import dialogue_input, social_media
+    from app.services.social import social
+    from conftest import configured_native_social
+
+    configured_native_social(social)
+    clip = io.BytesIO()
+    with av.open(clip, "w", format="mp4") as container:
+        video = container.add_stream("mpeg4", rate=5)
+        video.width, video.height, video.pix_fmt = 48, 32, "yuv420p"
+        audio = container.add_stream("aac", rate=48000)
+        audio.layout = "mono"
+        for _ in range(5):
+            container.mux(video.encode(av.VideoFrame.from_image(Image.new("RGB", (48, 32), "green"))))
+            frame = av.AudioFrame(format="s16", layout="mono", samples=9600)
+            frame.sample_rate = 48000
+            frame.planes[0].update(b"\x16\x01" * 9600)
+            container.mux(audio.encode(frame))
+        container.mux(video.encode())
+        container.mux(audio.encode())
+    calls = []
+    def recognize(pcm, _lang):
+        calls.append(len(pcm))
+        return 'Test recording.'
+    monkeypatch.setattr(dialogue_input, "transcribe", recognize)
+
+    def inspect(data, message):
+        result = dict(name="clip.mp4", mime="video/mp4", kind="video", dataBase64=base64.b64encode(data).decode())
+        scope = dict(social_media.binding(), peerId="20002", params={"messageId": message, "elementId": "7"})
+        row = social_media.store_result(result, audience="test", expected=scope)
+        assert base64.b64decode(social_media.payload(row["mediaId"], audience="test")["dataBase64"]) == data
+        return row
+
+    assert inspect(make_clip(), "1")["audioStatus"] == "no_track"
+    assert not calls
+    row = inspect(clip.getvalue(), "2")
+    assert row["transcript"] == "Test recording." and row["audioStatus"] == "transcribed"
+    assert len(calls) == 1 and 31000 < calls[0] < 34000
+    monkeypatch.setattr(dialogue_input, "transcribe", lambda *args: (_ for _ in ()).throw(ValueError()))
+    row = inspect(clip.getvalue(), "3")
+    assert row["audioStatus"] == "unavailable" and row["sampleSeconds"]
+    assert "transcript" not in row

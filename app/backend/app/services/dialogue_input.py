@@ -25,11 +25,7 @@ class DialogueInput:
 def transcribe(raw, lang):
     session = asr.AsrSession(lang)
     try:
-        events = []
-        for offset in range(0, len(raw), 32000):
-            events.extend(session.feed(raw[offset:offset + 32000]))
-        events.extend(session.flush())
-        text = ' '.join(e['text'] for e in events if e['type'] == 'transcript').strip()
+        text = session.transcribe_recording(raw)
         if not text:
             raise ValueError('no recognizable speech')
         return text
@@ -106,7 +102,7 @@ def from_inbox(row, fetch_media):
     videos = sum(ref['kind'] == 'video' for ref in refs)
     if videos:
         content.notes.append('A QQ video attachment was received. Only labelled frame samples are visible. '
-                             'Do not infer audio or events outside these samples.')
+                             'Use qq_read attachment if you need a speech transcript. Do not infer audio or unseen events.')
     errors = (HostError, CoordinationError, ValueError, asr.AsrError)
     with run_context.audience_scope(row['audience']):
         if videos or any(ref['kind'] == 'image' for ref in refs):

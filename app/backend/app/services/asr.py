@@ -221,6 +221,40 @@ class AsrSession:
 
     # ---- 音频入口 ----
 
+    def transcribe_recording(self, pcm: bytes) -> str:
+        """One complete QQ clip per session. Keep consonants before VAD onset."""
+        if self._closed:
+            raise AsrError("语音会话已关闭")
+        if not pcm or len(pcm) % 2 or len(pcm) > 120 * SAMPLE_RATE * 2:
+            raise ValueError("Invalid recording length")
+        import numpy as np
+
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        window = 512
+        # The saved clip has no pre-roll. Locate speech, then read the original
+        # samples with 300 ms of context on each side. Do not feed silence or
+        # count the same frames twice when two detections are close.
+        margin = SAMPLE_RATE * 3 // 10
+        previous_end = 0
+        text = []
+        for offset in range(0, samples.size, window):
+            frame = samples[offset:offset + window]
+            if frame.size < window:
+                frame = np.pad(frame, (0, window - frame.size))
+            self._vad.accept_waveform(frame)
+            if offset + window >= samples.size:
+                self._vad.flush()
+            while not self._vad.empty():
+                segment = self._vad.front
+                start = max(previous_end, segment.start - margin)
+                end = min(samples.size, segment.start + len(segment.samples) + margin)
+                self._vad.pop()
+                if end > start:
+                    if words := self._transcribe(samples[start:end]).strip():
+                        text.append(words)
+                    previous_end = end
+        return " ".join(text)
+
     def feed(self, pcm: bytes) -> list[dict[str, str]]:
         """喂一帧 s16le 16k mono，返回本帧产生的零到多个事件。"""
         if self._closed:

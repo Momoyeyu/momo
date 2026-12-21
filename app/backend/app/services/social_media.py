@@ -204,15 +204,27 @@ def store_result(result,*,audience,expected=None):
         except UnicodeDecodeError:
             pass
     elif result.get('kind') == 'video':
-        from . import qq_video, vision
+        from . import asr, dialogue_input, qq_video, vision
+        from .prompt import conversation_lang
         try:
             info = qq_video.sample_mp4(data)
             metadata.update(duration=info['duration'], sampleSeconds=info['sampleSeconds'],
-                            previewFormat='chronological frames from left to right, no audio',
+                            previewFormat='chronological frames from left to right',
                             **vision.prepare_qq_preview(info['thumbnail'], expected, {}))
             mime = 'video/mp4'
         except (ValueError, OSError):
             metadata['previewStatus'] = 'unavailable'
+        # Keep the visual result when a track is absent, too long, or cannot
+        # be transcribed. Never start ASR during ordinary frame projection.
+        try:
+            pcm = qq_audio.video_speech(data)
+            if pcm:
+                metadata['transcript'] = dialogue_input.transcribe(pcm, conversation_lang(state.load()))
+                metadata['audioStatus'] = 'transcribed'
+            else:
+                metadata['audioStatus'] = 'no_track'
+        except (ValueError, OSError, asr.AsrError):
+            metadata['audioStatus'] = 'unavailable'
     params = expected['params']
     source = [expected['peerId'], params['messageId'], params['elementId']]
     saved = store(name, mime, data, audience=audience, expected=expected, source_ref=source)

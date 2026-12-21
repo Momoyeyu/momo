@@ -461,7 +461,7 @@ def materialize(messages, cfg, audience):
                 if from_qq and (video := scope.get('video')):
                     message['content'].insert(-1, {'type': 'text', 'text':
                         f"QQ video ({video['duration']} s). Sampled frames left to right at "
-                        f"{video['sampleSeconds']} s. Audio and unsampled events are unknown."})
+                        f"{video['sampleSeconds']} s. These frames have no sound. Do not infer unseen events."})
             edge = part.pop('vision_max_edge', None)
             if from_qq and edge is not None:
                 if type(edge) is not int or edge not in (512, 1024):

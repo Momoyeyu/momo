@@ -23,14 +23,21 @@ def _resample(data, fmt):
             output.extend(memoryview(frame.planes[0])[:size])
 
     try:
-        with av.open(io.BytesIO(data), format=fmt, options={"protocol_whitelist": "pipe"}) as container:
+        options = {"protocol_whitelist": "pipe"}
+        if fmt == "mp4":
+            options.update(enable_drefs="0", use_absolute_path="0")
+        with av.open(io.BytesIO(data), format=fmt, options=options) as container:
+            if fmt == "mp4" and not container.streams.audio:
+                return b""
             if len(container.streams.audio) != 1:
                 raise ValueError("Expected one audio track")
             stream = container.streams.audio[0]
-            if (stream.codec_context.name not in {"mp3", "mp3float", "vorbis", "opus", "libopus",
+            if (stream.codec_context.name not in {"mp3", "mp3float", "aac", "vorbis", "opus", "libopus",
                                                    "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_u8"}
                     or not 8000 <= (stream.rate or 0) <= 96000 or not 1 <= len(stream.layout.channels) <= 2):
                 raise ValueError("Unsupported speech encoding")
+            if stream.duration and stream.time_base and stream.duration * stream.time_base > 120:
+                raise ValueError("Voice exceeds 120 seconds")
             stream.thread_count = 1
             resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
             for frame in container.decode(stream):
@@ -38,7 +45,16 @@ def _resample(data, fmt):
             append(resampler.resample(None))
     except (av.FFmpegError, OSError, OverflowError) as error:
         raise ValueError("Unable to decode QQ audio") from error
+    if not output:
+        raise ValueError("No decodable audio samples")
     return bytes(output)
+
+
+def video_speech(data: bytes) -> bytes:
+    """A local, explicit QQ attachment read can also request the speech track."""
+    if not 12 <= len(data) <= 10 * 1024 * 1024 or data[4:8] != b"ftyp":
+        raise ValueError("Expected MP4 attachment")
+    return _resample(data, "mp4")
 
 
 def pcm_bytes(data: bytes, mime: str) -> bytes:

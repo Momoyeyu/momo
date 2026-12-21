@@ -221,3 +221,58 @@ def test_lazy_array_runtime_keeps_partial_pcm_and_decodes_completed_segments(stu
         assert list(frames[0]) == [0.5] * 256 + [-0.5] * 256
     finally:
         session.close()
+
+
+def test_prerecorded_voice_keeps_the_first_word_and_never_duplicates_overlapping_padding(stub_models, monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+
+    queue = []
+    class Vad:
+        def accept_waveform(self, samples):
+            assert len(samples) == 512
+
+        def flush(self):
+            queue.extend([SimpleNamespace(start=3200, samples=[0]*3400),
+                          SimpleNamespace(start=9400, samples=[0]*1800)])
+
+        @property
+        def front(self):
+            return queue[0]
+
+        def empty(self):
+            return not queue
+
+        def pop(self):
+            queue.pop(0)
+
+    seen = []
+    monkeypatch.setattr(asr, "_vad", Vad)
+    session = asr.AsrSession("zh")
+    try:
+        def record(samples):
+            seen.extend(np.rint(samples*32768).astype('int16').tolist())
+            return 'speech'
+        monkeypatch.setattr(session, '_transcribe', record)
+        original = np.arange(12027, dtype='int16')
+        assert session.transcribe_recording(original.tobytes()) == "speech speech"
+        assert seen == original.tolist()
+    finally:
+        session.close()
+
+
+def test_prerecorded_silence_and_empty_data_do_not_generate_speech(stub_models, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(asr, "_vad", lambda: SimpleNamespace(accept_waveform=lambda x:None,
+                                                            flush=lambda:None, empty=lambda:True))
+    session = asr.AsrSession("zh")
+    monkeypatch.setattr(session, "_transcribe", lambda *_: pytest.fail("silence was decoded"))
+    try:
+        assert session.transcribe_recording(bytes(32000)) == ""
+        for data in (b"",b"x",bytes(32000 * 120 + 2)):
+            with pytest.raises(ValueError):
+                session.transcribe_recording(data)
+    finally:
+        session.close()
+    with pytest.raises(asr.AsrError):
+        session.transcribe_recording(b"\0\0")
