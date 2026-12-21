@@ -499,3 +499,77 @@ def test_changed_content_resource_is_not_served_after_install(kind,tmp_path):
     assert client.get(resource["url"]).status_code == 404
     target.write_bytes(original)
     assert client.get(resource["url"]).is_success
+
+
+@pytest.mark.parametrize("failure", ["truncated", "gateway", "connect"])
+def test_official_download_restarts_from_zero_and_installs_once(monkeypatch, failure):
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    reads, installs = [], []
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        assert method == "GET"
+        reads.append(url)
+        if len(reads) == 1 and failure == "connect":
+            raise mods.httpx.ConnectTimeout("offline")
+        request = mods.httpx.Request(method, url)
+        if len(reads) == 1 and failure == "gateway":
+            yield mods.httpx.Response(503, request=request)
+            return
+
+        class Stream:
+            def raise_for_status(self): pass
+
+            def iter_bytes(self, _):
+                if len(reads) == 1:
+                    yield b"stale bytes"
+                    raise mods.httpx.RemoteProtocolError("incomplete")
+                yield b"complete"
+
+        yield Stream()
+
+    def install(bundle, *, expected_release):
+        bundle.seek(0)
+        installs.append((bundle.read(), expected_release))
+        return "done"
+
+    monkeypatch.setattr(mods.httpx, "stream", download)
+    monkeypatch.setattr(mods, "install", install)
+    assert mods.install_official("momo.minecraft") == "done"
+    assert len(reads) == 2 and reads[0] == reads[1]
+    assert installs == [(b"complete", ("momo.minecraft", "1.0.0"))]
+
+
+@pytest.mark.parametrize("status,headers,attempts", [
+    (403, {}, 1), (404, {}, 1), (429, {}, 1), (503, {"Retry-After":"30"}, 1),
+    (502, {}, 2), (504, {}, 2),
+])
+def test_official_download_stops_before_install(monkeypatch, status, headers, attempts):
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    reads=[]
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        reads.append(url)
+        yield mods.httpx.Response(status, request=mods.httpx.Request(method, url), headers=headers)
+
+    monkeypatch.setattr(mods.httpx, "stream", download)
+    monkeypatch.setattr(mods, "install", lambda *a, **k: pytest.fail("No file was received"))
+    with pytest.raises(mods.ModRuntimeError, match="download failed"):
+        mods.install_official("momo.qq")
+    assert len(reads) == attempts
+
+
+def test_rejected_package_never_retries_the_install(monkeypatch):
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    calls = []
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        calls.append(method)
+        yield mods.httpx.Response(200, content=b"invalid", request=mods.httpx.Request(method,url))
+
+    monkeypatch.setattr(mods.httpx, "stream", download)
+    with pytest.raises(ValueError):
+        mods.install_official("momo.qq")
+    assert calls == ["GET"]

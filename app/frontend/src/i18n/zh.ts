@@ -443,6 +443,8 @@ export const zh = {
     officialSource: "官方签名包", localSource: "本地内容包", allPlatforms: "所有平台",
     "search": "搜索模组",
     "integrity": "签名或校验值无效，请重新获取模组。",
+    downloadError: "下载失败",
+    downloadAgain: "重试下载",
     "download": "下载失败。请重试，或从本机导入已签名的模组包。",
     "size": "文件超过大小限制。",
     "runtimeError": "模组状态未知。可再次尝试停止。",
