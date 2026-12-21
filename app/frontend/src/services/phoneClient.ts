@@ -1,9 +1,10 @@
 import { command, withQuery } from "../../../contracts/commands";
-import type { ImageRef } from "../lib/types";
+import type { ImageRef, StoredMessage } from "../lib/types";
 import type { PhoneVersion } from "../../../contracts/phone";
 import { apiJson } from "./http";
 export interface PhoneMessage {
   id: string;
+  displayParts?: StoredMessage["displayParts"];
   text: string;
   voices?: string[];
   images?: ImageRef[];
@@ -45,6 +46,7 @@ export interface PhoneSnapshot extends PhoneVersion {
     kind: "private" | "group";
     pending: number;
     preview: string;
+    previewParts?: StoredMessage["displayParts"];
   }[];
   messages: PhoneMessage[];
   operations: {

@@ -325,7 +325,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const content = normalizedElements(elements);
     if (!content.text.trim() && !content.attachments.length) {
       content.text = '[QQ空白消息]';
-      content.segments = [{type:'text',data:{text:content.text}}];
+      content.segments = [{type:'text',data:{text:content.text},display:{type:'empty'}}];
     }
     const snapshot = {key, uid, chatType, peerUin, senderUid, senderUin, msgId, timestamp,
                       details, text:content.text, segments:content.segments, parts:content.parts};
@@ -712,14 +712,16 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   }
   function normalizedElements(elements, startIndex = 0) {
     const attachments=[],segments=[],summary=[],parts=[];let remaining=15000,truncated=false;
-    const add=text=>{
+    // Only generated labels have a display descriptor. The original text is
+    // retained for the model, history tools and older hosts.
+    const add=(text,display)=>{
       const bounded=trimText(text,remaining);remaining-=bounded.length;
-      if(bounded)segments.push({type:'text',data:{text:bounded}});
+      if(bounded)segments.push({type:'text',data:{text:bounded},...(display && {display})});
       if(bounded.length<String(text).length)truncated=true;
       summary.push(bounded);
     };
     const labels={2:'图片',3:'文件',4:'语音',5:'视频',7:'回复引用',8:'系统提示',9:'红包或支付消息',10:'卡片',12:'礼物',13:'长消息',14:'Markdown',15:'动图',16:'转发消息',17:'按钮消息',18:'礼物',19:'日程',20:'互动游戏',21:'通话记录',22:'动态',23:'在线文件',24:'表情气泡',27:'表情气泡',28:'位置',29:'任务',30:'在线文件夹'};
-    if(!Array.isArray(elements)||!elements.length)add('[QQ消息：内容暂无法读取]');
+    if(!Array.isArray(elements)||!elements.length)add('[QQ消息：内容暂无法读取]',{type:'unavailable'});
     const batch = Array.isArray(elements) ? elements.slice(0, 256) : [];
     for (const [index, item] of batch.entries()) {
       const appendPart = part => {
@@ -750,10 +752,10 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
             }
             appendPart({type:'text', text:shown, ...(urls.length ? {urls} : {})});
           }
-          add(text);
+          add(text, item.textElement?.atType === 1 ? {type:'mention_all'} : undefined);
         } else {
           appendPart({ type: 'text', contentStatus: 'unavailable' });
-          add('[QQ文本：内容暂无法读取]');
+          add('[QQ文本：内容暂无法读取]',{type:'unavailable'});
         }
         continue;
       }
@@ -766,7 +768,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       if (type === 7) {
         const ref = messageNumber(item.replyElement?.replayMsgId) ?? messageNumber(item.replyElement?.sourceMsgIdInRecords);
         appendPart({ type: 'quote', ...(ref ? { messageId: ref } : { contentStatus: 'unavailable' }) });
-        add('[QQ回复引用]');
+        add('[QQ回复引用]',{type:'quote'});
         continue;
       }
       if([2,3,4,5,6,11,15,27].includes(type)){
@@ -778,14 +780,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const size=Number(data.fileSize??0);
         const partType = type === 11 || type === 2 && item.picElement?.picSubType === 1 ? 'sticker' : type === 15 ? 'animation' : type === 6 || type === 27 ? 'face' : kind;
         const faceId = item.faceElement?.faceIndex ?? item.faceBubbleElement?.yellowFaceInfo?.index;
+        const display = { type: partType,
+          ...([3,4,5].includes(type) && data.fileName && {detail:trimText(data.fileName,160)}),
+          ...(Number.isInteger(faceId) && faceId >= 0 && {id:String(faceId)}) };
         const detail = { type: partType, name, ...(Number.isInteger(faceId) && faceId >= 0 ? { faceId } : {}) };
         if(typeof item.elementId==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)&&attachments.length<10){
           const attachment={elementId:item.elementId,kind,name,size:Number.isSafeInteger(size)&&size>=0?size:0};attachments.push(attachment);
           appendPart({ ...detail, elementId: attachment.elementId, size: attachment.size });
-          segments.push({type:kind,data:{element_id:attachment.elementId,name,size:attachment.size}});summary.push('[QQ'+label+': '+name+']');
+          segments.push({type:kind,display,data:{element_id:attachment.elementId,name,size:attachment.size}});summary.push('[QQ'+label+': '+name+']');
         } else {
           appendPart({ ...detail, ...(type === 6 && Number.isInteger(faceId) ? {} : { contentStatus: 'unavailable' }) });
-          add('[QQ'+label+': '+name+']');
+          add('[QQ'+label+': '+name+']',display);
         }
         continue;
       }
@@ -797,17 +802,20 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const preview = visibleElementText(item, card);
       const label = (isForwardCard ? labels[16] : labels[type]) || '消息类型 '+(Number.isInteger(type) ? type : '未知');
       const url = visibleLink(card?.meta?.news?.jumpUrl) || visibleLink(card?.meta?.detail_1?.url) || visibleLink(card?.meta?.music?.jumpUrl);
-      appendPart({type: isForwardCard ? 'forward' : other[type] ?? 'unknown',
+      const partType = isForwardCard ? 'forward' : other[type] ?? 'unknown';
+      appendPart({type: partType,
                   ...(url ? {url} : {}), ...(preview ? {text:preview} : url ? {} : {contentStatus:'unavailable'})});
-      add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']');
+      add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']',
+          {type:partType, ...(preview && {detail:preview}),
+           ...(partType === 'unknown' && Number.isSafeInteger(type) && {id:String(type)})});
     }
     if (truncated || (Array.isArray(elements) && elements.length > 256)) {
       const notice = '[QQ消息较长，部分内容未展开]';
-      segments.push({type:'text',data:{text:notice}});
+      segments.push({type:'text',data:{text:notice},display:{type:'truncated'}});
       summary.push(notice);
       parts.push({type:'truncated',contentStatus:'unavailable'});
     }
-    if(!segments.length)segments.push({type:'text',data:{text:'[QQ空白消息]'}});
+    if(!segments.length)segments.push({type:'text',data:{text:'[QQ空白消息]'},display:{type:'empty'}});
     if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
     return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
   }

@@ -119,6 +119,14 @@ class MemoryCreated(TypedDict):
     pinned: bool
 
 
+class QQMessageLabel(TypedDict):
+    """A generated display label. Adjacent string parts are always verbatim."""
+
+    type: str
+    detail: NotRequired[str]
+    id: NotRequired[str]
+
+
 class StoredMessage(TypedDict):
     """momo.db 里的一条会话消息（落库形态，不含指令）。
 
@@ -127,6 +135,7 @@ class StoredMessage(TypedDict):
 
     role: Role
     text: str
+    displayParts: NotRequired[list[str | QQMessageLabel]]
     voices: NotRequired[list[str]]
     images: NotRequired[list[dict[str, Any]]]
     at: str

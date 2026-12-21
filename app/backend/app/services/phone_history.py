@@ -121,7 +121,8 @@ def _outgoing(history, conversations, account, identity, peer, before):
                       AND json_extract(payload,'$.peerId')>contacts.peer)
             FROM contacts WHERE peer IS NOT NULL
         )
-        SELECT peer, substr(json_extract(payload,'$.displayText'),1,120) AS preview, at
+        SELECT peer, substr(json_extract(payload,'$.displayText'),1,120) AS preview,
+               json_extract(payload,'$.displayParts') AS parts, at
         FROM contacts JOIN outbox o ON o.rowid=(
             SELECT rowid FROM outbox WHERE status IN ('completed','delivered')
               AND json_extract(payload,'$.displayText')!='' AND json_extract(payload,'$.accountId')=:account
@@ -134,17 +135,20 @@ def _outgoing(history, conversations, account, identity, peer, before):
         existing = conversations.get(key)
         if not existing or row["at"] >= existing["_at"]:
             conversations[key] = {"id": key, "pending": existing["pending"] if existing else 0,
-                                  "preview": row["preview"], "_at": row["at"]}
+                                  "preview": row["preview"], "_at": row["at"],
+                                  **message_display.preview(json.loads(row["parts"]) if row["parts"] else None)}
 
     if peer and before is None:
         for row in db.query("""
-            SELECT command_id,json_extract(payload,'$.displayText') AS body,at FROM outbox
+            SELECT command_id, json_extract(payload,'$.displayText') AS body,
+                   json_extract(payload,'$.displayParts') AS parts, at FROM outbox
             WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
               AND json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.selfId')=?
               AND json_extract(payload,'$.peerId')=? ORDER BY at DESC LIMIT 100
         """, (account, identity, peer)):
             history.outgoing.append({"id": row["command_id"], "text": row["body"], "direction": "out",
-                                     "speaker": "momo", "status": "delivered", "at": row["at"]})
+                                     "speaker": "momo", "status": "delivered", "at": row["at"],
+                                     **({"displayParts": json.loads(row["parts"])} if row["parts"] else {})})
 
 
 def _operations(account, identity, peer):
@@ -191,11 +195,13 @@ def read(account, identity, peer, before):
         key = row["peer_id"]
         history.details[key] = json.loads(row["qq_metadata"])
         replies = history.replies.get(previews.get(key))
+        preview = {}
         if replies and replies[-1]["at"] >= row["at"]:
             text, at = replies[-1]["text"], replies[-1]["at"]
         else:
             text, at = message_display.incoming(row), row["at"]
-        conversations[key] = {"id": key, "pending": pending.get(key, 0), "preview": text[:120], "_at": at}
+            preview = message_display.preview(message_display.display_parts(history.details[key]))
+        conversations[key] = {"id": key, "pending": pending.get(key, 0), "preview": text[:120], "_at": at, **preview}
     _outgoing(history, conversations, account, identity, peer, before)
     history.conversations = sorted(conversations.values(), key=lambda item: item["_at"], reverse=True)[:MAX_CONVERSATIONS]
     for item in history.conversations:

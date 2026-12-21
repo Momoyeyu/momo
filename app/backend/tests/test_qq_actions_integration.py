@@ -433,7 +433,7 @@ def sdk_incoming_record(tmp_path, record):
 # only an event notice. Native SDK callbacks travel through the real worker,
 # Cordis, Python inbox and the same QQ envelope supplied to model inference.
 @pytest.mark.parametrize("group", [False, True], ids=["private", "group"])
-def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path, group):
+def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path, group, qq_package):
     from app.services import qq_context
 
     monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
@@ -500,6 +500,18 @@ def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path,
         if kind == "text":
             assert envelope["body"] == payload["textElement"]["content"]
         assert [part["type"] for part in envelope["parts"]] == [kind], (native_type, kind)
+        assert "displayParts" not in envelope
+        if not qq_package or qq_package[1] >= (1, 1, 15):
+            shown = json.loads(stored["qq_metadata"]).get("displayParts")
+            if kind in {"text", "link", "mention", "markdown"}:
+                assert shown is None and stored["display_text"] == envelope["body"]
+            else:
+                assert [p["type"] for p in shown] == [kind], (native_type, kind)
+                assert set(shown[0]) <= {"type", "detail", "id"} and "hidden-field" not in str(shown)
+                if native_type in {3, 4, 5}:
+                    assert shown[0]["detail"] == next(iter(payload.values()))["fileName"]
+                if kind == "face":
+                    assert shown[0]["id"] == "14"
         part = envelope["parts"][0]
         assert (part["elementId"], part["partIndex"], part["nativeType"]) == (element_id, 0, native_type)
         if kind in {"image", "file", "audio", "video", "face", "sticker", "animation"}:
@@ -1384,6 +1396,10 @@ def test_mixed_picture_message_is_one_native_commit_with_ordered_elements(full_c
     assert sends[0]['payloadHashes']==[hashlib.sha256(raw).hexdigest()]*2
     ledger=db.query("SELECT payload FROM outbox WHERE command_id=?",(receipt["commandId"],))[0][0]
     assert "dataBase64" not in ledger and photo['mediaId'] not in ledger
+    assert json.loads(ledger)["displayParts"] == [
+        {"type":"quote"}, *([{"type":"mention"}] if peer.startswith('group:') else []),
+        caption["text"], {"type":"image"}, {"type":"face","id":"14"}, {"type":"image"},
+    ]
     assert not list((trace.parent/'outbox').glob('momo-media-*'))
     document=social_media.store('note.txt','text/plain',b'not a picture')
     rejected=invoke(core,'qq_send',{'peerId':peer,'parts':[caption,{'type':'attachment','mediaId':document['mediaId']}]})
@@ -1474,6 +1490,8 @@ def test_oversized_qq_text_retains_its_native_reference_and_an_explicit_cut(monk
     assert envelope["messageId"] == "80808"
     assert envelope["parts"][0]["elementId"] == "404" and envelope["parts"][-1]["type"] == "truncated"
     assert len(envelope["body"]) <= 16000 and '部分内容未展开' in envelope["body"]
+    if not qq_package or qq_package[1] >= (1, 1, 15):
+        assert json.loads(rows[0]["qq_metadata"])["displayParts"] == ["大" * 15000, {"type":"truncated"}]
 
 
 def test_private_blocks_cannot_reach_qq_through_a_tool_caption_or_split_parts(full_chain):

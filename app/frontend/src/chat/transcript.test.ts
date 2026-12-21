@@ -15,6 +15,10 @@ describe('continuous transcript identity', () => {
     const named={...row,senderId:'20002',speakerName:'小岚',conversationName:'周末联机'};
     expect(mergeHistory([named],[{...row,text:'updated'}])).toEqual([{...named,text:'updated'}]);
     expect(mergeHistory([named],[{...row,accountId:'other'}])[0]?.speakerName).toBeUndefined();
+    const labelled = {...named,displayParts:[{type:'sticker'}]};
+    expect(mergeHistory([labelled],[row])).toEqual([labelled]);
+    expect(mergeHistory([labelled],[{...row,text:'updated'}])[0]?.displayParts).toBeUndefined();
+    expect(mergeHistory([labelled],[{...row,peerId:'other'}])[0]?.displayParts).toBeUndefined();
     expect(groupTranscript([named,{...named,id:'another',senderId:'30003'}])).toHaveLength(2);
   });
   it.each(['meeting', undefined])('keeps each displayed subtitle as a log entry, including older records (%s)', source => {

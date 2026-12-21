@@ -313,6 +313,7 @@ def test_native_message_payload_is_projected_before_dispatch(monkeypatch):
             assert json.loads(row['payload']) == {
                 'method':method,'accountId':'account','pluginId':'momo-qq','selfId':'self','peerId':'peer',
                 'policyRevision':2,'action':'message.send','proactive':True,'displayText':'Hello [QQ表情 #14][QQ附件]',
+                'displayParts':['Hello ', {'type':'face','id':'14'}, {'type':'attachment'}],
             }
             return {'receipt':{'commandId':'media-command','status':'failed'}}
 

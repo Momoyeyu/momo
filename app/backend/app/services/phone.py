@@ -43,6 +43,7 @@ def qq_snapshot(peer=None, before=None):
         messages.append({
             "id": row["id"], "text": message_display.incoming(row), "direction": "in",
             "speaker": sender, "status": row["status"], "at": row["at"],
+            **message_display.labels(row["metadata"]),
             **({"speakerName": name} if name else {}), **media.get(row["run_id"], {}),
         })
         messages.extend({**reply, "direction": "out", "speaker": "momo", "status": "delivered"}

@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 
 from ..core import db
-from . import phone_events, qq_history_index
+from . import message_display, phone_events, qq_history_index
 
 PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt")
 # The predicate must match the partial index, including the order of its constants.
@@ -112,6 +112,8 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
             return dict(duplicate) | {"acceptedNew": False}
         if not observed and not _inbox_has_room(conn, str(text)):
             return None
+        if source == "qq" and isinstance(display_text, dict):
+            display_text, qq_metadata = message_display.unpack(display_text, qq_metadata)
         row = conn.execute("""
             INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,
                 sender_id,self_id,audience,policy_revision,raw_external_id,attachments,display_text,qq_metadata)
@@ -197,6 +199,16 @@ def run_has_command(conn: sqlite3.Connection, run_id: str) -> bool:
     return conn.execute("SELECT 1 FROM outbox WHERE run_id=? LIMIT 1", (run_id,)).fetchone() is not None
 
 
+def _attachment_label(media):
+    """Only the public filename can accompany an attachment label in history."""
+    if str(media.get("mime", "")).startswith("image/"):
+        return {"type": "image"}
+    name = media.get("name")
+    if isinstance(name, str) and 0 < len(name) <= 160 and not any(c in "/\\" or ord(c) < 32 for c in name):
+        return {"type": "file", "detail": name}
+    return {"type": "attachment"}
+
+
 def _command_payload(method: str, params: dict) -> dict:
     fields = ("pluginId", "accountId", "peerId", "policyRevision", "action", "selfId")
     payload = {"method": method, **{key: params[key] for key in fields if key in params}}
@@ -214,21 +226,33 @@ def _command_payload(method: str, params: dict) -> dict:
     # Persist the phone's eventual display text, never the raw media arguments.
     if action in {"private.send", "group.send"}:
         payload["displayText"] = params.get("arguments", {}).get("text", "")
+    elif action == "media.send":
+        payload["displayText"] = "[QQ附件]"
+        payload["displayParts"] = [_attachment_label(params.get("arguments", {}))]
     elif action == "message.send":
         labels = {
             "sticker":"[QQ表情包]", "attachment":"[QQ附件]", "voice":"[QQ语音]", "mention":"[QQ提及]",
             "quote":"[QQ引用]", "forward":"[QQ聊天记录]", "forward_single":"[QQ转发消息]", "video":"[QQ视频]",
         }
-        display = []
-        for part in arguments["parts"]:
+        display, parts = [], []
+        resolved = params.get("arguments", {}).get("parts", [])
+        for index, part in enumerate(arguments["parts"]):
             kind = part["type"]
             if kind == "text":
                 display.append(part["text"])
+                parts.append(part["text"])
             elif kind == "face":
                 display.append(f"[QQ表情 #{part['faceId']}]")
+                parts.append({"type": "face", "id": str(part["faceId"])})
             else:
                 display.append(labels[kind])
+                if kind == "attachment" and index < len(resolved):
+                    parts.append(_attachment_label(resolved[index]))
+                else:
+                    parts.append({"type": kind})
         payload["displayText"] = "".join(display)
+        if any(isinstance(part, dict) for part in parts):
+            payload["displayParts"] = parts
     return payload
 
 

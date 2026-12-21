@@ -21,7 +21,9 @@ export function mergeHistory(existing: ChatMessage[], incoming: ChatMessage[]): 
         previous.accountId === message.accountId && previous.peerId === message.peerId) {
       // A streaming update may overlap a stored page that already has QQ names.
       merged.set(id,{senderId:previous.senderId,speakerName:previous.speakerName,
-        conversationName:previous.conversationName,...message});
+        conversationName:previous.conversationName,
+        ...(message.text === previous.text && previous.displayParts && {displayParts:previous.displayParts}),
+        ...message});
     } else {
       merged.set(id,message);
     }
