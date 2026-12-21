@@ -176,7 +176,7 @@ def test_mcp_text_cannot_fake_success(monkeypatch):
 @pytest.mark.parametrize("kind, name", [("sight","screen_observe"),("play","computer_observe"),("play","minecraft_action")])
 def test_observations_record_only_the_family(kind, name):
     proof=stage.Proof()
-    assert stage.outcome(proof,name,kind,{"pixelsFollow":True},changed=False,mcp_ok=None)=="returned"
+    assert stage.outcome(proof,name,kind,{"pixelsFollow":True},changed=False,mcp_ok=None,game_action="observe")=="returned"
     assert proof.marks == {kind}
     assert proof.confirm("invented",0)==[]
     assert stage.souvenirs()==[]
@@ -255,3 +255,39 @@ def test_busy_resume_remains_recoverable_only_while_the_paused_token_exists(clie
     assert acknowledge(client, owner, frames).is_success
     stale = client.post("/api/meeting/presentation", json={**body, "requestId": "other-resume"})
     assert stale.status_code == 409 and stale.json()["detail"] != "presentation_busy"
+
+
+@pytest.mark.parametrize("details, expected", [
+    ({"ok": False}, False), ({"error": "denied"}, False),
+    ({"success": False}, False), ({"status": "rejected"}, False),
+    ({"status": "queued"}, None), ({"pending": True}, None),
+    ({"verified": False}, None), ("malformed", None),
+    ({"status": "completed"}, True), ({"data": 32}, True),
+])
+def test_mcp_protocol_and_structured_result_must_agree(monkeypatch, details, expected):
+    tools = mcp.ExtTools()
+    tools.add_source(mcp._Source("fixture", "mock", [{"name": "example"}]), set())
+    result = {"content": [{"type": "text", "text": PRIVATE}], "structuredContent": details}
+    monkeypatch.setattr(mcp.hub, "call_tool", lambda *a, **k: result)
+    with mcp.observe_call() as status:
+        assert tools.call("fixture_example", {}) == PRIVATE
+    assert status == [expected]
+    proof = stage.Proof()
+    phase = stage.outcome(proof, "fixture_example", "tools", PRIVATE, changed=False, mcp_ok=status[0])
+    assert phase == {False: "failed", None: "unconfirmed", True: "returned"}[expected]
+    assert proof.marks == ({"tools"} if expected else set())
+
+
+@pytest.mark.parametrize("action, data, earned", [
+    ("task", {"task": {"state": "completed"}}, False),
+    ("submit", {"accepted": True, "task": {"state": "completed", "historical": True}}, False),
+    ("submit", {"accepted": True, "task": {"state": "completed"}}, True),
+    ("submit", {"task": {"state": "completed"}}, False),
+    ("observe", {"pixelsFollow": False}, False),
+    ("observe", {"pixelsFollow": True}, True),
+    ("task", {"pixelsFollow": True}, False),
+])
+def test_only_this_visit_can_stamp_the_game_flag(action, data, earned):
+    proof = stage.Proof()
+    stage.outcome(proof, "minecraft_action", "play", data, changed=False, mcp_ok=None, game_action=action)
+    assert proof.marks == ({"play"} if earned else set())

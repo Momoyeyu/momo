@@ -104,10 +104,13 @@ def activity(kind: StageKind, phase: StagePhase) -> StageActivity:
     return {"t": "tool_activity", "kind": kind, "phase": phase}
 
 
-def outcome(proof: Proof, name: str, kind: StageKind, data, *, changed: bool, mcp_ok: bool | None) -> StagePhase:
+def outcome(
+    proof: Proof, name: str, kind: StageKind, data, *,
+    changed: bool, mcp_ok: bool | None, game_action: str | None = None,
+) -> StagePhase:
     """Interpret local executor contracts, not natural-language success claims."""
     if kind == "tools":
-        # A provider can say anything in its text. Only the protocol flag counts.
+        # Text blocks never determine whether the connector succeeded.
         if mcp_ok is True:
             proof.marks.add("tools")
             return "returned"
@@ -160,11 +163,19 @@ def outcome(proof: Proof, name: str, kind: StageKind, data, *, changed: bool, mc
             return "failed"
         if data.get("pending") or state in ("queued", "running", "paused"):
             return "pending"
-        if data.get("historical") or data.get("duplicate") or data.get("superseded"):
+        if (data.get("historical") or data.get("duplicate") or data.get("superseded")
+                or isinstance(task, dict) and task.get("historical")):
             return "unconfirmed"
-        if (name in {"screen_observe", "computer_observe", "minecraft_action"} and data.get("pixelsFollow") is True
-                or name == "minecraft_action" and state == "completed"):
+        captured = (name in {"screen_observe", "computer_observe"} or
+                    name == "minecraft_action" and game_action == "observe")
+        # Reading the task journal can return a completed task from another
+        # visit. Only a newly accepted operation or a new capture can count.
+        played = (name == "minecraft_action" and game_action in ("submit", "follow", "play")
+                  and data.get("accepted") is True and state == "completed")
+        if (captured and data.get("pixelsFollow") is True) or played:
             proof.marks.add(kind)
+            return "returned"
+        if name == "minecraft_action" and game_action == "task" and state == "completed":
             return "returned"
         if data.get("executed") is True and data.get("verified") is not True:
             return "unconfirmed"

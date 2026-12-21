@@ -501,8 +501,11 @@ def react(
         except (TypeError, ValueError):
             content = None
         if kind and runtime.owns_local_run(rid) and not cancelled():
-            phase = stage_activity.outcome(stage_proof, name, kind, content,
-                                           changed=bool(settings_events), mcp_ok=mcp_status[0] if mcp_status else None)
+            phase = stage_activity.outcome(
+                stage_proof, name, kind, content, changed=bool(settings_events),
+                mcp_ok=mcp_status[0] if mcp_status else None,
+                game_action=args.get("action") if name == "minecraft_action" else None,
+            )
             stage_events.append(stage_activity.activity(kind, phase))
         if isinstance(content, dict):
             if qq_progress and qq_progress.advanced(name, args, content):

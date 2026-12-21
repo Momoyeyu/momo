@@ -913,6 +913,26 @@ describe('QQ follow-ups', () => {
       expect(notify).toBeUndefined();
     } finally { eng.dispose(); }
   });
+  it("continues the next queued input exactly once after a revoked presentation",async()=>{
+    const present=vi.mocked(acknowledgePresentation);
+    present.mockRejectedValueOnce(Object.assign(new Error("stale"),{status:409}));
+    chatMock.mockImplementation(async function*(text){
+      if(text==="first") yield {t:"sentence",no:0,text:"",cues:[],at:"t",runId:"old",generation:7,presentationToken:"stale-token"};
+      yield {t:"done"};
+    });
+    const {eng}=makeEngine();
+    try {
+      eng.sendText("first");
+      eng.sendText("second");
+      busy=false;
+      notify?.();
+      await vi.waitFor(()=>expect(chatMock).toHaveBeenCalledTimes(2));
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["first","second"]);
+      expect(present.mock.calls.map(call=>call[3])).toEqual(["completed"]);
+      expect(interruptMock).not.toHaveBeenCalled();
+      expect(eng.status).toBe("idle");
+    } finally {eng.dispose();}
+  });
   it.each(['leave','stop','different lease','dispose'])('drops the old draft on %s',async reason=>{
     const {eng}=makeEngine();
     const imageResult=vi.fn();

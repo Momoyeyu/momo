@@ -517,6 +517,7 @@ export class ChatEngine {
     if (this.turn !== turn) return;
     void this.interruptNow(false);
     this.applyVisibility();
+    this.advanceFollowUps();
     this.events.onError(toError(reason));
   }
 

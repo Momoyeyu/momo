@@ -98,12 +98,35 @@ class _Source:
         self.fingerprint = fingerprint
 
 
+def _call_completed(result) -> bool | None:
+    """A protocol error wins over any provider claim. Conservatively discard
+    pending, contradictory or malformed receipts without interpreting text."""
+    error = _field(result, "isError", _field(result, "is_error", False))
+    if error is True:
+        return False
+    if error is not False or not isinstance(_field(result, "content"), list):
+        return None
+    details = _field(result, "structuredContent", _field(result, "structured_content"))
+    if details is None:
+        return True
+    if not isinstance(details, dict):
+        return None
+    state = details.get("status")
+    if (details.get("ok") is False or details.get("success") is False or details.get("error")
+            or state in ("error", "failed", "rejected", "cancelled", "canceled")):
+        return False
+    if (details.get("pending") or details.get("verified") is False
+            or state in ("pending", "queued", "running", "unknown", "unconfirmed")):
+        return None
+    return True
+
+
 _call_status = ContextVar("mcp_call_status", default=None)
 
 
 @contextlib.contextmanager
 def observe_call():
-    """One scoped result bit, independent of the server's free-form text."""
+    """One scoped receipt, independent of the server's free-form text."""
     result = []
     token = _call_status.set(result)
     try:
@@ -149,8 +172,7 @@ class ExtTools:
             result = hub.call_tool(plugin_id, original_name, args, fingerprint=fingerprint)
             text = result_text(result)
             if (status := _call_status.get()) is not None:
-                error = _field(result, "isError", _field(result, "is_error", False))
-                status.append(error is False and isinstance(_field(result, "content"), list))
+                status.append(_call_completed(result))
             return text
         except Exception:
             if (status := _call_status.get()) is not None:
