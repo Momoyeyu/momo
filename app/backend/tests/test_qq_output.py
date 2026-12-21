@@ -39,6 +39,13 @@ def test_qq_publishes_only_the_settled_reply(monkeypatch):
     ('<think>internal</think>final', 'final'),
     ('\n<THINK>内层<analysis>secret</analysis></THINK> \n<analysis>again</analysis> answer', 'answer'),
     ('<think>unclosed', ''),
+    ('好。<think>internal</think>回头见。', '好。回头见。'),
+    ('OK <Analysis>intermediate</Analysis>done', 'OK done'),
+    ('OK<analysis>do not send', 'OK'),
+    ('<think>draft</think>Hi! <think>internal</think>', 'Hi!'),
+    ('not settled</think>tail', ''),
+    ('<think>private <analysis>nested</analysis>private</think>done', 'done'),
+    ('<analysis>draft</analysis>示例「<think>」。', '示例「<think>」。'),
     ('<analysis>wrong</think>tail', ''),
     ('引用示例：`<think>`。', '引用示例：`<think>`。'),
 ])

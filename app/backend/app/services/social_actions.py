@@ -10,6 +10,7 @@ import re
 import time
 
 from .social_accounts import SocialError
+from .qq_output import recipient_text
 
 ACTIONS = {
     'contacts.list': ('contacts',), 'contacts.get': ('contacts',), 'contacts.remark': ('contacts',), 'history.list': ('history',),
@@ -47,6 +48,13 @@ def _text(value, name, limit=16000):
     if not isinstance(value,str) or not value.strip() or len(value)>limit or '\x00' in value:
         raise SocialError('Invalid QQ ' + name)
     return value
+
+
+def _public_text(value, name, limit=16000):
+    checked = _text(value, name, limit)
+    if recipient_text(checked) != checked:
+        raise SocialError("Private output is not a QQ message")
+    return checked
 
 
 def _integer(value, name, minimum, maximum):
@@ -90,7 +98,7 @@ def _params(action, values):
             raise SocialError('A QQ group recipient is required')
         params['peerId']=peer
     if action in {'private.send','group.send'}:
-        params['text']=_text(params.get('text'),'message')
+        params['text']=_public_text(params.get('text'),'message')
     if action == 'contacts.remark':
         remark = params.get('remark')
         if not isinstance(remark, str) or len(remark) > 80 or '\x00' in remark:
@@ -101,13 +109,13 @@ def _params(action, values):
         parts = params.get("parts")
         if not isinstance(parts, list) or not 1 <= len(parts) <= 16:
             raise SocialError("Provide one to sixteen QQ message parts")
-        total = 0
+        body = []
         for index, part in enumerate(parts):
             if not isinstance(part, dict):
                 raise SocialError("Invalid QQ message part")
             kind = part.get("type")
             if kind == "text" and set(part) == {"type", "text"}:
-                total += len(_text(part["text"], "message"))
+                body.append(_public_text(part["text"], "message"))
             elif kind == "face" and set(part) == {"type", "faceId"}:
                 _integer(part["faceId"], "face ID", 0, 2047)
             elif kind == "sticker" and set(part) == {"type", "stickerId"} and len(parts) == 1:
@@ -132,12 +140,12 @@ def _params(action, values):
                 _token(part["messageId"], "quoted message reference")
             else:
                 raise SocialError("Unsupported QQ message part or attachment combination")
-        if total > 16000:
-            raise SocialError("QQ message text exceeds the limit")
+        if len(body) > 1:
+            _public_text("".join(body), "message")  # A private tag may span several parts.
     if action=='media.send':
         params['mediaId']=_token(params.get('mediaId'),'media reference')
         if 'text' in params:
-            params['text']=_text(params['text'],'caption',1000)
+            params['text']=_public_text(params['text'],'caption',1000)
     if action in {'media.fetch','media.incoming','stickers.collect'}:
         params['messageId']=_token(params.get('messageId'),'message reference')
         params['elementId']=_token(params.get('elementId'),'element reference')

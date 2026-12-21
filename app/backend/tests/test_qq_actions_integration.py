@@ -1474,3 +1474,13 @@ def test_oversized_qq_text_retains_its_native_reference_and_an_explicit_cut(monk
     assert envelope["messageId"] == "80808"
     assert envelope["parts"][0]["elementId"] == "404" and envelope["parts"][-1]["type"] == "truncated"
     assert len(envelope["body"]) <= 16000 and '部分内容未展开' in envelope["body"]
+
+
+def test_private_blocks_cannot_reach_qq_through_a_tool_caption_or_split_parts(full_chain):
+    core, trace = full_chain
+    for texts in (["Hi<think>private</think>"], ["<ana", "lysis>private</analysis>"], ["</think>leak"]):
+        result = invoke(core, "qq_send", {"peerId":"20002","parts":[{"type":"text","text":s} for s in texts]})
+        assert result.get("ok") is False
+    assert not trace.exists() or '"sendMsg"' not in trace.read_text()
+    success(core, "qq_send", {"peerId":"20002","parts":[{"type":"text","text":"用 `<think>` 表示标签。"}]})
+    assert sum('"sendMsg"' in line for line in trace.read_text().splitlines()) == 1

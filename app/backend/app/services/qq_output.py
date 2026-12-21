@@ -2,32 +2,32 @@
 import re
 
 
-_PRIVATE_TAG = re.compile(r"<(/?)(think|analysis)>", re.IGNORECASE)
-
-
-_PREFIX = re.compile(r"\s*<(think|analysis)>", re.IGNORECASE)
+_TAG = re.compile(r"<(/?)(think|analysis|thinking|reasoning)\s*>", re.IGNORECASE)
+_QUOTES = {"`": "`", "「": "」", "『": "』", "“": "”", '"': '"', "'": "'"}
 
 
 def recipient_text(text: str) -> str:
-    """Some compatible providers encode a leading reasoning block in plain content."""
-    start = 0
-    while True:
-        opening = _PREFIX.match(text, start)
-        if not opening:
-            return text[start:].lstrip() if start else text
-        stack = [opening[1].lower()]
-        for tag in _PRIVATE_TAG.finditer(text, opening.end()):
-            name = tag[2].lower()
-            if not tag[1]:
-                stack.append(name)
-            elif name != stack.pop():
-                return ""
+    """Drop private blocks anywhere in a settled reply, preserving quoted tag examples."""
+    public, stack, start = [], [], 0
+    for tag in _TAG.finditer(text):
+        left, right = tag.span()
+        if left and _QUOTES.get(text[left - 1]) == text[right:right + 1]:
+            continue  # An individually quoted tag such as `<think>` is literal.
+        name = tag[2].lower()
+        if tag[1]:
+            if not stack or name != stack.pop():
+                return ""  # Ambiguous boundary. Do not expose a provisional reply.
             if not stack:
-                start = tag.end()
-                break
+                start = right
         else:
-            # Unterminated private output has no audience-facing suffix.
-            return ""
+            if not stack:
+                public.append(text[start:left])
+            stack.append(name)
+    if not public:
+        return text
+    if not stack:
+        public.append(text[start:])
+    return "".join(public).strip()
 
 
 class ReplyProgress:
