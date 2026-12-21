@@ -1451,3 +1451,26 @@ def test_compressed_and_stereo_attachments_send_as_native_voice(full_chain):
         assert base64.b64decode(social_media.payload(item["mediaId"])["dataBase64"]) == data
     sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
     assert [send["elementTypes"] for send in sends] == [[4], [4], [4]]
+
+
+def test_oversized_qq_text_retains_its_native_reference_and_an_explicit_cut(monkeypatch, request, tmp_path, qq_package):
+    from app.services import qq_context
+
+    if qq_package and qq_package[1] < (1, 1, 14):
+        pytest.skip("Bounded plain text projection requires QQ 1.1.14")
+    monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
+    request.getfixturevalue("full_chain")
+    sdk_incoming_record(tmp_path, [{
+        "chatType": 1, "peerUid": "u_peer", "senderUid": "u_peer", "msgId": "80808",
+        "msgTime": str(int(time.time())), "elements": [
+            {"elementType": 1, "elementId": "404", "textElement": {"content": "大" * 33000}},
+        ],
+    }])
+    deadline = time.monotonic() + 4
+    while not (rows := db.query("SELECT * FROM inbox WHERE peer_id='20002'")):
+        assert time.monotonic() < deadline
+        time.sleep(.02)
+    envelope = json.loads(qq_context.model_input(rows[0]["run_id"], rows[0]["text"]))
+    assert envelope["messageId"] == "80808"
+    assert envelope["parts"][0]["elementId"] == "404" and envelope["parts"][-1]["type"] == "truncated"
+    assert len(envelope["body"]) <= 16000 and '部分内容未展开' in envelope["body"]

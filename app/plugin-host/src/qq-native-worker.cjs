@@ -315,27 +315,18 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (typeof msgId !== 'string' || !msgId || msgId.length > 200 || !msgId.isWellFormed()) return;
     const key = `${chatType}:${uid}:${msgId}`;
     if (recentInbound.has(key) || queuedInbound.has(key)) return;
+    if (typeof record.msgTime !== 'string' && !Number.isSafeInteger(record.msgTime)) return;
+    if (typeof record.msgTime === 'string' && !/^[1-9]\d{0,12}$/.test(record.msgTime)) return;
     const timestamp = Number(record.msgTime);
     if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || timestamp > Math.floor(now()/1000)+300) return;
     const details = messageDetails(record);
-    // Plain text keeps the original body. Metadata and all mixed messages use
-    // the same projection as history, including unavailable-element notices.
+    // Use the same bounded element projection as history. An oversized body
+    // must keep its reference and explicit cut, not erase the whole event.
     const content = normalizedElements(elements);
-    const plain = !group && Array.isArray(elements) && elements.length && elements.length <= 32000 &&
-      elements.every(e => e?.elementType === 1 && typeof e.textElement?.content === 'string' &&
-        !e.textElement.linkInfo && !e.textElement.atType);
-    if (plain) {
-      if (typeof record.msgTime !== 'string' || !/^[1-9]\d{0,12}$/.test(record.msgTime)) return;
-      let body = '';
-      for (const element of elements) {
-        if (body.length + element.textElement.content.length > 32000) return;
-        body += element.textElement.content;
-      }
-      if (!body.trim()) return;
-      content.text = body.toWellFormed();
+    if (!content.text.trim() && !content.attachments.length) {
+      content.text = '[QQ空白消息]';
       content.segments = [{type:'text',data:{text:content.text}}];
     }
-    if (!content.text.trim() && !content.attachments.length) return;
     const snapshot = {key, uid, chatType, peerUin, senderUid, senderUin, msgId, timestamp,
                       details, text:content.text, segments:content.segments, parts:content.parts};
     // Count variable-size text, element metadata and routing fields. The identity
@@ -810,10 +801,14 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
                   ...(url ? {url} : {}), ...(preview ? {text:preview} : url ? {} : {contentStatus:'unavailable'})});
       add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']');
     }
-    if(truncated||Array.isArray(elements)&&elements.length>256)segments.push({type:'text',data:{text:'[QQ消息较长，部分内容未展开]'}});
+    if (truncated || (Array.isArray(elements) && elements.length > 256)) {
+      const notice = '[QQ消息较长，部分内容未展开]';
+      segments.push({type:'text',data:{text:notice}});
+      summary.push(notice);
+      parts.push({type:'truncated',contentStatus:'unavailable'});
+    }
     if(!segments.length)segments.push({type:'text',data:{text:'[QQ空白消息]'}});
     if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
-    if (truncated || (Array.isArray(elements) && elements.length > 256)) parts.push({ type: 'truncated', contentStatus: 'unavailable' });
     return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
   }
   async function normalizedHistory(rows,peer,requireConnection,partOffset=0){

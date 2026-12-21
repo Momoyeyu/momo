@@ -161,6 +161,20 @@ test('100 simultaneous groups use one roster, one numeric ID batch and one remar
   assert.equal(inboundEvents(f).at(-1).data.user_id,'50002');
 });
 
+test('overlong and empty private text retain their authenticated envelope and never hide later messages',async()=>{
+  const f=fixture();await f.auth();
+  const text=(msgId,content)=>inboundRecord({msgId,elements:[{elementType:1,elementId:'77',textElement:{content}}]});
+  f.messages().onRecvMsg([text('21','早'.repeat(32001)), text('22','  '), text('23','after')]);
+  await new Promise(resolve=>setImmediate(resolve));
+  const received=inboundEvents(f).map(frame=>frame.data);
+  assert.deepEqual(received.map(event=>event.message_id),['21','22','23']);
+  assert.ok(received[0].raw_message.startsWith('早') && received[0].raw_message.length<=16000);
+  assert.equal(received[0].message_parts.at(-1).type,'truncated');
+  assert.equal(received[0].message_parts[0].elementId,'77');
+  assert.match(received[1].raw_message,/空白/);
+  assert.equal(received[2].raw_message,'after');
+});
+
 test('a large mixed callback cannot pin enough bytes to evict older pending deliveries',async()=>{
   const f=fixture();await f.auth();
   let finish;
