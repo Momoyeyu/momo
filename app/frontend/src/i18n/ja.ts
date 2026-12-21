@@ -463,7 +463,7 @@ export const ja: Dict = {
       tune: "一緒に設定を変えた",
       sight: "一緒に画面を見た",
       tools: "連携したツールを使った",
-      play: "一緒にゲームを見た",
+      play: "一緒にゲームの世界をのぞいた",
     },
   },
   chat: {

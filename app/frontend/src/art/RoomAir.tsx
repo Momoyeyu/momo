@@ -51,10 +51,12 @@ function PaperLights() {
 export default memo(function RoomAir({phase, active}: {phase:RoomPhase; active:boolean}) {
   if (!active) return null;
   return (
-    <div className="room-air" aria-hidden="true" data-low-light={phase === 'night' || phase === 'evening'}>
-      <PaperLights/>
+    <>
+      <div className="room-air" aria-hidden="true" data-low-light={phase === 'night' || phase === 'evening'}>
+        <PaperLights/>
+        <div className="room-dust">{dust}</div>
+      </div>
       <RoomPrints/>
-      <div className="room-dust">{dust}</div>
-    </div>
+    </>
   );
 });

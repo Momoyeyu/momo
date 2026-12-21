@@ -464,7 +464,7 @@ export const zh = {
       tune: "一起调整过设置",
       sight: "一起看过屏幕",
       tools: "一起用过扩展工具",
-      play: "一起看过游戏画面",
+      play: "一起探索过游戏",
     },
   },
   chat: {

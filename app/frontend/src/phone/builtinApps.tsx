@@ -1,4 +1,4 @@
-import {SharedMoments} from "../art/ToolPerformance";
+import {SharedMoments, useRoomMarks} from "../art/ToolPerformance";
 import {Fragment, useEffect, useMemo, useState} from 'react';
 import {Combobox, Container, EmptyState} from '@momoyeyu/momo-ui';
 import '@momoyeyu/momo-ui/styles.css';
@@ -32,7 +32,8 @@ function NotebookView({setApp}: BuiltinViewProps) {
   const [notes, setNotes] = useState<Memory[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  useScene('notebook', !failed && !!notes?.length);
+  const hasMoments = useRoomMarks().length > 0;
+  useScene('notebook', hasMoments || (!failed && !!notes?.length));
 
   useEffect(() => {
     const request = new AbortController();
@@ -66,12 +67,12 @@ function NotebookView({setApp}: BuiltinViewProps) {
           {t('phone.notesRetry')}
         </Button>
       </EmptyState> : notes === null ? <EmptyState className="phone-empty" role="status">{t('phone.notesLoading')}</EmptyState>
-        : notes.length === 0 ? <EmptyState className="phone-empty">{t('phone.notesEmpty')}</EmptyState>
+        : notes.length === 0 && !hasMoments ? <EmptyState className="phone-empty">{t('phone.notesEmpty')}</EmptyState>
           : groups.map(([date, entries]) => <Fragment key={date}>
             {date && <h3>{date}</h3>}
             {entries.map(note => <p key={note.id} data-pinned={note.pinned}>{note.content}</p>)}
           </Fragment>)}
-      {notes && !failed && <SharedMoments/>}
+      {hasMoments && <SharedMoments/>}
     </div>
   </>;
 }

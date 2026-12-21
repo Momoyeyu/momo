@@ -149,6 +149,8 @@ test("real Pi search only stamps a pennant after an acknowledged reply and keeps
     await expect(page.locator("[data-first=journal]")).toContainText(
       zh.stage.first.journal,
     );
+    await expect(mark).toHaveCSS("opacity", "0.86");
+    await expect(mark.locator(".flag-print")).toHaveCSS("opacity", "1");
     await page.screenshot({ path: info.outputPath("earned.png") });
     await page.locator("[data-intro=chat-back]").click();
     await expect(page.locator(".title-screen")).toBeVisible();
@@ -177,6 +179,9 @@ for (const lang of ["zh", "en", "ja"] as const) {
     });
     await fixture(page, lang, true, marks);
     await expect(page.locator(".room-prints [data-flag]")).toHaveCount(5);
+    await expect(page.locator("[data-flag=journal]")).toBeVisible();
+    if (lang === "en")
+      await expect(page.locator(".room-lights")).not.toBeVisible();
     const input = page.locator(".input-row");
     const placement = await input.boundingBox();
     await scripted(page, [
@@ -416,3 +421,55 @@ for (const scenario of [
     }
   });
 }
+
+test("a custom background owns its own decorations, the shared record stays in the notebook", async ({
+  page,
+}) => {
+  const id = "example.room",
+    path = "room.png",
+    url = "/api/mods/example.room/assets/room.png?v=sample";
+  await page.route("**/api/mods", (r) =>
+    r.fulfill({
+      json: {
+        mods: [
+          {
+            id,
+            name: "Test",
+            kind: "content",
+            source: "local",
+            platforms: ["*"],
+            enabled: true,
+            version: "1.0.0",
+            resources: [{ type: "background", path, url }],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/assets/room.png?*", (r) =>
+    r.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+iXioAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    }),
+  );
+  await fixture(page, "zh", true, ["tune"]);
+  await expect(page.locator("[data-mod-background]")).toHaveCount(1);
+  await scripted(page, [event("clock", "started"), event("clock", "returned")]);
+  await send(page);
+  await expect(page.locator('[data-tool-phase="returned"]')).toHaveCount(1);
+  await expect(page.locator(".room-prints")).toHaveCount(0);
+  await page.route("**/api/memories", (r) => r.fulfill({ json: [] }));
+  await page.locator(".phone-toggle").click();
+  await page.locator('[data-app="notebook"]').click();
+  await expect(page.locator(".phone-notes .phone-empty")).toHaveCount(0);
+  await expect(page.locator(".shared-moments li")).toHaveText([
+    zh.stage.first.tune,
+  ]);
+  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+    "data-plate",
+    "notes",
+  );
+});

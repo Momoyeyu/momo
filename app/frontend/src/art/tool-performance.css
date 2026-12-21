@@ -25,20 +25,30 @@
 .tool-thread {stroke-dasharray:.022 .022;opacity:.8;}
 .tool-letter {transform-origin:0 -32px;}
 .seal-press {opacity:0;}
-.app-stage:has(.chat-page[data-channel]:not(.has-phone,[inert])) .room-air:has(.tool-trip[data-phase="started"]) .desk-pool {opacity:.47;}
-.app-stage:has(.has-phone,.chat-page[inert],.chat-page:not([data-channel])) .tool-trip,
-.app-stage:has(.has-phone,.chat-page[inert],.chat-page:not([data-channel])) .flag-sparks {display:none;}
+.app-stage:has(.chat-page[data-channel]:not(.has-phone,[inert])) .room-background:has(.tool-trip[data-phase="started"]) .desk-pool {opacity:.47;}
+/* Keep permanent ink visible when the player silences status or motion.
+   The travelling letter only accompanies an active conversation. */
+.app-stage:not(:has(.chat-page[data-channel]:not(.has-phone,[inert],[data-channel="phone"]))) .tool-trip,
+.app-stage:not(:has(.chat-page[data-channel]:not(.has-phone,[inert],[data-channel="phone"]))) .flag-sparks {display:none;}
+.app-stage:not(:has(.chat-page[data-channel]:not(.has-phone,[inert],[data-channel="phone"]))) .flag-impression {animation:none;}
+@media (prefers-reduced-motion:reduce), (prefers-reduced-data:reduce) {
+  .room-prints .tool-thread, .room-prints .flag-sparks {display:none;}
+  .room-prints * {animation:none!important;}
+}
 .shared-moments {
   border-top:1px dashed var(--margin);
   margin-top:18px;
   padding-top:12px;
 }
+.shared-moments:first-child{border-top:none;margin-top:0;padding-top:0;}
 .shared-moments ul {margin:10px 0 0;padding:0;display:grid;gap:9px;list-style:none;}
 .shared-moments li {display:flex;align-items:center;gap:10px;color:inherit;font-size:12px;line-height:1.5;}
 .shared-moments svg {flex:none;width:26px;color:var(--ink-teal);rotate:-7deg;}
 @media (prefers-reduced-motion:no-preference) {
   .flag-impression[data-fresh] {animation:arrival-ink .68s var(--print-ease) both;}
   .flag-sparks {animation:stamp-sparks .82s .25s ease-out;}
+  .flag-impression[data-fresh] .flag-rim {animation:press-rim .48s .08s ease-out both;}
+  .flag-impression[data-fresh] .flag-print {animation:press-print .42s .22s ease-out both;}
   .tool-trip[data-phase="started"] .tool-thread {animation:delivery-line .74s linear 2;}
   .tool-trip[data-phase="started"] .tool-letter {animation:drop-letter .52s var(--print-ease) both;}
   .tool-trip[data-phase="started"] .seal-press {animation:seal-in 1.45s ease-in-out infinite;}
@@ -54,3 +64,6 @@
 @keyframes drop-letter {from{transform:translate(80px,-170px) rotate(15deg) scale(.36);opacity:0}67%{transform:translate(0,3px) rotate(-6deg);opacity:1}to{transform:none}}
 @keyframes seal-in {0%{transform:rotate(-90deg);opacity:.2}55%{opacity:.86}100%{transform:rotate(270deg);opacity:.2}}
 @keyframes take-letter {0%{transform:scale(.86);opacity:.7}15%,69%{transform:scale(1);opacity:1}100%{transform:translate(62px,18px) rotate(9deg) scale(.64);opacity:0}}
+
+@keyframes press-rim {from{stroke-dashoffset:54;opacity:.15}to{stroke-dashoffset:0;opacity:1}}
+@keyframes press-print {from{opacity:0}to{opacity:1}}
