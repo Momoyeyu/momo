@@ -270,7 +270,7 @@ class SentenceEvent(TypedDict):
 
 
 StageKind = Literal["recall", "note", "clock", "sight", "tune", "tools", "letter", "play"]
-StagePhase = Literal["started", "returned", "changed", "found", "empty", "failed", "pending", "unconfirmed"]
+StagePhase = Literal["started", "returned", "changed", "checked", "empty", "failed", "pending", "unconfirmed"]
 
 
 class StageActivity(TypedDict):

@@ -450,7 +450,7 @@ export const en: Dict = {
       play: "Checking the game…",
     },
     result: {
-      found: "Found a match",
+      checked: "Checked notes",
       empty: "No matches",
       changed: "Settings updated",
       returned: "Result received",
@@ -459,7 +459,7 @@ export const en: Dict = {
       failed: "Couldn’t finish",
     },
     first: {
-      journal: "Used our shared notes",
+      journal: "Saved a note together",
       tune: "Adjusted settings",
       sight: "Looked at the screen",
       tools: "Used a connected tool",
@@ -671,7 +671,7 @@ export const en: Dict = {
     duplicate: "This memory already exists.",
     pin: "Pin",
     bookmarkSaved: "Memory pinned",
-    bookmarkFound: "Found a pinned memory",
+    bookmarkFound: "Checked a pinned note",
     pinTip: "momo can look up pinned memories. Only you can edit or delete them.",
     newTitle: "Add memory",
     searchPh: "Search memories…",

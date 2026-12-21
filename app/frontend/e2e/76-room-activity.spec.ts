@@ -110,20 +110,13 @@ async function scripted(page: Page, events: unknown[]) {
   );
 }
 
-test("real Pi search only stamps a pennant after an acknowledged reply and keeps it through a new Boot", async ({
+test("a real Pi memory write only stamps a pennant after an acknowledged reply and keeps it through a new Boot", async ({
   page,
 }, info) => {
   const meeting = new IsolatedMeeting();
   try {
-    const profile = { legacy: true, searchQuery: "船票" };
+    const profile = { legacy: true, writeNote: "两张星期六的船票。" };
     await meeting.attach(page, profile);
-    const add = await meeting.call(
-      "/api/memories",
-      "POST",
-      { content: "两张星期六的船票。", pinned: true },
-      profile,
-    );
-    expect(add.status).toBe(201);
     await bootChat(page);
     await expect(page.locator("[data-flag]")).toHaveCount(0);
     const request = page.waitForResponse("**/api/chat");
@@ -138,8 +131,8 @@ test("real Pi search only stamps a pennant after an acknowledged reply and keeps
       .filter((l) => l.startsWith("data: "))
       .map((l) => JSON.parse(l.slice(6)));
     expect(frames.slice(0, 2)).toEqual([
-      event("recall", "started"),
-      event("recall", "found"),
+      event("note", "started"),
+      event("note", "pending"),
     ]);
     expect(JSON.stringify(frames)).not.toContain("两张星期六");
     expect(await presentation).toMatchObject({ newMarks: ["journal"] });
@@ -322,14 +315,8 @@ for (const scenario of [
   }) => {
     const meeting = new IsolatedMeeting();
     try {
-      const profile = { legacy: true, searchQuery: "船票" };
+      const profile = { legacy: true, writeNote: "两张星期六的船票。" };
       await meeting.attach(page, profile);
-      await meeting.call(
-        "/api/memories",
-        "POST",
-        { content: "两张星期六的船票。", pinned: true },
-        profile,
-      );
       if (scenario === "suspend and resume") {
         await page.route("**/api/state", async (route) => {
           if (route.request().method() !== "GET") return route.fallback();
@@ -472,4 +459,80 @@ test("a custom background owns its own decorations, the shared record stays in t
     "data-plate",
     "notes",
   );
+});
+
+for (const [lang, checked, answer] of [
+  ["zh", "翻过记录了", "我想不起来了，你能再告诉我一次吗？"],
+  ["en", "Checked notes", "I can’t remember. Could you remind me?"],
+  ["ja", "記録を確認", "思い出せないな。もう一度教えてくれる？"],
+] as const) {
+  test(`a lookup is neutral even when the answer is unknown in ${lang}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 960, height: 540 });
+    await fixture(page, lang);
+    await page.route("**/api/chat", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: [
+          event("recall", "started"),
+          event("recall", "checked"),
+          { ...sentence, text: answer },
+          { t: "done" },
+        ]
+          .map((row) => "data: " + JSON.stringify(row) + "\n\n")
+          .join(""),
+      }),
+    );
+    await send(page);
+    await expect(page.locator(".subtitle")).toHaveText(answer);
+    await expect(page.locator(".chat-status")).toHaveText(checked);
+    await expect(page.locator(".tool-trip")).toHaveAttribute(
+      "data-phase",
+      "checked",
+    );
+    await expect(page.locator(".tool-trip .tool-verdict")).toHaveCount(0);
+    await expect(page.locator("[data-flag=journal]")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("recall-" + lang + ".png") });
+    await expect(
+      page.getByRole("button", {
+        name: { zh: "发送", en: "Send", ja: "送信" }[lang],
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.locator("[data-flag=journal]")).toHaveCount(0);
+  });
+}
+
+test("Pi can retrieve a pinned entry without creating a keepsake", async ({
+  page,
+}) => {
+  const meeting = new IsolatedMeeting();
+  try {
+    const profile = { legacy: true, searchQuery: "船票" };
+    await meeting.attach(page, profile);
+    const saved = await meeting.call(
+      "/api/memories",
+      "POST",
+      { content: "两张星期六的船票。", pinned: true },
+      profile,
+    );
+    expect(saved.status).toBe(201);
+    await bootChat(page);
+    const receipt = page.waitForResponse("**/api/meeting/presentation");
+    await send(page);
+    await expect(page.locator(".chat-status")).toHaveText("翻过记录了");
+    await expect(page.locator("[data-bookmark=found]")).toBeVisible();
+    expect((await (await receipt).json()).newMarks ?? []).toEqual([]);
+    await expect(page.locator("[data-flag]")).toHaveCount(0);
+    await page.locator("[data-intro=chat-back]").click();
+    await bootChat(page);
+    await expect(page.locator("[data-flag]")).toHaveCount(0);
+    await page.locator(".phone-toggle").click();
+    await page.locator("[data-app=notebook]").click();
+    await expect(page.locator(".phone-notes")).toContainText("星期六的船票");
+    await expect(page.locator(".shared-moments")).toHaveCount(0);
+  } finally {
+    await meeting.close(page);
+  }
 });

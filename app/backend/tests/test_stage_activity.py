@@ -67,26 +67,26 @@ def acknowledge(client, owner, events, outcome="completed"):
     })
 
 
-def test_pi_recall_is_live_but_the_first_mark_is_bound_to_the_display_receipt(client, monkeypatch):
+def test_even_a_top_pinned_result_is_only_a_read(client, monkeypatch):
     owner, marks = enter(client)
     assert marks == []
     memory.add_memory(PRIVATE, pinned=True)
     frames = invoke(client, owner, monkeypatch, "memory_search", {"query":PRIVATE})
-    assert frames[:2] == [stage.activity("recall", "started"), stage.activity("recall", "found")]
+    assert frames[:2] == [stage.activity("recall", "started"), stage.activity("recall", "checked")]
     assert frames[2]["t"] == "sentence" and frames[2]["recalledPin"]
     assert stage.souvenirs() == []
     assert "stageProof" not in client.get("/api/meeting").text
     assert acknowledge(client, {**owner,"leaseId":"invalid"}, frames).status_code == 409
     assert stage.souvenirs() == []
     result = acknowledge(client, owner, frames)
-    assert result.status_code == 200 and result.json()["newMarks"] == ["journal"]
+    assert result.status_code == 200 and not result.json().get("newMarks")
     assert acknowledge(client, owner, frames).status_code == 409
-    assert stage.souvenirs() == ["journal"]
+    assert stage.souvenirs() == []
     assert client.post("/api/meeting/leave", json=owner).is_success
     owner, marks = enter(client)
-    assert marks == ["journal"]
+    assert marks == []
     again = invoke(client, owner, monkeypatch, "memory_search", {"query":PRIVATE})
-    assert acknowledge(client, owner, again).json()["newMarks"] == []
+    assert not acknowledge(client, owner, again).json().get("newMarks")
     history = client.get("/api/life/history")
     assert history.is_success and "tool_activity" not in history.text and PRIVATE not in history.text
 
@@ -104,8 +104,7 @@ def test_memory_write_has_no_visible_stamp_until_the_note_is_visible(client, mon
 @pytest.mark.parametrize("outcome", ["discarded","stopped"])
 def test_hidden_or_retired_presentation_cannot_award_anything(client, monkeypatch, outcome):
     owner, _ = enter(client)
-    memory.add_memory(PRIVATE)
-    frames = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    frames = invoke(client, owner, monkeypatch, "memory_add", {"content": PRIVATE})
     assert acknowledge(client, owner, frames, outcome).is_success
     assert stage.souvenirs() == []
     assert client.post("/api/meeting/leave", json=owner).is_success
@@ -185,7 +184,7 @@ def test_observations_record_only_the_family(kind, name):
 def test_a_restored_profile_can_only_supply_known_categories():
     for value, expected in [("bad",[]), ('["tune","tune","foreign",{}]',["tune"]),('{"play":true}',[])]:
         with db.tx() as conn:
-            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",("room.firsts.v1",value))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",("room.firsts.v2",value))
         assert stage.souvenirs() == expected
 
 
@@ -296,8 +295,7 @@ def test_only_this_visit_can_stamp_the_game_flag(action, data, earned):
 def test_backup_restores_only_the_marks_earned_in_that_profile(client, monkeypatch):
     # Restoring retires both the old lease and any unconfirmed presentation.
     owner, _ = enter(client)
-    memory.add_memory(PRIVATE)
-    frames = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    frames = invoke(client, owner, monkeypatch, "memory_add", {"content": PRIVATE})
     assert acknowledge(client, owner, frames).json()["newMarks"] == ["journal"]
     archive = client.get("/api/data/export")
     assert archive.status_code == 200
@@ -308,3 +306,53 @@ def test_backup_restores_only_the_marks_earned_in_that_profile(client, monkeypat
     assert restore.status_code == 200
     assert acknowledge(client, owner, later).status_code == 409
     assert enter(client)[1] == ["journal"]
+
+
+@pytest.mark.parametrize("name, entries", [
+    ("memory_search", [{"id": str(i), "content": PRIVATE} for i in range(5)]),
+    ("history_read", {"messages": [{"text": PRIVATE}]}),
+])
+def test_candidates_are_not_evidence_of_a_correct_answer(name, entries):
+    proof = stage.Proof()
+    phase = stage.outcome(proof, name, "recall", entries, changed=False, mcp_ok=None)
+    assert phase == "checked"
+    assert not proof.marks and not proof.wrote_note
+
+
+def test_a_real_edit_counts_only_once_after_the_visible_reply(client, monkeypatch):
+    owner, _ = enter(client)
+    note = memory.add_memory("The test begins on Sunday.")
+    frames = invoke(client, owner, monkeypatch, "memory_update", {"id": note["id"], "content": PRIVATE})
+    assert frames[1] == stage.activity("note", "pending")
+    assert not stage.souvenirs()
+    assert acknowledge(client, owner, frames).json()["newMarks"] == ["journal"]
+    assert memory.list_memories()[0]["content"] == PRIVATE
+    assert client.post("/api/meeting/leave", json=owner).is_success
+    owner, marks = enter(client)
+    assert marks == ["journal"]
+    frames = invoke(client, owner, monkeypatch, "memory_add", {"content": "我们一起坐船去看海。"})
+    assert acknowledge(client, owner, frames).json()["newMarks"] == []
+
+
+def test_legacy_read_only_badge_does_not_claim_a_write(client, monkeypatch):
+    owner, _ = enter(client)
+    memory.add_memory(PRIVATE, pinned=True)
+    frames = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    assert acknowledge(client, owner, frames).is_success
+    with db.tx() as conn:
+        conn.execute("DELETE FROM meta WHERE key='room.firsts.v2'")
+        conn.execute("INSERT OR REPLACE INTO meta VALUES('room.firsts.v1', ?)", ('["journal","play"]',))
+    assert stage.souvenirs() == ["play"]
+    written = invoke(client, owner, monkeypatch, "memory_add", {"content": "Please save my boat reservation."})
+    assert acknowledge(client, owner, written).json()["newMarks"] == ["journal"]
+    assert stage.souvenirs() == ["journal","play"]
+
+
+def test_legacy_visible_writes_keep_their_stamp_without_replaying_it(client, monkeypatch):
+    owner, _ = enter(client)
+    written = invoke(client, owner, monkeypatch, "memory_add", {"content": PRIVATE})
+    assert acknowledge(client, owner, written).is_success
+    with db.tx() as conn:
+        conn.execute("DELETE FROM meta WHERE key='room.firsts.v2'")
+        conn.execute("INSERT OR REPLACE INTO meta VALUES('room.firsts.v1', ?)", ('["journal","play"]',))
+    assert stage.souvenirs() == ["journal","play"]

@@ -77,7 +77,7 @@ test('first gesture, phone and local memory cues follow real gameplay events', a
     await input.fill('还记得坐轮渡吗？');
     await input.press('Enter');
     await expect.poll(played).toContain('warm-send.wav');
-    await expect(page.getByRole('img', {name:'检索到置顶记忆'})).toBeVisible();
+    await expect(page.getByRole('img', {name:'翻过置顶记忆'})).toBeVisible();
     await expect.poll(played).toContain('warm-memory-recall.wav');
     const all = await played();
     for (const cue of ['heart', 'clock', 'send', 'memory-save', 'memory-recall']) {

@@ -119,7 +119,7 @@ test('a real Pi search finds a pin in the next meeting without reloading the not
     await input.press('Enter');
     expect(await (await reply).text()).not.toContain(note.content);
     await expect(page.locator('.subtitle')).toHaveText('周六见。');
-    const found=page.getByRole('img',{name:'检索到置顶记忆'});
+    const found=page.getByRole('img',{name:'翻过置顶记忆'});
     await expect(found).toBeVisible();
     await expect(found).toHaveCSS('animation-name','none');
     expect((await found.boundingBox())!.y).toBe((await page.locator('.dialog-box').boundingBox())!.y);

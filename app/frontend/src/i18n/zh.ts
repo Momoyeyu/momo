@@ -451,7 +451,7 @@ export const zh = {
       play: "在看游戏…",
     },
     result: {
-      found: "找到记录了",
+      checked: "翻过记录了",
       empty: "没找到记录",
       changed: "设置已更新",
       returned: "收到结果了",
@@ -460,7 +460,7 @@ export const zh = {
       failed: "这次没能完成",
     },
     first: {
-      journal: "一起整理过记忆",
+      journal: "一起记下过点滴",
       tune: "一起调整过设置",
       sight: "一起看过屏幕",
       tools: "一起用过扩展工具",
@@ -672,7 +672,7 @@ export const zh = {
     duplicate: "已有一条相同的记忆。",
     pin: "置顶",
     bookmarkSaved: "已置顶记忆",
-    bookmarkFound: "检索到置顶记忆",
+    bookmarkFound: "翻过置顶记忆",
     pinTip: "momo 可以查找置顶的记忆。只有你能修改或删除它们。",
     newTitle: "添加记忆",
     searchPh: "搜索记忆…",

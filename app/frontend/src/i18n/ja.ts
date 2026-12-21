@@ -450,7 +450,7 @@ export const ja: Dict = {
       play: "ゲームを確認中…",
     },
     result: {
-      found: "記録が見つかりました",
+      checked: "記録を確認",
       empty: "記録が見つかりません",
       changed: "設定を更新しました",
       returned: "結果が届きました",
@@ -459,7 +459,7 @@ export const ja: Dict = {
       failed: "完了できませんでした",
     },
     first: {
-      journal: "一緒に記憶を振り返った",
+      journal: "一緒にメモを残した",
       tune: "一緒に設定を変えた",
       sight: "一緒に画面を見た",
       tools: "連携したツールを使った",
@@ -671,7 +671,7 @@ export const ja: Dict = {
     duplicate: "同じ記憶がすでにあります。",
     pin: "固定",
     bookmarkSaved: "記憶を固定しました",
-    bookmarkFound: "固定した記憶が見つかりました",
+    bookmarkFound: "固定したメモを確認",
     pinTip: "固定した記憶は momo が検索できます。編集・削除できるのはあなただけです。",
     newTitle: "記憶を追加",
     searchPh: "記憶を検索…",
