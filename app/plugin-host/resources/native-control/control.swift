@@ -444,22 +444,36 @@ func turnProgress(elapsed:Int,duration:Int)->Double {
 func playPulse(_ pulse:GamePulse,_ driver:GameDriver)->String? {
  var held=[CGKeyCode]()
  defer {for key in held.reversed() {driver.up(key)}}
- var start=driver.now, previous=start
- var emittedX=0,emittedY=0
- for key in pulse.keys {
+ // Several Java clients lose the jump when both keys arrive in the same
+ // input sample. Lead with movement while keeping the original deadline.
+ let step=12, jumpHold=96
+ let lead=pulse.movement == nil ? 0 : min(60,max(step,pulse.duration-jumpHold))
+ var jumpAt:Int?=pulse.jump ? lead : nil
+ var releaseAt:Int?
+ if let key=pulse.movement {
   if let reason=driver.blocked() {return reason}
-  if !held.isEmpty && driver.now-start>=80_000_000 {return "GAME_INPUT_INTERRUPTED"}
   guard driver.down(key) else {return "EVENT_FAILED"}
   held.append(key)
-  if held.count==1 {start=driver.now;previous=start}
  }
+ let start=driver.now
+ var previous=start, emittedX=0,emittedY=0
  while true {
   if let reason=driver.blocked() {return reason}
   let now=driver.now
   guard now>=previous,now-previous<=80_000_000 else {return "GAME_INPUT_INTERRUPTED"}
   previous=now
   let elapsed=min(pulse.duration,Int((now-start)/1_000_000))
-  if elapsed>=60,held.last==49 {driver.up(held.removeLast())}
+  if let due=jumpAt,elapsed>=due {
+   guard elapsed<pulse.duration else {return "GAME_INPUT_INTERRUPTED"}
+   guard driver.down(49) else {return "EVENT_FAILED"}
+   held.append(49)
+   jumpAt=nil
+   releaseAt=min(pulse.duration,elapsed+jumpHold)
+  }
+  if let due=releaseAt,elapsed>=due {
+   driver.up(held.removeLast())
+   releaseAt=nil
+  }
   // Round cumulative displacement, so missed frames or tiny negative deltas
   // cannot drop part of a turn or introduce drift at the end of the move.
   let progress=turnProgress(elapsed:elapsed,duration:pulse.duration)
@@ -469,7 +483,8 @@ func playPulse(_ pulse:GamePulse,_ driver:GameDriver)->String? {
    emittedX=x;emittedY=y
   }
   if elapsed>=pulse.duration {return nil}
-  driver.wait(min(12,pulse.duration-elapsed))
+  let next=jumpAt ?? releaseAt ?? pulse.duration
+  driver.wait(min(step,next-elapsed))
  }
 }
 

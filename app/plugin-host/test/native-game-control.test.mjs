@@ -71,6 +71,7 @@ final class Mock:GameDriver {
  var clock:UInt64=0
  var now:UInt64 {lease==nil ? clock:DispatchTime.now().uptimeNanoseconds}
  var events=[String]()
+ var times=[UInt64]()
  var sumX=0,sumY=0,stalled=false
  var fault:String?=nil
  var failureAt:UInt64=0
@@ -81,11 +82,12 @@ final class Mock:GameDriver {
  }
  func down(_ key:CGKeyCode)->Bool {
   if key==49 && failSecond {return false}
+  times.append(clock/1_000_000)
   events.append("down"+String(key))
   if key==49 && lease != nil {message("ARMED")}
   return true
  }
- func up(_ key:CGKeyCode) {events.append("up"+String(key))}
+ func up(_ key:CGKeyCode) {times.append(clock/1_000_000);events.append("up"+String(key))}
  func look(_ x:Int,_ y:Int)->Bool {sumX+=x;sumY+=y;return !failLook}
  func wait(_ ms:Int) {
   if let lease {if !lease.open(ms){lease.stop()}}
@@ -196,18 +198,40 @@ for duration in [80,81,280,499,900] {
 let happy=Mock()
 precondition(playPulse(pulse,happy)==nil && happy.sumX==120 && happy.sumY == -67)
 precondition(happy.events==["down13","down49","up49","up13"] && happy.clock==900000000)
+precondition(happy.times == [0,60,156,900])
+for duration in [80,81,100,120,156,280,689,900] {
+ var cmd=row
+ cmd["durationMs"]=duration
+ let motion=GamePulse(cmd)!
+ let driver=Mock()
+ precondition(playPulse(motion,driver)==nil && driver.events==happy.events)
+ let times=driver.times.map(Int.init)
+ precondition(times[0]==0 && (12...60).contains(times[1]) && times[3]==duration)
+ precondition((60...96).contains(times[2]-times[1]))
+ precondition(driver.sumX==120 && driver.sumY == -67)
+ cmd["movement"]="none"
+ let stationary=Mock()
+ precondition(playPulse(GamePulse(cmd)!,stationary)==nil)
+ precondition(stationary.events==["down49","up49"])
+ precondition(stationary.times == [0,UInt64(min(duration,96))])
+}
 for failure in ["GAME_INPUT_INTERRUPTED","TARGET_MOVED","TARGET_GONE","INPUT_PERMISSION_REQUIRED","TARGET_NOT_FOREGROUND","GAME_CURSOR_UNLOCKED"] {
  let refusal=Mock();refusal.fault=failure
  precondition(playPulse(pulse,refusal)==failure && refusal.events.isEmpty)
  let mock=Mock();mock.failureAt=24_000_000;mock.fault=failure
- precondition(playPulse(pulse,mock)==failure && mock.events==happy.events)
+ precondition(playPulse(pulse,mock)==failure && mock.events==["down13","up13"])
+ let both=Mock();both.failureAt=72_000_000;both.fault=failure
+ precondition(playPulse(pulse,both)==failure && both.events==happy.events)
+ let released=Mock();released.failureAt=168_000_000;released.fault=failure
+ precondition(playPulse(pulse,released)==failure && released.events==happy.events)
+ precondition(released.times == [0,60,156,168])
 }
 let failed=Mock();failed.failSecond=true
 precondition(playPulse(pulse,failed)=="EVENT_FAILED" && failed.events==["down13","up13"])
 let interrupted=Mock();interrupted.stalled=true
-precondition(playPulse(pulse,interrupted)=="GAME_INPUT_INTERRUPTED" && interrupted.events==happy.events)
+precondition(playPulse(pulse,interrupted)=="GAME_INPUT_INTERRUPTED" && interrupted.events==["down13","up13"])
 let camera=Mock();camera.failLook=true
-precondition(playPulse(pulse,camera)=="EVENT_FAILED" && camera.events==happy.events)
+precondition(playPulse(pulse,camera)=="EVENT_FAILED" && camera.events==["down13","up13"])
 var delivered=[CGKeyCode](),pending:[UInt8]=[141,177,113,77]
 gameWatch(pulse,receive:{_ in pending.isEmpty ? nil:pending.removeFirst()},release:{delivered.append($0)})
 precondition(delivered.isEmpty)
