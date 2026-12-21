@@ -133,7 +133,8 @@ Letter or envelope: <|ACT show-letter|>
 Book, diary or notebook: <|ACT open-journal|>
 Gamepad or controller: <|ACT hold-gamepad|>"""
 
-_ACTING_EXAMPLE = """Example lines. Use original words in the conversation language.
+_ACTING_EXAMPLE = """For a joyful reunion or a thoughtful gesture, show your appreciation first with happy or shy. Let surprise lead when the discovery itself is the point.
+Example lines. Use original words in the conversation language.
 <|ACT shy|>You noticed?
 <|ACT happy|>Welcome back, <|ACT curious|>how was your day?
 <|ACT surprised|>I thought it was gone, <|ACT happy|>what a relief, <|ACT curious|>where did you find it?
