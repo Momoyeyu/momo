@@ -12,6 +12,40 @@ prepare = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prepare)
 
 
+class MacSdk(unittest.TestCase):
+    def test_incompatible_sdk_retries_with_the_command_line_tools_alias(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            selected = str(root / "SDKs" / "newer.sdk")
+            fallback = root / "SDKs" / "MacOSX.sdk"
+            fallback.mkdir(parents=True)
+            error = "this SDK is not supported by the compiler"
+            failed = subprocess.CompletedProcess(["swiftc"], 1, stderr=error)
+            with patch.object(prepare.subprocess, "check_output", side_effect=[selected, temp]), \
+                 patch.object(prepare.subprocess, "run", return_value=failed) as run:
+                prepare.build_native_control(Path("input.swift"), Path("output"), "arm64")
+            first, second = run.call_args_list
+            self.assertEqual(first.args[0][2], selected)
+            self.assertEqual(second.args[0][2], str(fallback))
+            self.assertEqual(first.args[0][3:], second.args[0][3:])
+            self.assertTrue(second.kwargs["check"])
+
+    def test_source_errors_and_warnings_do_not_switch_the_sdk(self):
+        for status in (0, 1):
+            result = subprocess.CompletedProcess(["swiftc"], status, stderr="diagnostic")
+            with self.subTest(status=status), patch.object(prepare.sys, "stderr") as stderr, \
+                 patch.object(prepare.subprocess, "check_output", return_value="/SDKs/selected.sdk") as sdk, \
+                 patch.object(prepare.subprocess, "run", return_value=result) as run:
+                if status:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        prepare.build_native_control(Path("input.swift"), Path("output"), "arm64")
+                else:
+                    prepare.build_native_control(Path("input.swift"), Path("output"), "arm64")
+                self.assertEqual(run.call_count, 1)
+                sdk.assert_called_once_with(["xcrun", "--show-sdk-path"], text=True)
+                stderr.write.assert_called_once_with("diagnostic")
+
+
 class CoreResources(unittest.TestCase):
     def test_legacy_qq_preparation_uses_the_build_machine_and_only_publishes_qualified_resources(self):
         spec = importlib.util.spec_from_file_location('qq', Path(__file__).with_name('prepare-qq-bundle.py'))

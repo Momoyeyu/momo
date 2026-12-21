@@ -40,6 +40,23 @@ def prepare_host(package, destination, npm):
         staging.rename(destination)
 
 
+def build_native_control(source: Path, output: Path, arch: str):
+    """Retry only SDK/compiler mismatches when Command Line Tools has a different default."""
+    sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+    args = ['-target', f'{arch}-apple-macos14.0', str(source), '-o', str(output)]
+    build = subprocess.run(['swiftc', '-sdk', sdk, *args], stderr=subprocess.PIPE, text=True)
+    if build.returncode and 'this SDK is not supported by the compiler' in build.stderr:
+        # /usr/bin/python3 can inherit a newer SDKROOT than its own toolchain.
+        developer = subprocess.check_output(['xcode-select', '-p'], text=True).strip()
+        fallback = Path(developer) / 'SDKs' / 'MacOSX.sdk'
+        if fallback.is_dir() and fallback.resolve() != Path(sdk).resolve():
+            print(f'Swift rejected {sdk}. Retrying with {fallback}.', file=sys.stderr)
+            subprocess.run(['swiftc', '-sdk', str(fallback), *args], check=True)
+            return
+    sys.stderr.write(build.stderr)
+    build.check_returncode()
+
+
 def main():
     resources = ROOT / 'resources'
     resources.mkdir(exist_ok=True)
@@ -60,11 +77,7 @@ def main():
     arch = platform.machine().lower()
     if arch not in ('arm64', 'x86_64'):
         raise SystemExit('Unsupported macOS architecture')
-    sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
-    subprocess.run([
-        'swiftc', '-sdk', sdk, '-target', f'{arch}-apple-macos14.0',
-        str(host / 'resources/native-control/control.swift'), '-o', str(helpers / 'momo-native-control'),
-    ], check=True)
+    build_native_control(host / 'resources/native-control/control.swift', helpers / 'momo-native-control', arch)
     print('Prepared Pi, plugin host and native helper for Electron')
 
 
