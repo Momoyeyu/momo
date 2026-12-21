@@ -19,6 +19,7 @@
     "build": "pnpm build:shell && electron-forge make",
     "build:macos": "pnpm build",
     "test:native": "node desktop/test/native-smoke.mjs",
+    "test:stage": "node desktop/test/stage-smoke.mjs",
     "test:voice": "node desktop/test/voice-smoke.mjs",
     "format": "prettier --write desktop core contracts forge.config.cjs",
     "format:check": "prettier --check desktop core contracts forge.config.cjs"

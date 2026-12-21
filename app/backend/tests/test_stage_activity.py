@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.api import chat, meeting, onboarding
+from app.api import archive as archive_api, chat, meeting, onboarding
 from app.core import db, mcp, state
 from app.services import coordinator, intro, llm, memory, stage_activity as stage
 
@@ -22,7 +22,7 @@ def tool(name, arguments):
 @pytest.fixture
 def client(monkeypatch):
     core = coordinator.Coordinator()
-    for module in (main, chat, meeting, onboarding, coordinator):
+    for module in (main, archive_api, chat, meeting, onboarding, coordinator):
         monkeypatch.setattr(module, "runtime", core)
     config = state.load()
     config["settings"]["llm"] = {"url": "https://example.test", "key": "synthetic", "model": "test"}
@@ -291,3 +291,20 @@ def test_only_this_visit_can_stamp_the_game_flag(action, data, earned):
     proof = stage.Proof()
     stage.outcome(proof, "minecraft_action", "play", data, changed=False, mcp_ok=None, game_action=action)
     assert proof.marks == ({"play"} if earned else set())
+
+
+def test_backup_restores_only_the_marks_earned_in_that_profile(client, monkeypatch):
+    # Restoring retires both the old lease and any unconfirmed presentation.
+    owner, _ = enter(client)
+    memory.add_memory(PRIVATE)
+    frames = invoke(client, owner, monkeypatch, "memory_search", {"query": PRIVATE})
+    assert acknowledge(client, owner, frames).json()["newMarks"] == ["journal"]
+    archive = client.get("/api/data/export")
+    assert archive.status_code == 200
+    later = invoke(client, owner, monkeypatch, "settings_update", {"avatarId": "momo-k2"})
+    assert acknowledge(client, owner, later).json()["newMarks"] == ["tune"]
+    assert stage.souvenirs() == ["journal", "tune"]
+    restore = client.post("/api/data/import", content=archive.content, headers={"content-type":"application/zip"})
+    assert restore.status_code == 200
+    assert acknowledge(client, owner, later).status_code == 409
+    assert enter(client)[1] == ["journal"]
