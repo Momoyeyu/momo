@@ -32,9 +32,10 @@ MAX_CONTENT_LEN = 500
 DUP_JACCARD = 0.85
 COARSE_TOP = 15
 FINAL_TOP = 5
-# E5 cosine scores cluster closely: recency is a small tie preference.
-W_SEMANTIC = 0.95
-W_RECENCY = 0.05
+# Distances for the bundled E5 model. Pins can break a near tie or fill
+# one marginal slot. The first four stay relevant even with many pins.
+PIN_TIE = 0.001
+PIN_MARGIN = 0.015
 
 
 class MemoryError(Exception):
@@ -307,11 +308,29 @@ def search_memories(query: str) -> list[MemoryRef]:
     注意 `is not None` 判断：语义分支返回空列表是**有效结果**，不再降级。
     """
     query = (query or "").strip()
-    candidates = _audience_rows()
-    if not query or not candidates:
+    audience = _audience.get()
+    if not query:
         return []
-    ranked = semantic_rank(query, candidates)
-    results = ranked if ranked is not None else lexical_rank(query, candidates)
+    connection = db.conn()
+    if not memories.has_visible(audience):
+        return []
+    # Inference may overlap an edit, a restore, or an audience change. Take
+    # the candidate snapshot afterwards, also on the lexical fallback path.
+    query_vec = embed.embed(query, embedding_config())
+    with db._lock:
+        if db._conn is not connection:
+            return []
+        hits = _neighbours(query_vec, audience)
+        candidates = (
+            _audience_rows() if hits is None
+            else memories.visible_subset(audience, [mid for mid, _ in hits])
+        )
+    if hits is None:
+        # Never enter the scheduler while holding the database lock.
+        schedule_index()
+        results = lexical_rank(query, candidates)
+    else:
+        results = rank_neighbours(hits, candidates)
     receipt = _pin_search.get()
     if receipt is not None and results and _audience.get() == "owner":
         # Only the top match counts. A pin merely present in the prompt
@@ -461,47 +480,39 @@ def embedding_config() -> dict[str, Any]:
     return {"kind": "local"}
 
 
-def semantic_rank(query: str, candidates: list[Memory]) -> list[MemoryRef] | None:
-    """语义召回：cosine KNN 粗排 top-15 → 0.95·cosine + 0.05·recency 精排 top-5。
-
-    recency = 候选序号(1-based)/总数（越新分越高）。
-    embedding 未配置/不可达，或 vec 表不可用 → None（调用方降级词面）。
-    """
-    cfg = embedding_config()
-    query_vec = embed.embed(query, cfg)
+def _neighbours(query_vec, audience: str) -> list[tuple[str, float]] | None:
+    """Call under the same database lock as the visible candidate snapshot."""
     if query_vec is None:
-        schedule_index()
         return None
     try:
-        with db._lock:
-            if not vectors.ensure(len(query_vec), embed.MODEL_ID):
-                return None
-            missing = bool(vectors.missing(1))
-            if not missing:
-                if _audience.get() != "owner" or memories.all_rows() != candidates:
-                    return None
-                hits = vectors.knn(query_vec, min(COARSE_TOP, len(candidates)))
-        # Never enter the scheduler while holding the database lock.
-        if missing:
-            schedule_index()
+        if not vectors.ensure(len(query_vec), embed.MODEL_ID) or vectors.missing(1, audience=audience):
             return None
+        return vectors.knn(query_vec, COARSE_TOP, audience=audience)
     except Exception:
-        schedule_index()
+        # Missing extension or unreadable index: lexical recall remains usable.
         return None
-    order = {m["id"]: i for i, m in enumerate(candidates)}
-    content_of = {m["id"]: m["content"] for m in candidates}
-    scored = [
-        (
-            W_SEMANTIC * (1.0 - dist)
-            + W_RECENCY * ((order[mid] + 1) / len(candidates)),
-            mid,
-        )
-        for mid, dist in hits
-        if mid in order
-    ]
-    # 稳定排序：同分保持 KNN 的距离序
-    top = sorted(scored, key=lambda x: x[0], reverse=True)[:FINAL_TOP]
-    return [{"id": mid, "content": content_of[mid]} for _, mid in top]
+
+
+def rank_neighbours(hits: list[tuple[str, float]], candidates: list[Memory]) -> list[MemoryRef]:
+    """Rank by cosine distance. Recency breaks ties without a growing age penalty."""
+    facts = {m["id"]: m for m in candidates}
+    order = {mid: i for i, mid in enumerate(facts)}
+    ranked = sorted(
+        (distance - (PIN_TIE if facts[mid]["pinned"] else 0), -order[mid], mid)
+        for mid, distance in hits if mid in facts
+    )
+    top = ranked[:FINAL_TOP]
+    if top and not any(facts[mid]["pinned"] for _, _, mid in top):
+        # A strongly related pin just outside the shortlist can replace the
+        # weakest result only. Do not promote it to the top or mark a bookmark.
+        for item in ranked[FINAL_TOP:]:
+            distance, _, mid = item
+            if distance + PIN_TIE > top[-1][0] + PIN_MARGIN:
+                break
+            if facts[mid]["pinned"]:
+                top[-1] = item
+                break
+    return [{"id": mid, "content": facts[mid]["content"]} for _, _, mid in top]
 
 
 def lexical_rank(query: str, candidates: list[Memory]) -> list[MemoryRef]:

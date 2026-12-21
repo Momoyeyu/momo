@@ -25,6 +25,22 @@ def _row(r: sqlite3.Row) -> Memory:
     }
 
 
+def has_visible(audience: str) -> bool:
+    return bool(db.query("SELECT 1 FROM visible_memories WHERE audience=? LIMIT 1", (audience,)))
+
+
+def visible_subset(audience: str, ids: list[str]) -> list[Memory]:
+    """Fetch just the nearest neighbours in creation order for deterministic ties."""
+    if not ids:
+        return []
+    slots = ",".join("?" for _ in ids)
+    rows = db.query(
+        f"SELECT * FROM visible_memories WHERE audience=? AND id IN ({slots}) ORDER BY ordinal",
+        (audience, *ids),
+    )
+    return [_row(row) for row in rows]
+
+
 def all_rows(pinned: bool | None = None, *, audience: str | None = None) -> list[Memory]:
     conditions, params = [], []
     if audience is not None:

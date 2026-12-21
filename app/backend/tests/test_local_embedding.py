@@ -179,13 +179,13 @@ def test_search_and_external_index_schedule_do_not_reverse_locks(monkeypatch):
             if not release_external.wait(timeout=3):
                 raise TimeoutError('test coordination timed out')
         return real_conn()
-    def controlled_missing(limit=16):
+    def controlled_missing(limit=16, **kwargs):
         if threading.current_thread().name == 'semantic-search':
             start_external.set()
             if not external_at_connection.wait(timeout=3):
                 raise TimeoutError('external scheduler did not reach connection acquisition')
             release_external.set()
-        return real_missing(limit)
+        return real_missing(limit, **kwargs)
     monkeypatch.setattr(memory, '_index_lock', TimedIndexLock())
     monkeypatch.setattr(db, 'conn', observed_conn)
     monkeypatch.setattr(vectors, 'missing', controlled_missing)

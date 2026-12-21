@@ -15,12 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from app.core import embed
 from app.core.text import bigrams, jaccard
-from app.services.memory import W_SEMANTIC, W_RECENCY
+from app.services.memory import COARSE_TOP, rank_neighbours
 
 
 def main():
     fixture = json.loads((Path(__file__).resolve().parents[1] / 'tests/fixtures/embedding_recall.json').read_text())
     memories = fixture['memories']
+    facts = [{'id': str(i), 'content': text, 'pinned': False, 'createdAt': ''} for i, text in enumerate(memories)]
     start = time.perf_counter()
     first = embed.embed(memories[0], {'role': 'passage'})
     cold = time.perf_counter() - start
@@ -37,8 +38,8 @@ def main():
         semantic = np.argsort(-scores).tolist()
         lexical = sorted(range(len(memories)), key=lambda i: (jaccard(bigrams(case['query']), bigrams(memories[i])),i), reverse=True)
         lexical = [i for i in lexical if jaccard(bigrams(case['query']),bigrams(memories[i])) > 0]
-        coarse = semantic[:15]
-        final = sorted(coarse,key=lambda i:W_SEMANTIC*scores[i]+W_RECENCY*((i+1)/len(memories)),reverse=True)[:5]
+        hits = [(str(i), 1.0 - float(scores[i])) for i in semantic[:COARSE_TOP]]
+        final = [int(row['id']) for row in rank_neighbours(hits, facts)]
         expected = case['expected']
         for label, ranking in [('semantic',semantic),('lexical',lexical)]:
             stats[label+'_top1'] += expected in ranking[:1]

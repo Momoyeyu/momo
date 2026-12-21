@@ -75,12 +75,12 @@ def have_ids() -> set[str]:
     return {str(r["id"]) for r in db.query("SELECT id FROM memory_vec")}
 
 
-def knn(query_vec: list[float], k: int) -> list[tuple[str, float]]:
-    """cosine KNN 粗排；返回 [(记忆 id, cosine 距离)]，按距离升序。"""
+def knn(query_vec: list[float], k: int, *, audience: str) -> list[tuple[str, float]]:
+    """Restrict the neighbour search itself. Filtering a global top-k loses valid hits."""
     rows = db.query(
-        "SELECT id, distance FROM memory_vec"
-        " WHERE vec MATCH ? AND k = ? ORDER BY distance",
-        (json.dumps([float(x) for x in query_vec]), k),
+        "SELECT id, distance FROM memory_vec WHERE vec MATCH ? AND k = ? "
+        "AND id IN (SELECT id FROM visible_memories WHERE audience=?) ORDER BY distance",
+        (json.dumps([float(x) for x in query_vec]), k, audience),
     )
     return [(str(r["id"]), float(r["distance"])) for r in rows]
 
@@ -103,18 +103,16 @@ def drop(conn: sqlite3.Connection, mem_id: str) -> None:
         conn.execute("DELETE FROM memory_vec_sources WHERE id=?", (mem_id,))
 
 
-def missing(limit: int = 16) -> list[dict]:
-    """Compare exact source text so direct restore/import is also recoverable."""
-    return [
-        dict(r)
-        for r in db.query(
-            "SELECT m.id,m.content FROM memories m LEFT JOIN memory_vec_sources s ON m.id=s.id "
-            "LEFT JOIN memory_vec v ON m.id=v.id WHERE (s.content IS NOT m.content OR v.id IS NULL) AND "
-            + ACTIVE_SQL
-            + " LIMIT ?",
-            (limit,),
-        )
-    ]
+def missing(limit: int = 16, *, audience: str | None = None) -> list[dict]:
+    """Background fill visits all visible sources. Search waits only for its audience."""
+    scope = " AND m.audience=?" if audience is not None else ""
+    rows = db.query(
+        "SELECT m.id,m.content FROM visible_memories m LEFT JOIN memory_vec_sources s ON m.id=s.id "
+        "LEFT JOIN memory_vec v ON m.id=v.id WHERE (s.content IS NOT m.content OR v.id IS NULL)"
+        + scope + " LIMIT ?",
+        (audience, limit) if audience is not None else (limit,),
+    )
+    return [dict(r) for r in rows]
 
 
 def put_current(
