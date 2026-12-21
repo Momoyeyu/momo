@@ -43,4 +43,6 @@ Game window mode has no fixed version requirement. We verified window selection 
 
 If the game is missing from the list, check Screen Recording permission and the window title. Custom titles and some Java runtimes can prevent detection. We haven’t verified Bedrock Edition or the desktop app on other operating systems.
 
+On macOS, some Java and window library combinations failed to open the main menu when we retested 1.16.5 and 1.18.2. If `GLFW error 65548` mentions `Regular windows do not have icons`, start with the runtime recommended by your launcher for that instance. The message concerns the window icon. It does not establish that a graphics driver is outdated. momo only attaches to an open game.
+
 This guide covers the current source. Older releases may offer only the Fabric connection.
