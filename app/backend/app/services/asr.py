@@ -5,7 +5,7 @@
   音频进来先喂 VAD，检测到"说完一段"就把这段整段识别。对"用户说完一句
   → 模型开始回复"的 VN 对话节奏，这个粒度刚好够用。
 - **语言**跟随设置里的对话语言（chatLang）：SenseVoice 支持
-  auto/zh/en/ja/ko/yue，我们用 zh/en/ja（其余回落 auto）。
+  auto/zh/en/ja/ko/yue。麦克风轻纠错模式使用 auto，支持混合输入。
 - 安装资源不完整时报告错误；运行时不联网获取模型。
 - 所有会话共用一个识别器，语言切换替换该实例；最后一条会话关闭即释放。
 """
@@ -17,6 +17,8 @@ import os
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from .speech_window import SpeechWindow, mixed_tail
 
 if TYPE_CHECKING:
     import numpy as np
@@ -203,6 +205,7 @@ class AsrSession:
                 raise
             _active_sessions += 1
             self._closed = False
+        self._audio = None
         # int16 分帧残留（VAD 内部按 512 窗口处理，这里只需保证样本连续）
         self._carry = np.zeros(0, dtype=np.float32)
 
@@ -214,6 +217,7 @@ class AsrSession:
                 return
             self._closed = True
             self._vad = None
+            self._audio = None
             self._carry = self._carry[:0].copy()
             _active_sessions -= 1
             if _active_sessions == 0:
@@ -274,8 +278,16 @@ class AsrSession:
         if self._closed:
             return []
         events: list[dict[str, str]] = []
+        if self._carry.size:
+            import numpy as np
+
+            frame = np.pad(self._carry, (0, 512 - self._carry.size))
+            self._carry = self._carry[:0].copy()
+            events.extend(self._consume(frame))
         self._vad.flush()
-        events.extend(self._drain_segments())
+        if self._audio is not None:
+            events.extend(self._drain_segments())
+            self._audio.finish()
         self._speaking = False
         return events
 
@@ -283,32 +295,35 @@ class AsrSession:
 
     def _consume(self, samples: np.ndarray) -> list[dict[str, str]]:
         events: list[dict[str, str]] = []
+        if self._audio is None:
+            self._audio = SpeechWindow(int(SAMPLE_RATE * (MAX_SEGMENT_SECONDS + 2)))
         # VAD 需要定长窗口；按 window_size 切，剩余留到下一帧
         win = 512
         n = samples.size
         usable = n - (n % win)
         for start in range(0, usable, win):
-            self._vad.accept_waveform(samples[start : start + win])
+            frame = samples[start : start + win]
+            self._audio.push(frame)
+            self._vad.accept_waveform(frame)
             now = self._vad.is_speech_detected()
             if now and not self._speaking:
                 self._speaking = True
                 events.append({"type": "speech_started"})
             elif not now:
                 self._speaking = False
+            if not self._vad.empty():
+                events.extend(self._drain_segments())
         if n > usable:
-            self._carry = samples[usable:]
-        events.extend(self._drain_segments())
+            self._carry = samples[usable:].copy()
         return events
 
     def _drain_segments(self) -> list[dict[str, str]]:
-        import numpy as np
-
         out: list[dict[str, str]] = []
         while not self._vad.empty():
-            seg = self._vad.front
-            # 必须先取 samples 再 pop：pop() 会释放段内数据（实测读出来是空列表）
-            samples = np.asarray(list(seg.samples), dtype=np.float32)
+            samples = self._audio.take(self._vad.front)
             self._vad.pop()
+            if not samples.size:
+                continue
             text = self._transcribe(samples).strip()
             if text:
                 out.append({"type": "transcript", "text": text})
@@ -317,10 +332,17 @@ class AsrSession:
     def _transcribe(self, samples: np.ndarray) -> str:
         with _rec_lock:
             rec = _recognizer(self._lang)
-            stream = rec.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, samples)
-            rec.decode_stream(stream)
-            return str(stream.result.text or "")
+
+            def decode(audio):
+                stream = rec.create_stream()
+                stream.accept_waveform(SAMPLE_RATE, audio)
+                rec.decode_stream(stream)
+                return stream.result
+
+            result = decode(samples)
+            if self._lang == "auto" and self._audio is not None:
+                return mixed_tail(result, samples, SAMPLE_RATE, decode)
+            return str(result.text or "")
 
 
 def status(lang: str) -> dict[str, Any]:

@@ -10,6 +10,7 @@ import {auditionVoice} from '../../services/ttsWarmup';
 import FieldRow from '../../ui/FieldRow';
 import IconButton from '../../ui/IconButton';
 import Slider from '../../ui/Slider';
+import Switch from '../../ui/Switch';
 
 const channels = [
   {id:'voice', volume:'voiceVolume', mute:'voiceMuted', fallback:100},
@@ -94,6 +95,13 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
           }}/>
       </FieldRow>;
     })}
+    <div className="dictation-option">
+      <FieldRow label={t('settings.dictation')}>
+        <Switch title={t('settings.dictation')} on={general.asrCorrection === true}
+          onChange={asrCorrection => updateGeneral({asrCorrection})}/>
+      </FieldRow>
+      <p>{t('settings.dictationCost')}</p>
+    </div>
     <span className="probe-announcement" role="status">{failure ? t(failure.key) : ''}</span>
   </>;
 }

@@ -3,7 +3,7 @@ import {useStateRestore} from './helpers';
 test.afterEach(useStateRestore());
 for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,async({page,request},info)=>{
  await page.setViewportSize({width:1280,height:720});
- const state=await(await request.get('/api/state')).json();Object.assign(state.settings.general,{lang,voiceVolume:71,sfxVolume:43,musicVolume:29,voiceMuted:false,sfxMuted:false,musicMuted:false});
+ const state=await(await request.get('/api/state')).json();Object.assign(state.settings.general,{lang,asrCorrection:false,voiceVolume:71,sfxVolume:43,musicVolume:29,voiceMuted:false,sfxMuted:false,musicMuted:false});
  await request.put('/api/state',{data:state});
  await page.goto('/#/settings');
  await page.locator('[data-intro=tab-sound]').click();
@@ -11,7 +11,11 @@ for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,asy
  await expect.poll(()=>panel.evaluate(el=>Math.abs(el.getBoundingClientRect().top-el.parentElement!.getBoundingClientRect().top-24))).toBeLessThan(2);
  await expect(panel).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);
  const sliders=panel.locator('input[type=range]');await expect(sliders).toHaveCount(3);
- await expect(panel.getByRole('switch')).toHaveCount(0);
+ const correction=panel.getByRole('switch');
+ await expect(correction).toHaveCount(1);
+ await expect(correction).toHaveAttribute('aria-checked','false');
+ await expect(panel.locator('.dictation-option p')).toContainText(/计费|cost extra|追加料金/);
+ await correction.click();
  const mute=panel.locator('button[aria-pressed]');
  await expect(mute).toHaveCount(3);
  for(const button of await mute.all())await button.click();
@@ -23,9 +27,13 @@ for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,asy
   await expect(panel.locator('.slider-val').nth(index)).toHaveText(volume+'%');
  }
  const saved=async()=> (await(await request.get('/api/state')).json()).settings.general;
+ await expect.poll(saved).toMatchObject({asrCorrection:true});
  await expect.poll(saved).toMatchObject({voiceVolume:71,sfxVolume:43,musicVolume:29,voiceMuted:true,sfxMuted:true,musicMuted:true});
  await page.screenshot({path:info.outputPath('audio-settings-muted.png')});
  await page.reload();
+ await expect(correction).toHaveAttribute('aria-checked','true');
+ await correction.click();
+ await expect.poll(saved).toMatchObject({asrCorrection:false});
  await expect(mute.first()).toHaveAttribute('aria-pressed','true');
  await expect(sliders.first()).toHaveValue('71');
  for(const button of await mute.all())await button.click();

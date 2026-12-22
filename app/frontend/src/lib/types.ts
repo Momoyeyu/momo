@@ -75,6 +75,7 @@ export interface GeneralConfig {
   showStatus: boolean;
   /** 使用内置识别的语音输入开关。 */
   voiceInput: boolean;
+  asrCorrection?: boolean;
   /** 用户选择，独立于临时运行/挂起状态。 */
   voiceMuted?: boolean;
   microphoneEnabled?: boolean;

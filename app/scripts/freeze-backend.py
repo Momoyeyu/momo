@@ -20,6 +20,7 @@ subprocess.run([str(python), '-c', 'import av, sherpa_onnx, onnxruntime, sqlite_
 subprocess.run([str(python), '-m', 'PyInstaller', '--noconfirm', '--clean',
     '--distpath', str(app / 'resources'), '--workpath', str(app / 'target/freeze'),
     '--specpath', str(app / 'target'), '--name', 'momo-backend', '--onedir',
+    '--add-data', str(backend / 'resources/asr/licenses/python-pinyin-LICENSE') + os.pathsep + 'licenses',
     '--add-data', str(backend / 'resources/soul.md') + os.pathsep + 'resources',
     '--runtime-hook', str(app / 'scripts/hooks/windows-onnxruntime.py'),
     '--collect-all', 'sherpa_onnx', *onnx_options,

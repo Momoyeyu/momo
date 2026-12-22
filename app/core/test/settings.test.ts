@@ -195,3 +195,20 @@ test("an old SQLite profile keeps a saved built-in selection, never exposes its 
     db.close();
   }
 });
+
+test("only a boolean enables voice correction and the preference survives restart", (t) => {
+  const { service } = setup(t);
+  const original = service.open({
+    settings: { general: { voiceInput: true } },
+  });
+  assert.throws(
+    () =>
+      service.patch(original.revision, { general: { asrCorrection: "true" } }),
+    /Invalid boolean/,
+  );
+  const active = service.patch(original.revision, {
+    general: { asrCorrection: true },
+  });
+  service.close();
+  assert.deepEqual(service.open(null).state, active.state);
+});

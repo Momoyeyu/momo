@@ -53,6 +53,7 @@ it("uses only the builtin socket, and stop discards late transcription", async (
   ws.emit({type: "transcript", text: "你好"});
   expect(onTranscript).toHaveBeenCalledWith("你好");
   asr.close();
+  expect(ws.send).not.toHaveBeenCalled();
   ws.emit({type: "transcript", text: "已经停止"});
   expect(onTranscript).toHaveBeenCalledTimes(1);
   await vi.runAllTimersAsync();
@@ -112,4 +113,18 @@ it("does not open a native microphone after stop while the runtime is still conn
   await expect(next).rejects.toMatchObject({name:"AbortError"});
   expect(postRuntime).not.toHaveBeenCalled();
   expect(getRuntime).toHaveBeenCalledOnce();
+});
+
+it("delivers each final once, while allowing the same words in distinct utterances",async()=>{
+  vi.stubGlobal("WebSocket",FakeSocket);
+  vi.stubGlobal("location",{protocol:"https:",host:"example.test"});
+  const onTranscript=vi.fn();
+  const asr=createAsr({onTranscript});
+  const pending=asr.connect();
+  const socket=FakeSocket.current;
+  socket.emit({type:"ready"});
+  await pending;
+  for (const sequence of [1,1,2,1]) socket.emit({type:"transcript",text:"再来一次",sequence});
+  expect(onTranscript.mock.calls).toEqual([["再来一次"],["再来一次"]]);
+  asr.close();
 });

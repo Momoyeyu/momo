@@ -562,6 +562,8 @@ export const zh = {
     audioUnmute: "恢复{channel}",
     audioPreviewError: "试听失败，请重试。",
     showStatus: "显示对话状态",
+    dictation: "语音轻纠错",
+    dictationCost: "遇到易错词时，识别文本和候选词（含匹配的称呼）会发给对话模型，可能计费。不会发送录音。",
     voiceSetup: "设置语音服务",
     voiceNeedTts: "请先设置语音合成。",
     voiceNeedAsr: "请先设置语音识别。",

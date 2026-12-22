@@ -59,10 +59,10 @@ function generalChanges(value: unknown) {
         throw Error("Invalid language");
       }
     } else if (
-      ["voiceMuted", "musicMuted", "sfxMuted"].includes(key) &&
+      ["voiceMuted", "musicMuted", "sfxMuted", "asrCorrection"].includes(key) &&
       typeof setting !== "boolean"
     ) {
-      throw Error("Invalid mute setting");
+      throw Error("Invalid boolean setting");
     }
   }
   return changes;

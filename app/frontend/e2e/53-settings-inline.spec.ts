@@ -56,7 +56,7 @@ test('all three previews play through the inline controls', async ({page,request
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('vision verification gates the LLM switch and built-in ASR has no settings entry', async ({page,request}) => {
+test('vision verification gates the model switch and speech correction stays in Sound', async ({page,request}) => {
   let state=await (await request.get('/api/state')).json();
   state.settings.llm.vision=false;
   await page.route('**/api/state',route=>{
@@ -83,7 +83,7 @@ test('vision verification gates the LLM switch and built-in ASR has no settings 
   await expect(models.locator('.config-model-row b')).toHaveText(['LLM', 'TTS']);
   await expect(page.locator('.config-document')).not.toContainText(/ASR|SenseVoice|内置语音资源不可用/);
   await openTab(page, '声音');
-  await expect(page.locator('#config-sound').getByRole('switch')).toHaveCount(0);
+  await expect(page.locator('#config-sound').getByRole('switch', {name:'语音轻纠错'})).toHaveCount(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 

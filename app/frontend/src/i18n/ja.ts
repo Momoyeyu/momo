@@ -561,6 +561,8 @@ export const ja: Dict = {
     audioUnmute: "{channel}のミュートを解除",
     audioPreviewError: "試聴できませんでした。もう一度お試しください。",
     showStatus: "会話の状態を表示",
+    dictation: "音声入力の補正",
+    dictationCost: "聞き違いやすい語がある場合、文字起こしと候補（該当する呼び名を含む）を会話モデルに送ります。録音は送信しません。追加料金がかかることがあります。",
     voiceSetup: "音声サービスを設定",
     voiceNeedTts: "先に音声合成を設定してください。",
     voiceNeedAsr: "先に音声認識を設定してください。",

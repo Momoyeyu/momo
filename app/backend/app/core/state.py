@@ -51,6 +51,7 @@ DEFAULT_STATE: dict[str, Any] = {
             "soundPalette": "warm",
             "showStatus": True,
             "voiceInput": True,
+            "asrCorrection": False,
         },
         "llm": {"url": "", "key": "", "model": "", "thinking": False},
         "tts": {"engine": "gpt-sovits", "url": "", "key": "", "voice": "", "prompt": ""},
@@ -106,6 +107,9 @@ def normalize_state(state: dict[str, Any] | None) -> State:
         settings = merged["settings"] = copy.deepcopy(DEFAULT_STATE["settings"])
     if not isinstance(settings.get("llm"), dict):
         settings["llm"] = copy.deepcopy(DEFAULT_STATE["settings"]["llm"])
+    general = settings.get("general")
+    if isinstance(general, dict):
+        general["asrCorrection"] = general.get("asrCorrection") is True
     settings["llm"]["thinking"] = settings["llm"].get("thinking") is True
     return merged
 

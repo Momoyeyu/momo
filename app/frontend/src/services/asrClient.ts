@@ -29,6 +29,7 @@ export interface BuiltinEvent {
   type: string;
   text?: string;
   message?: string;
+  sequence?: number;
 }
 
 /** 解析内置端点下行的 JSON；非法/未知给 null（上游协议演进时静默忽略）。 */
@@ -45,6 +46,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
   if (!type) return null;
   return {
     type,
+    ...(typeof msg.sequence === "number" ? { sequence: msg.sequence } : {}),
     text: typeof msg.text === "string" ? msg.text : undefined,
     message: typeof msg.message === "string" ? msg.message : undefined,
   };
@@ -74,13 +76,14 @@ class BuiltinAsr implements AsrEngine {
     signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
       let ready = false;
+      let lastTranscript = 0;
       signal.addEventListener("abort", () => reject(signal.reason), {
         once: true,
       });
       const onMessage = (text: string) => {
         const msg = parseBuiltinEvent(text);
         if (!msg) return;
-        if (signal.aborted && msg.type !== "finalized") return;
+        if (signal.aborted) return;
         switch (msg.type) {
           case "ready":
             ready = true;
@@ -90,15 +93,12 @@ class BuiltinAsr implements AsrEngine {
             this.events.onSpeechStarted?.();
             break;
           case "transcript":
-            if (msg.text) this.events.onTranscript?.(msg.text);
-            break;
-          case "finalized":
-            // finalize 的应答：可以安全关闭
-            try {
-              channel.close();
-            } catch {
-              // 已关闭
+            if (!ready || !msg.text?.trim()) break;
+            if (msg.sequence !== undefined) {
+              if (!Number.isSafeInteger(msg.sequence) || msg.sequence <= lastTranscript) break;
+              lastTranscript = msg.sequence;
             }
+            this.events.onTranscript?.(msg.text);
             break;
           case "error":
             this.events.onError?.(
@@ -138,19 +138,14 @@ class BuiltinAsr implements AsrEngine {
     this.channel = undefined;
     this.attempt?.abort();
     this.attempt = undefined;
-    if (!channel) return;
-    // Allow the recognizer to flush VAD before releasing the channel.
-    try {
-      channel.finalize();
-    } finally {
-      setTimeout(() => channel.close(), 400);
-    }
+    // Stop is a cancellation. Flushing after this point could start a billed
+    // spelling request for a transcript the player explicitly discarded.
+    channel?.close();
   }
 }
 
 interface AudioChannel {
   send(bytes: Uint8Array): void;
-  finalize(): void;
   close(): void;
 }
 
@@ -177,11 +172,6 @@ function browserMicrophone(
     send(bytes) {
       if (socket.readyState === WebSocket.OPEN)
         socket.send(bytes as Uint8Array<ArrayBuffer>);
-    },
-    finalize() {
-      if (socket.readyState === WebSocket.OPEN)
-        socket.send(JSON.stringify({ type: "finalize" }));
-      else socket.close(1000);
     },
     close() {
       socket.close(1000);

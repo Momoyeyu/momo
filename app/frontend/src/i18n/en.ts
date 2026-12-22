@@ -561,6 +561,8 @@ export const en: Dict = {
     audioUnmute: "Unmute {channel}",
     audioPreviewError: "Couldn’t play the preview. Try again.",
     showStatus: "Show chat status",
+    dictation: "Voice corrections",
+    dictationCost: "For uncertain words, the chat model receives the transcript and suggested spellings, including matching names. Audio stays local. Usage may cost extra.",
     voiceSetup: "Set up speech",
     voiceNeedTts: "Set up speech synthesis first.",
     voiceNeedAsr: "Set up speech recognition first.",

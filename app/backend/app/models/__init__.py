@@ -73,6 +73,7 @@ class GeneralSettings(TypedDict):
     soundPalette: NotRequired[Literal["warm", "glass"]]
     showStatus: bool
     voiceInput: bool
+    asrCorrection: NotRequired[bool]
 
 
 class Settings(TypedDict):

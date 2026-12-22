@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
     soundPalette: "warm",
     showStatus: true,
     voiceInput: true,
+    asrCorrection: false,
     voiceMuted: false,
     microphoneEnabled: false,
     chatCloseUp: true,
@@ -84,7 +85,7 @@ export function normalize(parsed: Partial<PersistedState>): PersistedState {
   const s = parsed.settings;
   return {
     settings: {
-      general: { ...d.general, ...s?.general },
+      general: { ...d.general, ...s?.general, asrCorrection: s?.general?.asrCorrection === true },
       llm: { ...d.llm, ...s?.llm, thinking: s?.llm?.thinking === true },
       tts: { ...d.tts, ...s?.tts },
       extensions: normalizeExtensions(s?.extensions),
