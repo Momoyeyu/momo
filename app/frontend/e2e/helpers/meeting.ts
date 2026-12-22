@@ -75,6 +75,10 @@ export class IsolatedMeeting {
   }
 
   async attach(page: Page, options: Profile = {}) {
+    // Python waits for its first request before loading the disposable profile.
+    // Complete that handshake before starting any renderer timing assertions.
+    const ready = await this.call('/api/health', 'GET', undefined, options);
+    if (ready.status !== 200) throw new Error('Isolated meeting worker failed its ready check');
     await page.route('**/api/**', async route => {
       const req = route.request();
       const { pathname, search } = new URL(req.url());
