@@ -77,6 +77,8 @@ if not request.get('real'):
         saved = next((r['content'] for r in db.query('SELECT content FROM memories')), '')
         text = ('小星，我记住啦。你现在想聊什么？' if saved else '没关系，我们先聊聊吧。')
         if request.get('intro'):
+            if saved and request.get('greetingFailure'):
+                raise llm.LlmError('llm timeout')
             language = state.section('general')['lang']
             text = {
                 'zh': '你好呀，小星。' if saved else '那给我一个喜欢的昵称好吗？',

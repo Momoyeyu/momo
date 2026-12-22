@@ -12,6 +12,8 @@ Four letters are tucked into the paper heart on the title screen. They spell mom
 4. Go back to the title screen and choose **Start**. Tell momo what to call you. A nickname is fine, and you can change it later.
 5. Follow the guide to **Settings → Data**. Check the new memory, pin it and select **Continue**. Return to the title screen, dismiss the message and choose **Start** again to chat freely.
 
+If the guide points to **Settings**, momo has saved your nickname even if she hasn’t replied. Go ahead and pin the note. If the note was deleted, the guide will ask you to tell her again.
+
 Your chat provider processes what you send to momo. Check its terms and pricing before you begin. If the connection fails, check the URL, key and spelling of the model name, including capitalization.
 
 You can pick up the conversation after visiting Settings or History. Going back to the title screen ends the current activity. **Quit** saves pending settings and closes the game and the background processes it started. You can quit during setup too.

@@ -85,11 +85,14 @@ export default function MemoryPanel() {
 
   // 检索 + 按创建时间倒序（命中集分页，越界钳回末页）
   const shown = useMemo<Memory[]>(() => {
+    // The first-run focus trap only allows this note's pin. It must stay
+    // reachable even if another entry sorts first in a restored notebook.
+    if (guidedName) return memories.filter(item => item.id === guidedName);
     const q = query.trim().toLowerCase();
     return memories
       .filter((m) => !q || m.content.toLowerCase().includes(q))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [memories, query]);
+  }, [memories, query, guidedName]);
   const pg = clampPage(page, shown.length, PAGE_SIZE);
   const shownSlice = shown.slice(
     pg.page * PAGE_SIZE,
@@ -222,9 +225,13 @@ export default function MemoryPanel() {
       </div>
       <div className="col-grow" aria-busy={pending || status === "loading"}>
         {writeError && !adding && !editingId && <p className="memory-error" role="alert">{writeError}</p>}
-        {status === "failed"
+        {(guidedName ? !shown.length && status !== "loading" : status === "failed")
           ? <BlankPage kind="error" title={t("memory.readFailed")}
-              action={<Button size="sm" variant="ghost" onClick={()=>void refresh()}>{t("meeting.reload")}</Button>}/>
+              action={<Button size="sm" variant="ghost" data-intro={guidedName ? "name-reload" : undefined}
+                onClick={() => {
+                  if (guidedName) void refreshIntro();
+                  void refresh();
+                }}>{t("meeting.reload")}</Button>}/>
           : status === "loading" ? <p className="muted" role="status">{t("config.loading")}</p>
           : !shown.length && (query.trim()
             ? <BlankPage kind="search" title={t("memory.empty")}

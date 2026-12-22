@@ -1,5 +1,6 @@
 import {test, expect} from './fixtures';
 import {IsolatedMeeting} from './helpers/meeting';
+import {mockEnabledMod} from './mod-fixtures';
 import {zh} from '../src/i18n/zh';
 import {en} from '../src/i18n/en';
 import {ja} from '../src/i18n/ja';
@@ -7,6 +8,33 @@ import {ja} from '../src/i18n/ja';
 const dictionaries = {zh, en, ja};
 
 for (const [lang, words] of Object.entries(dictionaries)) {
+  test(`localized title buttons and an uncut world picker in ${lang}`, async ({page,request}) => {
+    const state = await (await request.get('/api/state')).json();
+    Object.assign(state.settings.general, {lang, chatLang:'auto'});
+    await page.route('**/api/state', route => route.fulfill({json:state}));
+    await page.route('**/api/intro', route => route.fulfill({json:{phase:'completed',configurationValid:true}}));
+    await mockEnabledMod(page,'Minecraft');
+    await page.route('**/api/minecraft/sessions', route => route.fulfill({json:{sessions:[]}}));
+    await page.goto('/#/title');
+    await expect(page.locator('#startup')).toHaveCount(0,{timeout:30_000});
+    const menu=page.locator('.title-menu');
+    await expect(menu.locator('[data-intro=boot]')).toHaveAccessibleName(words.title.start);
+    await expect(menu.locator('[data-intro=settings]')).toHaveAccessibleName(words.title.config);
+    await expect(menu.locator('.mi-hint')).toHaveText(['boot','config']);
+    await menu.getByRole('button',{name:words.title.config,exact:true}).click();
+    await page.getByRole('button',{name:words.modManager.manageLibrary,exact:true}).click();
+    await page.getByRole('button',{name:words.modManager.configureName.replace('{name}','Minecraft'),exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:words.minecraft.title,exact:true});
+    const label=dialog.locator('.sel-face > span:first-child');
+    await expect(label).toHaveText(words.minecraft.selectSession);
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of [640,960,1280]) {
+      await page.setViewportSize({width,height:width*9/16});
+      await expect(label).toBeVisible();
+      expect(await label.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
   test(`compact labels and failed reference clips stay in ${lang}`, async ({page,request}) => {
     const state = await (await request.get('/api/state')).json();
     Object.assign(state.settings.general, {lang, chatLang:'auto', voiceInput:false});
@@ -64,9 +92,9 @@ for (const [lang, words] of Object.entries(dictionaries)) {
 }
 
 for (const [locale, words, question, user, note] of [
-  ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '第一次见面，你让我叫你「小星」。'],
-  ['en', en, 'What should I call you?', 'Call me Rain', 'When we met, you asked me to call you Rain.'],
-  ['ja', ja, 'なんて呼んだらいい？', 'ユウって呼んで', '初めて会った日、「ユウ」って呼ぶことにした。'],
+  ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '你喜欢的称呼是「小星」。第一次见面就告诉我了。'],
+  ['en', en, 'What should I call you?', 'Call me Rain', 'Your nickname is Rain. You told me when we first met.'],
+  ['ja', ja, 'なんて呼んだらいい？', 'ユウって呼んで', 'あなたの呼び名は「ユウ」。初めて会った日に教えてくれた。'],
 ] as const) {
   test(`the first note is in the conversation language and survives switching away from ${locale}`, async ({page}, info) => {
     test.setTimeout(100_000);

@@ -27,9 +27,9 @@ OPENING = {
 # A note belongs to the conversation that created it. UI language changes
 # must never rewrite it or a player's later edits.
 FIRST_NOTE = {
-    "zh": "第一次见面，你让我叫你「{name}」。",
-    "en": "When we met, you asked me to call you {name}.",
-    "ja": "初めて会った日、「{name}」って呼ぶことにした。",
+    "zh": "你喜欢的称呼是「{name}」。第一次见面就告诉我了。",
+    "en": "Your nickname is {name}. You told me when we first met.",
+    "ja": "あなたの呼び名は「{name}」。初めて会った日に教えてくれた。",
 }
 
 
@@ -321,14 +321,9 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                             "INSERT OR IGNORE INTO memory_sources(memory_id,event_id) VALUES(?,?)",
                             (mid, event_id),
                         )
-                # The player's submitted name is an observed input even if the
-                # acknowledgement reply is interrupted by reload. Never mark
-                # generated assistant text as displayed here.
-                if at and restricted:
-                    c.execute("UPDATE messages SET visible=1,display_text=text,status='shown' WHERE role='user' AND event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=?)", (mid,))
                 outcome.update(stage="completed", memoryId=mid)
                 if restricted:
-                    intro.name_saved(c,mid)
+                    intro.name_saved(c, mid)
                 # The guide owns the next step. Give this reply no sample
                 # line and no directions to recite about the settings UI.
                 instruction = (

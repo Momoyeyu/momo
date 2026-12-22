@@ -319,6 +319,16 @@ def append_opening(
     return _insert(c, "assistant", text, at, run_id, source)
 
 
+def _hide_unconfirmed_input(c: sqlite3.Connection, run_id: str, status: str) -> None:
+    """An assistant rollback cannot withdraw the player's own display receipt."""
+    c.execute(
+        """UPDATE messages SET visible=0,status=?
+           WHERE run_id=? AND role='user'
+             AND NOT (source='meeting' AND visible=1 AND display_text IS NOT NULL AND display_text=text)""",
+        (status, run_id),
+    )
+
+
 def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) -> bool:
     rows = c.execute(
         "SELECT * FROM messages WHERE session_id=? AND run_id=? AND role='assistant' ORDER BY seq",
@@ -340,10 +350,13 @@ def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) ->
             "UPDATE messages SET visible=?,display_text=?,status=? WHERE event_id=?",
             (int(bool(shown)), shown, "shown" if shown else "generated", r["event_id"]),
         )
-    c.execute(
-        "UPDATE messages SET visible=?,status=? WHERE run_id=? AND role='user'",
-        (int(bool(seen)), "delivered" if seen else "accepted", run_id),
-    )
+    if seen:
+        c.execute(
+            "UPDATE messages SET visible=1,status='delivered' WHERE run_id=? AND role='user'",
+            (run_id,),
+        )
+    else:
+        _hide_unconfirmed_input(c, run_id, "accepted")
     if seen and apply_memory:
         from .memory import apply_pending
 
@@ -426,10 +439,13 @@ def discard_unanswered_turn(gen: int, at: str) -> None:
         if not c.execute(
             "SELECT 1 FROM messages WHERE run_id=? AND role='assistant'", (run["id"],)
         ).fetchone():
-            c.execute(
-                "UPDATE messages SET visible=CASE WHEN source IN ('qq','wechat') AND role='user' THEN 1 ELSE 0 END,status=CASE WHEN source IN ('qq','wechat') AND role='user' THEN 'received' ELSE 'failed' END WHERE run_id=?",
-                (run["id"],),
-            )
+            if run["source"] in {"qq", "wechat"}:
+                c.execute(
+                    "UPDATE messages SET visible=1,status='received' WHERE run_id=? AND role='user'",
+                    (run["id"],),
+                )
+            else:
+                _hide_unconfirmed_input(c, run["id"], "failed")
             c.execute(
                 "UPDATE runs SET status='failed',updated_at=? WHERE id=?",
                 (now_iso(), run["id"]),

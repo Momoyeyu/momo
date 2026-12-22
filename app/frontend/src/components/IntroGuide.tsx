@@ -25,6 +25,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const [helpOpen,setHelpOpen]=useState(false);
  const [models,setModels]=useState(false);
  const [dataTab,setDataTab]=useState(false);
+ const [retryNote,setRetryNote]=useState(false);
  const [ttsError,setTtsError]=useState(false);
  const [ttsBusy,setTtsBusy]=useState(false);
  const panel=useRef<HTMLDivElement>(null),target=useRef<HTMLElement|null>(null);
@@ -54,12 +55,13 @@ export default function IntroGuide({ready}:{ready:boolean}){
    if(route==='chat'){anchor='chat-settings';message='memorySettings';}
    else if(route==='title'){anchor='settings';message='memorySettings';}
    else if(!dataTab){anchor='tab-data';message='memoryTab';}
+   else if(retryNote){anchor='name-reload';message='reloadNote';}
    else{anchor='name-pin';message=box?.namePinned?'pinned':'pin';}
  }else if(phase==='celebration'){anchor='celebration';message='celebrate';
  }else if(phase==='await_boot'||phase==='naming'){
-   if(route==='settings'){anchor='settings-back';message='back';}
+   if(route==='settings'){anchor='settings-back';message=intro.data?.nameMissing?'nameBack':'back';}
    else if(route==='title'){anchor='boot';message='boot';}
-   else if(route==='chat'){anchor='name-input';message='name';}
+   else if(route==='chat'){anchor='name-input';message=intro.data?.nameMissing?'nameAgain':'name';}
  }else if(phase==='return_title'){
    if(route==='settings'){anchor='settings-back';message='finish';}
    else if(route==='chat'){anchor='chat-back';message='finish';}
@@ -86,6 +88,8 @@ export default function IntroGuide({ready}:{ready:boolean}){
    let previous:HTMLElement|null=null;
    const fit=()=>{
      setDataTab(!!document.querySelector('.page-wrap:not([aria-hidden]) [data-intro="tab-data"].active'));
+     setRetryNote(phase==='memory' && route==='settings' &&
+       !!document.querySelector('.page-wrap:not([aria-hidden]) [data-intro="name-reload"]'));
      setModels(!!document.querySelector('.page-wrap:not([aria-hidden]) [data-intro="tab-models"].active'));
      const stage=document.querySelector('.app-stage')?.getBoundingClientRect();
      const el=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
@@ -116,7 +120,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    };
    fit();const timer=setInterval(fit,100);window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);
    return()=>{clearInterval(timer);window.removeEventListener('resize',fit);document.removeEventListener('scroll',fit,true);target.current=null;};
- },[ready,restricted,anchor,route]);
+ },[ready,restricted,anchor,route,phase]);
  // Install the focus and input boundary in the same commit as the cutout.
  // An immediately clicked picker must not see the previous step's handlers.
  useLayoutEffect(()=>{

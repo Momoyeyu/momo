@@ -201,7 +201,7 @@ for (const warmup of ['success', 'error', 'timeout'] as const) {
       if (warmup === 'timeout') await page.clock.fastForward(45_001);
       else release();
       await expect(page.locator('#startup')).toHaveCount(0);
-      await expect(page.getByRole('button',{name:/启动.*BOOT/i})).toBeVisible();
+      await expect(page.getByRole('button',{name:'启动',exact:true})).toBeVisible();
       if (warmup === 'timeout') {
         const response=page.waitForResponse('**/api/tts/speech');
         release();

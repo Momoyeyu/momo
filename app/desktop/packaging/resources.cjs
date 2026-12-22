@@ -1,6 +1,35 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+// The microphone prompt is owned by macOS. Its language can differ from
+// the in-game menu, including before the renderer has loaded its settings.
+const microphoneUsage = "momo uses your microphone when you start voice input.";
+exports.microphoneUsage = microphoneUsage;
+
+exports.writeMacPrivacyStrings = async function writeMacPrivacyStrings(
+  resources,
+) {
+  const simplified = "开启语音输入时，momo 会使用麦克风听你说话。";
+  const traditional = "開啟語音輸入時，momo 會使用麥克風聽你說話。";
+  const translations = {
+    en: microphoneUsage,
+    en_GB: microphoneUsage,
+    ja: "音声入力を開始すると、momo がマイクを使ってあなたの声を聞き取ります。",
+    zh_CN: simplified,
+    zh_TW: traditional,
+    "zh-Hans": simplified,
+    "zh-Hant": traditional,
+  };
+  for (const [locale, text] of Object.entries(translations)) {
+    const folder = path.join(resources, locale + ".lproj");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(
+      path.join(folder, "InfoPlist.strings"),
+      `"NSMicrophoneUsageDescription" = ${JSON.stringify(text)};\n`,
+    );
+  }
+};
+
 // Ship only the two model families understood by the resource manifest.
 // Old build products in a developer checkout must never reach a release.
 async function copyModels(sourceRoot, destinationRoot) {

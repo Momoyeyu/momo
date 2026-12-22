@@ -14,6 +14,7 @@ export interface IntroState {
     | "celebration"
     | "completed";
   memoryId?: string;
+  nameMissing?: boolean;
   languageConfirmed: boolean;
   configurationValid: boolean;
   legacy?: boolean;

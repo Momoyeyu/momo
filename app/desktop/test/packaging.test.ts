@@ -16,9 +16,39 @@ import { resourcePaths } from "../main/resources.ts";
 
 const {
   copyModels,
+  microphoneUsage,
   normalizeResourceLinks,
   resourceNames,
+  writeMacPrivacyStrings,
 } = require("../../../desktop/packaging/resources.cjs");
+
+test("macOS microphone permission follows the system language before launch", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "momo-privacy-"));
+  try {
+    await mkdir(path.join(root, "ja.lproj"));
+    await writeMacPrivacyStrings(root);
+    const message = async (locale: string) => {
+      const content = await readFile(
+        path.join(root, locale + ".lproj", "InfoPlist.strings"),
+        "utf8",
+      );
+      const match = /^"NSMicrophoneUsageDescription" = (".*");\n$/.exec(
+        content,
+      );
+      assert.ok(match);
+      return JSON.parse(match[1]) as string;
+    };
+    assert.equal(await message("en"), microphoneUsage);
+    assert.equal(await message("en_GB"), microphoneUsage);
+    assert.match(await message("ja"), /音声入力.*マイク/);
+    assert.match(await message("zh-Hans"), /语音输入.*麦克风/);
+    assert.match(await message("zh-Hant"), /語音輸入.*麥克風/);
+    assert.equal(await message("zh_CN"), await message("zh-Hans"));
+    assert.equal(await message("zh_TW"), await message("zh-Hant"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("the packaged runtime needs a licensed MCP bundle but no extra Node installation", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "momo-host-"));

@@ -159,6 +159,97 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
 });
 
 
+test('a failed greeting still leaves the confirmed name reachable after reload', async ({page}) => {
+  await page.setViewportSize({width:800,height:450});
+  await setup(page, {greetingFailure:true});
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  const input=page.locator('.input-row input');
+  await input.fill('叫我小星');
+  const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
+  await input.press('Enter');
+  await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('memory');
+  expect(await (await reply).text()).toContain('llm timeout');
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  const notes = async () => JSON.parse((await meeting.call('/api/memories')).body);
+  const saved = await notes();
+  expect(saved).toMatchObject([{content:expect.stringContaining('小星'),pinned:false}]);
+  for(let i=0;i<6;i++) {
+    const result=await meeting.call('/api/memories','POST',{content:'Other note '+i});
+    expect(result.status).toBe(201);
+  }
+  await page.reload();
+  await page.locator('[data-intro=settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  const pin=page.locator('[data-intro=name-pin]');
+  await expect(pin).toBeInViewport();
+  await expect(page.locator('[data-intro-memory=name]')).toContainText('小星');
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed','true');
+  await guide.getByRole('button',{name:'继续',exact:true}).click();
+  await page.locator('[data-intro=settings-back]').click();
+  await expect(guide).toHaveAttribute('data-step','celebration');
+  await guide.getByRole('button',{name:'好的'}).click();
+  await expect(guide).toHaveCount(0);
+  expect((await notes()).filter((item:{pinned:boolean})=>item.pinned)).toEqual([{...saved[0],pinned:true}]);
+});
+
+test('a removed name returns to the question without repeating setup or restoring the old note', async ({page}) => {
+  await setup(page,{greetingFailure:true});
+  const guide=page.locator('.intro-guide');
+  const input=page.locator('.input-row input');
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await input.fill('叫我小雨');
+  await input.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await page.locator('[data-intro=chat-settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  const notes=async()=>JSON.parse((await meeting.call('/api/memories')).body);
+  const [first]=await notes();
+  expect(first.content).toContain('小雨');
+  expect((await meeting.call('/api/memories/'+first.id, 'DELETE')).status).toBe(204);
+  await expect(guide).toHaveAttribute('data-step','settings-back');
+  await expect(guide).toContainText('称呼没保留下来');
+  await page.locator('[data-intro=settings-back]').click();
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  await expect(guide).toContainText('再告诉');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await input.fill('叫我小星');
+  const accepted=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
+  await input.press('Enter');
+  expect((await accepted).status()).toBe(200);
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  const fresh=await notes();
+  expect(fresh).toMatchObject([{content:expect.stringContaining('小星'),pinned:false}]);
+  expect(fresh[0].id).not.toBe(first.id);
+});
+
+test('the guide keeps Reload operable while the name cannot be read', async ({page}) => {
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await page.locator('.input-row input').fill('叫我小星');
+  await page.locator('.input-row input').press('Enter');
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  let offline = true;
+  await page.route('**/api/memories', route=>offline
+    ? route.fulfill({status:503,json:{detail:'unavailable'}}) : route.fallback());
+  await page.locator('[data-intro=chat-settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  await expect(guide).toHaveAttribute('data-step','name-reload');
+  await expect(guide).toContainText('重新加载');
+  const retry=page.locator('[data-intro=name-reload]');
+  await retry.click();
+  offline=false;
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  await page.locator('[data-intro=name-pin]').click();
+  await expect(guide.getByRole('button',{name:'继续',exact:true})).toBeEnabled();
+});
+
 test('refresh after naming resumes memory pinning and celebration requires confirmation',async({page})=>{
  await setup(page);await page.locator('[data-intro=boot]').click();
  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');

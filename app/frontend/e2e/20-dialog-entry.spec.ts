@@ -102,7 +102,7 @@ test('reloading an owned chat waits for startup and restores dialogue in place',
 test('title ASCII finishes before the dialog rises and input unlocks',async({page},info)=>{
   await fixture(page);
   await page.goto('/');
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   const frames=await finishAudit(page,info);
   expectSequenced(frames);
   expect(frames.some(frame=>frame.ink)).toBe(true);
@@ -111,7 +111,7 @@ test('title ASCII finishes before the dialog rises and input unlocks',async({pag
 test('first configuration portal waits for the visible dialog, then leaves cleanly',async({page},info)=>{
   await fixture(page,false);
   await page.goto('/');
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   const frames=await finishAudit(page,info);
   expectSequenced(frames);
   await expect(page.getByRole('dialog')).toBeVisible();
