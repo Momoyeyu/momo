@@ -26,7 +26,6 @@ const trips = [
     ask: "记下来，顺路去吃早饭。",
     tool: "memory_add",
     args: { content: "出门时，顺路去吃早饭。" },
-    result: '"id"',
     reply: "一起吃早饭，记下啦。",
     mark: "journal",
   },
@@ -80,10 +79,19 @@ function model(body, response) {
   } else {
     const result = body.messages.findLast((row) => row.role === "tool");
     assert.equal(result?.tool_call_id, "day_trip_" + returned);
-    assert.ok(
-      result && JSON.stringify(result.content).includes(trip.result),
-      trip.tool + " returned no evidence",
-    );
+    if (trip.tool === "memory_add") {
+      const saved =
+        typeof result.content === "string"
+          ? JSON.parse(result.content)
+          : result.content;
+      assert.equal(saved.ok, true);
+      assert.ok(saved.id);
+    } else {
+      assert.ok(
+        JSON.stringify(result.content).includes(trip.result),
+        trip.tool + " returned no evidence",
+      );
+    }
     returned++;
     delta = { content: trip.reply };
   }
@@ -269,10 +277,15 @@ async function verify() {
     await input.fill(trip.ask);
     await input.press("Enter");
     if (trip.mark) expected.push(trip.mark);
-    await expect(page.locator(".subtitle")).toHaveText(
-      trip.reply.replace(/<\|ACT \w+\|>/g, ""),
-      { timeout: 30000 },
-    );
+    await expect
+      .poll(
+        async () => {
+          if (failure) throw failure;
+          return page.locator(".subtitle").textContent();
+        },
+        { timeout: 30000 },
+      )
+      .toBe(trip.reply.replace(/<\|ACT \w+\|>/g, ""));
     await expect
       .poll(
         async () => {
