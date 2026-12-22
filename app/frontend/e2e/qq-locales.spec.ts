@@ -55,3 +55,42 @@ for (const {lang, log, reply, file, sticker} of cases) {
     await expect(record.locator(".bl-text")).toHaveText(expected);
   });
 }
+
+
+test("outgoing-only QQ history pages survive refresh without switching peer or losing labels", async ({page,request})=>{
+  const state = await readState(request);
+  Object.assign(state.settings.general,{lang:"en",phonePresentation:"closed",voiceInput:false});
+  await writeState(request,state);
+  const events=await phoneEvents(page,request);
+  const requests: string[] = [];
+  let refreshed=false;
+  await page.route("**/api/phone?**",async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    const peer=params.get("peer");
+    const cursor=params.get("beforeSend");
+    if(cursor) requests.push([peer,params.get("before"),cursor].join("/"));
+    const index=cursor==="older:2" ? 2 : cursor==="older:1" ? 1 : refreshed ? 4 : 3;
+    const message={id:"sent-"+index, at:String(index),direction:"out",speaker:"momo",status:"delivered",
+      displayParts:[{type:"face",id:String(index)}], text:"[QQ表情 #"+index+"]"};
+    await route.fulfill({json:{...events.version,accountKey:"10001",pending:0,operations:[],draft:null,
+      apps:[{id:"momo-qq",provider:"qq",name:"QQ",enabled:true,pending:0}],
+      conversations:[{id:"20002",name:"Rain",kind:"private",pending:0,preview:"QQ"}],
+      messages:peer?[message]:[], hasMore:index>1,nextBefore:index>1?0:null,
+      nextOutgoing:index>1?"older:"+(index-1):undefined}});
+  });
+  await bootChat(page);
+  await page.locator(".phone-toggle").click();
+  const phone = page.locator(".phone-surface");
+  await phone.getByRole("button",{name:"QQ",exact:true}).click();
+  await phone.locator(".phone-conversation").click();
+  const earlier=phone.locator(".phone-earlier"), bubbles=phone.locator(".phone-message p");
+  await earlier.click();
+  await expect(bubbles).toHaveText(["[Emoji #2]","[Emoji #3]"]);
+  refreshed=true;
+  await events.changed("conversation");
+  await expect(bubbles).toHaveCount(3);
+  await earlier.click();
+  await expect(bubbles).toHaveText(["[Emoji #1]","[Emoji #2]","[Emoji #3]","[Emoji #4]"]);
+  await expect(earlier).toHaveCount(0);
+  expect(requests).toEqual(["20002/0/older:2","20002/0/older:1"]);
+});

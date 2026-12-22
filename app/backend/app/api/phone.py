@@ -15,8 +15,9 @@ router = APIRouter(prefix="/api/phone")
 
 
 @router.get("")
-def phone_surface(peer: str | None = None, before: int | None = None, app: str = "momo-qq"):
-    return phone.snapshot(peer, before, app)
+def phone_surface(peer: str | None = None, before: int | None = None, app: str = "momo-qq",
+                  beforeSend: str | None = None):
+    return phone.snapshot(peer, before, app, before_send=beforeSend)
 
 
 async def _event_stream():

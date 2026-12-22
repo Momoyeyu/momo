@@ -121,3 +121,39 @@ def test_early_media_metadata_and_older_plain_messages_do_not_collide():
     assert message_display.display_parts({"parts":[{"type":"text","text":"[图片]"}]}) is None
     assert message_display.display_parts({"parts":[None]}) is None
     assert message_display.display_parts({}) is None
+
+
+def test_http_cursor_seeks_only_confirmed_sends_in_one_bound_chat():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    sent = []
+    with db.tx() as conn:
+        def insert(peer, text, status="completed"):
+            payload = {"action":"message.send", "accountId":"fixture", "selfId":"10001", "peerId":peer,
+                       "displayText":text, "displayParts":[{"type":"sticker"},text]}
+            conn.execute("INSERT INTO outbox VALUES(?,?,1,?,?,NULL,?)",
+                         ("cmd:"+text,"run",status,json.dumps(payload),"same-time"))
+        for i in range(77):
+            sent.append(str(i))
+            insert("20002", str(i))
+        insert("20002", "failed", "failed")
+        insert("20003", "another")
+    client = TestClient(app)
+    params = {"app":"momo-qq","peer":"20002"}
+    messages = []
+    for _ in range(3):
+        response = client.get("/api/phone", params=params)
+        assert response.status_code == 200
+        view = response.json()
+        assert len(view["messages"]) <= 30
+        assert view["conversations"][0]["preview"] in {"76", "another"}
+        messages[:0] = [m["displayParts"][1] for m in view["messages"]]
+        if not view["hasMore"]:
+            break
+        assert view["nextBefore"] == 0
+        params.update(before=view["nextBefore"], beforeSend=view["nextOutgoing"])
+    assert messages == sent
+    assert not view["hasMore"]
+    assert not client.get("/api/phone", params={**params, "beforeSend":"cmd:another"}).json()["messages"]
+    assert not client.get("/api/phone", params={**params, "beforeSend":"cmd:failed"}).json()["messages"]

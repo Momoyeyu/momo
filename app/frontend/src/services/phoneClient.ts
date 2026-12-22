@@ -58,6 +58,7 @@ export interface PhoneSnapshot extends PhoneVersion {
   }[];
   hasMore: boolean;
   nextBefore: number | null;
+  nextOutgoing?: string;
   activity: PhoneActivity | null;
   lastActivity?: PhoneActivity | null;
   draft?: PhoneDraft | null;
@@ -67,9 +68,11 @@ export function phoneSnapshot(
   before?: number,
   signal?: AbortSignal,
   app = "momo-qq",
+  beforeSend?: string,
 ): Promise<PhoneSnapshot> {
   const params = new URLSearchParams({ app });
   if (peer) params.set("peer", peer);
   if (before !== undefined) params.set("before", String(before));
+  if (beforeSend) params.set("beforeSend", beforeSend);
   return apiJson(withQuery(command("phone.snapshot"), params), { signal });
 }

@@ -12,7 +12,7 @@ interface Channel {
 interface View {
   channel: Channel;
   snapshot: PhoneSnapshot;
-  cursor?: number | null;
+  cursor?: Pick<PhoneSnapshot, "nextBefore" | "nextOutgoing">;
 }
 
 interface Options extends Channel {
@@ -89,18 +89,20 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
   }, [app, failed, latest, selected, view]);
 
   async function earlier() {
-    const before = selected?.cursor === undefined ? data?.nextBefore : selected.cursor;
+    const cursor = selected?.cursor ?? data;
+    const before = cursor?.nextBefore;
     if (!active || page.current || before == null || !data) return;
     const controller = new AbortController();
     page.current = controller;
     setLoading(true);
     try {
-      const older = await phoneSnapshot(peer, before, controller.signal, app);
+      const older = await phoneSnapshot(peer, before, controller.signal, app, cursor?.nextOutgoing);
       if (controller.signal.aborted || older.accountKey !== data.accountKey) return;
       setView(previous => {
         if (previous?.channel !== channel || previous.snapshot.accountKey !== older.accountKey) return previous;
         const messages = mergePhoneMessages(older.messages, previous.snapshot.messages);
-        return {channel, snapshot: {...previous.snapshot, messages}, cursor: older.nextBefore};
+        return {channel, snapshot: {...previous.snapshot, messages},
+          cursor: {nextBefore:older.nextBefore, nextOutgoing:older.nextOutgoing}};
       });
     } catch {
       if (!controller.signal.aborted) {
@@ -117,7 +119,7 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
 
   return {
     data, failed, loading, earlier,
-    cursor: selected?.cursor,
+    cursor: selected?.cursor?.nextBefore,
     messages: data?.messages ?? [],
     channelApps: latest?.apps ?? [],
   };

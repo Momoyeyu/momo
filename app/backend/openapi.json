@@ -5635,6 +5635,22 @@
               "title": "App",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "beforeSend",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Beforesend"
+            }
           }
         ],
         "responses": {
