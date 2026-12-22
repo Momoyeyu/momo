@@ -19,6 +19,7 @@ class Controller:
     reload: Callable[[], None] | None = None
     scope: Callable[[], str] | None = None
     window_only: Callable[[], bool] | None = None
+    visit_changed: Callable[[object], None] | None = None
 
 
 _controllers: dict[Activity, Controller] = {}
@@ -38,6 +39,13 @@ def game_window_active() -> bool:
     """A limited window grant excludes full desktop and browsing until stopped."""
     native = _controllers.get("native")
     return bool(native and native.window_only and native.window_only())
+
+
+def desktop_visit_changed(visit: object) -> None:
+    """Notify outside the coordinator lock. A late event may carry a retired visit."""
+    native = _controllers.get("native")
+    if native and native.visit_changed:
+        native.visit_changed(visit)
 
 
 def disable(name: Activity) -> None:

@@ -674,4 +674,5 @@ activity_lifecycle.register("native", activity_lifecycle.Controller(
     busy=lambda: bool(native_control.target or native_control.stopping or native_control.stop_unconfirmed),
     stop=lambda reason: native_control.stop(reason), scope=lambda: native_control.plugin,
     window_only=lambda: native_control.game_generation() is not None,
+    visit_changed=lambda visit: native_control.end_visit(visit),
 ))

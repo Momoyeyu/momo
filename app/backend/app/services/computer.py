@@ -70,8 +70,7 @@ class Computer:
         # Do not call a child executor under the camera or coordinator lock.
         # Game-window grants have their own lifetime and must survive pet mode.
         if revoking:
-            from .native_control import native_control
-            native_control.end_visit(accepted)
+            activity_lifecycle.desktop_visit_changed(accepted)
         return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision}
 
     def pet_visit(self):
