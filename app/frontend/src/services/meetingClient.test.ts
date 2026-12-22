@@ -310,3 +310,34 @@ describe("presentation recovery", () => {
     expect(meetingSnapshot().reason).toBe("disconnected");
   });
 });
+
+
+describe("owner and host interruptions",()=>{
+  it.each([
+    ["heartbeat_failed", "disconnected"],["heartbeat_expired","disconnected"],
+    ["lease_expired","expired"],["disconnected","disconnected"],
+  ])("requires an explicit new meeting when %s retires the old owner", async (interruption,reason)=>{
+    fetch.mockResolvedValueOnce(Response.json({leaseId:"lease-1",epoch:4,expiresIn:15}));
+    await enterMeeting();
+    fetch.mockResolvedValueOnce(Response.json({activation:"fault",interruption}));
+    await refreshAttention();
+    await vi.advanceTimersByTimeAsync(16000);
+    expect(meetingSnapshot().reason).toBe(reason);
+    expect(meetingIdentity()).toBeUndefined();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockResolvedValueOnce(Response.json({leaseId:"lease-2",epoch:6,expiresIn:15}));
+    await enterMeeting();
+    expect(meetingIdentity()?.leaseId).toBe("lease-2");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("retains explicit reconciliation for unknown external actions",async()=>{
+    fetch.mockResolvedValueOnce(Response.json({leaseId:"lease-1",epoch:4,expiresIn:15}));
+    await enterMeeting();
+    fetch.mockResolvedValueOnce(Response.json({activation:"fault",interruption:"unknown_command_outcome"}));
+    await refreshAttention();
+    expect(meetingSnapshot().attention.activation).toBe("fault");
+    expect(meetingSnapshot().state).toBe("active");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});

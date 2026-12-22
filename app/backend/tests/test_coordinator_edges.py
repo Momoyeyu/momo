@@ -465,3 +465,21 @@ def test_slow_control_operation_cannot_starve_an_owned_meeting(live_core):
             assert core.heartbeat("one-window", lease["leaseId"])["mode"] == "meeting"
         assert not core.host.request("status")["paused"]
     assert core.epoch == lease["epoch"]
+
+
+def test_overlapping_watchdogs_revoke_once_and_cannot_retire_a_later_grant(live_core):
+    core = live_core
+    lease = core.enter("one-window")
+    epoch = lease["epoch"]
+    before = checkpoint.generation()
+    core.event("host.paused", {"reason":"heartbeat_failed","activityEpoch":epoch})
+    core.event("host.paused", {"reason":"heartbeat_expired","activityEpoch":epoch})
+    assert core.epoch == epoch + 1 and checkpoint.generation() == before + 1
+    assert core.snapshot()["interruption"] == "heartbeat_failed"
+    with pytest.raises(CoordinationError):
+        core.heartbeat("one-window",lease["leaseId"])
+    restored = core.enter("one-window")
+    core.event("host.paused", {"reason":"heartbeat_expired","activityEpoch":epoch})
+    assert core.heartbeat("one-window",restored["leaseId"])["activation"] == "active"
+    assert core.epoch == restored["epoch"]
+    assert "interruption" not in core.snapshot()
