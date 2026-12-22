@@ -18,6 +18,7 @@ type Profile = {
   delayedReply?: boolean;
   waitForHeartbeat?: boolean;
   searchQuery?: string;
+  writeNote?: string;
 };
 
 const backend = resolve(process.cwd(), '../backend');

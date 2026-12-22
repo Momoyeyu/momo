@@ -276,25 +276,27 @@ export function RoomPrints() {
                   fill="none"
                 />
               ) : (
-                <g transform="translate(38 31)">
-                  <circle r="14.5" fill="var(--ink-base)" />
-                  <path
-                    d={
-                      uncertain
-                        ? "M-5-5 5 5M5-5-5 5"
-                        : phase === "empty"
-                          ? "M-6 0H6"
-                          : waiting
-                            ? "M-7 0H-6M0 0H1M7 0H8"
-                            : "M-7 0-2 5 7-5"
-                    }
-                    stroke="currentColor"
-                    strokeWidth="3.4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                </g>
+                phase !== "checked" && (
+                  <g className="tool-verdict" transform="translate(38 31)">
+                    <circle r="14.5" fill="var(--ink-base)" />
+                    <path
+                      d={
+                        uncertain
+                          ? "M-5-5 5 5M5-5-5 5"
+                          : phase === "empty"
+                            ? "M-6 0H6"
+                            : waiting
+                              ? "M-7 0H-6M0 0H1M7 0H8"
+                              : "M-7 0-2 5 7-5"
+                      }
+                      stroke="currentColor"
+                      strokeWidth="3.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      fill="none"
+                    />
+                  </g>
+                )
               )}
             </g>
           </g>

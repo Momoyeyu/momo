@@ -13,6 +13,7 @@ import {ttsConfigured} from "../lib/asr";
 import { getState, speakerName, subscribe } from "../lib/store";
 import { navigate } from "../router";
 import { useT } from "../i18n";
+import { qqBubble } from "../lib/qqMessage";
 import Button from "../ui/Button";
 import {historyPage} from "../services/lifeClient";
 import {meetingIdentity} from "../services/meetingClient";
@@ -186,7 +187,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
                   </Button>
                 )}
               </div>
-              <MessageMedia voices={group.messages.flatMap(message=>message.voices??[])} images={group.messages.flatMap(message=>message.images??[])}/><div className="bl-text">{group.messages.map(message => message.text).join("")}</div>
+              <MessageMedia voices={group.messages.flatMap(message=>message.voices??[])} images={group.messages.flatMap(message=>message.images??[])}/><div className="bl-text">{group.messages.map(message => message.source === "qq" ? qqBubble(message, t) : message.text).join("")}</div>
             </div>;
           })}
         </div>

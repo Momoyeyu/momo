@@ -417,6 +417,7 @@ export class PluginHost {
     plugin.channelId = randomUUID();
     plugin.channel = new this.qqModule.QQChannel(plugin.config, {
       nativeRuntime: this.qqRuntime,
+      structuredDisplay: true,
       now: this.now,
       active: () => plugin.enabled && this.plugins.get(plugin.id) === plugin,
       onInbox: data => {

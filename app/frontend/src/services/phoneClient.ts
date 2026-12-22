@@ -1,9 +1,10 @@
 import { command, withQuery } from "../../../contracts/commands";
-import type { ImageRef } from "../lib/types";
+import type { ImageRef, StoredMessage } from "../lib/types";
 import type { PhoneVersion } from "../../../contracts/phone";
 import { apiJson } from "./http";
 export interface PhoneMessage {
   id: string;
+  displayParts?: StoredMessage["displayParts"];
   text: string;
   voices?: string[];
   images?: ImageRef[];
@@ -45,6 +46,7 @@ export interface PhoneSnapshot extends PhoneVersion {
     kind: "private" | "group";
     pending: number;
     preview: string;
+    previewParts?: StoredMessage["displayParts"];
   }[];
   messages: PhoneMessage[];
   operations: {
@@ -56,6 +58,7 @@ export interface PhoneSnapshot extends PhoneVersion {
   }[];
   hasMore: boolean;
   nextBefore: number | null;
+  nextOutgoing?: string;
   activity: PhoneActivity | null;
   lastActivity?: PhoneActivity | null;
   draft?: PhoneDraft | null;
@@ -65,9 +68,11 @@ export function phoneSnapshot(
   before?: number,
   signal?: AbortSignal,
   app = "momo-qq",
+  beforeSend?: string,
 ): Promise<PhoneSnapshot> {
   const params = new URLSearchParams({ app });
   if (peer) params.set("peer", peer);
   if (before !== undefined) params.set("before", String(before));
+  if (beforeSend) params.set("beforeSend", beforeSend);
   return apiJson(withQuery(command("phone.snapshot"), params), { signal });
 }

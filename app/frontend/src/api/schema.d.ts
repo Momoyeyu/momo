@@ -580,6 +580,18 @@ export interface components {
             /** Tools */
             tools: number;
         };
+        /**
+         * QQMessageLabel
+         * @description A generated display label. Adjacent string parts are always verbatim.
+         */
+        QQMessageLabel: {
+            /** Detail */
+            detail?: string;
+            /** Id */
+            id?: string;
+            /** Type */
+            type: string;
+        };
         /** React */
         React: {
             /** Clientid */
@@ -755,6 +767,8 @@ export interface components {
             at: string;
             /** Conversationname */
             conversationName?: string;
+            /** Displayparts */
+            displayParts?: (string | components["schemas"]["QQMessageLabel"])[];
             /** Eventid */
             eventId?: string;
             /** Externalmessageid */

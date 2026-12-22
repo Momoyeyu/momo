@@ -80,12 +80,9 @@ def _message(r: sqlite3.Row) -> StoredMessage:
 
 
 def live_messages() -> list[StoredMessage]:
-    from .qq_names import label_history
-    messages = message_display.project(db.query(
+    return message_display.transcript(db.query(
         "SELECT * FROM messages WHERE session_id=? AND visible=1 ORDER BY seq", (LIVE_ID,)
     ))
-    label_history(messages)
-    return messages
 
 
 def history_page(before_seq: int | None = None, limit: int = 100, *, wait_for_names=False) -> dict[str, Any]:
@@ -97,11 +94,8 @@ def history_page(before_seq: int | None = None, limit: int = 100, *, wait_for_na
     )
     more = len(rows) > limit
     selected = list(reversed(rows[:limit]))
-    from .qq_names import label_history
-    messages = message_display.project(selected)
-    label_history(messages, wait=wait_for_names)
     return {
-        "messages": messages,
+        "messages": message_display.transcript(selected, wait_for_names=wait_for_names),
         "hasMore": more,
         "nextBefore": int(selected[0]["seq"]) if more and selected else None,
     }

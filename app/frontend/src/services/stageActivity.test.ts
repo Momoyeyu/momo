@@ -12,7 +12,7 @@ import {
 } from "./stageActivity";
 
 const read = { t: "tool_activity", kind: "recall", phase: "started" } as const;
-const found = { ...read, phase: "found" } as const;
+const checked = { ...read, phase: "checked" } as const;
 beforeEach(() => {
   vi.useFakeTimers();
   resetStage("lease");
@@ -26,11 +26,15 @@ afterEach(() => {
 it("only recognizes the public vocabulary and strips extra fields", () => {
   expect(
     readActivity({
-      ...found,
+      ...checked,
       tool: "do-not-copy",
       args: { private: "hidden" },
     }),
-  ).toEqual(found);
+  ).toEqual(checked);
+  expect(readActivity({ ...read, phase: "found" })).toEqual(checked);
+  expect(readActivity({ ...read, phase: "returned" })).toEqual(checked);
+  expect(readActivity({ ...read, phase: "changed" })).toBeNull();
+  expect(readActivity({ ...checked, kind: "play" })).toBeNull();
   expect(readActivity({ ...read, kind: "constructor" })).toBeNull();
   expect(readActivity({ ...read, phase: "arbitrary text" })).toBeNull();
   expect(readMarks(["invalid", "sight", "sight", "tune", {}])).toEqual([
@@ -39,12 +43,12 @@ it("only recognizes the public vocabulary and strips extra fields", () => {
   ]);
 });
 it("ignores an unsolicited result, stale run, interrupted turn and a previous meeting", () => {
-  showActivity("run", found);
+  showActivity("run", checked);
   showActivity("stale", read);
   expect(stageSnapshot().activity).toBeNull();
   showActivity("run", read);
   endActivity("run", true);
-  showActivity("run", found);
+  showActivity("run", checked);
   expect(stageSnapshot().activity).toBeNull();
   resetStage("other");
   markReceipt("lease")(["tune"]);
@@ -52,8 +56,8 @@ it("ignores an unsolicited result, stale run, interrupted turn and a previous me
 });
 it("earlier timers cannot close a new operation or resurrect a hidden result", () => {
   showActivity("run", read);
-  showActivity("run", found);
-  expect(stageSnapshot().activity).toEqual(found);
+  showActivity("run", checked);
+  expect(stageSnapshot().activity).toEqual(checked);
   vi.advanceTimersByTime(700);
   showActivity("run", { ...read, kind: "note" });
   vi.advanceTimersByTime(5000);
@@ -64,8 +68,8 @@ it("earlier timers cannot close a new operation or resurrect a hidden result", (
   expect(vi.getTimerCount()).toBe(0);
 });
 it("only marks that were confirmed for the current owner arrive, once, with no earned count", () => {
-  showActivity("run", read);
-  showActivity("run", found);
+  showActivity("run", { ...read, kind: "note" });
+  showActivity("run", { ...read, kind: "note", phase: "pending" });
   expect(stageSnapshot().marks).toEqual([]);
   markReceipt("lease")(["journal", "unknown"]);
   expect(stageSnapshot().fresh).toEqual(["journal"]);

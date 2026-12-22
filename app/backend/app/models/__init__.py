@@ -120,6 +120,14 @@ class MemoryCreated(TypedDict):
     pinned: bool
 
 
+class QQMessageLabel(TypedDict):
+    """A generated display label. Adjacent string parts are always verbatim."""
+
+    type: str
+    detail: NotRequired[str]
+    id: NotRequired[str]
+
+
 class StoredMessage(TypedDict):
     """momo.db 里的一条会话消息（落库形态，不含指令）。
 
@@ -128,6 +136,7 @@ class StoredMessage(TypedDict):
 
     role: Role
     text: str
+    displayParts: NotRequired[list[str | QQMessageLabel]]
     voices: NotRequired[list[str]]
     images: NotRequired[list[dict[str, Any]]]
     at: str
@@ -271,7 +280,7 @@ class SentenceEvent(TypedDict):
 
 
 StageKind = Literal["recall", "note", "clock", "sight", "tune", "tools", "letter", "play"]
-StagePhase = Literal["started", "returned", "changed", "found", "empty", "failed", "pending", "unconfirmed"]
+StagePhase = Literal["started", "returned", "changed", "checked", "empty", "failed", "pending", "unconfirmed"]
 
 
 class StageActivity(TypedDict):

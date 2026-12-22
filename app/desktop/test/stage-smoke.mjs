@@ -20,6 +20,14 @@ const trips = [
     args: { query: "周六坐船去看海" },
     result: "坐船去看海",
     reply: "<|ACT happy|>周六去看海，<|ACT curious|>坐几点的船呀？",
+    mark: null,
+  },
+  {
+    ask: "记下来，顺路去吃早饭。",
+    tool: "memory_add",
+    args: { content: "出门时，顺路去吃早饭。" },
+    result: '"id"',
+    reply: "一起吃早饭，记下啦。",
     mark: "journal",
   },
   {
@@ -260,7 +268,11 @@ async function verify() {
   for (const trip of trips) {
     await input.fill(trip.ask);
     await input.press("Enter");
-    expected.push(trip.mark);
+    if (trip.mark) expected.push(trip.mark);
+    await expect(page.locator(".subtitle")).toHaveText(
+      trip.reply.replace(/<\|ACT \w+\|>/g, ""),
+      { timeout: 30000 },
+    );
     await expect
       .poll(
         async () => {
@@ -273,17 +285,15 @@ async function verify() {
     await expect(
       page.getByRole("button", { name: "发送", exact: true }),
     ).toBeVisible();
-    await expect(page.locator(".subtitle")).toHaveText(
-      trip.reply.replace(/<\|ACT \w+\|>/g, ""),
-    );
-    if (trip.mark === "journal") {
+    if (trip.tool === "memory_search") {
+      assert.deepEqual(await marks(page), []);
       const seen = await plates.jsonValue();
       assert.ok(
         seen.includes("happy") && seen.indexOf("ear") > seen.indexOf("happy"),
         "Missing turn at full subtitle speed",
       );
     }
-    console.log("PASS", trip.tool, trip.mark);
+    console.log("PASS", trip.tool, trip.mark ?? "read only");
   }
   assert.equal(lookups, 1);
   await expect(actor).toHaveAttribute("data-avatar", "momo-k2");
@@ -325,8 +335,8 @@ async function verify() {
     "data-plate",
     "notes",
   );
-  assert.equal(sent, 3);
-  assert.equal(returned, 3);
+  assert.equal(sent, trips.length);
+  assert.equal(returned, trips.length);
   assert.equal(lookups, 1);
   assert.ifError(failure);
   console.log("PASS persisted three marks without repeating any action");

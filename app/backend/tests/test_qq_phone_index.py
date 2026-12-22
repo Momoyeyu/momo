@@ -151,3 +151,82 @@ def test_missing_display_names_seek_past_placeholders_without_scanning_all_histo
     assert rows['group:42','20002']['remark'] == 'Star'
     assert ('group:42','20004') not in rows
     assert rows['20003',''] == {'nickname':'Legacy'}
+
+
+@pytest.mark.parametrize("inbound", [0, 11, 120])
+def test_explicit_sends_page_with_incoming_history_and_keep_original_labels(inbound):
+    delivery_ledger.ensure_schema()
+    with db.tx() as c:
+        for i in range(inbound):
+            insert_incoming(c, "r" + str(i), "friend")
+            c.execute("UPDATE inbox SET at=? WHERE run_id=?", (f"{2*i:06}", "r" + str(i)))
+        for i in range(136):
+            body = {"accountId":"account", "selfId":"me", "peerId":"friend", "action":"message.send",
+                    "displayText":"[QQ表情包]", "displayParts":[{"type":"sticker"}]}
+            c.execute("INSERT INTO outbox VALUES(?,?,1,'completed',?,NULL,?)",
+                      ("sent-"+str(i), str(i), json.dumps(body), f"{2*i+1:06}"))
+        for other in ({"peerId":"other"}, {"accountId":"other"}, {"selfId":"other"}):
+            c.execute("INSERT INTO outbox VALUES(?,?,1,'completed',?,NULL,?)",
+                      (db.new_id(),"other",json.dumps(body | other),"000100"))
+    page = phone_history.read("account","me","friend",None)
+    times = []
+    for _ in range(16):
+        chunk = [item["at"] for item in page.page + page.outgoing]
+        assert all(item["displayParts"] == [{"type":"sticker"}] for item in page.outgoing)
+        assert 0 < len(chunk) <= phone_history.PAGE_SIZE
+        times.extend(sorted(chunk, reverse=True))
+        if page.next_before is None:
+            break
+        page = phone_history.read("account","me","friend",page.next_before,page.next_outgoing)
+    expected = [f"{2*i:06}" for i in range(inbound)] + [f"{2*i+1:06}" for i in range(136)]
+    assert times == sorted(expected,reverse=True)
+
+
+def test_deep_sent_cursor_seeks_instead_of_sorting_or_skipping_a_whole_batch():
+    delivery_ledger.ensure_schema()
+    payload = json.dumps({"accountId":"account", "selfId":"me", "peerId":"friend", "displayText":"ok"})
+    with db.tx() as c:
+        c.executemany("INSERT INTO outbox VALUES(?,?,1,'completed',?,NULL,'tick')",
+                      ((str(i), str(i), payload) for i in range(4000)))
+    steps = 0
+    def count():
+        nonlocal steps
+        steps += 100
+        return int(steps > 10000)
+    db.conn().set_progress_handler(count, 100)
+    try:
+        page = phone_history._sent_page("account", "me", "friend", "42")
+    finally:
+        db.conn().set_progress_handler(None, 0)
+    assert [item["command_id"] for item in page] == [str(i) for i in range(42, 11, -1)]
+
+
+def test_main_history_page_reads_only_visible_turns_and_their_receipts():
+    from app.services import checkpoint
+
+    delivery_ledger.ensure_schema()
+    payload = json.dumps({"method":"channels.action", "action":"message.send","pluginId":"momo-qq",
+                          "accountId":"account","selfId":"me","peerId":"friend",
+                          "displayText":"[QQ表情包]","displayParts":[{"type":"sticker"}]})
+    receipt = json.dumps({"deliveryStatus":"provider_accepted","externalMessageId":"ok"})
+    with db.tx() as conn:
+        conn.executemany("""INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,self_id)
+            VALUES(?,'qq','account',?,'hi','completed',?,'t','friend','me')""", ((str(i),)*3 for i in range(6000)))
+        conn.executemany("INSERT INTO outbox VALUES(?,?,1,'completed',?,?,'t')",
+                         ((str(i),str(i),payload,receipt) for i in range(6000)))
+        conn.executemany("""INSERT INTO messages(session_id,seq,role,text,event_id,run_id,source,visible)
+            VALUES('live',?,'user','hi',?,?,'qq',1)""", ((i+1,"msg-"+str(i),str(i)) for i in range(6000)))
+    checkpoint.history_page(limit=1)
+    steps = 0
+    def count():
+        nonlocal steps
+        steps += 100
+        return int(steps > 50000)
+    db.conn().set_progress_handler(count, 100)
+    try:
+        history = checkpoint.history_page(before_seq=1000,limit=100)
+    finally:
+        db.conn().set_progress_handler(None, 0)
+    assert len(history["messages"]) == 200 and history["nextBefore"] == 900
+    assert [m["role"] for m in history["messages"]] == ["user","assistant"] * 100
+    assert [m["seq"] for m in history["messages"][1::2]] == list(range(900,1000))

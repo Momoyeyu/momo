@@ -404,7 +404,10 @@ class SocialAccounts(AccountStore):
                     return None
             else:
                 return None
-            if "displayText" in event and (not isinstance(event["displayText"],str) or len(event["displayText"])>16000):
+            display = event.get("displayText", "")
+            if isinstance(display, dict):
+                display = display.get("text")
+            if not isinstance(display, str) or len(display) > 16000:
                 return None
             attachments = event.get("attachments", [])
             if not isinstance(attachments, list) or len(attachments) > 10:

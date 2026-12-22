@@ -131,6 +131,7 @@ export interface Settings {
 
 export interface ChatMessage {
   id: string;
+  displayParts?: StoredMessage["displayParts"];
   eventId?: string;
   runId?: string;
   source?: string;

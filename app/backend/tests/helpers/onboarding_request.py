@@ -47,7 +47,7 @@ if not state.STATE_PATH.exists():
 if not request.get('real'):
     from app.services import pi_transport
     pi_transport.callback_model = lambda: True
-    if request.get('searchQuery') or request.get('intro'):
+    if request.get('searchQuery') or request.get('writeNote') or request.get('intro'):
         # Keep real SQLite writes and Pi lexical search. A short-lived UI fixture
         # must not load an embedding model in a background thread at shutdown.
         from app.core import embed
@@ -65,10 +65,12 @@ if not request.get('real'):
     def stream(*a, **k):
         messages = a[1]
         query = request.get('searchQuery')
-        if query:
+        note = request.get('writeNote')
+        if query or note:
             if not any(row['role'] == 'tool' for row in messages):
-                yield {'type':'tool_calls', 'calls':[{'id':'lookup','type':'function','function':{
-                    'name':'memory_search', 'arguments':json.dumps({'query':query})}}]}
+                name, args = ('memory_add', {'content': note}) if note else ('memory_search', {'query':query})
+                yield {'type':'tool_calls', 'calls':[{'id':'notes','type':'function','function':{
+                    'name': name, 'arguments': json.dumps(args)}}]}
             else:
                 yield {'type':'text', 'delta':'周六见。'}
             return

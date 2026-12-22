@@ -70,10 +70,47 @@ export class PersonalChannel {
   async close() { this.closed = true; clearInterval(this.retryTimer); this.pendingInbox.clear(); this.state('disconnected'); }
 }
 
+const messageLabels = {
+  image:'图片', audio:'语音', record:'语音', video:'视频', file:'文件', mface:'表情包',
+  face:'表情', reply:'回复引用', at:'提及', json:'卡片', xml:'卡片', forward:'转发消息', unknown:'未知消息',
+};
+const displayKinds = {
+  record:'audio', mface:'sticker', reply:'quote', at:'mention', json:'card', xml:'card',
+};
+
+// Strings are verbatim player text. Only typed records are translated by the UI.
+// Keep the flat projection for existing model, relevance and retry consumers.
+function inboxDisplay(original, parts, structured) {
+  const text = original.join('').slice(0,16000).toWellFormed();
+  if (!structured) return text;
+  if (!parts.length) return {text, parts:[{type:'unavailable'}]};
+  if (parts.every(part => typeof part === 'string')) {
+    return text.trim() ? text : {text, parts:[{type:'empty'}]};
+  }
+  const bounded = [];
+  let remaining = 16000;
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      bounded.push(part.slice(0, remaining).toWellFormed());
+      remaining -= part.length;
+    } else {
+      const detail = typeof part.detail === 'string' ? part.detail.slice(0, remaining).toWellFormed() : '';
+      bounded.push({type:part.type, ...(part.id && {id:part.id}), ...(detail && {detail})});
+      remaining -= detail.length;
+    }
+    if (remaining <= 0) {
+      if (remaining < 0 || bounded.length < parts.length) bounded.push({type:'truncated'});
+      break;
+    }
+  }
+  return {text, parts:bounded};
+}
+
 export class QQChannel extends PersonalChannel {
   constructor(config, options = {}) {
     super(config, options);
     this.nativeRuntime = options.nativeRuntime;
+    this.structuredDisplay = options.structuredDisplay ?? true;
     this.rpcPending = new Map();
     this.proactiveAdmissions = [];
     this.lastProactiveDispatch = null;
@@ -178,13 +215,24 @@ export class QQChannel extends PersonalChannel {
     if(event.message_type==='group'&&!/^[1-9]\d{0,19}$/.test(String(event.group_id??'')))return;
     const peerId=event.message_type==='group'?`group:${event.group_id}`:String(event.user_id),senderId=String(event.user_id);
     const parts=Array.isArray(event.message)?event.message:[];
-    const attachments=[],visible=[],original=[];
-    const labels={image:'图片',audio:'语音',record:'语音',video:'视频',file:'文件',mface:'表情包',face:'表情',reply:'回复引用',at:'提及',json:'卡片',xml:'卡片',forward:'转发消息',unknown:'未知消息'};
+    const attachments=[],visible=[],original=[],presentation=[];
     for(const item of parts.slice(0,256)){
-      if(item?.type==='text'&&typeof item.data?.text==='string'){visible.push(item.data.text);original.push(item.data.text);continue;}
-      const kind=item?.type,info=item?.data??{},label=labels[kind]??('消息类型 '+String(kind??'未知').slice(0,60));
+      if(item?.type==='text'&&typeof item.data?.text==='string'){
+        visible.push(item.data.text);
+        original.push(item.data.text);
+        presentation.push(item.display ?? item.data.text);
+        continue;
+      }
+      const kind=item?.type,info=item?.data??{};
+      const known = Object.hasOwn(messageLabels,kind);
+      const label=known ? messageLabels[kind] : '消息类型 '+String(kind??'未知').slice(0,60);
       const name=typeof info.name==='string'?info.name.slice(0,160).toWellFormed():'';
       const id=(typeof info.id==='string'||typeof info.id==='number')?String(info.id).slice(0,24):'';
+      presentation.push(item?.display ?? {
+        type: known ? displayKinds[kind] ?? kind : 'unknown',
+        ...(name && {detail:name}),
+        ...(!name && ['face','reply','forward'].includes(kind) && id && {id}),
+      });
       if(kind!=='image')original.push('['+label+(name?': '+name:id?' #'+id:'')+']');
       visible.push('[QQ'+label+(name?': '+name:id?' #'+id:'')+(this.config.permissions?.media!==true&&['image','audio','record','video','file'].includes(kind)?'；原始内容未授权读取':'; 内容以实际读取结果为准')+']');
       if(['image','audio','video','file'].includes(kind)&&/^[A-Za-z0-9_-]{1,160}$/.test(info.element_id??'')&&/^[A-Za-z0-9_-]{1,160}$/.test(info.message_id??'')&&attachments.length<10)
@@ -207,7 +255,9 @@ export class QQChannel extends PersonalChannel {
       quotedSequence: event.quoted_sequence,
       quotedSenderId: event.quoted_sender_id,
     };
-    this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText:original.join('').slice(0,16000).toWellFormed(),...(attachments.length?{attachments}:{} )});
+    if(parts.length>256)presentation.push({type:'truncated'});
+    const displayText = inboxDisplay(original, presentation, this.structuredDisplay);
+    this.receive({...display,selfId:this.actualSelfId,peerId,senderId,conversationKind:event.message_type,...(qqGroup(peerId)?{groupId:qqGroup(peerId)}:{}),externalMessageId:`qq:${this.actualSelfId}:${peerId}:${event.time}:${id}`,text,displayText,...(attachments.length?{attachments}:{} )});
   }
   async send({ peerId, text, commandId, signal, beforeDispatch }) {
     if(qqGroup(peerId)){

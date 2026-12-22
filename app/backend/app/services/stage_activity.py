@@ -16,7 +16,8 @@ from ..models import StageActivity, StageKind, StagePhase
 
 # The five real paper flags in the room, in left-to-right order.
 FLAGS = ("journal", "tune", "sight", "tools", "play")
-_KEY = "room.firsts.v1"
+_KEY = "room.firsts.v2"
+_LEGACY_KEY = "room.firsts.v1"
 _LOG = logging.getLogger(__name__)
 
 
@@ -30,10 +31,40 @@ def _known(value: str) -> list[str]:
     return [kind for kind in FLAGS if kind in data[:len(FLAGS)]]
 
 
+def _marks(conn: sqlite3.Connection) -> list[str]:
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (_KEY,)).fetchone()
+    if row:
+        return _known(row[0])
+    legacy = conn.execute("SELECT value FROM meta WHERE key=?", (_LEGACY_KEY,)).fetchone()
+    if not legacy:
+        return []
+    marks = _known(legacy[0])
+    # The preview used one stamp for both searches and writes. Keep the
+    # old stamp only if there is evidence of a displayed local write.
+    if "journal" in marks and not conn.execute(
+        """SELECT 1 FROM visible_memories m
+           JOIN memory_sources ms ON ms.memory_id=m.id
+           JOIN messages e ON e.event_id=ms.event_id
+           JOIN runs r ON r.id=e.run_id
+           WHERE m.audience='owner' AND e.visible=1
+             AND r.source='meeting' AND r.status='shown' LIMIT 1"""
+    ).fetchone():
+        marks.remove("journal")
+    conn.execute("INSERT INTO meta(key,value) VALUES(?,?)", (_KEY, json.dumps(marks)))
+    return marks
+
+
 def souvenirs() -> list[str]:
-    """Read once at entry. No extra idle traffic or personal content."""
+    """At entry migrate a legacy room once, before its next real write."""
     try:
-        return _known(db.meta_get(_KEY))
+        values = db.query("SELECT key,value FROM meta WHERE key IN (?,?)", (_KEY, _LEGACY_KEY))
+        if not values:
+            return []
+        for row in values:
+            if row["key"] == _KEY:
+                return _known(row["value"])
+        with db.tx() as conn:
+            return _marks(conn)
     except sqlite3.Error:
         return []
 
@@ -65,8 +96,7 @@ class Proof:
                     (run_id,),
                 ).fetchone():
                     earned.add("journal")
-                row = conn.execute("SELECT value FROM meta WHERE key=?", (_KEY,)).fetchone()
-                previous = _known(row[0]) if row else []
+                previous = _marks(conn)
                 fresh = [kind for kind in FLAGS if kind in earned and kind not in previous]
                 if fresh:
                     conn.execute(
@@ -123,14 +153,15 @@ def outcome(
         if not all(isinstance(row, dict) and isinstance(row.get("id"), str)
                    and isinstance(row.get("content"), str) for row in data):
             return "unconfirmed"
-        proof.marks.add("journal")
-        return "found"
+        # Even five high-ranked candidates say nothing about whether the
+        # model could answer. Only an acknowledged memory mutation leaves ink.
+        return "checked"
     if not isinstance(data, dict) or data.get("error") or data.get("ok") is False:
         return "failed"
     if name == "history_read":
         if not isinstance(data.get("messages"), list):
             return "unconfirmed"
-        return "found" if data["messages"] else "empty"
+        return "checked" if data["messages"] else "empty"
     if kind == "note":
         if data.get("ok") is not True:
             return "failed"

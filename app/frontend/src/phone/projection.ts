@@ -8,5 +8,9 @@ export function phoneIdentityChanged(previous: string, next: string) {
 }
 /** Merge receipts without dropping messages displaced from the latest page. */
 export function mergePhoneMessages(previous: PhoneMessage[], next: PhoneMessage[]) {
-  return [...new Map([...previous, ...next].map((m) => [m.id, m])).values()];
+  const merged = new Map(previous.map(m => [m.id, m]));
+  for (const message of next) merged.set(message.id, message);
+  // A late receipt can fall between messages already on screen. Preserve the
+  // order of parts sharing a timestamp by relying on the stable array sort.
+  return [...merged.values()].sort((a,b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 }

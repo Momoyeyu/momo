@@ -316,22 +316,8 @@ class NameCache:
 cache = NameCache()
 
 
-def label_history(messages, *, wait=False):
-    """Historical attribution always comes from the original run's QQ inbox row."""
-    from ..core import db
-
-    qq_messages = [message for message in messages if message.get("source") == "qq" and message.get("runId")]
-    if not qq_messages or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
-        return
-    run_ids = list(dict.fromkeys(message["runId"] for message in qq_messages))
-    rows = {}
-    # The live transcript can be longer than SQLite's bind-parameter limit.
-    for offset in range(0, len(run_ids), 500):
-        batch = run_ids[offset:offset + 500]
-        marks = ",".join("?" for _ in batch)
-        rows.update((row["run_id"], row) for row in db.query(
-            "SELECT run_id,account_id,self_id,peer_id,sender_id,qq_metadata FROM inbox "
-            f"WHERE source='qq' AND run_id IN ({marks}) ORDER BY seq", tuple(batch)))
+def label_history(messages, rows, *, wait=False):
+    """Only resolve live names for the same verified account and allowed peer."""
     account = accounts.get('qq') if rows and mods.integration_root("momo.qq") else None
     targets = []
     current_runs = set()
@@ -345,19 +331,21 @@ def label_history(messages, *, wait=False):
     self_name, names = cache.resolve(account, list(dict.fromkeys(reversed(targets)))[:200], wait=wait) if current_runs else (None, {})
     fallback = {}
     for row in list(rows.values())[-200:]:
-        display = json.loads(row["qq_metadata"])
+        display = row["metadata"]
         scope = (row["account_id"], row["self_id"])
         if not _display_name(conversation_name(row["peer_id"], {}, display), row["peer_id"]):
             fallback.setdefault(scope, set()).add((row["peer_id"], ""))
         if row["sender_id"] and not _display_name(private_name(row["sender_id"], None, display), row["sender_id"]):
             fallback.setdefault(scope, set()).add((row["peer_id"], row["sender_id"]))
     prior = {scope: recorded_names(*scope, pairs) for scope, pairs in fallback.items()}
-    for message in qq_messages:
+    for message in messages:
+        if message.get("source") != "qq":
+            continue
         row = rows.get(message["runId"])
         if row is None:
             continue
         peer = row["peer_id"] or message.get("peerId", "")
-        details = json.loads(row["qq_metadata"])
+        details = row["metadata"]
         previous = prior.get((row["account_id"], row["self_id"]), {})
         active = message["runId"] in current_runs
         current = names if active else {}

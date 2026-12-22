@@ -1699,6 +1699,28 @@
         "title": "ProbeResult",
         "type": "object"
       },
+      "QQMessageLabel": {
+        "description": "A generated display label. Adjacent string parts are always verbatim.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "QQMessageLabel",
+        "type": "object"
+      },
       "React": {
         "properties": {
           "clientId": {
@@ -2230,6 +2252,20 @@
           "conversationName": {
             "title": "Conversationname",
             "type": "string"
+          },
+          "displayParts": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/QQMessageLabel"
+                }
+              ]
+            },
+            "title": "Displayparts",
+            "type": "array"
           },
           "eventId": {
             "title": "Eventid",
@@ -5598,6 +5634,22 @@
               "default": "momo-qq",
               "title": "App",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeSend",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Beforesend"
             }
           }
         ],

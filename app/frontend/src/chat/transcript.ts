@@ -21,7 +21,9 @@ export function mergeHistory(existing: ChatMessage[], incoming: ChatMessage[]): 
         previous.accountId === message.accountId && previous.peerId === message.peerId) {
       // A streaming update may overlap a stored page that already has QQ names.
       merged.set(id,{senderId:previous.senderId,speakerName:previous.speakerName,
-        conversationName:previous.conversationName,...message});
+        conversationName:previous.conversationName,
+        ...(message.text === previous.text && previous.displayParts && {displayParts:previous.displayParts}),
+        ...message});
     } else {
       merged.set(id,message);
     }
@@ -33,9 +35,11 @@ export function groupTranscript(messages: ChatMessage[]): {id:string;messages:Ch
   for (const message of messages) {
     const last = groups.at(-1);
     const previous = last?.messages.at(-1);
-    // Each local assistant event is one subtitle as shown in chat, with its own replay ID.
-    const subtitle = message.role === 'assistant' && message.source !== 'qq';
-    if (!subtitle && last && previous && message.runId && previous.runId === message.runId &&
+    // Each local subtitle and each confirmed QQ tool send has its own identity.
+    // Only contiguous fragments of the same remote reply are joined.
+    const separate = message.role === 'assistant' &&
+      (message.source !== 'qq' || message.displayParts || previous?.displayParts);
+    if (!separate && last && previous && message.runId && previous.runId === message.runId &&
         previous.role === message.role && previous.source === message.source && previous.peerId === message.peerId &&
         previous.accountId === message.accountId && previous.senderId === message.senderId) {
       last.messages.push(message);

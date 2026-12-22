@@ -4,6 +4,95 @@ from ..core import db
 from ..models import StoredMessage
 
 
+def unpack(display, metadata):
+    """Accept bounded UI parts without promoting adapter internals into the UI."""
+    text, parts = display["text"], display.get("parts")
+    if not isinstance(parts, list) or not 0 < len(parts) <= 257:
+        return text, metadata
+
+    result = []
+    remaining = 16000
+    for part in parts:
+        if isinstance(part, str):
+            result.append(part)
+            remaining -= len(part)
+        elif isinstance(part, dict):
+            kind = part.get("type")
+            if not isinstance(kind, str) or not 0 < len(kind) <= 32 or not kind.isidentifier():
+                return text, metadata
+            label = {"type": kind}
+            detail, number = part.get("detail"), part.get("id")
+            if isinstance(detail, str) and detail:
+                label["detail"] = detail
+                remaining -= len(detail)
+            if isinstance(number, str) and len(number) <= 24 and number.isdecimal():
+                label["id"] = number
+            result.append(label)
+        else:
+            return text, metadata
+        if remaining < 0:
+            return text, metadata
+    return text, {**(metadata or {}), "displayParts": result}
+
+
+def _legacy_parts(metadata):
+    # Pre-label QQNT records may still carry the complete, ordered element list.
+    # Never infer a type from punctuation in the user's text or from an outbox string.
+    parts = metadata.get("parts")
+    if not isinstance(parts, list) or not parts or len(parts) > 128:
+        return None
+    if any(not isinstance(p, dict) or not isinstance(p.get("type"), str) or
+           p["type"] == "truncated" for p in parts):
+        return None
+    display = []
+    for part in parts:
+        kind = part["type"]
+        if "nativeType" not in part and kind not in {"image", "sticker", "file", "face", "audio", "video"}:
+            return None
+        if kind in {"text", "link", "markdown"}:
+            if not isinstance(part.get("text"), str) or not part["text"]:
+                return None
+            display.append(part["text"])
+        elif kind == "mention":
+            return None  # Older logs kept the account but not its original @name.
+        else:
+            label = {"type": kind}
+            detail = part.get("name") if kind in {"file", "audio", "video"} else part.get("text")
+            if isinstance(detail, str) and detail:
+                label["detail"] = detail
+            if type(part.get("faceId")) is int:
+                label["id"] = str(part["faceId"])
+            display.append(label)
+    return display if any(isinstance(part, dict) for part in display) else None
+
+
+def display_parts(metadata):
+    return metadata.get("displayParts") or _legacy_parts(metadata)
+
+
+def labels(metadata):
+    parts = display_parts(metadata)
+    return {"displayParts": parts} if parts else {}
+
+
+def preview(parts):
+    """Bound list previews independently of the full bubble."""
+    if not parts:
+        return {}
+    remaining, result = 120, []
+    for part in parts:
+        if isinstance(part, str):
+            result.append(part[:remaining])
+            remaining -= len(part)
+        else:
+            detail = part.get("detail", "")
+            result.append({**part, "detail": detail[:remaining]} if detail else part)
+            remaining -= len(detail) + 2
+        if remaining <= 0:
+            break
+    return {"previewParts": result}
+
+
 def incoming(row):
     if 'display_text' in row.keys() and row['display_text'] is not None:
         return row['display_text']
@@ -17,24 +106,40 @@ def incoming(row):
             text=text.replace('[QQ图片: '+name+suffix+']','')
     return text
 
-def for_runs(run_ids):
-    """Match a retry by its current or original run. The latest inbox row wins."""
+
+def _inbox_for_runs(run_ids):
+    """Read the selected runs once for labels, sender names and confirmed sends."""
     if not run_ids or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
         return {}
+    # Select by run first. Filtering by source before the primary-key
+    # lookup can make SQLite scan every QQ event to populate one page.
     rows = db.query("""
-        WITH requested AS (SELECT value FROM json_each(?))
-        SELECT run_id AS target, seq, text, display_text, attachments FROM inbox
-        WHERE source='qq' AND run_id IN requested
-        UNION ALL
-        SELECT retry_of AS target, seq, text, display_text, attachments FROM inbox
-        WHERE source='qq' AND retry_of!='' AND retry_of IN requested
-        ORDER BY seq DESC
+        WITH requested AS (SELECT value FROM json_each(?)),
+        selected AS MATERIALIZED (
+            SELECT run_id AS target, seq FROM inbox WHERE run_id IN requested
+            UNION ALL
+            SELECT retry_of AS target, seq FROM inbox
+            WHERE source='qq' AND retry_of!='' AND retry_of IN requested
+        )
+        SELECT target, i.seq, i.account_id, i.self_id, i.peer_id, i.sender_id,
+               i.text, i.display_text, i.attachments, i.qq_metadata
+        FROM selected s CROSS JOIN inbox i ON i.seq=s.seq WHERE i.source='qq' ORDER BY i.seq
     """, (json.dumps(run_ids),))
-    result = {}
-    for row in rows:
-        if row["target"] not in result:
-            result[row["target"]] = incoming(row)
-    return result
+    # The latest inbox row wins for a retried turn.
+    return {row["target"]: dict(row, metadata=json.loads(row["qq_metadata"])) for row in rows}
+
+
+def transcript(rows, *, wait_for_names=False) -> list[StoredMessage]:
+    """Only the player's live history includes separate QQ tool sends."""
+    from .qq_delivery import with_sent_messages
+    from .qq_names import label_history
+
+    inbox = _inbox_for_runs([row["run_id"] for row in rows if row["source"] == "qq"])
+    messages = project(rows, inbox=inbox)
+    if inbox:
+        messages = with_sent_messages(messages, inbox)
+        label_history(messages, inbox, wait=wait_for_names)
+    return messages
 
 
 def _channel(row):
@@ -49,14 +154,15 @@ def _channel(row):
     return {}
 
 
-def project(rows, *, for_model=False) -> list[StoredMessage]:
+def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
     """Resolve attachments and inbox text once for the selected page of visible events."""
     from .dialogue_input import media_for_runs
 
     users = [row for row in rows if row["role"] == "user"]
     media = media_for_runs([row["run_id"] for row in users])
     qq_ids = [row["run_id"] for row in users if row["source"] == "qq"]
-    originals = {} if for_model else for_runs(qq_ids)
+    if not for_model and inbox is None:
+        inbox = _inbox_for_runs(qq_ids)
     transcripts = {}
     if for_model and qq_ids:
         # Only clips admitted by the media projection may supply speech.
@@ -72,14 +178,16 @@ def project(rows, *, for_model=False) -> list[StoredMessage]:
         run_id = row["run_id"]
         attachments = media.get(run_id, {}) if row["role"] == "user" else {}
         text = row["display_text"] if row["display_text"] is not None else row["text"]
+        original = {}
         if row["role"] == "user" and row["source"] == "qq":
             if for_model:
                 speech = [transcripts[clip] for clip in attachments.get("voices", ()) if clip in transcripts]
                 text = "\n".join([row["text"], *speech])
             else:
-                text = originals.get(run_id, row["text"])
+                item = inbox.get(run_id)
+                original = {"text": incoming(item), **labels(item["metadata"])} if item else {"text": row["text"]}
         messages.append({
-            **attachments, **_channel(row), "role": row["role"], "text": text,
+            **attachments, **_channel(row), "role": row["role"], "text": text, **original,
             "at": row["at"], "seq": int(row["seq"]), "eventId": row["event_id"],
             "runId": run_id, "source": row["source"], "externalMessageId": row["external_message_id"],
         })

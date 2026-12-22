@@ -12,7 +12,7 @@ export const activityKinds = [
 ] as const;
 export const phases = [
   "started",
-  "found",
+  "checked",
   "empty",
   "changed",
   "returned",
@@ -31,7 +31,14 @@ export type Activity = {
 
 export function readActivity(row: Record<string, unknown>): Activity | null {
   const kind = activityKinds.find((value) => row.kind === value);
-  const phase = phases.find((value) => row.phase === value);
+  // The previous preview sent "found" for every nonempty result set.
+  const wirePhase =
+    kind === "recall" && (row.phase === "found" || row.phase === "returned")
+      ? "checked"
+      : row.phase;
+  const phase = phases.find((value) => wirePhase === value);
+  if (phase === "checked" && kind !== "recall") return null;
+  if (phase === "changed" && kind !== "tune") return null;
   return kind && phase ? { t: "tool_activity", kind, phase } : null;
 }
 

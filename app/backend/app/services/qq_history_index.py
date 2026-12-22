@@ -20,9 +20,12 @@ def install(conn: sqlite3.Connection) -> None:
     conn.execute("""CREATE INDEX IF NOT EXISTS qq_phone_operations ON outbox(
         json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),
         json_extract(payload,'$.peerId'),at DESC) WHERE json_extract(payload,'$.peerId') IS NOT NULL""")
-    conn.execute("""CREATE INDEX IF NOT EXISTS qq_phone_outgoing ON outbox(
+    # SQLite appends rowid ascending. Reading this index backwards gives
+    # newest time and insertion first, even for a batch with identical times.
+    conn.execute("DROP INDEX IF EXISTS qq_phone_outgoing")
+    conn.execute("""CREATE INDEX IF NOT EXISTS qq_phone_sent ON outbox(
         json_extract(payload,'$.accountId'),json_extract(payload,'$.selfId'),
-        json_extract(payload,'$.peerId'),at DESC) WHERE status IN ('completed','delivered')
+        json_extract(payload,'$.peerId'),at) WHERE status IN ('completed','delivered')
           AND json_extract(payload,'$.displayText')!=''""")
     # inbox_run and the existing messages_run cover the old phone lookups.
     # On upgrade, release the redundant pages for reuse by SQLite.

@@ -10,7 +10,7 @@ def _replies(run_id, account, identity, peer):
     return phone_history.replies_for_runs(account, identity, {run_id: peer}).get(run_id, [])
 
 
-def qq_snapshot(peer=None, before=None):
+def qq_snapshot(peer=None, before=None, before_send=None):
     """Build a single account's phone view and resolve its names outside the database."""
     runtime.schema()
     account = social.get("qq") if mods.integration_root("momo.qq") else None
@@ -18,7 +18,7 @@ def qq_snapshot(peer=None, before=None):
         return {"apps": [], "accountKey": "", "pending": 0, "conversations": [], "messages": [],
                 "operations": [], "hasMore": False, "nextBefore": None, "activity": runtime.snapshot()["activity"]}
     identity = account.get("expectedSelfId") or ""
-    history = phone_history.read(account["accountId"], identity, peer, before)
+    history = phone_history.read(account["accountId"], identity, peer, before, before_send)
     targets = ([peer] if peer else []) + [item["id"] for item in history.conversations]
     if history.page and account.get("permissions") and social._scope_allowed(account, peer):
         targets.extend(row["sender_id"] for row in history.page if row["sender_id"])
@@ -43,6 +43,7 @@ def qq_snapshot(peer=None, before=None):
         messages.append({
             "id": row["id"], "text": message_display.incoming(row), "direction": "in",
             "speaker": sender, "status": row["status"], "at": row["at"],
+            **message_display.labels(row["metadata"]),
             **({"speakerName": name} if name else {}), **media.get(row["run_id"], {}),
         })
         messages.extend({**reply, "direction": "out", "speaker": "momo", "status": "delivered"}
@@ -60,6 +61,7 @@ def qq_snapshot(peer=None, before=None):
         **({"conversationName": selected_name} if selected_name else {}),
         "conversations": history.conversations, "messages": messages, "operations": history.operations,
         "hasMore": history.next_before is not None, "nextBefore": history.next_before,
+        **({"nextOutgoing": history.next_outgoing} if history.next_outgoing else {}),
         "activity": runtime.snapshot()["activity"],
     }
 
@@ -102,12 +104,15 @@ def register_app(app_id, reader):
             phone_events.changed("account")
     return dispose
 
-def snapshot(peer=None, before=None, app='momo-qq'):
+def snapshot(peer=None, before=None, app='momo-qq', *, before_send=None):
     # A change during this read invalidates it, even if only the last SQL query saw it.
     version = phone_events.version()
     apps=[]; total=0; selected=None
     for app_id, reader in list(_providers.items()):
-        view=reader(peer if app_id==app else None,before if app_id==app else None)
+        if app_id == app == 'momo-qq' and before_send is not None:
+            view = reader(peer, before, before_send)
+        else:
+            view = reader(peer if app_id == app else None, before if app_id == app else None)
         apps.extend(view['apps']); total+=view['pending']
         if app_id==app: selected=view
     selected=selected or {'accountKey':'','conversations':[],'messages':[],'operations':[],'hasMore':False,'nextBefore':None,'activity':runtime.snapshot()['activity']}
