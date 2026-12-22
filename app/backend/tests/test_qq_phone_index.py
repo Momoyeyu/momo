@@ -199,3 +199,34 @@ def test_deep_sent_cursor_seeks_instead_of_sorting_or_skipping_a_whole_batch():
     finally:
         db.conn().set_progress_handler(None, 0)
     assert [item["command_id"] for item in page] == [str(i) for i in range(42, 11, -1)]
+
+
+def test_main_history_page_reads_only_visible_turns_and_their_receipts():
+    from app.services import checkpoint
+
+    delivery_ledger.ensure_schema()
+    payload = json.dumps({"method":"channels.action", "action":"message.send","pluginId":"momo-qq",
+                          "accountId":"account","selfId":"me","peerId":"friend",
+                          "displayText":"[QQ表情包]","displayParts":[{"type":"sticker"}]})
+    receipt = json.dumps({"deliveryStatus":"provider_accepted","externalMessageId":"ok"})
+    with db.tx() as conn:
+        conn.executemany("""INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,self_id)
+            VALUES(?,'qq','account',?,'hi','completed',?,'t','friend','me')""", ((str(i),)*3 for i in range(6000)))
+        conn.executemany("INSERT INTO outbox VALUES(?,?,1,'completed',?,?,'t')",
+                         ((str(i),str(i),payload,receipt) for i in range(6000)))
+        conn.executemany("""INSERT INTO messages(session_id,seq,role,text,event_id,run_id,source,visible)
+            VALUES('live',?,'user','hi',?,?,'qq',1)""", ((i+1,"msg-"+str(i),str(i)) for i in range(6000)))
+    checkpoint.history_page(limit=1)
+    steps = 0
+    def count():
+        nonlocal steps
+        steps += 100
+        return int(steps > 50000)
+    db.conn().set_progress_handler(count, 100)
+    try:
+        history = checkpoint.history_page(before_seq=1000,limit=100)
+    finally:
+        db.conn().set_progress_handler(None, 0)
+    assert len(history["messages"]) == 200 and history["nextBefore"] == 900
+    assert [m["role"] for m in history["messages"]] == ["user","assistant"] * 100
+    assert [m["seq"] for m in history["messages"][1::2]] == list(range(900,1000))

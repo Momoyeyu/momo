@@ -28,6 +28,13 @@ describe('continuous transcript identity', () => {
     const merged = mergeHistory([second], [first, second]);
     expect(groupTranscript(merged).map(group => group.messages)).toEqual([[first], [second]]);
   });
+  it('keeps tool sends separate from adjacent QQ speech, even when history pages overlap', () => {
+    const row={...message('in','user','run',1),source:'qq',peerId:'20002',senderId:'20002'};
+    const sent={...row,id:'send',role:'assistant' as const,senderId:'10001',displayParts:[{type:'sticker'}]};
+    const answer={...message('answer','assistant','run',2),source:'qq',peerId:'20002',senderId:'10001'};
+    const items=mergeHistory([answer], [row, sent, answer]);
+    expect(groupTranscript(items).map(group=>group.id)).toEqual(['in','send','answer']);
+  });
   it('keeps QQ records grouped by run and conversation', () => {
     const rows = [message('a','assistant','run-1',1),message('b','assistant','run-1',2),message('c','assistant','run-2',3),message('d','assistant',undefined,4),message('e','assistant',undefined,5)]
       .map(row => ({...row, source:'qq', accountId:'account', peerId:'peer'}));

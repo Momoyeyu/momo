@@ -157,3 +157,59 @@ def test_http_cursor_seeks_only_confirmed_sends_in_one_bound_chat():
     assert not view["hasMore"]
     assert not client.get("/api/phone", params={**params, "beforeSend":"cmd:another"}).json()["messages"]
     assert not client.get("/api/phone", params={**params, "beforeSend":"cmd:failed"}).json()["messages"]
+
+
+def test_log_shows_only_accepted_tool_sends_bound_to_the_current_qq_turn():
+    incoming = receive("Send a sticker", "Send a sticker")
+    run = incoming["run_id"]
+    assert checkpoint.begin_turn(incoming["text"], checkpoint.generation(), incoming["at"], run_id=run,source="qq")
+    payload = delivery_ledger._command_payload("channels.action",{
+        "accountId":"fixture","selfId":"10001","peerId":"20002","pluginId":"momo-qq",
+        "action":"message.send","authorizationArguments":{"parts":[{"type":"sticker","stickerId":"secret"}]},
+    })
+    ok = {"deliveryStatus":"provider_accepted","externalMessageId":"confirmed"}
+    with db.tx() as conn:
+        def append(command, fields=None, receipt=ok, status="completed"):
+            conn.execute("INSERT INTO outbox VALUES (?,?,?,?,?,?,?)", (
+                command,run,1,status,json.dumps(payload | (fields or {})), json.dumps(receipt),db.now_iso()))
+        append("wrong-peer",{"peerId":"group:20002"})
+        append("wrong-account",{"selfId":"other"})
+        append("unconfirmed",receipt={})
+        append("unknown",status="unknown")
+        append("sticker")
+        append("face",{"displayText":"[QQ表情 #14]", "displayParts":[{"type":"face","id":"14"}]},
+               receipt={**ok, "externalMessageId":"confirmed-2"})
+        checkpoint._insert(conn,"assistant","Here!",db.now_iso(),run,source="qq",visible=True)
+    page = checkpoint.history_page(limit=1)
+    assert [m["text"] for m in page["messages"]] == ["Here!"]
+    first = checkpoint.history_page(before_seq=page["nextBefore"],limit=1)
+    assert not first["hasMore"]
+    question, sticker, face = first["messages"]
+    assert sticker["displayParts"] == [{"type":"sticker"}] and face["displayParts"] == [{"type":"face","id":"14"}]
+    assert question["role"] == "user" and sticker["role"] == face["role"] == "assistant"
+    assert sticker["senderId"] == "10001" and sticker["peerId"] == "20002"
+    assert len({m["eventId"] for m in first["messages"]}) == 3
+    assert checkpoint.live_messages() == first["messages"] + page["messages"]
+    assert [m["text"] for m in db.query("SELECT text FROM messages WHERE run_id=? ORDER BY seq",(run,))] == [
+        incoming["text"],"Here!"]
+    assert "secret" not in json.dumps(first)
+
+
+def test_log_tool_sends_follow_the_original_question_when_a_retry_is_rebound():
+    row = receive("hey", "hey")
+    assert checkpoint.begin_turn("hey",checkpoint.generation(),row["at"],run_id=row["run_id"],source="qq")
+    payload = delivery_ledger._command_payload("channels.action",{
+        "accountId":"fixture","selfId":"10001","peerId":"20002","pluginId":"momo-qq",
+        "action":"private.send","arguments":{"text":"[QQ表情包]"},
+    })
+    with db.tx() as conn:
+        conn.execute("UPDATE inbox SET retry_of=run_id, run_id='retry' WHERE id=?", (row["id"],))
+        conn.execute("INSERT INTO outbox VALUES('late','retry',1,'unknown',?,NULL,?)",
+                     (json.dumps(payload),db.now_iso()))
+    assert len(checkpoint.live_messages()) == 1
+    delivery_ledger.apply_receipt({"runId":"retry","commandId":"late","status":"completed",
+                                   "deliveryStatus":"provider_accepted","externalMessageId":"81"})
+    question, sent = checkpoint.live_messages()
+    assert sent["displayParts"] == ["[QQ表情包]"] and sent["text"] == "[QQ表情包]"
+    assert sent["seq"] == question["seq"] and sent["runId"] == row["run_id"]
+    assert len(db.query("SELECT * FROM messages WHERE role='assistant'")) == 0

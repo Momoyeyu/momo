@@ -36,7 +36,11 @@ for (const {lang, log, reply, file, sticker} of cases) {
       }});
     });
     await page.route("**/api/life/history**", route=>route.fulfill({json:{
-      messages:[{...incoming,eventId:"in",runId:"run",seq:1,role:"user",source:"qq",peerId:"20002",at:"t"}],
+      messages:[
+        {...incoming,eventId:"in",runId:"run",seq:1,role:"user",source:"qq",peerId:"20002",at:"t"},
+        {...outgoing,eventId:"qq-send:out",runId:"run",seq:1,role:"assistant",source:"qq",peerId:"20002",at:"u"},
+        {eventId:"text",runId:"run",seq:2,role:"assistant",source:"qq",peerId:"20002",at:"v",text:"Here!"},
+      ],
       hasMore:false,nextBefore:null,
     }}));
     await bootChat(page);
@@ -51,8 +55,8 @@ for (const {lang, log, reply, file, sticker} of cases) {
     await page.locator(".phone-toggle").click();
     await page.getByRole("button",{name:log,exact:true}).click();
     const record = page.locator('.bl-item[data-run-id="run"]');
-    await expect(record.locator(".bl-name")).toContainText(contact);
-    await expect(record.locator(".bl-text")).toHaveText(expected);
+    await expect(record.first().locator(".bl-name")).toContainText(contact);
+    await expect(record.locator(".bl-text")).toHaveText([expected, "[" + sticker + "]", "Here!"]);
   });
 }
 

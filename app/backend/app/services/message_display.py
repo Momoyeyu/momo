@@ -107,24 +107,39 @@ def incoming(row):
     return text
 
 
-def for_runs(run_ids):
-    """Match a retry by its current or original run. The latest inbox row wins."""
+def _inbox_for_runs(run_ids):
+    """Read the selected runs once for labels, sender names and confirmed sends."""
     if not run_ids or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
         return {}
+    # Select by run first. Filtering by source before the primary-key
+    # lookup can make SQLite scan every QQ event to populate one page.
     rows = db.query("""
-        WITH requested AS (SELECT value FROM json_each(?))
-        SELECT run_id AS target, seq, text, display_text, attachments, qq_metadata FROM inbox
-        WHERE source='qq' AND run_id IN requested
-        UNION ALL
-        SELECT retry_of AS target, seq, text, display_text, attachments, qq_metadata FROM inbox
-        WHERE source='qq' AND retry_of!='' AND retry_of IN requested
-        ORDER BY seq DESC
+        WITH requested AS (SELECT value FROM json_each(?)),
+        selected AS MATERIALIZED (
+            SELECT run_id AS target, seq FROM inbox WHERE run_id IN requested
+            UNION ALL
+            SELECT retry_of AS target, seq FROM inbox
+            WHERE source='qq' AND retry_of!='' AND retry_of IN requested
+        )
+        SELECT target, i.seq, i.account_id, i.self_id, i.peer_id, i.sender_id,
+               i.text, i.display_text, i.attachments, i.qq_metadata
+        FROM selected s CROSS JOIN inbox i ON i.seq=s.seq WHERE i.source='qq' ORDER BY i.seq
     """, (json.dumps(run_ids),))
-    result = {}
-    for row in rows:
-        if row["target"] not in result:
-            result[row["target"]] = {"text": incoming(row), **labels(json.loads(row["qq_metadata"]))}
-    return result
+    # The latest inbox row wins for a retried turn.
+    return {row["target"]: dict(row, metadata=json.loads(row["qq_metadata"])) for row in rows}
+
+
+def transcript(rows, *, wait_for_names=False) -> list[StoredMessage]:
+    """Only the player's live history includes separate QQ tool sends."""
+    from .qq_delivery import with_sent_messages
+    from .qq_names import label_history
+
+    inbox = _inbox_for_runs([row["run_id"] for row in rows if row["source"] == "qq"])
+    messages = project(rows, inbox=inbox)
+    if inbox:
+        messages = with_sent_messages(messages, inbox)
+        label_history(messages, inbox, wait=wait_for_names)
+    return messages
 
 
 def _channel(row):
@@ -139,14 +154,15 @@ def _channel(row):
     return {}
 
 
-def project(rows, *, for_model=False) -> list[StoredMessage]:
+def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
     """Resolve attachments and inbox text once for the selected page of visible events."""
     from .dialogue_input import media_for_runs
 
     users = [row for row in rows if row["role"] == "user"]
     media = media_for_runs([row["run_id"] for row in users])
     qq_ids = [row["run_id"] for row in users if row["source"] == "qq"]
-    originals = {} if for_model else for_runs(qq_ids)
+    if not for_model and inbox is None:
+        inbox = _inbox_for_runs(qq_ids)
     transcripts = {}
     if for_model and qq_ids:
         # Only clips admitted by the media projection may supply speech.
@@ -168,7 +184,8 @@ def project(rows, *, for_model=False) -> list[StoredMessage]:
                 speech = [transcripts[clip] for clip in attachments.get("voices", ()) if clip in transcripts]
                 text = "\n".join([row["text"], *speech])
             else:
-                original = originals.get(run_id, {"text": row["text"]})
+                item = inbox.get(run_id)
+                original = {"text": incoming(item), **labels(item["metadata"])} if item else {"text": row["text"]}
         messages.append({
             **attachments, **_channel(row), "role": row["role"], "text": text, **original,
             "at": row["at"], "seq": int(row["seq"]), "eventId": row["event_id"],

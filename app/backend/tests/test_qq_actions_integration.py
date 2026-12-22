@@ -1283,6 +1283,11 @@ def test_sticker_reply_orders_preview_send_and_final_bubbles(full_chain, monkeyp
         native_sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
         assert [row['elementTypes'] for row in native_sends] == [[2], [1], [1]]
         assert len(native_sends[0]['stickerHashes']) == 1
+        visible = [m for m in checkpoint.history_page()["messages"] if m.get("runId") == rows[0]["run_id"]]
+        assert visible[0]["role"] == "user"
+        assert visible[1]["displayParts"] == [{"type":"sticker"}]
+        assert "".join(m["text"] for m in visible[2:]) == "".join(bubbles)
+        assert all("我先看看" not in m["text"] and "内部想法" not in m["text"] for m in visible)
         payloads = [json.loads(row['payload']) for row in db.query(
             'SELECT payload FROM outbox WHERE run_id=? ORDER BY rowid', (rows[0]['run_id'],))]
         assert [p['textHash'] for p in payloads if p.get('method') == 'channels.send'] == [
