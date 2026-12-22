@@ -119,7 +119,8 @@ try{
   else args.push(...options.specs);
   // Each subprocess fixture creates a separate profile. Never inherit the
   // browser server's profile path, even during module-level initialization.
-  const runner={...env,MOMO_E2E_BASE_URL:baseURL,MOMO_E2E_PROVIDER_URL:providerUrl};
+  const runner={...env,MOMO_E2E_BASE_URL:baseURL,MOMO_E2E_PROVIDER_URL:providerUrl,
+    MOMO_E2E_SEEDED_LANGUAGE:options.fresh?'':'zh'};
   delete runner.MOMO_DATA_DIR;
   const run=start(process.execPath,args,frontend,runner,path.join(evidence,'playwright.log'));
   run.child.stdout.pipe(process.stdout);run.child.stderr.pipe(process.stderr);

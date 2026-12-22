@@ -104,8 +104,8 @@ export function useStateRestore(): (args: { request: APIRequestContext }) => Pro
     snap = await readState(request);
     const general = (snap.settings as { general?: Record<string, unknown> })?.general;
     if (general && general.lang !== "zh") {
-      general.lang = "zh";
-      await writeState(request, snap);
+      const settings = snap.settings as Record<string, unknown>;
+      await writeState(request, {...snap, settings: {...settings, general: {...general, lang: "zh"}}});
     }
   });
   return async ({ request }) => {
