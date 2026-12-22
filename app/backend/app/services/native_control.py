@@ -7,7 +7,7 @@ from .coordinator import runtime
 from .run_context import current_run
 from . import vision, activities
 from .app_permissions import is_browser, permissions, read_system_permissions, require_system_permissions
-from . import activity_lifecycle, game_window
+from . import activity_lifecycle, game_window, window_input
 from ..core import state
 
 WINDOW_VIEWS = ('status', 'overview', 'changes', 'region', 'window')
@@ -33,12 +33,14 @@ def observation_command(args, *, game=None):
             minimum = 0 if key in ('x', 'y') else 1
             if type(args.get(key)) is not int or not minimum <= args[key] <= 1536:
                 raise ValueError('Invalid observation coordinate')
-    if view == 'locate':
+    if view in ('locate', 'control'):
+        if game:
+            raise ValueError('Invalid observation request')
         query = args.get('query')
         if (set(args) != {'view', 'query'} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 64
                 or any(unicodedata.category(ch) in {'Cc','Cf','Cs','Zl','Zp'} for ch in query)):
             raise ValueError('Invalid observation request')
-        return {'action':'observe', 'view':'locate', 'query':query.strip()}
+        return {'action':'observe', 'view':view, 'query':query.strip()}
     if view not in WINDOW_VIEWS or set(args) - keys:
         raise ValueError('Invalid observation request')
     return {'action': 'observe', **args}
@@ -136,12 +138,56 @@ class NativeControl:
         self.baseline=None
         self.window_views=False
         self.can_locate=False
+        self.can_control=False
+        self.can_point=False
+        self.text_only=False
         self.purpose=None
         self.game_tickets={}
         self.game_owner=None
         self.blocked_run=None
+        self.desktop_run=None
+        self.handoff_run=None
+        self.desktop_visit=None
 
-    def gate(self,client=None,lease=None,allow_busy=False):
+    @staticmethod
+    def current_visit():
+        from .computer import computer
+        with computer.lock:
+            return computer.visit
+
+    def end_visit(self, accepted):
+        """Retire an in-flight window request when the player's desktop choice changes."""
+        with self.lock:
+            if (not self.target or self.purpose or self.desktop_visit is accepted
+                    or self.current_visit() is not accepted):
+                return
+            if self.desktop_run:
+                self.handoff_run = self.desktop_run
+            generation = self.generation
+        self.stop('desktop-mode', desktop_generation=generation)
+
+    def handed_back(self, run_id=None):
+        """A physical takeover suspends desktop tools until the next player turn."""
+        rid = run_id or current_run.get()
+        with self.lock:
+            return bool(rid and self.handoff_run == rid)
+
+    def interrupt_desktop(self, run_id):
+        """Cancel only the in-flight local turn, never a later binding or game."""
+        if not run_id or not runtime.owns_local_run(run_id):
+            return
+        with self.lock:
+            if self.purpose or not runtime.owns_local_run(run_id):
+                return
+            self.handoff_run = run_id
+            if not self.target or self.desktop_run != run_id:
+                return
+            generation = self.generation
+        # The request thread may still be waiting for native.action. stop
+        # must not take the operation lock or wait for that response first.
+        self.stop('desktop-handoff', desktop_generation=generation)
+
+    def gate(self,client=None,lease=None,allow_busy=False,*,allow_text=False):
         if client is None:
             from .observation import require_local
             require_local(runtime)
@@ -151,7 +197,8 @@ class NativeControl:
             raise ValueError('Application attention unavailable')
         # The authenticated frame path may keep observing during a local response.
         if client is not None and not allow_busy and (runtime.active or runtime.interrupt_hold): raise ValueError('Wait for the current response to finish')
-        vision.require_enabled(state.load()['settings']['llm'])
+        if not allow_text:
+            vision.require_enabled(state.load()['settings']['llm'])
         if not runtime.host: raise ValueError('Application executor unavailable')
 
     def targets(self,plugin='computer',*,purpose=None):
@@ -261,7 +308,19 @@ class NativeControl:
             if activity_lifecycle.occupied("minecraft") or game and activity_lifecycle.occupied('computer','browser'):
                 raise ValueError('Another activity owns attention')
             self.plugin=plugin
-            self.gate(client,lease)
+            visit = None if game else self.current_visit()
+            if not game and visit and visit.mode == 'pet' and not visit.observation:
+                raise ValueError('computer.paused')
+            # Text-model fallback is for ordinary desktop windows only. It
+            # never relaxes a consent switch, a system grant, or the game gate.
+            text_only = False
+            try:
+                self.gate(client,lease)
+            except vision.VisionError as error:
+                if game or str(error) != 'vision.disabled':
+                    raise
+                self.gate(client,lease,allow_text=True)
+                text_only = True
             version,blocked=permissions.before_action(plugin=plugin)
             scope={'purpose':purpose} if game else {}
             result=runtime.host.request('native.targets',{'windowId':window,'ownerPid':pid,**scope})
@@ -284,24 +343,32 @@ class NativeControl:
                 'permit':runtime.host.permit('native-start'),
             })
             self.game_tickets.clear()
-            if game:
-                try:
-                    if not game_window.compatible(started) or not started.get('bindingId'):
-                        raise ValueError('Game window unavailable')
-                    self.gate(client,lease)
-                    permissions.before_action(target,version,plugin=plugin)
+            try:
+                if not started.get('bindingId') or (game and not game_window.compatible(started)):
+                    raise ValueError('Game window unavailable' if game else 'Application grant changed')
+                self.gate(client, lease, allow_text=text_only)
+                permissions.before_action(target, version, plugin=plugin)
+                if game:
                     if runtime.active_meeting_id()!=lease or activity_lifecycle.occupied('computer','browser'):
                         raise ValueError('Application grant changed')
-                except Exception:
-                    self.stop_unconfirmed=True
-                    self.stop()
-                    raise
+                elif self.current_visit() is not visit or self.handed_back():
+                    raise ValueError('Application grant changed')
+            except Exception:
+                self.stop_unconfirmed=True
+                self.stop()
+                raise
+            self.desktop_visit = visit
+            self.text_only=text_only
             self.purpose=purpose
             self.game_owner=lease if game else None
             self.session_id=started['bindingId']
             self.window_views=type(started.get("observationProtocol")) is int and started["observationProtocol"]==1
             self.can_locate=(self.window_views and type(started.get("locateProtocol")) is int
                              and started["locateProtocol"] == 1)
+            self.can_control = (not game and self.window_views and 'interact' in capabilities
+                                and type(started.get("controlProtocol")) is int and started["controlProtocol"] == 1)
+            self.can_point = (self.can_control and type(started.get('pointProtocol')) is int
+                              and started['pointProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
             self.epoch=runtime.epoch
@@ -310,8 +377,10 @@ class NativeControl:
             return self.status()
 
     def validate(self,generation,client=None,lease=None):
-        self.gate(client,lease,allow_busy=True)
+        self.gate(client,lease,allow_busy=True,allow_text=self.text_only)
         if not self.target or generation!=self.generation or self.epoch!=runtime.epoch or self.fingerprint!=vision.fingerprint(state.load()['settings']['llm']):
+            raise ValueError('Application grant changed')
+        if not self.purpose and self.current_visit() is not self.desktop_visit:
             raise ValueError('Application grant changed')
         if self.purpose and (self.game_owner != runtime.active_meeting_id() or lease is not None and lease!=self.game_owner):
             raise ValueError('Application grant changed')
@@ -338,7 +407,7 @@ class NativeControl:
             item = self.observation
             if not self._fresh(item, version) or not item['pending']:
                 return
-            if item['view'] == 'status' or item['unchanged']:
+            if item['view'] in ('status', 'control') or item['unchanged']:
                 self.validate(self.generation)
                 item['pending'] = False
 
@@ -360,7 +429,7 @@ class NativeControl:
             self.validate(generation)
             observed=self.observation
             width,height=dimensions.get('width'),dimensions.get('height')
-            if (not self._fresh(observed,version) or observed['view']=='status' or observed['unchanged']
+            if (not self._fresh(observed,version) or observed['view'] in ('status', 'control') or observed['unchanged']
                     or type(width) is not int or type(height) is not int or not 0<width<=1536 or not 0<height<=1536):
                 raise ValueError('Observation mapping unavailable')
             bounds=observed['bounds']
@@ -419,6 +488,8 @@ class NativeControl:
             self.validate(generation)
             reading=command['action']=='observe'
             game=self.purpose==game_window.PURPOSE
+            if not game and self.handed_back():
+                raise ValueError('Desktop returned to player')
             if game:
                 if reading and (command.get('view','window') not in game_window.VIEWS or not for_projection):
                     raise ValueError('Invalid observation request')
@@ -434,6 +505,10 @@ class NativeControl:
                 raise ValueError('Invalid application scope')
             method='native.observe' if reading else 'native.action'
             view=command.get('view','window')
+            if self.text_only:
+                if ((reading and view not in ('status', 'control')) or
+                        (not reading and command['action'] not in ('focus', 'press', 'set_checked', 'point'))):
+                    raise vision.VisionError('vision.disabled')
             previous=self.baseline
             if not reading:
                 if 'interact' not in self.grant['capabilities']:
@@ -444,9 +519,14 @@ class NativeControl:
                              or self.baseline is not self.observation or not self.observation.get('gameReady')
                              or not self._fresh(self.projection,version)):
                     raise ValueError('Observation mapping unavailable')
+                if not game:
+                    if command['action'] == 'point' and not self.can_point:
+                        raise ValueError('Invalid observation request')
+                    window_input.check_reference(command, self.observation, self.can_control)
                 if command['action'] in ('click','scroll'):command=self._map_coordinates(command,version)
-            elif view=='locate':
-                if not self.can_locate or not for_projection:
+            elif view in ('locate', 'control'):
+                supported = self.can_locate if view == 'locate' else self.can_control and 'interact' in self.grant['capabilities']
+                if not supported or not for_projection:
                     raise ValueError('Invalid observation request')
                 command = observation_command({key:v for key,v in command.items() if key != "action"})
             elif view=='region':
@@ -465,11 +545,20 @@ class NativeControl:
             params={'command':command,'version':version,'bindingId':self.session_id,'permit':host.permit('native-action')}
             if method=='native.targets':
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
+            if not game:
+                self.desktop_run = current_run.get()
         try:
             result = host.request(method, params)
             if game and not reading and result.get('executed') is not True:
                 raise ValueError('Game input interrupted')
         except Exception as error:
+            if not game and str(error) in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
+                try:
+                    self.interrupt_desktop(current_run.get())
+                except Exception:
+                    # Stop marks its acknowledgement as unknown. Preserve the
+                    # original handoff signal, which prevents any further input.
+                    pass
             if game and str(error) in ('TARGET_GONE','APP_IDENTITY_CHANGED','TARGET_HIDDEN','SCREEN_PERMISSION_REQUIRED'):
                 # A replacement target can never inherit the old selection.
                 try:
@@ -493,6 +582,8 @@ class NativeControl:
             if not reading:
                 if game:
                     return {'executed':True,'verified':False,'notice':'Observe again to check the effect in game.'}
+                if command['action'] in window_input.NAMED_FIELDS:
+                    return window_input.control_receipt(command, result)
                 return result
             hints=game_window.evidence(result) if game else {}
             if method=='native.targets':
@@ -513,6 +604,10 @@ class NativeControl:
             unchanged=view=='changes' and result.get('changed') is False and 'base' in command
             if view=='status':
                 result=_window_status(result,'interact' in self.grant['capabilities'])
+            elif view == 'control':
+                result = window_input.control_evidence(result)
+                if 'version' not in result:
+                    return result
             elif view == 'locate':
                 result = _locate_receipt(result)
                 if result["match"] != "unique":
@@ -529,7 +624,7 @@ class NativeControl:
                 _validate_box(result, "changedRect")
             self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
                               'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
-                              'pending':for_projection,
+                              'pending':for_projection, 'role':result.get('role') if view == 'control' else None,
                               'gameReady':game and game_window.ready(view,result),
                               'sourceWidth':result.get('sourceWidth',1),'sourceHeight':result.get('sourceHeight',1),
                               'sourceRect':result.get('sourceRect'), 'labelRect':result.get('labelRect'),
@@ -546,20 +641,22 @@ class NativeControl:
             raise ValueError('Application attention unavailable')
         return computer.desktop_frame()
 
-    def stop(self,reason='stopped',*,game_generation=None):
+    def stop(self,reason='stopped',*,game_generation=None,desktop_generation=None):
         host=runtime.host
         with self.lock:
+            if desktop_generation is not None and (desktop_generation != self.generation or self.purpose):
+                return self.status()
             if game_generation is not None and (game_generation != self.generation or not self.purpose):
                 raise ValueError('Application grant changed')
             if self.stopping:return self.status()
             self.game_tickets.clear()
-            self.purpose=self.blocked_run=self.game_owner=None
+            self.purpose=self.blocked_run=self.game_owner=self.desktop_run=self.desktop_visit=None
             had_binding=self.target is not None or self.stop_unconfirmed
             self.generation+=1
             self.target=self.grant=None
             self.session_id=None
             self.observation=self.projection=self.baseline=None
-            self.window_views=self.can_locate=False
+            self.window_views=self.can_locate=self.can_control=self.can_point=self.text_only=False
             self.stopping=True
         try:
             if host and had_binding:host.request('native.stop')

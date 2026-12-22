@@ -593,6 +593,9 @@ export class ChatEngine {
     await turn.receipts.record(turn, true);
     await turn.receipts.present(turn, "stopped").catch(() => {});
     if (turn.runId) return sendInterrupt(turn.userText, seen, turn.generation ?? undefined, turn.runId, turn.owner);
+    if (turn.owner && !turn.opening) {
+      return sendInterrupt(turn.userText, seen, turn.generation ?? undefined, undefined, turn.owner, turn.id);
+    }
     return turn.generation == null ? sendInterrupt(turn.userText, seen) : sendInterrupt(turn.userText, seen, turn.generation);
   }
 

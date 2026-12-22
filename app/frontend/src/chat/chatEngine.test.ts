@@ -295,6 +295,32 @@ describe("interrupt → send 顺序", () => {
 });
 
 describe("麦克风开关语义", () => {
+  it("stops the pending desktop request at speech onset before a transcript or first sentence", async () => {
+    const owner = {clientId: "owner", leaseId: "lease"};
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      eng.sendText("勾选显示网格");
+      await tick();
+      const request = chatMock.mock.calls.at(-1)!;
+      expect(request[4]).toBeTruthy();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      input.onSpeechStarted?.();
+      expect(request[1]?.aborted).toBe(true);
+      await tick();
+      expect(interruptMock).toHaveBeenCalledTimes(1);
+      expect(interruptMock.mock.calls[0]?.slice(3)).toEqual([undefined, owner, request[4]]);
+      expect(internals(eng).turn).toBeNull();
+      expect(eng.status).toBe("listening");
+    } finally {
+      eng.dispose();
+    }
+  });
+
   it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
     vi.useFakeTimers();
     const {eng} = makeEngine();

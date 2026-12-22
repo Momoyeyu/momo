@@ -28,6 +28,7 @@ export function interrupt(
   generation?: number,
   runId?: string,
   owner = meetingIdentity(),
+  messageId?: string,
 ): Promise<void> {
   try {
     return runtimeFetch(command("conversation.interrupt"), {
@@ -38,6 +39,7 @@ export function interrupt(
         assistant,
         ...(generation == null ? {} : { generation }),
         ...(runId ? { runId } : {}),
+        ...(messageId ? { messageId } : {}),
       }),
       keepalive: true,
       signal: AbortSignal.timeout(8000),

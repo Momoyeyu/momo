@@ -77,6 +77,7 @@ class InterruptIn(BaseModel):
     user: str = ""
     assistant: str = ""
     runId: str | None = None
+    messageId: str | None = Field(default=None, min_length=1, max_length=128)
     clientId: str | None = None
     leaseId: str | None = None
 
@@ -263,17 +264,41 @@ def interrupt(req: InterruptIn) -> Response:
         runtime.require_meeting(req.clientId, req.leaseId)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
+    from ..services import checkpoint, delivery_ledger
+    from ..services.native_control import native_control
+
+    # A tool can execute before the first sentence has supplied a run ID.
+    # Resolve the player's existing request ID, never the most recent turn.
+    run_id = req.runId
+    if not run_id and req.messageId and req.clientId and runtime.started:
+        run_id = delivery_ledger.local_run(req.clientId, req.messageId)
+    current_generation = checkpoint.generation()
     with runtime.condition:
-        if runtime.presentation and (req.runId is None or runtime.presentation["runId"] == req.runId):
+        # A delayed interrupt for a previous message must not discard the
+        # current presentation or bump the next run's generation.
+        stale = req.generation is not None and req.generation != current_generation
+        if req.runId or req.messageId:
+            stale |= bool(runtime.active and runtime.active != run_id)
+        if stale:
+            return Response(status_code=204, headers={"X-Momo-Generation": str(current_generation)})
+    if run_id and runtime.owns_local_run(run_id):
+        try:
+            native_control.interrupt_desktop(run_id)
+        except Exception:
+            # The controller already revoked the local grant and recorded an
+            # unconfirmed stop. Conversation cancellation must still proceed.
+            pass
+    with runtime.condition:
+        if runtime.presentation and (run_id is None or runtime.presentation["runId"] == run_id):
             runtime.presentation = None
             runtime.interrupt_hold = False
             runtime.condition.notify_all()
         for token, item in list(runtime.paused_presentations.items()):
-            if req.runId is None or item["runId"] == req.runId:
+            if run_id is None or item["runId"] == run_id:
                 runtime.paused_presentations.pop(token)
         runtime.condition.notify_all()
     generation = onboarding.interrupt(
-        req.user, req.assistant, req.generation, run_id=req.runId
+        req.user, req.assistant, req.generation, run_id=run_id
     )
     return Response(status_code=204, headers={"X-Momo-Generation": str(generation)})
 
