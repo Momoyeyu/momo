@@ -170,6 +170,45 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  }
  await expect(page.getByRole('button',{name:copy.desktop.observe,exact:true})).toHaveCount(0);
  await expect(page.getByRole('button',{name:copy.desktop.operate,exact:true})).toHaveCount(0);
+
+ // With the drawer folded, the player can still stop a request before the first sentence.
+ await page.setViewportSize({width:320,height:440});
+ const clickThroughToggle=page.getByRole('button',{name:copy.desktop.clickThrough,exact:true});
+ const wasClickThrough=(await clickThroughToggle.getAttribute('aria-pressed'))==='true';
+ let sentId:string|undefined;const interrupted:(string|undefined)[]=[];
+ let releaseChat!:()=>void;const chatGate=new Promise<void>(resolve=>{releaseChat=resolve;});
+ const isChat=(url:URL)=>url.pathname==='/api/chat',isInterrupt=(url:URL)=>url.pathname==='/api/chat/interrupt';
+ await page.route(isChat,async r=>{sentId=r.request().postDataJSON().messageId;await chatGate;await r.fulfill({contentType:'text/event-stream',body:'data: {"t":"done"}\n\n'}).catch(()=>{});});
+ await page.route(isInterrupt,r=>{interrupted.push(r.request().postDataJSON().messageId);return r.fulfill({status:204});});
+ try{
+  await page.getByRole('button',{name:copy.desktop.expandDialog,exact:true}).click();
+  await expect(page.locator('.dialog-box')).toBeVisible();
+  const input=page.locator('.input-row input');await input.fill('pet stop probe');await input.press('Enter');
+  await expect.poll(()=>sentId).toBeTruthy();
+  if(!wasClickThrough)await clickThroughToggle.click();
+  await expect(clickThroughToggle).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:copy.desktop.collapseDialog,exact:true}).click();
+  await expect(page.locator('.dialog-box')).toBeHidden();
+  const stop=page.locator('.desktop-pet-controls .pet-interrupt');
+  await expect(stop).toHaveCount(1);await expect(stop).toBeVisible();
+  await expect(stop).toHaveAttribute('data-pet-interactive',/.*/);
+  await expect(stop).toHaveAttribute('aria-label',copy.chat.stop);
+  await expect.poll(async()=>{
+   const box=await stop.boundingBox();if(!box)return false;
+   return page.evaluate(({x,y})=>((window as any).__petRegions??[]).some((r:any)=>x/innerWidth>=r.x&&x/innerWidth<=r.x+r.width&&y/innerHeight>=r.y&&y/innerHeight<=r.y+r.height),{x:box.x+box.width/2,y:box.y+box.height/2});
+  }).toBe(true);
+  const stable=page.locator('.desktop-pet-controls .tb-framing');
+  const origin=await stable.boundingBox();
+  await page.mouse.move(1,1);
+  await page.screenshot({path:info.outputPath('pet-handoff.png')});
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  expect(await stable.boundingBox()).toEqual(origin);
+  await expect.poll(()=>interrupted).toEqual([sentId]);
+ }finally{
+  if(((await clickThroughToggle.getAttribute('aria-pressed'))==='true')!==wasClickThrough)await clickThroughToggle.click();
+  releaseChat();await page.unroute(isChat);await page.unroute(isInterrupt);
+ }
  expect(frames).toBe(0);
  expect(requests).toBe(0);
  await page.setViewportSize({width:320,height:440});
