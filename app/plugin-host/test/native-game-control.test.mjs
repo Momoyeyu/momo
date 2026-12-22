@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 
-const source=readFileSync(new URL('../resources/native-control/control.swift',import.meta.url),'utf8');
+const source=readFileSync(new URL('../resources/native-control/main.swift',import.meta.url),'utf8');
 const command={
   action:'game',purpose:'minecraft',windowId:10,ownerPid:11,bundleId:'dev.momo.minecraft.java',
   path:'/fixture/bin/java',gameInstance:'fixture-instance',expectedGeometry:'1:fixture',

@@ -100,7 +100,8 @@ class CoreResources(unittest.TestCase):
                 ['node', str(package / 'scripts/bundle-mcp.mjs'), str(host)], cwd=package,
                 check=True, timeout=30,
             )
-            self.assertTrue((host / 'resources/native-control/control.swift').is_file())
+            for name in ('main.swift', 'WindowControls.swift', 'DesktopInput.swift', 'WindowCapture.swift', 'ControlGuide.swift'):
+                self.assertTrue((host / 'resources/native-control' / name).is_file())
             self.assertFalse(any('minecraft' in p.name or 'qq-' in p.name for p in host.rglob('*')))
             self.assertFalse((host / 'node_modules').exists())
             notices = (host / 'licenses/mcp.txt').read_text(encoding='utf-8')

@@ -10,7 +10,7 @@ test('Swift window evidence preserves a single changed source pixel and crops be
 },()=>{
   // Compile only the pure bitmap functions. No window APIs, authorization
   // prompts, screenshots, native control operations or production binary.
-  const source=readFileSync(new URL('../resources/native-control/control.swift',import.meta.url),'utf8');
+  const source=readFileSync(new URL('../resources/native-control/main.swift',import.meta.url),'utf8');
   const parts=source.split('let raw=FileHandle.standardInput.readDataToEndOfFile()');
   assert.equal(parts.length,2);
   const sdk=process.env.SDKROOT || join(execFileSync('xcode-select',['-p'],{encoding:'utf8'}).trim(),'SDKs','MacOSX.sdk');
@@ -40,6 +40,15 @@ precondition(budgetImage!.width==512 && budgetImage!.height==384)
 let previous=try! JSONSerialization.jsonObject(with:JSONSerialization.data(withJSONObject:base["signature"]!)) as! [String:Any]
 let (same,empty)=windowEvidence(original,view:"changes",geometry:"a",previous:previous,region:nil)
 precondition(empty==nil && same["changed"] as? Bool == false)
+// Same PID, geometry and title. Even a one-pixel change near the pointer
+// invalidates a click, but a distant clock animation does not.
+let logical=CGRect(x:-510,y:159,width:512,height:384)
+let point=CGPoint(x:350.0,y:105.0)
+precondition(pointerStillMatches(original,proof:previous,local:point,bounds:logical))
+precondition(!pointerStillMatches(modified,proof:previous,local:point,bounds:logical))
+precondition(pointerStillMatches(modified,proof:previous,local:CGPoint(x:15,y:5),bounds:logical))
+precondition(!pointerStillMatches(original,proof:previous,local:CGPoint(x:512,y:0),bounds:logical))
+precondition(!pointerStillMatches(original,proof:[:],local:point,bounds:logical))
 let (delta,patch)=windowEvidence(modified,view:"changes",geometry:"a",previous:previous,region:nil)
 precondition(delta["changed"] as? Bool == true)
 precondition(delta["changedRect"] as? [String:Int] == ["x":640,"y":128,"width":128,"height":128])
@@ -59,6 +68,13 @@ let (region,crop)=windowEvidence(modified,view:"region",geometry:"a",previous:pr
 precondition(region["sourceRect"] as? [String:Int] == detail && crop!.width==20 && crop!.height==16)
 let rep=NSBitmapImageRep(cgImage:crop!)
 precondition(rep.colorAt(x:0,y:0)!.greenComponent<0.1 && rep.colorAt(x:1,y:0)!.greenComponent>0.9)
+let (guarded,_)=windowEvidence(original,view:"region",geometry:"a",previous:previous,
+                                region:detail,guardPointer:true)
+let secured=guarded["signature"] as! [String:Any]
+precondition((secured["tiles"] as! [String]).isEmpty)
+precondition(pointerStillMatches(original,proof:secured,local:point,bounds:logical))
+precondition(!pointerStillMatches(modified,proof:secured,local:point,bounds:logical))
+precondition(!pointerStillMatches(original,proof:secured,local:CGPoint(x:349.5,y:105),bounds:logical))
 let partial=region["signature"] as! [String:Any]
 let (afterDetail,snapshot)=windowEvidence(modified,view:"changes",geometry:"a",previous:partial,region:nil)
 precondition(afterDetail["baselineReset"] as? Bool == true && afterDetail["changed"]==nil && snapshot!.width==512)
