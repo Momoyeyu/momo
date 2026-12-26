@@ -1,54 +1,13 @@
-import {readFileSync} from 'node:fs';
-import {test, expect, type Page} from './fixtures';
+import {observeAudio} from './helpers/audio';
+import {test, expect} from './fixtures';
 import {bootChat, openApp, openTab, waitForChatReady} from './helpers';
 import {IsolatedMeeting} from './helpers/meeting';
-
-// Observe actual decoded buffers reaching a source. A network request alone
-// proves nothing when prefetch, autoplay or a late response is involved.
-async function observeAudio(page: Page) {
-  // Identify the actual first encoded frame of the bundled title, also when
-  // the player reads the response incrementally instead of calling arrayBuffer.
-  const title = readFileSync(new URL('../public/audio/title.flac', import.meta.url));
-  let pos = 4;
-  for (;;) {
-    const block = title.readUInt32BE(pos);
-    pos += 4 + (block & 0xffffff);
-    if (block >>> 31) break;
-  }
-  const opening = [...title.subarray(pos, pos + 32)];
-  await page.addInitScript(first => {
-    const files = new WeakMap<ArrayBuffer, string>();
-    const clips = new WeakMap<AudioBuffer, string>();
-    const played: string[] = [];
-    Object.assign(window, {played});
-    const body = Response.prototype.arrayBuffer;
-    Response.prototype.arrayBuffer = async function () {
-      const bytes = await body.call(this);
-      if (this.url.includes('/audio/')) files.set(bytes, this.url.split('/').at(-1)!);
-      return bytes;
-    };
-    const decode = AudioContext.prototype.decodeAudioData;
-    AudioContext.prototype.decodeAudioData = async function (bytes, ...callbacks) {
-      const header = new Uint8Array(bytes, 0, Math.min(74, bytes.byteLength));
-      const file = files.get(bytes) ?? (first.every((v, i) => header[i + 42] === v) ? 'title.flac' : undefined);
-      const clip = await decode.call(this, bytes, ...callbacks);
-      if (file) clips.set(clip, file);
-      return clip;
-    };
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      start.apply(this, args);
-      const file = this.buffer && clips.get(this.buffer);
-      if (file && this.context.state === 'running') played.push(file);
-    };
-  }, opening);
-  return () => page.evaluate(() => (window as unknown as {played: string[]}).played);
-}
 
 test('first gesture, phone and local memory cues follow real gameplay events', async ({page}) => {
   const meeting = new IsolatedMeeting();
   try {
-    const played = await observeAudio(page);
+    const starts = await observeAudio(page);
+    const played = async () => (await starts()).map(event => event.file);
     await meeting.attach(page, {legacy: true, searchQuery: '轮渡'});
     await page.emulateMedia({reducedMotion: 'reduce'});
     await openApp(page, 'title');
