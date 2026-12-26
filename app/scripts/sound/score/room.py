@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+
 from instruments import PI2, SR, filter_audio
 
 
@@ -75,6 +76,37 @@ def room_accents(score, size):
             if name == "connection":
                 sound(at + 0.98, 0.168, 0.068, 0.376, key)
                 sound(at + 1.34, 0.371, 0.045, 0.42, rub)
+    elif name == "lamp":
+        # A paper edge and an almost inaudible pair of wooden switch sounds.
+        for start in (first + 13.6, first + 62.5, first + 113.8):
+            sound(start, 0.72, 0.038, 0.36, rub)
+            sound(start + 0.437, 0.112, 0.029, 0.286, key)
+        if score.album:
+            sound(189.04, 0.085, 0.042, -0.193, key)
+            sound(189.19, 0.121, 0.026, -0.183, key)
+    elif name == "summer":
+        # A little air through the open window. The small noises are not voices.
+        for at, side in ((first + 11.35, 0.52), (first + 55.6, -0.54), (first + 96.2, 0.32)):
+            sound(at, 6.28, 0.044, side, air)
+        for at in (first + 30.5, first + 78.66):
+            sound(at, 0.094, 0.021, -0.54, chirp)
+            sound(at + 0.27, 0.102, 0.018, -0.47, chirp)
+    elif name == "window":
+        sound(first + 8.4, 4.6, 0.058, -0.55, air)
+        sound(first + 59.8, 0.7, 0.061, 0.37, rub)
+        sound(first + 64.2, 5.2, 0.036, 0.56, air)
+        if score.album:
+            sound(178.7, 0.87, 0.064, -0.34, rub)
+    elif name == "early":
+        # Her desk rhythm lands half a beat before the piano.
+        for bar in (0, 3, 10, 15, 21, 26):
+            start = first + 4 * bar
+            sound(start, 0.111, 0.072, -0.38, key)
+            sound(start + 0.487, 0.137, 0.044, -0.33, key)
+            if bar in (3, 15):
+                sound(start + 2.4, 0.71, 0.054, 0.39, rub)
+        if score.album:
+            sound(187.5, 0.11, 0.058, 0.23, key)
     elif name == "uplift":
         for bar in (1, 3, 6, 11, 14, 25, 29):
             sound(first + 4 * bar + 1.5, 0.136, 0.081, 0.425, key)

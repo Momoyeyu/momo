@@ -10,9 +10,10 @@ from math import pi, sin
 
 import numpy as np
 import pyloudnorm as pyln
+from scipy import signal
+
 from instruments import SR, Bank, filter_audio, midi
 from room import room_accents
-from scipy import signal
 
 BUS = ("melody", "reply", "harmony", "pulse")
 SEND = {
@@ -25,6 +26,8 @@ SEND = {
     "viola": 0.23,
     "clarinet": 0.23,
     "flute": 0.28,
+    "harmonica": 0.25,
+    "folk": 0.16,
     "harp": 0.31,
     "concert": 0.33,
     "marimba": 0.25,

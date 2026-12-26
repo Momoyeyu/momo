@@ -18,14 +18,19 @@ import mido
 import numpy as np
 import soundfile as sf
 import soxr
+
 from arrival import connection, title
+from chair import window
 from companions import comfort, uplift
+from early import early
 from hours import daily, night
 from instruments import SR, Bank
+from lamp import lamp
 from session import lufs, mix
+from summer import summer
 from window import evening, morning
 
-TRACKS = (title, connection, daily, night, uplift, comfort, morning, evening)
+TRACKS = (title, connection, daily, night, uplift, comfort, morning, evening, early, window, summer, lamp)
 TICKS = 960
 PROGRAMS = {
     "piano": 0,
@@ -43,6 +48,8 @@ PROGRAMS = {
     "bass": 32,
     "clarinet": 71,
     "flute": 73,
+    "harmonica": 22,
+    "folk": 24,
     "marimba": 12,
     "vibes": 11,
     "glock": 9,

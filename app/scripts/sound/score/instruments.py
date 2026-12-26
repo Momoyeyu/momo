@@ -62,7 +62,7 @@ def level(y, window=0.095):
 
 
 BOWED = {"strings", "cello"}
-WINDS = {"clarinet", "flute"}
+WINDS = {"clarinet", "flute", "harmonica"}
 DRUMS = {"cajon", "shaker"}
 # Attack, release in seconds and width at the microphone pair.
 SHAPING = {
@@ -82,6 +82,8 @@ SHAPING = {
     "cello": (0.12, 0.66, 0.76),
     "clarinet": (0.044, 0.21, 0.71),
     "flute": (0.065, 0.32, 0.73),
+    "harmonica": (0.043, 0.205, 0.64),
+    "folk": (0.007, 0.247, 0.42),
     "tine": (0.002, 0.29, 0.68),
     "ribbon": (0.28, 0.83, 0.9),
     "spark": (0.004, 0.35, 0.54),
@@ -129,6 +131,10 @@ class Bank:
         with sf.SoundFile(path) as f:
             sr = f.samplerate
             y = f.read(sr * 8, dtype="float32", always_2d=True)
+        if y.shape[1] == 1:
+            y = np.repeat(y, 2, axis=1)
+        elif y.shape[1] != 2:
+            raise ValueError(f"Expected a mono or stereo sample: {path.name}")
         tuning = tune(y, sr, root) if root else 0.0
         # Find a common onset without cutting off the key, bow or breath.
         block = int(sr * 0.003)
@@ -159,6 +165,8 @@ class Bank:
             frames = len(y)
             if instrument in {"piano", "upright"}:
                 y = filter_audio(y, 3150 + touch * 6700)
+            if instrument in {"folk", "harmonica"}:
+                y = filter_audio(y, 2170 if instrument == "folk" else 2600)
             if instrument in WINDS | BOWED:
                 y = y * 0.8
         else:

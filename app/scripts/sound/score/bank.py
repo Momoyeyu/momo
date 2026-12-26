@@ -20,6 +20,8 @@ SOURCES = {
     "VCSL": (
         "c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e",
         {
+            "folk": r"/Strumstick_Finger_Str[1-3]_Main_[A-G]#?[2-6]_vl[12]_rr[12]",
+            "harmonica": r"/Harmonica-Hohner-Special20-C/Sustains/Soft/Hohner-Special20_Soft_[CEG][3-5]",
             "piano": r"/GPiano_sus_\S+_v[123]_rr1_Player",
             "upright": r"/Player_vl[12]_rr1_[A-G]#?[1-5]",
             "harp": r"/EWHarp_Normal_\S+_v[23]_RR1",

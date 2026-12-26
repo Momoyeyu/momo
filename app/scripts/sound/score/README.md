@@ -1,6 +1,6 @@
 # Phase & Presence
 
-八首原创室内配乐分为两个版本。游戏用 32 小节无缝循环，给对白留出空间。官网用 48 小节独立编曲，有引子、展开和结尾。母带为 48 kHz 双声道，循环版采用 FLAC，专辑版以 224 kbps MP3 提供试听。
+十二首原创室内配乐分为两个版本。游戏用 32 小节无缝循环，给对白留出空间。官网用 48 小节独立编曲，有引子、展开和结尾。母带为 48 kHz 双声道，循环版采用 FLAC，专辑版以 224 kbps MP3 提供试听。
 
 | 场景 | 乐谱入口 |
 | --- | --- |
@@ -8,8 +8,14 @@
 | 日常、深夜 | [hours.py](hours.py) |
 | 轻快、安慰 | [companions.py](companions.py) |
 | 晨间、傍晚 | [window.py](window.py) |
+| 活泼的玩笑 · 抢半拍 | [early.py](early.py) |
+| 再次见面 · 窗边第二把椅子 | [chair.py](chair.py) |
+| 午后散步 · 借来的夏天 | [summer.py](summer.py) |
+| 深夜长谈 · 灯还留着 | [lamp.py](lamp.py) |
 
 [notation.py](notation.py) 记录音符、节拍和力度，[motif.py](motif.py) 与 [themes.py](themes.py) 组织乐句。[instruments.py](instruments.py) 分配乐器，[room.py](room.py) 生成环境声，[session.py](session.py) 完成声像、房间响度和分轨混音。游戏按场景切换曲目，语音出现时单独压低背景声。
+
+再次从标题页回到聊天时，白天可听到《借来的夏天》，晨昏是《窗边第二把椅子》，夜间是《灯还留着》。打开设置或翻阅记录不会推进轮换。进入第二段持续高兴的对话时，《抢半拍》接替《小小跃迁》。玩家点歌优先，恢复自动选曲或返回标题页时取消锁定。
 
 ## 制作
 
