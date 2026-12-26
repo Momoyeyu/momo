@@ -14,7 +14,7 @@ for (const [name, width, height] of [
     const section = page.locator('#soundtrack')
     await section.scrollIntoViewIfNeeded()
     const tracks = section.getByRole('list').getByRole('button')
-    await expect(tracks).toHaveCount(8)
+    await expect(tracks).toHaveCount(12)
     expect(fetched).toEqual([])
     const audio = section.locator('audio')
     const successful = page.waitForResponse(
@@ -68,6 +68,10 @@ for (const [name, width, height] of [
         ),
       )
       .toBe(true)
+    await tracks.last().click()
+    await expect(tracks.last()).toHaveAttribute('aria-current', 'true')
+    await expect.poll(() => audio.evaluate(player =>
+      !player.paused && player.currentSrc.endsWith('lamp-ost.mp3') && player.currentTime > 0)).toBe(true)
     await expect(audio).toHaveCount(1)
     expect(await section.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(width)
   })
