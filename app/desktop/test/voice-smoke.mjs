@@ -116,9 +116,13 @@ async function stop() {
 async function seed() {
   console.log("Preparing disposable profile");
   await start();
-  const guide = page.getByRole("dialog", { name: "桌面访问" });
-  await guide.getByRole("button", { name: "暂不开启", exact: true }).click();
-  await expect(guide).toHaveCount(0);
+  const policy = await api("/api/computer/access");
+  assert.ok(policy.ok);
+  if ((await policy.json()).available) {
+    const guide = page.getByRole("dialog", { name: "桌面访问" });
+    await guide.getByRole("button", { name: "暂不开启", exact: true }).click();
+    await expect(guide).toHaveCount(0);
+  }
   const form = new FormData();
   form.append(
     "file",
