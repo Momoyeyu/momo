@@ -10,6 +10,7 @@ import {useIntro} from './services/introClient';
 import {bindScreenReaction} from './services/computerClient';
 import {ambient} from './audio/ambient';
 import DesktopStageMatte from "./components/DesktopStageMatte";
+import WindowGrip from "./components/WindowGrip";
 import AppPermissions from './components/AppPermissions';
 import {useMeetingSession} from './shell/useMeetingSession';
 import {MeetingGate} from './features/meeting/MeetingGate';
@@ -261,7 +262,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   return (<RoomLighting>
     {desktopWindowAvailable() && <DesktopStageMatte/>}
     <div className="desktop-window-titlebar" aria-hidden="true">
-      <div className="desktop-window-grip"/>
+      <WindowGrip />
     </div>
     <div ref={stageRef} className={`app-stage${fx ? " tx-active" : ""}`} style={stageStyle} inert={capturing||exitFrame!==null} data-home-phase={capturing?'preparing':exitFrame?'shattering':undefined}>
       {/* 舞台级网格：常驻、不参与页面变换、随页面坐标系旋转（RoPE） */}

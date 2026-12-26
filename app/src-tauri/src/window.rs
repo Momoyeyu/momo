@@ -117,6 +117,10 @@ pub enum Action {
         phase: Phase,
         point: Option<Point>,
     },
+    FinishTitleDrag {
+        dx: f64,
+        dy: f64,
+    },
     ToggleFullscreen,
 }
 
@@ -163,6 +167,12 @@ impl Bounds {
             .clamp(area.y, area.y + (area.height - self.height) as i32);
         self
     }
+    fn translated(mut self, dx: f64, dy: f64, scale: f64) -> Self {
+        self.x = self.x.saturating_add((dx * scale).round() as i32);
+        self.y = self.y.saturating_add((dy * scale).round() as i32);
+        self
+    }
+
     fn apply(self, window: &WebviewWindow) -> WindowResult<()> {
         window
             .set_size(PhysicalSize::new(self.width, self.height))
@@ -393,14 +403,10 @@ impl Modes {
         };
         if matches!(phase, Phase::Start) {
             self.drag = Some((current, Bounds::current(window)?));
-        } else if let Some((start, mut bounds)) = self.drag {
-            bounds.x = bounds
-                .x
-                .saturating_add(((current.x - start.x) * scale).round() as i32);
-            bounds.y = bounds
-                .y
-                .saturating_add(((current.y - start.y) * scale).round() as i32);
-            let target = bounds.fit(Bounds::area(window)?);
+        } else if let Some((start, bounds)) = self.drag {
+            let target = bounds
+                .translated(current.x - start.x, current.y - start.y, scale)
+                .fit(Bounds::area(window)?);
             window
                 .set_position(PhysicalPosition::new(target.x, target.y))
                 .map_err(failure)?;
@@ -436,6 +442,22 @@ impl Modes {
                 }
             }
             Action::State => self.state.fullscreen = window.is_fullscreen().map_err(failure)?,
+            Action::FinishTitleDrag { dx, dy } => {
+                if !dx.is_finite() || !dy.is_finite() {
+                    return Err("Invalid title bar drag".into());
+                }
+                if self.state.mode == Mode::Chat
+                    && !window.is_fullscreen().map_err(failure)?
+                    && !window.is_maximized().map_err(failure)?
+                {
+                    let target = Bounds::current(window)?
+                        .translated(dx, dy, window.scale_factor().map_err(failure)?)
+                        .fit(Bounds::area(window)?);
+                    window
+                        .set_position(PhysicalPosition::new(target.x, target.y))
+                        .map_err(failure)?;
+                }
+            }
             Action::ToggleFullscreen => self.toggle(window)?,
             Action::Regions { regions } => {
                 if regions.len() > 64 || !regions.iter().all(|r| r.valid()) {
@@ -625,6 +647,32 @@ mod tests {
             }
         );
     }
+    #[test]
+    fn dragging_scales_only_the_pointer_delta() {
+        let window = Bounds {
+            x: -1680,
+            y: 137,
+            width: 1280,
+            height: 800,
+        };
+        assert_eq!(
+            window.translated(50., 28.5, 2.),
+            Bounds {
+                x: -1580,
+                y: 194,
+                ..window
+            }
+        );
+        assert_eq!(
+            window.translated(-31., 12., 1.5),
+            Bounds {
+                x: -1727,
+                y: 155,
+                ..window
+            }
+        );
+    }
+
     #[test]
     fn hit_rectangles_are_bounded() {
         let valid = Region {

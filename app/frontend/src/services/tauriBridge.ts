@@ -194,6 +194,7 @@ function install() {
     setPetPanel: (open) => control("panel", { open }),
     setPetClickThrough: (enabled) => control("clickThrough", { enabled }),
     setPetHitRegions: (regions) => control("regions", { regions }),
+    finishTitleDrag: (dx, dy) => control("finishTitleDrag", { dx, dy }),
     dragPetWindow: (phase, point) => control("drag", { phase, point }),
     onWindowStateChanged: (fn) =>
       observe<DesktopWindowState>("momo-window-state", fn),

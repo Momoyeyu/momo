@@ -13,6 +13,7 @@ test('desktop matte fills the actual gaps and leaves the 16:9 stage and drag str
  await page.setViewportSize({width:1280,height:800});
  await openApp(page);
  const grip=page.locator('.desktop-window-grip');
+ await expect(page.locator('[data-tauri-drag-region]')).toHaveCount(1);
  const stage=page.locator('.app-stage');
  const matte=page.locator('.desktop-stage-matte');
  await expect(matte).toBeVisible({timeout:2000});
@@ -23,6 +24,7 @@ test('desktop matte fills the actual gaps and leaves the 16:9 stage and drag str
  for(const [width,height] of [[1280,900],[1280,752],[1440,700],[960,540]]){
   await page.setViewportSize({width,height});
   await expect(grip).toBeVisible();
+  await expect(grip).toHaveAttribute('data-tauri-drag-region','true');
   await expect(grip).toHaveCSS('app-region','drag');
   await expect(grip).toHaveCSS('user-select','none');
   const bar=(await grip.boundingBox())!;
@@ -101,6 +103,41 @@ test('native fullscreen removes the drag strip and its inset, then restores both
  expect(await stage.boundingBox()).toEqual({x:0,y:0,width:1280,height:720});
  await setFullscreen(false);
  await expect(grip).toBeVisible();
+ await expect(grip).toHaveAttribute('data-tauri-drag-region','true');
  await expect(grip).toHaveCSS('app-region','drag');
  await expect(matte).toHaveCSS('top','32px');
+});
+
+test('the grip finishes a missed short drag only once and drops cancelled gestures', async ({page,baseURL}) => {
+  const moves: [number, number][] = [];
+  await page.exposeFunction('recordDrag', (x:number, y:number) => moves.push([x,y]));
+  await page.addInitScript(baseUrl => {
+    const log = window as unknown as {recordDrag(x:number, y:number):Promise<void>};
+    window.momoDesktop = {
+      getRuntime: async () => ({baseUrl,token:'isolated-titlebar'}),
+      getWindowState: async () => ({mode:'chat', clickThrough:false}),
+      setWindowMode: async mode => ({mode, clickThrough:false}),
+      onWindowStateChanged: () => () => {},
+      finishTitleDrag: (dx,dy) => log.recordDrag(dx,dy),
+    };
+  },baseURL!);
+  await openApp(page);
+  const grip = page.locator('.desktop-window-grip');
+  await expect(grip).toBeVisible();
+  // The browser fixture never moves its native window. A release outside the
+  // 32px strip must deliver the entire displacement in logical coordinates.
+  const drag = async (y:number, cancel?:string) => {
+    await page.mouse.move(480,y);
+    await page.mouse.down();
+    if (cancel) await page.evaluate(type => window.dispatchEvent(new Event(type)),cancel);
+    await page.mouse.move(530,y+42);
+    await page.mouse.up();
+  };
+  await page.mouse.click(480,16,{clickCount:2});
+  await drag(70);
+  await drag(16,'blur');
+  await drag(16,'resize');
+  await drag(16,'pointercancel');
+  await drag(16);
+  await expect.poll(() => moves).toEqual([[50,42]]);
 });
