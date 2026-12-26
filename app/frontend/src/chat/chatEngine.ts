@@ -62,7 +62,6 @@ interface Turn extends TurnRequest, DisplayedTurn {
   finished: boolean;
 }
 
-const INTERRUPT_DEBOUNCE_MS = 300;
 const PRESENTATION_RETRY_MS = 350;
 
 function toError(reason: unknown) {
@@ -118,7 +117,6 @@ export class ChatEngine {
   private phase: Phase = "idle";
   private reported: ChatStatus = "idle";
   private turn: Turn | null = null;
-  private lastInterruptAt = 0;
   private sendQueue: Promise<void> = Promise.resolve();
   // Follow-ups belong to the current meeting. The phone never owns a second
   // chat engine, and waiting here keeps the current caption and mic intact.
@@ -530,9 +528,8 @@ export class ChatEngine {
       withStage(stage => stage.cancelPerformance());
       return;
     }
-    const now = Date.now();
-    if (now - this.lastInterruptAt < INTERRUPT_DEBOUNCE_MS) return;
-    this.lastInterruptAt = now;
+    // interruptNow detaches this turn synchronously. A duplicate onset has
+    // no turn to stop, but even an immediate follow-up gets its own stop.
     const done = this.interruptNow(true);
     this.sendQueue = this.sendQueue.then(() => done);
   }

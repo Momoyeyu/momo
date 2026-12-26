@@ -321,6 +321,33 @@ describe("麦克风开关语义", () => {
     }
   });
 
+  it("cancels each live turn once, even when two voice interruptions share a timestamp", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      for (const text of ["显示网格", "等等，先别点"]) {
+        eng.sendText(text);
+        await tick();
+        const [prompt, signal] = chatMock.mock.calls.at(-1)!;
+        expect(prompt).toBe(text);
+        expect(signal?.aborted).toBe(false);
+        input.onSpeechStarted?.();
+        input.onSpeechStarted?.();
+        expect(signal?.aborted).toBe(true);
+        await tick();
+      }
+      expect(interruptMock).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      eng.dispose();
+    }
+  });
+
   it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
     vi.useFakeTimers();
     const {eng} = makeEngine();
