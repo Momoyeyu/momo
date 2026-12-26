@@ -1824,3 +1824,79 @@ def test_interrupted_input_receipt_is_private_and_only_in_next_recent_local_look
                 assert 'lastDesktopInput' not in page
         finally:
             current_run.reset(token)
+
+
+@pytest.mark.parametrize('case', ['missing', 'different-row', 'old-presentation', 'wrong-client'])
+def test_unmatched_early_stop_cannot_retire_a_later_local_reply(local, monkeypatch, case):
+    from app.api import chat
+    from app.core import db
+    runtime = local[0]
+    runtime.schema()
+    monkeypatch.setattr(chat, 'runtime', runtime)
+    generation = checkpoint.generation()
+    owner = dict(clientId='owner', leaseId='lease')
+    old = runtime.enqueue('meeting', 'another' if case == 'wrong-client' else 'owner', 'old-id', 'same text')
+    if case == 'old-presentation':
+        assert checkpoint.begin_turn('same text', generation, 'old', run_id=old['run_id'])
+        checkpoint.finish_turn(generation, 'old')
+    newer = runtime.enqueue('meeting', 'owner', 'next-id', 'same text')
+    with runtime.run(newer['run_id'], client='owner', lease='lease'):
+        assert checkpoint.begin_turn('same text', generation, 'new', run_id=newer['run_id'])
+        assert checkpoint.append_sentence('new answer', generation, 'new')
+        token = runtime.present(newer['run_id'], generation)
+    before = db.query("SELECT id,status FROM runs ORDER BY rowid")
+    response = chat.interrupt(chat.InterruptIn(**owner, generation=generation, user='same text',
+        messageId='absent' if case == 'missing' else 'old-id',
+        runId=newer['run_id'] if case == 'different-row' else None))
+    assert runtime.presentation and runtime.presentation['token'] == token
+    assert int(response.headers['x-momo-generation']) == generation == checkpoint.generation()
+    assert db.query("SELECT id,status FROM runs ORDER BY rowid") == before
+
+
+@pytest.mark.parametrize('order', ['stop-first', 'stream-first', 'newer-finished'])
+def test_first_sentence_handoff_settles_only_its_own_run_across_http_cleanup(local, monkeypatch, order):
+    from app.api import chat
+    from app.core import db
+    from app.services import coordinator, dialogue_history
+
+    runtime, native, _, _, calls = local
+    monkeypatch.setattr(chat, 'runtime', runtime)
+    monkeypatch.setattr(coordinator, 'runtime', runtime)
+    runtime.schema()
+    row = runtime.enqueue('meeting', 'owner', 'early', 'write')
+    rid = row['run_id']
+    generation = checkpoint.generation()
+    request = chat.InterruptIn(clientId='owner', leaseId='lease', user='write',
+                               messageId='early', generation=generation)
+    with runtime.run(rid, client='owner', lease='lease'):
+        token = current_run.set(rid)
+        try:
+            assert checkpoint.begin_turn('write', generation, 'orig', run_id=rid)
+            native.execute({'action':'observe'})
+            native.execute({'action':'type','text':'hidden content'}, 1)
+            if order == 'stop-first':
+                chat.interrupt(request)
+            else:
+                chat._stop_desktop(rid)
+            checkpoint.discard_unanswered_turn(generation, 'orig')
+            checkpoint.finish_turn(generation, 'orig', 'interrupted' if order == 'stop-first' else 'failed')
+        finally:
+            current_run.reset(token)
+    assert calls.count('native.stop') == 1
+    if order == 'newer-finished':
+        assert checkpoint.begin_turn('other', generation, 'newer', run_id='other')
+        checkpoint.finish_turn(generation, 'newer')
+        assert int(chat.interrupt(request).headers['x-momo-generation']) == generation
+        return
+    # Both a late receipt and a duplicate receipt must be safe.
+    assert int(chat.interrupt(request).headers['x-momo-generation']) == generation + 1
+    assert db.query("SELECT status FROM runs WHERE id=?", (rid,))[0]['status'] == 'interrupted'
+    with runtime.run('next', client='owner', lease='lease'):
+        token = current_run.set('next')
+        try:
+            assert checkpoint.begin_turn('did it work?', generation + 1, 'later', run_id='next')
+            result = dialogue_history.read({})
+            assert result['lastDesktopInput']['outcome'] == 'unconfirmed'
+            assert not result['messages']
+        finally:
+            current_run.reset(token)

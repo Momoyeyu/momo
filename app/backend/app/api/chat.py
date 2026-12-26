@@ -347,33 +347,51 @@ def interrupt(req: InterruptIn) -> Response:
 
     # A tool can execute before the first sentence has supplied a run ID.
     # Resolve the player's existing request ID, never the most recent turn.
+    def acknowledged(generation):
+        return Response(status_code=204, headers={"X-Momo-Generation": str(generation)})
+
     run_id = req.runId
-    if not run_id and req.messageId and req.clientId and runtime.started:
-        run_id = delivery_ledger.local_run(req.clientId, req.messageId)
-    current_generation = checkpoint.generation()
-    with runtime.condition:
-        # A delayed interrupt for a previous message must not discard the
-        # current presentation or bump the next run's generation.
-        stale = req.generation is not None and req.generation != current_generation
-        if req.runId or req.messageId:
-            stale |= bool(runtime.active and runtime.active != run_id)
-        if stale:
-            return Response(status_code=204, headers={"X-Momo-Generation": str(current_generation)})
+    if req.messageId and runtime.started:
+        matched = delivery_ledger.local_run(req.clientId, req.messageId) if req.clientId else None
+        if not matched or (run_id and run_id != matched):
+            return acknowledged(checkpoint.generation())
+        run_id = matched
+
+    def stale():
+        if req.generation is not None and req.generation != checkpoint.generation():
+            return True
+        if not run_id:
+            return False  # Opening and legacy requests have no message identity.
+        if runtime.started and runtime.active_meeting_id() != req.leaseId:
+            return True
+        if runtime.active:
+            return runtime.active != run_id
+        if runtime.presentation:
+            return runtime.presentation["runId"] != run_id
+        # A request can finish before its HTTP stop receipt arrives.
+        return runtime.started and not checkpoint.latest_local_run(run_id)
+
     if run_id and runtime.owns_local_run(run_id):
+        with runtime.condition:
+            if stale():
+                return acknowledged(checkpoint.generation())
         _stop_desktop(run_id)
     with runtime.condition:
+        # A native stop can yield to a new run. Never settle that new owner.
+        if stale():
+            return acknowledged(checkpoint.generation())
         if runtime.presentation and (run_id is None or runtime.presentation["runId"] == run_id):
             runtime.presentation = None
             runtime.interrupt_hold = False
-            runtime.condition.notify_all()
         for token, item in list(runtime.paused_presentations.items()):
             if run_id is None or item["runId"] == run_id:
                 runtime.paused_presentations.pop(token)
-        runtime.condition.notify_all()
-    generation = onboarding.interrupt(
-        req.user, req.assistant, req.generation, run_id=run_id
-    )
-    return Response(status_code=204, headers={"X-Momo-Generation": str(generation)})
+        # Settle history before another run can enter under the old generation.
+        try:
+            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
+        finally:
+            runtime.condition.notify_all()
+    return acknowledged(generation)
 
 
 @router.get("/api/chat/voice/{clip_id}")
