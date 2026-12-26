@@ -21,6 +21,25 @@ $resources = (Resolve-Path '.\out\momo-win32-x64\resources').Path
 
 `smoke-frozen.py` 覆盖索引生命周期。排序、隐藏受众、撤销和编辑的断言分别在 `backend/tests/test_memory_recall.py` 和 `backend/tests/test_local_embedding.py` 中，不能由冻结包启动成功推断。
 
+## 模组与插件宿主
+
+同一条 `smoke-frozen.py` 会从桌面通信入口读取官方目录、导入自带的内容包，再启用、停用、卸载它。最后用本机 Node 临时模拟一个 MCP 服务，检查带空格和中文的工作目录、相对脚本、空参数，以及探测返回后该服务的 PID 已退出。测试不连接真实 QQ 或游戏。Node 用于构建和测试，本体的插件宿主使用 Electron 自带的运行时。用户配置的本地 MCP 服务仍需相应的可执行文件。
+
+| 能力 | Windows 桌面包的预期 | 实机核对 |
+| --- | --- | --- |
+| QQ 与 Minecraft 官方模组 | 目前签名包仅声明 `darwin-arm64`。Windows 官方目录显示不兼容，不下载、不加载，不暴露 QQ 手机入口或游戏操作。 | 从空白资料打开模组库。复查迁入的 Mac 配置不会激活模组，原记录保持不变。 |
+| 本地背景、音乐、立绘 | 支持清单声明 `*` 或当前平台的内容包。单个损坏记录不阻塞首次设置和其他模组。 | 开启及停用范例音乐包，重启后核对。用合成损坏记录复测列表。重新导入校验通过的同 ID 包后应保持关闭。 |
+| MCP | 支持 stdio、Streamable HTTP、SSE。应用退出会关闭自有连接。网络请求是否已在服务端执行需要另查。 | 本地命令、参数、工作目录分别保存。路径含空格时使用独立命令字段和 JSON 参数数组。检查临时探测结束、撤销和重复启停后对应 PID 都已退出。 |
+
+只复验插件时可在构建机的 `app` 目录运行以下隔离用例。测试包使用已安装的锁定依赖。第一条会启用本机回环服务与测试子进程。第二条包含 Mac 资料切换到 Windows x64 和 ARM64 的模拟，不能代替原生打包验证。
+
+```powershell
+node --test --test-concurrency=1 plugin-host/test/packaged-mcp.test.mjs plugin-host/test/plugin-disposal.test.mjs plugin-host/test/utility.test.mjs plugin-host/test/host-shutdown.test.mjs
+.\backend\.venv\Scripts\python.exe -m pytest -q backend/tests/test_mods.py backend/tests/test_native_queries.py backend/tests/test_extend.py
+```
+
+QQ 原生昵称、备注和收藏预览的证据来自 Mac 只读验证。合成消息测试覆盖通道和界面。真实好友收件和真实群内身份需要单独核对，不能用目录的兼容性结果替代。
+
 ## 音频与麦克风
 
 在和构建产物配套的源码目录 `app` 下运行，使用 Node 24 和项目锁定的依赖。先运行 `pnpm build:shell`。下列命令使用临时存档、合成测试句和静音输出，不访问物理麦克风，不更改玩家设置。

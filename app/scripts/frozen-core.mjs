@@ -2,6 +2,7 @@
  * The build machine provides the test runner. No test driver ships in the app. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -79,6 +80,88 @@ function attach() {
   );
 }
 
+async function verifyPlugins(request) {
+  const catalog = (await (await request("mods/official")).json()).mods;
+  for (const id of ["momo.qq", "momo.minecraft"]) {
+    const item = catalog.find((entry) => entry.id === id);
+    assert.equal(
+      item?.compatible,
+      process.platform === "darwin" && process.arch === "arm64",
+    );
+  }
+
+  const input = new FormData();
+  const sample = new URL(
+    "../docs/examples/evening-chimes.momomod",
+    import.meta.url,
+  );
+  input.set("file", new Blob([await readFile(sample)]), "示例 模组.momomod");
+  const pack = await (
+    await request("mods", { method: "POST", body: input })
+  ).json();
+  assert.equal(pack.enabled, false);
+  const name = "mods/" + pack.id;
+  const headers = { "content-type": "application/json" };
+  for (const enabled of [true, false]) {
+    const change = await request(name, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ enabled }),
+    });
+    assert.equal((await change.json()).enabled, enabled);
+  }
+  await request(name, { method: "DELETE" });
+  assert.deepEqual((await (await request("mods")).json()).mods, []);
+  console.error(
+    "PASS platform mod catalog and local content install, enable, disable and removal",
+  );
+
+  // A probe owns a separate plugin channel. Its server only speaks the two
+  // discovery methods and leaves its own PID for an independent exit check.
+  const directory = await mkdtemp(join(dataDir, "MCP 测试 "));
+  const server = "local echo.mjs";
+  try {
+    await writeFile(
+      join(directory, server),
+      `
+      import { writeFileSync } from "node:fs";
+      import { createInterface } from "node:readline";
+      import assert from "node:assert/strict";
+      assert.deepEqual(process.argv.slice(2), ["two words", "", "中文"]);
+      writeFileSync("child.pid", String(process.pid), { flag: "wx" });
+      for await (const line of createInterface({ input: process.stdin })) {
+        const {id, method, params} = JSON.parse(line);
+        if (id === undefined) continue;
+        const result = method === "initialize"
+          ? { protocolVersion: params.protocolVersion, capabilities: {tools:{}}, serverInfo: {name: "local", version:"1"} }
+          : { tools: [{name:"echo", inputSchema:{type:"object"}}] };
+        console.log(JSON.stringify({jsonrpc:"2.0", id, result}));
+      }
+    `,
+    );
+    const probe = await request("extensions/probe", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        name: "fixture",
+        transport: "stdio",
+        command: process.execPath,
+        args: [server, "two words", "", "中文"],
+        cwd: directory,
+      }),
+    });
+    assert.deepEqual(await probe.json(), { ok: true, tools: 1 });
+    const pid = Number(await readFile(join(directory, "child.pid"), "utf8"));
+    assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    console.error(
+      "PASS packaged MCP stdio probe, Unicode cwd, arguments and owned exit",
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 async function verify() {
   const transport = attach();
   const request = async (name, init) => {
@@ -134,6 +217,8 @@ async function verify() {
     console.error("PASS Windows native desktop capabilities stay unavailable");
   }
   if (mode === "--transport-only") return;
+  await verifyPlugins(request);
+  if (mode === "--plugins-only") return;
 
   const content = "我们喜欢在夜晚一起看星星";
   const headers = { "content-type": "application/json" };
