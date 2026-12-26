@@ -1,0 +1,217 @@
+"""The model speaks HTTP to Pi. Only the provider and the window are synthetic."""
+import asyncio
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+
+from app.api import chat
+from app.core import db, state
+from app.services import coordinator, pi_transport
+from test_local_computer_attention import local, _window_call
+
+OWNER = {"clientId": "owner", "leaseId": "lease"}
+REQUEST = "请帮我操作测试窗口。"
+FOLLOW_UP = "只查一下刚才做了什么，不要再操作。"
+
+
+def _command(name, **args):
+    return name, args
+
+
+def _open():
+    return _command("computer_request", application="Test", permissions=["observe", "interact"], control="显示网格")
+
+
+def _check(previous):
+    return _command("computer_action", action="set_checked", checked=True, version=previous["version"])
+
+
+def _status():
+    return _command("computer_observe", view="status")
+
+
+@pytest.fixture
+def pi_window(local, monkeypatch):
+    runtime, control, _, _, calls = local
+    control.stop()
+    calls.clear()
+    runtime.schema()
+    original = runtime.host.request
+    lab = SimpleNamespace(actions=[], requests=[], summaries=[], errors=[], decide=None,
+                          control=control, stopped=lambda: calls.count("native.stop"))
+
+    def host(method, params=None):
+        result = original(method, params)
+        if method == "native.start":
+            result.update(observationProtocol=1, controlProtocol=1)
+        if method == "native.observe":
+            view = params["command"]["view"]
+            if view == "control":
+                return dict(view=view, version=1, match="unique", enabled=True, role="AXCheckBox", checked=False)
+            return dict(view=view, version=2, bounds=dict(x=0, y=0, width=640, height=480),
+                        appFrontmost=True, windowFocused=True)
+        if method == "native.action":
+            action = params["command"]["action"]
+            lab.actions.append(action)
+            if action == "set_checked":
+                return dict(executed=True, verified=True, checked=True)
+            return dict(executed=True)
+        return result
+
+    def next_delta(packet):
+        rows = packet["messages"]
+        if rows[0]["content"].startswith("Summarize completed tool steps."):
+            lab.summaries.append(rows)
+            return {"content": "Window inspected."}
+        tools = {tool["function"]["name"] for tool in packet.get("tools", [])}
+        results = [row for row in rows if row["role"] == "tool"]
+        previous = json.loads(results[-1]["content"]) if results else {}
+        lab.requests.append((tools, previous))
+        decision = lab.decide(len(results), previous)
+        if isinstance(decision, str):
+            return {"content": decision}
+        name, args = decision
+        assert name in tools
+        call = _window_call(f"window-{len(results)}", name, **args)
+        return {"tool_calls": [{"index": 0, **call}]}
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            try:
+                delta = next_delta(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            except Exception as error:
+                lab.errors.append(error)
+                self.send_error(400)
+                return
+            choice = {"index": 0, "delta": {"role": "assistant", **delta},
+                      "finish_reason": "tool_calls" if "tool_calls" in delta else "stop"}
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(('data: '+json.dumps({"choices": [choice]})+'\n\ndata: [DONE]\n\n').encode())
+            except (ConnectionResetError, BrokenPipeError):
+                pass  # Cancellation can close the socket before the delayed response.
+
+    monkeypatch.setattr(chat, "runtime", runtime)
+    monkeypatch.setattr(coordinator, "runtime", runtime)
+    monkeypatch.setattr(pi_transport, "callback_model", lambda: False)
+    runtime.host.request = host
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        worker = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+        worker.start()
+        try:
+            cfg = state.load()
+            cfg["settings"]["llm"].update(url=f"http://127.0.0.1:{server.server_port}", model="local", key="test",
+                                          thinking=False, contextWindow=32768, maxOutputTokens=4096)
+            state.write_state(cfg)
+            yield lab
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+    assert not lab.errors, lab.errors
+
+
+async def _answer(text):
+    response = chat.chat(chat.ChatIn(**OWNER, messageId="new", text=text, presentation={
+        "avatarId": "momo-k1", "revision": "1", "expressionState": {"name": None, "intensity": 0},
+    }))
+    events = [json.loads(s.removeprefix("data: ")) async for s in response.body_iterator]
+    assert not [e for e in events if e["t"] == "error"], events
+    return [e["text"] for e in events if e["t"] == "sentence"]
+
+
+def test_window_release_preserves_final_reply_without_compacting_short_receipts(pi_window):
+    def decide(step, previous):
+        if step == 0:
+            return _open()
+        if step == 1:
+            return _check(previous)
+        if step == 2:
+            return _status()
+        if step == 3:
+            return _command("computer_release")
+        return "Checked."
+
+    pi_window.decide = decide
+    assert asyncio.run(_answer(REQUEST)) == ["Checked."]
+    assert pi_window.actions == ["set_checked"]
+    assert len(pi_window.requests) == 5 and not pi_window.summaries
+    assert pi_window.requests[2][1]["verified"] and pi_window.requests[2][1]["checked"]
+    tools, release = pi_window.requests[-1]
+    assert not release["active"] and "computer_action" not in tools
+    assert pi_window.control.target is None
+
+
+@pytest.mark.parametrize("action", ["set_checked", "type"])
+@pytest.mark.parametrize("order", ["stop-first", "stream-first", "together"])
+def test_interrupt_after_input_before_first_sentence(pi_window, action, order):
+    """Interrupt between the actual effect and the first visible word. Do not replay it."""
+    held, release = threading.Event(), threading.Event()
+
+    def before_stop(step, previous):
+        if step == 0:
+            return _open()
+        if action == "set_checked" and step == 1:
+            return _check(previous)
+        if action == "type":
+            if step == 1:
+                return _status()
+            if step == 2:
+                return _command("computer_action", action="type", text="PRIVATE draft", version=previous["version"])
+        held.set()
+        assert release.wait(20)
+        return "Unseen late response."
+
+    async def interrupt():
+        response = chat.chat(chat.ChatIn(**OWNER, messageId="old", text=REQUEST))
+        stop = chat.InterruptIn(**OWNER, messageId="old", user=REQUEST)
+        disconnect = asyncio.Event()
+        sent = []
+
+        async def receive():
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(packet):
+            sent.append(packet)
+
+        stream = asyncio.create_task(response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send))
+        try:
+            assert await asyncio.to_thread(held.wait, 8), pi_window.errors
+            if order != "stop-first":
+                disconnect.set()
+            if order == "stream-first":
+                await asyncio.wait_for(stream, 5)
+            assert (await asyncio.to_thread(chat.interrupt, stop)).status_code == 204
+            disconnect.set()
+            await asyncio.wait_for(stream, 5)
+        finally:
+            disconnect.set()
+            release.set()
+            if not stream.done():
+                await asyncio.wait_for(stream, 5)
+        assert not any(packet.get("body") for packet in sent)
+
+    pi_window.decide = before_stop
+    asyncio.run(interrupt())
+    pi_window.decide = lambda step, previous: _command("history_read") if step == 0 else "Read."
+    start = len(pi_window.requests)
+    assert asyncio.run(_answer(FOLLOW_UP)) == ["Read."]
+    first, lookup = pi_window.requests[start:]
+    assert "computer_action" not in first[0] | lookup[0] and not first[1]
+    receipt = lookup[1]["lastDesktopInput"]
+    assert set(receipt) <= {"action", "outcome", "checked", "notice"}
+    assert receipt["action"] == action and "PRIVATE" not in str(receipt)
+    if action == "set_checked":
+        assert receipt["outcome"] == "verified" and receipt["checked"] is True
+    else:
+        assert receipt["outcome"] == "unconfirmed" and "checked" not in receipt
+    assert pi_window.actions == [action] and pi_window.stopped() == 1
+    assert not db.query("SELECT 1 FROM messages WHERE text LIKE '%Unseen late%'")
