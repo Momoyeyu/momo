@@ -5,6 +5,7 @@ import { defaults } from "../src/lib/settingsSchema";
 
 const wav = process.env.MOMO_BARGE_IN_WAV!;
 const fixture = process.env.MOMO_ECHO_PCM!;
+const sourceRate = Number(process.env.MOMO_ECHO_RATE ?? 48000);
 const lag = Number(process.env.MOMO_TEST_ECHO_DELAY ?? 128);
 const gain = Number(process.env.MOMO_TEST_ECHO_GAIN ?? 0.58);
 const level = Number(process.env.MOMO_TEST_PLAYER_GAIN ?? 0.18);
@@ -45,16 +46,17 @@ for (const mode of ["echo", "correction", "cancel"]) {
     await page.route("**/api/onboarding", (route) =>
       route.fulfill({ json: { stage: "completed", configured: true } }),
     );
+    expect([22050, 24000, 32000, 44100, 48000]).toContain(sourceRate);
     const pcm = readFileSync(fixture);
     expect(pcm.byteLength % 2).toBe(0);
-    expect(pcm.byteLength).toBeGreaterThan(5 * 48000 * 2);
-    expect(pcm.byteLength).toBeLessThan(15 * 48000 * 2);
+    expect(pcm.byteLength).toBeGreaterThan(5 * sourceRate * 2);
+    expect(pcm.byteLength).toBeLessThan(15 * sourceRate * 2);
     const turns: string[] = [];
     const stops: string[] = [];
     await page.route("**/api/tts/speech", (route) => {
       return route.fulfill({
         contentType: "audio/pcm",
-        headers: { "x-sample-rate": "48000" },
+        headers: { "x-sample-rate": String(sourceRate) },
         body: pcm,
       });
     });
@@ -132,6 +134,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
             super(context, name, options);
             if (name !== "pcm-player") return;
             const tts = context as AudioContext;
+            marks.renderRate = tts.sampleRate;
             const send = this.port.postMessage.bind(this.port);
             this.port.postMessage = ((
               data: { type: string },
@@ -239,6 +242,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
       console.log(
         "duplex",
         JSON.stringify({
+          sourceRate,
           gain,
           level,
           lag,
