@@ -116,6 +116,7 @@ def test_disabled_correction_delivers_two_inputs_separately_without_model(monkey
 def test_vad_interrupts_during_decode_and_discards_the_obsolete_transcript():
     import threading
     from types import SimpleNamespace
+
     from app.services.asr import SpeechSegment
 
     entered = threading.Event()
@@ -148,6 +149,7 @@ def test_vad_interrupts_during_decode_and_discards_the_obsolete_transcript():
 
 def test_finalizing_an_undecoded_segment_still_emits_once():
     from types import SimpleNamespace
+
     from app.services.asr import SpeechSegment
 
     async def exercise():

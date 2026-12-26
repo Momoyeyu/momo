@@ -1,10 +1,11 @@
 """Dictation-style cancellation of Pi non-chat completions."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
 import pytest
+
 from app.services import llm
 
 
@@ -92,7 +93,7 @@ def test_cancel_after_request_arrival_interrupts_slow_call_and_recovers(endpoint
                     cancelled=cancel.is_set,
                 )
             )
-        except Exception as exc:
+        except llm.LlmError as exc:
             errors.append(exc)
 
     worker = Thread(target=call_slow, daemon=True)

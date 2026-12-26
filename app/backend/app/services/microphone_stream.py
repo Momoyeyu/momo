@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import suppress
 
 from . import dictation
 from .asr import SpeechSegment
@@ -85,10 +86,9 @@ class TranscriptDelivery:
                 segment.audio
             ).cast("B"):
                 self._preview = None
-                try:
+                # A failed preview may be retried with the authoritative audio.
+                with suppress(RuntimeError, ValueError):
                     return await job
-                except Exception:
-                    pass  # The final decode below is authoritative.
             self._forget_preview()
         return await asyncio.to_thread(segment.recognize)
 

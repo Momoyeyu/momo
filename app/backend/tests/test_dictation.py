@@ -373,3 +373,19 @@ def test_burst_limit_resets_and_old_failure_cannot_block_new_provider():
     assert budget.admit("second", 60)
     budget.pause("first", 300)
     assert budget.admit("second", 60)
+
+
+def test_case_is_local_but_a_lost_letter_still_requires_a_model(monkeypatch, config):
+    calls = []
+
+    def respond(*args, **kwargs):
+        calls.append(True)
+        return {"content": "[]"}
+
+    monkeypatch.setattr(dictation.llm, "chat_completion", respond)
+    assert asyncio.run(dictation.correct("先别看 github，嗯。")) == "先别看 GitHub，嗯。"
+    assert calls == []
+    assert asyncio.run(dictation.correct("现在再试试 githhub。")) == "现在再试试 githhub。"
+    assert calls == [True]
+    for phrase in ("github_data", "user@example.com", "别叫我默默", "Pyython3"):
+        assert not dictation.candidates(phrase)

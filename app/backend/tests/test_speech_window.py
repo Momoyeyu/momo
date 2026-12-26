@@ -2,7 +2,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from app.services.speech_window import SpeechWindow, mixed_tail
+from app.services.speech_window import SpeechWindow
+from app.services.spoken_language import mixed_tail
 
 
 def seg(start, values):

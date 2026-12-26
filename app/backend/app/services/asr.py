@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .speech_window import SpeechWindow, multilingual
+from .speech_window import SpeechWindow
+from .spoken_language import multilingual, short_speech
 
 if TYPE_CHECKING:
     import numpy as np
@@ -375,10 +376,10 @@ class AsrSession:
                 rec.decode_stream(stream)
                 return stream.result
 
-            result = decode(samples)
             if self._lang == "auto" and self._audio is not None:
-                return multilingual(result, samples, SAMPLE_RATE, decode)
-            return str(result.text or "")
+                samples = short_speech(samples, SAMPLE_RATE)
+                return multilingual(decode(samples), samples, SAMPLE_RATE, decode)
+            return str(decode(samples).text or "")
 
 
 def status(lang: str) -> dict[str, Any]:
