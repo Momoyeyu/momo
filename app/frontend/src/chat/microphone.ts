@@ -1,10 +1,20 @@
 import {MicStreamer} from "../audio/capture";
+import {ASR_SAMPLE_RATE} from "../audio/pcm";
+import {ServiceError} from "../lib/errors";
 import {createAsr, type AsrEngine} from "../services/asrClient";
+
+// 8 seconds of mono s16le, bounded to one native binary frame. Allocate
+// only when the first captured samples beat the local recognizer to ready.
+const STARTUP_BYTES = 8 * ASR_SAMPLE_RATE * Int16Array.BYTES_PER_ELEMENT;
+// 256 ms per packet (eight VAD windows), up to 32 packets for an 8 s backlog.
+const FLUSH_BYTES = 8 * 512 * Int16Array.BYTES_PER_ELEMENT;
 
 interface Recording {
   mic: MicStreamer;
   asr: AsrEngine;
   ready: boolean;
+  pending?: Uint8Array;
+  used: number;
 }
 
 interface InputEvents {
@@ -14,7 +24,9 @@ interface InputEvents {
   error(reason: unknown): void;
 }
 
-function release({mic, asr}: Recording) {
+function release(recording: Recording) {
+  recording.pending = undefined;
+  const {mic, asr} = recording;
   try { mic.cancel(); } catch { /* The hardware may have disconnected. */ }
   try { asr.close(); } catch { /* The recognizer may already be closed. */ }
 }
@@ -41,19 +53,38 @@ export class Microphone {
       onError: reason => { if (current()) this.events.error(reason); },
       onClose: () => { if (current()) this.stop(); },
     });
-    const recording = {mic, asr, ready: false};
+    const recording: Recording = {mic, asr, ready: false, used: 0};
     this.recording = recording;
     try {
-      // Capture only after the recognizer can consume the first PCM frame.
-      await asr.connect();
-      if (!current()) return;
-      await mic.start(pcm => { if (current()) asr.send(pcm); }, {
-        onError: reason => {
-          if (!current()) return;
-          this.stop();
-          this.events.error(reason);
-        },
+      const fail = (reason: unknown) => {
+        if (!current()) return;
+        this.stop();
+        this.events.error(reason);
+      };
+      const capture = mic.start(pcm => {
+        if (!current()) return;
+        if (recording.ready) return asr.send(pcm);
+        if (recording.used + pcm.byteLength > STARTUP_BYTES) {
+          // Never dispatch a truncated command missing its first words.
+          return fail(new ServiceError("asr", "unreachable"));
+        }
+        recording.pending ??= new Uint8Array(STARTUP_BYTES);
+        recording.pending.set(pcm, recording.used);
+        recording.used += pcm.byteLength;
+      }, {onError: fail}).then(() => {
+        if (!current()) mic.cancel();
       });
+      await Promise.all([capture, asr.connect()]);
+      if (!current()) return;
+      // Deliver buffered audio in order, in small enough blocks for the VAD
+      // to report speech onset before decoding a longer, complete sentence.
+      if (recording.pending) {
+        const pending = recording.pending;
+        recording.pending = undefined;
+        for (let offset = 0; offset < recording.used && current(); offset += FLUSH_BYTES) {
+          asr.send(pending.slice(offset, Math.min(offset + FLUSH_BYTES, recording.used)));
+        }
+      }
       if (!current()) return;
       recording.ready = true;
       this.events.statusChanged();
