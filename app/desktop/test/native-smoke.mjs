@@ -1,3 +1,8 @@
+import {
+  damageQQIndex,
+  verifySignedMods,
+  verifyRestoredMods,
+} from "./mod-smoke.mjs";
 import { request, observeReplies } from "./runtime-probe.mjs";
 import { createServer } from "node:http";
 import {
@@ -33,7 +38,7 @@ for (const [id, version] of Object.entries(candidateVersions)) {
     "Invalid candidate version for " + id,
   );
 }
-const testedMods = {};
+let testedMods = {};
 const profile = await mkdtemp(path.join(tmpdir(), "momo-native-smoke-"));
 const evidence = path.resolve("target/native-smoke");
 await mkdir(evidence, { recursive: true });
@@ -232,6 +237,7 @@ async function verifyPackagedAudio(page) {
 }
 
 try {
+  if (modDirectory) await damageQQIndex(profile);
   await launch();
   assert.equal((await api("/api/health")).status, 200);
   await verifyPackagedAudio(page);
@@ -248,7 +254,10 @@ try {
   );
   const mods = await api("/api/mods");
   assert.equal(mods.status, 200);
-  assert.deepEqual((await mods.json()).mods, []);
+  assert.deepEqual(
+    await mods.json(),
+    modDirectory ? { mods: [], unavailable: ["momo.qq"] } : { mods: [] },
+  );
   const intro = await (await api("/api/intro")).json();
   assert.equal(intro.phase, "setup");
   const access = page.$(".desktop-permission-modal");
@@ -324,93 +333,13 @@ try {
     (await (await api("/api/extensions/activities")).json()).enabled.computer,
     false,
   );
-  if (modDirectory) {
-    const { mods: catalog } = await (await api("/api/mods/official")).json();
-    for (const [id, candidate] of Object.entries(candidateVersions)) {
-      const item = catalog.find((mod) => mod.id === id);
-      assert.match(item?.version ?? "", /^\d+\.\d+\.\d+$/);
-      const version = candidate ?? item.version;
-      const filename = id + "-" + version + ".momomod";
-      const form = new FormData();
-      form.append(
-        "file",
-        new Blob([await readFile(path.join(modDirectory, filename))]),
-        filename,
-      );
-      const installed = await api("/api/mods", {
-        method: "POST",
-        body: form,
-      });
-      assert.equal(installed.status, 200);
-      const record = await installed.json();
-      assert.equal(record.enabled, false);
-      assert.equal(record.id, id);
-      assert.equal(record.version, version);
-      const activationStart = performance.now();
-      const activated = await api("/api/mods/" + id, {
-        method: "PATCH",
-        body: JSON.stringify({ enabled: true }),
-      });
-      assert.equal(activated.status, 200, id);
-      const enabled = await activated.json();
-      assert.equal(enabled.id, id);
-      assert.equal(enabled.enabled, true, id);
-      assert.equal(enabled.version, version);
-      testedMods[id] = version;
-      console.log(
-        "PASS enabled",
-        id,
-        version,
-        Math.round(performance.now() - activationStart),
-        "ms",
-      );
-    }
-    // Exercise the real policy store in this disposable profile, without
-    // signing in or starting the QQ engine.
-    const { accounts } = await (await api("/api/social/accounts")).json();
-    const qq = accounts.find((account) => account.provider === "qq");
-    assert.equal(qq.enabled, false);
-    assert.equal(qq.ownerOnly, true);
-    assert.equal(qq.permissions.groups, false);
-    const policy = await api("/api/social/accounts/qq", {
-      method: "PUT",
-      body: JSON.stringify({
-        ownerOnly: false,
-        allowlistEnabled: true,
-        allowlist: [{ peerId: "20002" }],
-        groupAllowlist: [{ peerId: "30003" }],
-        permissions: { groups: true, groupProactiveReply: false },
-      }),
-    });
-    assert.equal(policy.status, 200);
-    const saved = await policy.json();
-    assert.equal(saved.enabled, false);
-    assert.equal(saved.allowlistEnabled, true);
-    assert.deepEqual(
-      saved.allowlist.map((row) => row.peerId),
-      ["20002"],
+  if (modDirectory)
+    testedMods = await verifySignedMods(
+      api,
+      profile,
+      modDirectory,
+      candidateVersions,
     );
-    assert.deepEqual(
-      saved.groupAllowlist.map((row) => row.peerId),
-      ["30003"],
-    );
-    assert.equal(saved.permissions.groups, true);
-    assert.equal(saved.permissions.groupProactiveReply, false);
-    console.log("PASS QQ defaults, people, allowed groups and mentions only");
-    assert.equal(
-      (await api("/api/mods/momo.qq", { method: "DELETE" })).status,
-      200,
-    );
-    const retained = await (await api("/api/mods")).json();
-    assert.deepEqual(
-      retained.mods.map((mod) => [mod.id, mod.enabled]),
-      [["momo.minecraft", true]],
-    );
-    assert.equal(
-      (await api("/api/mods/momo.minecraft", { method: "DELETE" })).status,
-      200,
-    );
-  }
   await quit();
   completeIntro(profile);
   await launch();
@@ -426,6 +355,7 @@ try {
         .map((anim) => anim.finished),
     );
   });
+  if (modDirectory) await verifyRestoredMods(api, testedMods);
   if (process.platform === "win32") {
     const bounds = () =>
       page.execute(() => [outerWidth, outerHeight, screenX, screenY]);
@@ -912,7 +842,8 @@ try {
         freshIntro: true,
         isolatedRestart: true,
         auth: true,
-        officialModsAbsent: true,
+        officialModsAbsentAtFirstLaunch: true,
+        signedModRecovery: modDirectory ? "passed" : "not-run",
         testedMods,
         titleBootChatSettingsHome: true,
         titleQuitReclaimsWorkers: true,

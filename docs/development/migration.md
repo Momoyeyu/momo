@@ -57,7 +57,7 @@ pnpm test:audio /absolute/path/to/synthetic.wav stop
 
 `test:native` 验证单实例、独立重启、桌宠、偏好、备份及附件恢复。测试可接收签名模组目录，核对安装、启用和卸载，不向真实 QQ 发送消息。`test:stage` 走真实 Pi 和 MCP 通道，验收工具回执及印记。音频与 GPU 专项见 [配置与验收](configuration.md)，Web 入口另跑 [浏览器回归](../../app/frontend/e2e/README.md)。
 
-验证尚未进入目录的候选包时，显式指定对应的版本号。未指定的模组继续用应用内目录版本。脚本核对签名包导入和启用后的版本，用临时资料检查 QQ 默认权限、联系人与群名单以及仅限提及的设置。实际版本记在 `app/target/native-smoke/result.json` 的 `testedMods` 中。
+验证尚未进入目录的候选包时，显式指定对应的版本号。未指定的模组继续用应用内目录版本。传入模组目录后，脚本在临时资料中写入一条损坏的 QQ 安装记录，验证首次设置仍可用、错误导入保留原记录、有效签名包修复后保持关闭。启用后核对版本和 QQ 默认权限，重启再检查联系人与群名单、仅限提及的设置、未登录状态和内容包资源字节。卸载后原资源地址应失效。实际版本记在 `app/target/native-smoke/result.json` 的 `testedMods` 中。
 
 ```sh
 MOMO_E2E_QQ_VERSION=1.1.17 MOMO_E2E_MINECRAFT_VERSION=1.0.3 \
