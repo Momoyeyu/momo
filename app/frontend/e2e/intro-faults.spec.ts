@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./fixtures";
 import { IsolatedMeeting } from "./helpers/meeting";
+import { openIntroModel } from "./helpers/intro";
 import { en } from "../src/i18n/en";
 import { ja } from "../src/i18n/ja";
 import { zh } from "../src/i18n/zh";
@@ -85,11 +86,16 @@ test("a missing language receipt advances once", async ({ page }, info) => {
 async function configure(page: Page) {
   const guide = page.locator(".intro-guide");
   await guide.getByRole("button", { name: "继续", exact: true }).click();
-  await page.locator("[data-intro=tab-models]").click();
-  const model = page.locator("[data-intro=llm]");
-  await model.locator("input").nth(0).fill("https://preview.test");
-  await model.locator("input").nth(2).fill("test");
-  await model.getByRole("button", { name: "测试", exact: true }).click();
+  const model = await openIntroModel(page);
+  const url = model.getByRole("textbox", { name: zh.settings.apiUrl, exact: true });
+  const name = model.getByRole("textbox", { name: zh.settings.model, exact: true });
+  await url.fill("https://preview.test");
+  await name.fill("test");
+  await expect(url).toHaveValue("https://preview.test");
+  await expect(name).toHaveValue("test");
+  const probe = model.getByRole("button", { name: zh.settings.test, exact: true });
+  await expect(probe).toBeEnabled();
+  await probe.click();
   await expect(guide).toHaveAttribute("data-step", "tts");
 }
 test("a lost model receipt must not make the next Boot recheck an empty address", async ({

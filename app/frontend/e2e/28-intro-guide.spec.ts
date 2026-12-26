@@ -1,6 +1,7 @@
 import {test,expect} from './fixtures';
 import type {Page} from './fixtures';
 import { IsolatedMeeting } from './helpers/meeting';
+import { openIntroModel } from './helpers/intro';
 
 let meeting: IsolatedMeeting;
 test.beforeEach(() => { meeting = new IsolatedMeeting(); });
@@ -28,9 +29,7 @@ async function setup(page:Page,options={}){
  expect(await page.locator('.intro-guide').evaluate(el=>getComputedStyle(el).backgroundColor)).toMatch(/rgba\([^)]*, 0\.76\)/);
 
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();
- await page.locator('[data-intro=tab-models]').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- const model=page.locator('[data-intro=llm]');
+ const model=await openIntroModel(page);
  await model.locator('input').nth(0).fill('https://preview.test');
  await model.locator('input').nth(2).fill('test');
  await model.getByRole('button',{name:'测试',exact:true}).click();
@@ -124,8 +123,7 @@ test('failed model validation cannot advance or Boot; retry saves the same setti
  expect(forbidden.status).toBe(409);
  await page.locator('[data-intro=settings]').click();
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();
- await page.locator('[data-intro=tab-models]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- const model=page.locator('[data-intro=llm]');
+ const model=await openIntroModel(page);
  await model.locator('input').nth(0).fill('https://preview.test');await model.locator('input').nth(2).fill('wrong');
  await page.route('**/api/intro/verify',route=>route.fulfill({status:409,json:{detail:'invalid model'}}));
  await model.locator('.probe-btn').click();await expect(page.locator('.intro-guide [role=alert]')).toContainText('工具调用');
@@ -143,8 +141,7 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
  await page.locator('[data-intro=settings]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
  await page.locator('[data-intro=language] button').first().click();await page.getByRole('option',{name:'日本語',exact:true}).click();
  await expect(page.locator('.intro-guide')).toContainText('言語');
- await page.locator('.intro-guide button').click();await page.locator('[data-intro=tab-models]').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
+ await page.locator('.intro-guide button').click();await openIntroModel(page);
  await expect.poll(()=>page.locator('.config-scroll').evaluate(el=>el.scrollLeft)).toBe(0);
  await expect(page.locator('[data-intro=llm] input').first()).toBeInViewport();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true');
@@ -361,22 +358,33 @@ test('optional TTS can be configured and continued, or skipped after failure',as
 
 test('real configured model completes settings health and durable first-name memory',async({page})=>{
  test.skip(process.env.MOMO_REAL_ONBOARDING_E2E!=='1','opt-in real provider');test.setTimeout(240000);
+ // Only the actual provider may take longer than the normal UI budget.
+ const providerStep=async(path:'/api/intro/verify'|'/api/chat',trigger:()=>Promise<void>)=>{
+  const [response]=await Promise.all([
+   page.waitForResponse(r=>new URL(r.url()).pathname===path && r.request().method()==='POST',{timeout:90_000}),
+   trigger(),
+  ]);
+  expect(response.ok()).toBe(true);
+ };
  await meeting.attach(page,{real:true,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings');
  await page.locator('[data-intro=settings]').click();await page.locator('.intro-guide button').click();
- await page.locator('[data-intro=tab-models]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- await page.locator('[data-intro=llm] .probe-btn').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tts',{timeout:90000});
+ const model=await openIntroModel(page);
+ await providerStep('/api/intro/verify',()=>model.locator('.probe-btn').click());
+ await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tts');
  await page.locator('.intro-guide').getByRole('button',{name:'暂时跳过'}).click();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings-back');
- await page.locator('[data-intro=settings-back]').click();await page.locator('[data-intro=boot]').click();
+ await page.locator('[data-intro=settings-back]').click();
+ await providerStep('/api/intro/verify',()=>page.locator('[data-intro=boot]').click());
  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
- await page.locator('.input-row input').fill('先聊聊天吧，我还没想好昵称。');await page.locator('.input-row input').press('Enter');
- await expect.poll(async()=>JSON.parse((await meeting.call('/api/onboarding')).body).stage,{timeout:90000}).toBe('clarifying');
- await expect(page.locator('.input-row input')).toBeEnabled({timeout:90000});
- await page.locator('.input-row input').fill('叫我小星就好。');await page.locator('.input-row input').press('Enter');
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','chat-settings',{timeout:90000});
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true',{timeout:90000});
+ const field=page.locator('.input-row input');
+ await field.fill('先聊聊天吧，我还没想好昵称。');
+ await providerStep('/api/chat',()=>field.press('Enter'));
+ await expect.poll(async()=>JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('clarifying');
+ await expect(field).toBeEnabled();
+ await field.fill('叫我小星就好。');
+ await providerStep('/api/chat',()=>field.press('Enter'));
+ await expect(page.locator('.intro-guide[data-step=chat-settings]')).toHaveAttribute('data-ready','true');
  await page.locator('[data-intro=chat-settings]').click();
  await page.locator('[data-intro=tab-data]').click();await page.locator('[data-intro=name-pin]').click();
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();await page.locator('[data-intro=settings-back]').click();
