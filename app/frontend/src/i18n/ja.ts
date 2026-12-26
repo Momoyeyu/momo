@@ -420,6 +420,7 @@ export const ja: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    unavailable: "{name} を読み込めません。「MOD を入手」で対応環境を確認するか、再インストールしてください。",
     findHint: "「MOD を入手」で選ぶか、手元のファイルを読み込めます。",
     portrait: "立ち絵",
     activeCount: "{count} / {total} 有効",
@@ -679,6 +680,8 @@ export const ja: Dict = {
     },
     extCommand: "コマンド",
     extCommandPh: "npx",
+    extCwd: "作業ディレクトリ",
+    extCwdDefault: "既定のディレクトリ",
     extArgs: "引数",
     extArgsHint: "引数はスペースで区切るか、JSON の文字列配列で入力してください。",
     extArgsInvalid: "引用符または JSON 配列を確認してください。",

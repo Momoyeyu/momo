@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import secrets
+import sys
 import threading
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -195,18 +196,49 @@ def _str_dict(raw):
     return {str(key): value for key, value in raw.items() if isinstance(value, str)}
 
 
+_PATH_COMMAND = re.compile(r"""^[^\s"']*[\\/]""")
+_WINDOWS_EXECUTABLE = re.compile(r"""^([^"]+?\.(?:exe|cmd|bat|com))\s+(.+)$""", re.I)
+
+
+def _legacy_words(text):
+    """Keep Windows path separators literal, including the UNC prefix."""
+    if sys.platform != "win32" and not re.search(r"""\\[^\s"']""", text):
+        return shlex.split(text)
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = lexer.escape = ""
+    return list(lexer)
+
+
+def _command_words(command, cwd):
+    if not command:
+        return []
+    if not _PATH_COMMAND.match(command):
+        return [command] if (cwd / command).is_file() else _legacy_words(command)
+    # Resolve an explicit executable as one argument, including offline paths.
+    # Do not probe network shares just to decide whether to split a command.
+    inline = _WINDOWS_EXECUTABLE.match(command)
+    if inline:
+        return [inline[1], *_legacy_words(inline[2])]
+    if "\\" in command or not re.search(r"\s", command) or (cwd / command).is_file():
+        return [command]
+    # Preserve legacy POSIX commands whose first token is a real launcher.
+    first, tail = command.split(maxsplit=1)
+    return _legacy_words(command) if (cwd / first).is_file() or tail.startswith("-") else [command]
+
+
 def _stdio_params(ext):
     """Compatibility parsing only; no Python transport, no parent environment copy."""
     command = str(ext.get("command") or "").strip()
     raw = ext.get("args", [])
     args = (
-        shlex.split(raw)
+        _legacy_words(raw)
         if isinstance(raw, str)
         else [str(arg) for arg in raw]
         if isinstance(raw, list)
         else []
     )
-    parts = [command] if Path(command).is_file() else shlex.split(command)
+    parts = _command_words(command, Path(str(ext.get("cwd") or "")))
     if not parts:
         raise ValueError("Unconfigured MCP command")
     return SimpleNamespace(

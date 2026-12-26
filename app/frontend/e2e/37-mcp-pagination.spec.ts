@@ -68,6 +68,8 @@ test('a connection file can populate an SSE draft and persists through reload', 
 
 test('importing one stdio connection keeps each argument intact when saving the draft', async ({page, request}) => {
   const original = await readState(request);
+  const cwd = "C:\\项目 测试\\Server";
+  const command = ".\\My Tools\\node.exe";
   const args = ["--root", "/Users/Test User/Documents", "", `"quoted" and 'single'`, "a\nb"];
   try {
     await openCustomize(page);
@@ -75,12 +77,14 @@ test('importing one stdio connection keeps each argument intact when saving the 
     const editor = page.getByRole('dialog');
     await editor.locator('input[type=file]').setInputFiles({
       name:'stdio.json', mimeType:'application/json',
-      buffer:Buffer.from(JSON.stringify({mcpServers:{'Args fixture':{command:'node',args,enabled:false}}}))
+      buffer:Buffer.from(JSON.stringify({mcpServers:{'Args fixture':{command,cwd,args,enabled:false}}}))
     });
     await expect(editor.locator('.sel-face')).toHaveText(/stdio/);
+    await expect(editor.getByLabel('工作目录',{exact:true})).toHaveValue(cwd);
+    await expect(editor.getByLabel('命令',{exact:true})).toHaveValue(command);
     await editor.getByRole('button',{name:'保存',exact:true}).click();
     await expect.poll(async () => (await readState(request)).settings.extensions.find(
-      (record:{name:string}) => record.name === 'Args fixture')?.args).toEqual(args);
+      (record:{name:string}) => record.name === 'Args fixture')).toMatchObject({command,cwd,args,enabled:false});
   } finally {
     await writeState(request, original);
   }

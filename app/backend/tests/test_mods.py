@@ -105,7 +105,7 @@ def test_invalid_update_preserves_active_version(case, monkeypatch):
         bundle = package(**kwargs)
     with pytest.raises(ValueError):
         mods.install(bundle)
-    assert [(r["id"], r["version"], r["enabled"]) for r in mods.listing()] == [("artist.evening", "1.0.0", True)]
+    assert [(r["id"], r["version"], r["enabled"]) for r in mods.installed_catalog()["mods"]] == [("artist.evening", "1.0.0", True)]
 
 
 class Host:
@@ -152,7 +152,7 @@ def test_official_signature_and_independent_stop(integration, tmp_path):
     with pytest.raises(mods.ModRuntimeError, match="stop unconfirmed"):
         mods.uninstall("momo.minecraft")
     assert not mods.integration_root("momo.minecraft") and mods.integration_root("momo.qq")
-    assert mods.listing()[0]["runtimeError"]
+    assert mods.installed_catalog()["mods"][0]["runtimeError"]
     host.reject_stop = False
     mods.uninstall("momo.minecraft")
     assert mods.integration_root("momo.qq") and private.read_text() == "keep"
@@ -241,7 +241,7 @@ def test_restart_revalidates_executable_and_preserves_core(integration):
     (mods.integration_root("momo.minecraft") / "entry.mjs").write_bytes(b"changed")
     mods.restore(restarted)
     assert not mods.integration_root("momo.minecraft")
-    assert "checksum" in mods.listing()[0]["runtimeError"]
+    assert "checksum" in mods.installed_catalog()["mods"][0]["runtimeError"]
     assert restarted.calls[-1]["binding"] is None
 
 
@@ -384,7 +384,7 @@ with (state.DATA_DIR / 'candidate.momomod').open('rb') as f:
                                 cwd=Path(__file__).resolve().parents[1])
         assert result.returncode == 67
         mods.restore(Host())
-        active, = mods.listing()
+        active, = mods.installed_catalog()["mods"]
         assert active["enabled"] and active["version"] == version
         assert client.get(active["resources"][0]["url"]).content == image()
         assert len(list((tmp_path / "mods/packages").iterdir())) == 1
@@ -479,7 +479,7 @@ def test_bad_portrait_image_never_replaces_installed_pack(filename, options):
     mods.set_enabled("artist.evening", True)
     with pytest.raises(ValueError, match="portrait image"):
         mods.install(costume({"portraits/k1/" + filename: portrait(**options)}))
-    previous = mods.listing()[0]
+    previous = mods.installed_catalog()["mods"][0]
     assert previous["enabled"] and previous["resources"][0]["type"] == "background"
 
 
@@ -573,3 +573,174 @@ def test_rejected_package_never_retries_the_install(monkeypatch):
     with pytest.raises(ValueError):
         mods.install_official("momo.qq")
     assert calls == ["GET"]
+
+
+@pytest.mark.parametrize("damage", ["truncated", "empty", "missing-name", "wrong-id", "not-enabled",
+                                      "bad-resource", "duplicate-key", "invalid-utf8", "nested", "unpaired"])
+def test_catalog_isolates_unreadable_records_and_repairs_only_after_validation(damage):
+    from app.adapters import queries
+
+    healthy = mods.install(package(ident="healthy.art"))
+    mods.set_enabled("healthy.art", True)
+    ident = "broken.art"
+    mods.install(package(ident=ident))
+    mods.set_enabled(ident, True)
+    path = mods._record_path(ident)
+    original = json.loads(path.read_bytes())
+    old = mods._directory(original)
+    manifest = original["manifest"]
+    if damage == "missing-name":
+        del manifest["name"]
+    if damage == "wrong-id":
+        manifest["id"] = "healthy.art"
+    if damage == "not-enabled":
+        original["enabled"] = "yes"
+    if damage == "unpaired":
+        manifest["name"] = "\ud800"
+    if damage == "bad-resource":
+        manifest["resources"][0]["path"] = 0
+    damaged = {"truncated": b'{"manifest":', "empty": b"{}", "invalid-utf8": b"\xff",
+               "nested": b"[" * 2000 + b"]" * 2000,
+               "duplicate-key": b'{"enabled":false,' + path.read_bytes()[1:],
+               }.get(damage, json.dumps(original).encode())
+    path.write_bytes(damaged)
+
+    mods.restore(Host())
+    response = client.get("/api/mods")
+    assert response.is_success and response.json() == queries._READS["mods.list"]()
+    assert response.json()["unavailable"] == [ident]
+    assert [item["id"] for item in response.json()["mods"]] == ["healthy.art"]
+    assert client.get(healthy["resources"][0]["url"]).content == image()
+    assert client.patch("/api/mods/" + ident, json={"enabled": True}).status_code == 400
+    assert client.delete("/api/mods/" + ident).status_code == 400
+    with pytest.raises(ValueError):
+        mods.install(package(ident=ident, files={"bad.png": b"not an image"}))
+    assert path.read_bytes() == damaged and old.is_dir()
+
+    restored = mods.install(package(ident=ident, version="1.2.3"))
+    assert not restored["enabled"] and restored["version"] == "1.2.3"
+    assert old.is_dir()  # A broken record cannot designate a directory for removal.
+    mods.restore(Host())
+    assert client.get("/api/mods").json() == {"mods": [restored, {**healthy, "enabled": True}]}
+    assert not old.exists()
+    assert client.get(healthy["resources"][0]["url"]).content == image()
+
+
+@pytest.mark.parametrize("ident", ["momo.qq", "momo.minecraft"])
+def test_repair_stops_only_verified_package_id_and_does_not_inherit_grants(integration, tmp_path, ident):
+    host, build = integration
+    mods.install(build(ident))
+    mods.set_enabled(ident, True)
+    path = mods._record_path(ident)
+    private = tmp_path / "mod-data" / ident / "player"
+    private.write_bytes(b"keep")
+    damaged = b'{"manifest":{"id":"other.mod"}}'
+    path.write_bytes(damaged)
+    host.calls.clear()
+    with pytest.raises(ValueError, match="signature"):
+        mods.install(package(ident=ident, files={"entry.mjs": b""}, key=Ed25519PrivateKey.generate()))
+    assert host.calls == []
+    host.reject_stop = True
+    with pytest.raises(mods.ModRuntimeError, match="stop unconfirmed"):
+        mods.install(build(ident))
+    assert path.read_bytes() == damaged and private.read_bytes() == b"keep"
+    host.reject_stop = False
+    fixed = mods.install(build(ident), expected_release=(ident, "1.0.0"))
+    assert not fixed["enabled"] and not mods.integration_root(ident)
+    assert host.calls == [{"id": ident, "binding": None}] * 2
+    assert private.read_bytes() == b"keep"
+    assert client.get("/api/mods").json() == {"mods": [fixed]}
+
+
+@pytest.mark.parametrize("platform", ["win32-x64", "win32-arm64"])
+def test_moved_profile_keeps_portable_mods_without_activating_mac_integrations(integration, monkeypatch, platform):
+    host, build = integration
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    originals = {}
+    for ident in ("momo.qq", "momo.minecraft"):
+        mods.install(build(ident))
+        mods.set_enabled(ident, True)
+        originals[ident] = mods._record_path(ident).read_bytes()
+    mods.install(package())
+    local = mods.set_enabled("artist.evening", True)
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: platform)
+    other = Host()
+    mods.restore(other)
+    assert other.calls == []
+    assert not any(item["compatible"] for item in mods.official_catalog())
+    assert client.get("/api/mods").json() == {"mods": [local], "unavailable": sorted(originals)}
+    assert client.get(local["resources"][0]["url"]).content == image()
+    for ident, raw in originals.items():
+        assert mods._record_path(ident).read_bytes() == raw
+        assert mods.integration_root(ident) is None and not mods.integration_version(ident)
+        assert client.post("/api/mods/official/" + ident).status_code == 400
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    mods.restore(host)
+    assert all(mods.integration_root(ident) for ident in originals)
+
+
+def test_verified_record_tracks_platform_key_and_exact_disk_content(integration, monkeypatch):
+    _, build = integration
+    ident = "momo.qq"
+    mods.install(build(ident))
+    mods.set_enabled(ident, True)
+    path = mods._record_path(ident)
+    original = path.read_bytes()
+    first = mods.integration_root(ident)
+    assert first and mods.integration_root(ident) == first
+    with monkeypatch.context() as changed:
+        changed.setattr(mod_bundle, "PUBLIC_KEY", base64.b64encode(Ed25519PrivateKey.generate().public_key().public_bytes_raw()).decode())
+        assert mods.integration_root(ident) is None
+    assert mods.integration_root(ident) == first
+    path.write_bytes(original.replace(b'"Evening"', b'"Changed"'))
+    assert mods.integration_root(ident) is None
+    assert mods.installed_catalog() == {"mods": [], "unavailable": [ident]}
+    path.write_bytes(original)
+    assert mods.integration_root(ident) == first
+    mods.set_enabled(ident, False)
+    assert mods.integration_root(ident) is None
+
+
+@pytest.mark.parametrize("action", ["update", "uninstall"])
+def test_retiring_a_shared_package_never_breaks_the_remaining_owner(action):
+    first = mods.install(package(ident="first.art"))
+    mods.set_enabled("first.art", True)
+    mods.install(package(ident="other.art"))
+    path = mods._record_path("other.art")
+    other = json.loads(path.read_bytes())
+    other["package"] = mods._read("first.art")["package"]
+    path.write_text(json.dumps(other))
+    if action == "update":
+        mods.install(package(ident="other.art", version="1.1.0"))
+    else:
+        mods.uninstall("other.art")
+    mods.restore(Host())
+    assert client.get(first["resources"][0]["url"]).content == image()
+
+
+def test_recovery_keeps_packages_while_installed_index_is_missing(tmp_path):
+    mods.install(package())
+    record = mods.set_enabled("artist.evening", True)
+    registry = tmp_path / "mods/installed"
+    hidden = tmp_path / "saved-index"
+    registry.rename(hidden)
+    mods.restore(Host())
+    assert mods.installed_catalog() == {"mods": []}
+    hidden.rename(registry)
+    assert client.get(record["resources"][0]["url"]).content == image()
+
+
+def test_partial_directory_scan_cannot_delete_or_report_an_empty_catalog(monkeypatch):
+    mods.install(package())
+    record = mods.set_enabled("artist.evening", True)
+
+    def unreadable():
+        raise PermissionError("private path")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mods, "_selections", unreadable)
+        mods.restore(Host())
+        response = client.get("/api/mods")
+        assert response.status_code == 409 and "private path" not in response.text
+
+    assert client.get(record["resources"][0]["url"]).content == image()

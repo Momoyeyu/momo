@@ -420,6 +420,7 @@ export const en: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    unavailable: "Can’t load {name}. Check compatibility or reinstall it in Get mods.",
     findHint: "Choose Get mods to browse or import a local file.",
     portrait: "Portrait",
     activeCount: "{count} of {total} active",
@@ -679,6 +680,8 @@ export const en: Dict = {
     },
     extCommand: "Command",
     extCommandPh: "npx",
+    extCwd: "Working directory",
+    extCwdDefault: "Default directory",
     extArgs: "Args",
     extArgsHint: "Separate arguments with spaces, or enter a JSON array of strings.",
     extArgsInvalid: "Check the quotes or JSON array.",

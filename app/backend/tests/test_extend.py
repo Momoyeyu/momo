@@ -126,6 +126,50 @@ def test_legacy_command_line_and_explicit_env_only(tmp_path, monkeypatch):
     executable.parent.mkdir()
     executable.write_text("#!/bin/sh\n")
     assert mcp._stdio_params({"command": str(executable)}).command == str(executable)
+    runner = tmp_path / "launcher"
+    runner.touch()
+    params = mcp._stdio_params({"command": './launcher "test path"', "cwd": str(tmp_path)})
+    assert (params.command, params.args) == ("./launcher", ["test path"])
+
+
+@pytest.mark.parametrize("command", [
+    r"C:\Program Files\星 星\server.exe",
+    r"D:\tools\server.exe",
+    r".\local tools\server.cmd",
+    r"tools\local folder\server.exe",
+    "./local folder/server",
+    "tools/my folder/server",
+    r"\\server\shared tools\server.exe",
+])
+def test_mcp_keeps_windows_executables_intact_even_when_offline(command):
+    args = [r".\scripts\主 程序.mjs", "", "a 'literal'"]
+    params = mcp._stdio_params({"command": command, "args": args})
+    assert (params.command, params.args) == (command, args)
+
+
+def test_legacy_mcp_command_keeps_windows_separators_and_working_directory(tmp_path):
+    settings = {
+        "transport": "stdio",
+        "command": r'"C:\Program Files\工具\server.exe" .\server\index.mjs',
+        "args": r'--root "D:\项目 数据" --log C:\temp\file.txt ""',
+        "cwd": str(tmp_path / "示例 MCP"),
+    }
+    config = mcp._translate(settings, "fixture")
+    assert config["command"] == r"C:\Program Files\工具\server.exe"
+    assert config["args"] == [r".\server\index.mjs", "--root", r"D:\项目 数据", "--log", r"C:\temp\file.txt", ""]
+    assert config["cwd"] == settings["cwd"]
+    params = mcp._stdio_params({"command": r"C:\bin\node.exe .\tools\main.mjs --debug"})
+    assert params.command == r"C:\bin\node.exe"
+    assert params.args == [r".\tools\main.mjs", "--debug"]
+
+
+def test_legacy_mcp_command_takes_the_whole_windows_executable_before_inline_arguments():
+    params = mcp._stdio_params({
+        "command": r'.\My Tools\server.exe --log "C:\Test Dir\test.log"',
+        "args": ["--quiet"],
+    })
+    assert params.command == r".\My Tools\server.exe"
+    assert params.args == ["--log", r"C:\Test Dir\test.log", "--quiet"]
 
 
 def test_http_headers_travel_only_in_private_host_config():
@@ -186,6 +230,7 @@ def test_empty_catalog_avoids_host_roundtrips_until_configuration_changes(live_h
     "change",
     [
         {"args": [str(SERVER), "--account=new"]},
+        {"cwd": str(SERVER.parent)},
         {"env": {"ACCOUNT_TOKEN": "test-new-account-token"}},
         {"headers": {"Authorization": "Bearer test-new-account-token"}},
         {"accountId": "another-bound-account"},

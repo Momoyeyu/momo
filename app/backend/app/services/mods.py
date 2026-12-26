@@ -1,6 +1,7 @@
 """Profile-scoped Mod inventory with immutable installations and atomic selection."""
 from collections.abc import Callable
 from contextlib import nullcontext
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -49,16 +50,45 @@ def _record_path(ident):
     return _root() / "installed" / (mod_bundle.mod_id(ident) + ".json")
 
 
+class InvalidRecord(ValueError):
+    """Unreadable selection. Neither its enabled bit nor its package path can be trusted."""
+
+
 def _read(ident):
+    path = _record_path(ident)
     try:
-        record = json.loads(_record_path(ident).read_bytes())
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    # Re-read disk on every call. Share validation, never a mutable record or
+    # a decision to activate a plugin. Package files are rehashed on binding.
+    if ident in mod_bundle.OFFICIAL and len(raw) <= 64 * 1024:
+        _check_selection(ident, raw, mod_bundle.current_platform(), mod_bundle.PUBLIC_KEY)
+        return json.loads(raw)
+    return _decode_selection(ident, raw)
+
+
+@lru_cache(maxsize=4)
+def _check_selection(ident, raw, platform, public_key):
+    _decode_selection(ident, raw)
+
+
+def _decode_selection(ident, raw):
+    try:
+        record = mod_bundle.read_json(raw)
         if (not isinstance(record, dict) or not isinstance(record.get("manifest"), dict)
                 or record["manifest"].get("id") != ident or type(record.get("enabled")) is not bool
                 or not isinstance(record.get("package"), str) or not re.fullmatch(r"[0-9a-f]{32}", record["package"])):
             raise ValueError("Invalid installed Mod record")
+        mod_bundle.validate_manifest(record["manifest"])
+        error = record.get("runtimeError")
+        if error is not None:
+            if not isinstance(error, str):
+                raise ValueError("Invalid Mod state")
+            error.encode("utf-8")
         return record
-    except FileNotFoundError:
-        return None
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise InvalidRecord("Invalid installed Mod record") from exc
 
 
 def _save(record):
@@ -81,6 +111,25 @@ def _directory(record):
     return _root() / "packages" / uuid.UUID(hex=record["package"]).hex
 
 
+def _selections():
+    # Path.glob suppresses directory read errors. Absence or a partial scan
+    # must never be mistaken for an authoritative empty inventory.
+    return sorted(p.stem for p in (_root() / "installed").iterdir() if p.suffix.lower() == ".json")
+
+
+def _retire_package(record):
+    # The selection was already changed under _lock. Never remove a directory
+    # still referenced by another mod, or guess when the index is incomplete.
+    try:
+        for ident in _selections():
+            current = _read(ident)
+            if not current or current["package"] == record["package"]:
+                return
+    except (OSError, ValueError):
+        return
+    shutil.rmtree(_directory(record), ignore_errors=True)
+
+
 def _public(record):
     m = record["manifest"]
     return {**{k: m[k] for k in ("id", "kind", "version", "name", "platforms")},
@@ -91,9 +140,26 @@ def _public(record):
                           for r in m.get("resources", [])]}
 
 
-def listing():
+def installed_catalog():
+    """A damaged selection must not hide working integrations or content packs."""
+    items, unavailable = [], []
     with _lock:
-        return [_public(json.loads(p.read_bytes())) for p in sorted((_root() / "installed").glob("*.json"))]
+        try:
+            selections = _selections()
+        except FileNotFoundError:
+            return {"mods": []}
+        except OSError as error:
+            raise ModRuntimeError("Installation directory inaccessible") from error
+        for ident in selections:
+            try:
+                record = _read(ident)
+                if record:
+                    items.append(_public(record))
+            except (InvalidRecord, OSError):
+                unavailable.append(ident)
+            except ValueError:
+                continue  # Foreign filename, not a valid mod ID.
+    return {"mods": items, "unavailable": unavailable} if unavailable else {"mods": items}
 
 
 def _active_integration(ident):
@@ -118,16 +184,13 @@ def integration_version(ident):
     record = _active_integration(ident)
     if not record:
         return ()
-    version = record['manifest'].get('version')
-    if not isinstance(version, str) or not re.fullmatch(r'\d{1,6}\.\d{1,6}\.\d{1,6}', version):
-        return ()
-    return tuple(map(int, version.split('.')))
+    return tuple(map(int, record["manifest"]["version"].split(".")))
 
 
 def _binding(record):
     m = record["manifest"]
-    # Verify the signed inventory again before loading executable modules after restart.
-    mod_bundle._manifest(json.dumps(m))
+    # _read or stage already verified the signed inventory. Recheck the files
+    # against it before the host is allowed to load an entrypoint.
     root = _directory(record)
     files = m["files"]
     if (root.resolve() != root.absolute() or not root.is_dir()
@@ -151,12 +214,11 @@ def _binding(record):
     return result
 
 
-def _configure(record, enabled, host=None):
+def _configure(ident, binding, host=None):
     host = host or runtime.host
     if not host:
         raise ModRuntimeError("Integration host unavailable")
-    ident = record["manifest"]["id"]
-    binding = _binding(record) if enabled else None
+    enabled = binding is not None
     # QQ resource preparation may take minutes. Keep desktop revocation and
     # Minecraft input on the coordinator control lane available meanwhile.
     with host.control if ident == "momo.minecraft" else nullcontext():
@@ -168,6 +230,17 @@ def _configure(record, enabled, host=None):
             raise ModRuntimeError("Unconfirmed integration transition")
 
 
+def _stop_integration(ident):
+    try:
+        _configure(ident, None)
+        if ident == "momo.qq":
+            if _invalidate_qq is None:
+                raise ModRuntimeError("QQ account service unavailable")
+            _invalidate_qq()
+    except Exception as error:
+        raise ModRuntimeError("Integration stop unconfirmed") from error
+
+
 def _stop(record, *, updating=False):
     disabled = {**record, "enabled": False}
     disabled.pop("runtimeError", None)
@@ -177,14 +250,10 @@ def _stop(record, *, updating=False):
     if not updating:
         _save(pending)
     try:
-        _configure(record, False)
-        if record["manifest"]["id"] == "momo.qq":
-            if _invalidate_qq is None:
-                raise ModRuntimeError("QQ account service unavailable")
-            _invalidate_qq()
-    except Exception as error:
+        _stop_integration(record["manifest"]["id"])
+    except ModRuntimeError:
         _save(pending)
-        raise ModRuntimeError(pending["runtimeError"]) from error
+        raise
     if not updating:
         _save(disabled)
     return disabled
@@ -192,7 +261,7 @@ def _stop(record, *, updating=False):
 
 def _enable(record, host=None, *, fallback=None):
     try:
-        _configure(record, True, host)
+        _configure(record["manifest"]["id"], _binding(record), host)
         enabled = {**record, "enabled": True}
         enabled.pop("runtimeError", None)
         _save(enabled)
@@ -200,7 +269,7 @@ def _enable(record, host=None, *, fallback=None):
     except Exception as error:
         disabled = {**(fallback or record), "enabled": False, "runtimeError": f"Integration activation failed: {error}"}
         try:
-            _configure(record, False, host)
+            _configure(record["manifest"]["id"], None, host)
         except Exception:
             disabled["runtimeError"] += "; stop unconfirmed"
             _save(disabled)
@@ -217,11 +286,18 @@ def restore(host):
     with _lock:
         pinned = set()
         can_clean = True
-        for path in sorted((_root() / "installed").glob("*.json")):
+        try:
+            selections = _selections()
+        except OSError:
+            return
+        for ident in selections:
             try:
-                record = _read(path.stem)
+                record = _read(ident)
+                if record is None:
+                    can_clean = False
+                    continue
                 pinned.add(record["package"])
-                if path.stem in mod_bundle.OFFICIAL and record["enabled"]:
+                if ident in mod_bundle.OFFICIAL and record["enabled"]:
                     _enable(record, host)
                 if record.get("runtimeError"):
                     can_clean = False
@@ -260,7 +336,14 @@ def install(bundle, *, expected_release=None):
         if expected_release and (manifest["kind"] != "integration" or (ident, manifest["version"]) != expected_release):
             raise ValueError("Official release identity mismatch")
         with _lock:
-            old = _read(ident)
+            try:
+                old = _read(ident)
+            except InvalidRecord:
+                # Stage and verify the replacement first. Never reuse a damaged
+                # package pointer or carry its permissions into the new install.
+                if manifest["kind"] == "integration":
+                    _stop_integration(ident)
+                old = None
             if expected_release and old:
                 current = tuple(map(int, old["manifest"]["version"].split(".")))
                 offered = tuple(map(int, manifest["version"].split(".")))
@@ -281,7 +364,7 @@ def install(bundle, *, expected_release=None):
                     record["enabled"] = bool(old and old["enabled"])
                     _save(record)
             except Exception:
-                if "stop unconfirmed" not in ((_read(ident) or {}).get("runtimeError") or ""):
+                if not old or "stop unconfirmed" not in ((_read(ident) or {}).get("runtimeError") or ""):
                     shutil.rmtree(directory, ignore_errors=True)
                 raise
             finally:
@@ -291,7 +374,7 @@ def install(bundle, *, expected_release=None):
                 if old and ident == "momo.qq" and integration_root(ident):
                     runtime.refresh_social_plugins()
             if old:
-                shutil.rmtree(_directory(old), ignore_errors=True)
+                _retire_package(old)
             return _public(record)
 
 
@@ -334,7 +417,7 @@ def uninstall(ident):
         _record_path(ident).unlink()
         if ident == "momo.qq":
             phone_events.changed("account")
-        shutil.rmtree(_directory(record), ignore_errors=True)
+        _retire_package(record)
         return {"ok": True}
 
 

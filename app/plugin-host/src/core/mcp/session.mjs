@@ -3,12 +3,18 @@ import {
   CallToolResultSchema, ToolListChangedNotificationSchema,
 } from './sdk.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fail, opaque } from '../host-protocol.mjs';
+import { fail } from '../host-protocol.mjs';
+
+// A local path can be much longer than a protocol ID. Reject invalid input
+// before asking the SDK to spawn, leaving platform filesystem limits to it.
+const localPath = value => typeof value === 'string' && value.length < 32768 &&
+  value.trim().length > 0 && !value.includes('\0');
 
 function transportFor(config) {
   if (config.transport === 'stdio') {
-    if (!opaque(config.command) ||
-        (config.args && (!Array.isArray(config.args) || config.args.some(value => typeof value !== 'string')))) {
+    if (!localPath(config.command) || (config.cwd !== undefined && !localPath(config.cwd)) ||
+        (config.args !== undefined && (!Array.isArray(config.args) ||
+          config.args.some(value => typeof value !== 'string' || value.includes('\0'))))) {
       fail('CONFIG', 'Invalid MCP command');
     }
     const transport = new StdioClientTransport({

@@ -109,9 +109,23 @@ describe("parseMcpJson", () => {
 
 it('preserves executable path boundaries and quoted inline arguments in old command lines', () => {
   const parseCommand = (command: string) => parseMcpJson(JSON.stringify({command, args:["explicit arg", ""]}))[0];
-  const path = "/Users/A User/bin/example";
-  expect(parseCommand(path)).toMatchObject({command:path, args:["explicit arg", ""]});
+  for (const path of ["/Users/A User/bin/example", "./my server/node", "tools\\My Server\\node.exe", "tools/my server/node"]) {
+    expect(parseCommand(path)).toMatchObject({command:path, args:["explicit arg", ""]});
+  }
+  expect(parseCommand("node ./test/path.mjs")).toMatchObject({
+    command:"node", args:["./test/path.mjs", "explicit arg", ""],
+  });
   expect(parseCommand(`node 'some path/main.mjs' --name "it's me"`))
     .toMatchObject({command:"node", args:["some path/main.mjs", "--name", "it's me", "explicit arg", ""]});
   expect(() => parseCommand(`node "unterminated`)).toThrow(McpJsonError);
+});
+
+it("keeps a local server's working directory and relative Windows executable together", () => {
+  const cwd = "C:\\Temp\\测试 目录";
+  const command = ".\\My Tools\\node.exe";
+  const args = ["scripts\\文件.mjs", "", "a b"];
+  const [ext] = parseMcpJson(JSON.stringify({command, cwd, args}));
+  expect(ext).toMatchObject({command, cwd, args});
+  const [remote] = parseMcpJson(JSON.stringify({url: "https://example.test", cwd}));
+  expect(remote).not.toHaveProperty("cwd");
 });

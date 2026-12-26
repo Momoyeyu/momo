@@ -53,3 +53,47 @@ test('local content mod installs disabled, serves audio only when enabled and ca
     await expect(row).toHaveCount(0);
   } finally {await request.delete('/api/mods/'+pack.id);}
 });
+
+const room = {id:'room.pack',name:'Room',version:'1.0.0',kind:'content',enabled:true,resources:[],platforms:['*'],source:'local'};
+const qqCatalog = {id:'momo.qq',name:'QQ',version:'1.0.0',kind:'integration',source:'official',platforms:['*'],compatible:true,capabilities:['qq'],resources:[]};
+const qqInstalled = {...qqCatalog,enabled:false};
+
+test('unavailable QQ notice preserves Room and catalog install row without enabling QQ',async({page})=>{
+  let installed = false;
+  await page.route(url => url.pathname === '/api/mods', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({json:installed
+      ? {mods:[room,qqInstalled]}
+      : {mods:[room],unavailable:['momo.qq']}});
+  });
+  await page.route(url => url.pathname === '/api/mods/official', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({json:{mods:[qqCatalog]}});
+  });
+  await page.route(url => url.pathname === '/api/mods/official/momo.qq', route => {
+    expect(route.request().method()).toBe('POST');
+    installed = true;
+    return route.fulfill({json:qqInstalled});
+  });
+
+  const library = await openModLibrary(page);
+  const roomRow = library.locator('.opt-row').filter({has:page.getByText('Room',{exact:true})});
+  await expect(roomRow).toBeVisible();
+  await expect(roomRow.getByRole('switch')).toBeEnabled();
+  await roomRow.getByRole('button',{name:'查看「Room」详情',exact:true}).click();
+  const details = page.getByRole('dialog',{name:'Room',exact:true});
+  await expect(details).toBeVisible();
+  await details.getByRole('button',{name:'返回',exact:true}).click();
+  const notice = library.getByRole('status').filter({hasText:'momo.qq'});
+  await expect(notice).toBeVisible();
+
+  await library.getByRole('button',{name:'获取模组',exact:true}).click();
+  const qqRow = library.locator('.opt-row').filter({has:page.getByText('QQ',{exact:true})});
+  await expect(qqRow).toBeVisible();
+  await qqRow.getByRole('button',{name:'安装模组',exact:true}).click();
+
+  await expect(library.getByRole('button',{name:'已安装',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(roomRow.getByRole('switch')).toHaveAttribute('aria-checked','true');
+  await expect(qqRow.getByRole('switch')).toHaveAttribute('aria-checked','false');
+  await expect(notice).toHaveCount(0);
+});

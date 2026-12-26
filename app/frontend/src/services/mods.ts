@@ -37,13 +37,15 @@ type ModFailure =
   | "size"
   | "actionError";
 
-let records: InstalledMod[] = [];
+type ModCatalog = { mods: InstalledMod[]; unavailable: string[] };
+let catalog: ModCatalog = { mods: [], unavailable: [] };
 let revision = 0;
 const subscribers = new Set<() => void>();
 let changes: BroadcastChannel | null = null;
 
-function publish(next: InstalledMod[]) {
-  records = next.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+function publish(mods: InstalledMod[], unavailable: string[]) {
+  mods.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  catalog = { mods, unavailable };
   subscribers.forEach((fn) => fn());
 }
 
@@ -51,9 +53,9 @@ function publish(next: InstalledMod[]) {
 // Apply it immediately so a failed refresh cannot leave a disabled asset active.
 export function applyModChange(id: string, record: InstalledMod | null) {
   revision++;
-  const next = records.filter((item) => item.id !== id);
+  const next = catalog.mods.filter((item) => item.id !== id);
   if (record) next.push(record);
-  publish(next);
+  publish(next, catalog.unavailable.filter((other) => other !== id));
   changes?.postMessage("changed");
 }
 
@@ -136,15 +138,21 @@ export function observeMods() {
 
 export async function refreshMods() {
   const request = ++revision;
-  const response = await apiJson<{ mods: InstalledMod[] }>(
-    command("mods.list"),
-  );
-  if (!Array.isArray(response.mods)) throw Error("Invalid mod list");
+  const { mods, unavailable = [] } = await apiJson<{
+    mods: InstalledMod[];
+    unavailable?: string[];
+  }>(command("mods.list"));
   if (request !== revision) return;
-  publish(response.mods);
+  if (
+    !Array.isArray(mods) ||
+    !Array.isArray(unavailable) ||
+    unavailable.some((id) => typeof id !== "string")
+  )
+    throw Error("Invalid mod list");
+  publish(mods, unavailable);
 }
 export function useMods() {
-  return useSyncExternalStore(subscribeMods, () => records);
+  return useSyncExternalStore(subscribeMods, () => catalog);
 }
 export function subscribeMods(fn: () => void) {
   subscribers.add(fn);
@@ -156,8 +164,8 @@ export function activeResource(type: "bgm" | "background"): string | null;
 export function activeResource(type: "portrait", slot: string): string | null;
 export function activeResource(type: ModResource["type"], slot?: string) {
   // Prefer the last enabled pack in the catalog's stable order.
-  for (let index = records.length - 1; index >= 0; index--) {
-    const mod = records[index];
+  for (let index = catalog.mods.length - 1; index >= 0; index--) {
+    const mod = catalog.mods[index];
     const resource = mod.enabled && mod.resources.find((r) =>
       r.type === type && (type !== "portrait" || r.path === slot + ".webp" || r.path === slot + ".png"),
     );

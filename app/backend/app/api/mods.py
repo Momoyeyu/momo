@@ -54,7 +54,7 @@ def invoke(fn, *args):
 
 @router.get("")
 def listing():
-    return {"mods": mods.listing()}
+    return invoke(mods.installed_catalog)
 
 
 @router.post("")
