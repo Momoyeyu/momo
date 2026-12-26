@@ -245,8 +245,10 @@ test('a stale tool binding cannot execute against a replacement account configur
 });
 
 test('a dispatched MCP timeout blocks new execution until its outcome is reconciled', async t => {
-  const { req, permit, host } = await setup(t);
-  const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 1000 };
+  // Keep the real tool deadline independent of SDK cold start and the
+  // coordinator watchdog. These fixtures do not run the production heartbeat.
+  const { req, permit, host } = await setup(t, {now: () => 1000});
+  const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 15000 };
   await req('plugins.configure', { plugins: [config] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
@@ -265,13 +267,14 @@ test('a dispatched MCP timeout blocks new execution until its outcome is reconci
   assert.equal(host.paused, true);
   assert.equal((await req('revoke', { activityEpoch: 3 })).stopped, true);
   await req('grant', { activityEpoch: 3 });
-  await req('plugins.configure', { plugins: [config] });
+  // The second request proves recovery. Only echo__slow above should race 30 ms.
+  await req('plugins.configure', { plugins: [{...config, timeoutMs: 5000}] });
   const result = await req('plugins.callTool', { name: 'echo__echo', permit: permit() });
   assert.equal(result.receipt.status, 'completed');
 });
 
 test('an exited MCP child withdraws its catalog and can reconnect without toggling settings', async t => {
-  const { req, host, permit } = await setup(t);
+  const { req, host, permit } = await setup(t, {now: () => 1000});
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   await req('plugins.configure', { plugins: [config] });
   const plugin = host.plugins.get('echo'), oldClient = plugin.mcp.client;
