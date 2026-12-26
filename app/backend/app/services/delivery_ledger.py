@@ -164,6 +164,12 @@ def set_inbox_status(inbox_id: str, status: str, failure_code: str | None) -> No
         phone_events.changed("conversation")
 
 
+def other_local_pending(run_id: str | None) -> bool:
+    """A newer request may be accepted before its stream acquires a ticket."""
+    return bool(db.query("""SELECT 1 FROM inbox
+        WHERE source='meeting' AND status='queued' AND run_id IS NOT ? LIMIT 1""", (run_id,)))
+
+
 def next_queued() -> sqlite3.Row | None:
     rows = db.query("SELECT * FROM inbox WHERE status='queued' ORDER BY seq LIMIT 1")
     return rows[0] if rows else None

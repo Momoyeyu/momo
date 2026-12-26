@@ -839,15 +839,25 @@ class Coordinator:
             return self.presentation if self.presentation and self.presentation.get("token") == token else None
         return self.presentation
 
+    def abandon_local_stream(self, inbox_id, run_id, *, failed=False):
+        """Release only the cancelled request, including a write failure before its first frame."""
+        with self.condition:
+            delivery_ledger.set_inbox_status(inbox_id, "failed" if failed else "interrupted", None)
+            self.retire_interrupted_reply(run_id)
+
     def retire_interrupted_reply(self, run_id):
-        """Called under the attention lock after the final visible prefix is committed."""
-        if self.presentation and (run_id is None or self.presentation["runId"] == run_id):
+        """Release the matching display and refresh held phone rows under the same lock."""
+        item = self.presentation
+        if item and item.get("kind") != "replay" and (run_id is None or item["runId"] == run_id):
             self.presentation = None
+            phone_events.changed("attention")
+        for token, paused in list(self.paused_presentations.items()):
+            if run_id is None or paused["runId"] == run_id:
+                self.paused_presentations.pop(token)
+        if (self.interrupt_hold and not self.presentation and self.active in (None, run_id)
+                and not delivery_ledger.other_local_pending(run_id)):
             self.interrupt_hold = False
             self._release_held()
-        for token, item in list(self.paused_presentations.items()):
-            if run_id is None or item["runId"] == run_id:
-                self.paused_presentations.pop(token)
         self.condition.notify_all()
 
     def complete_presentation(self, client, lease, run_id, token, generation, outcome="completed"):

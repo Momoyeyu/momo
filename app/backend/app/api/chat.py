@@ -20,7 +20,7 @@ from starlette.requests import ClientDisconnect
 from anyio import CancelScope, create_task_group
 from pydantic import BaseModel, Field, ConfigDict
 
-from ..services import memory, turn, onboarding, vision, stage_activity
+from ..services import checkpoint, memory, turn, onboarding, vision, stage_activity
 from ..models import SseEvent
 from ..contracts.portraits import Face, PortraitId
 from ..services.coordinator import runtime, CoordinationError, current_run
@@ -60,9 +60,10 @@ class ChatStreamingResponse(StreamingResponse):
     client on the next write. The separate interrupt receipt owns history.
     """
 
-    def __init__(self, iterator, run_id: str, disconnected: Event):
+    def __init__(self, iterator, inbox, disconnected: Event):
         super().__init__(_closing_stream(iterator), media_type="text/event-stream")
-        self.run_id = run_id
+        self.run_id = inbox["run_id"]
+        self.inbox_id = inbox["id"]
         self.disconnected = disconnected
 
     async def _disconnect(self):
@@ -73,11 +74,14 @@ class ChatStreamingResponse(StreamingResponse):
             await run_in_threadpool(_stop_desktop, self.run_id)
 
     async def __call__(self, scope, receive, send):
+        completed = False
         try:
             if not runtime.started:
                 # No owner or native executor. Preserve the standalone ASGI
                 # transport's disconnect and send-error behavior.
-                return await super().__call__(scope, receive, send)
+                await super().__call__(scope, receive, send)
+                completed = True
+                return
             send_failed = False
             async with create_task_group() as tasks:
                 async def watch():
@@ -95,9 +99,18 @@ class ChatStreamingResponse(StreamingResponse):
                     tasks.cancel_scope.cancel()
             if send_failed:
                 raise ClientDisconnect()
+            completed = not self.disconnected.is_set()
         finally:
             with CancelScope(shield=True):
-                await self.body_iterator.aclose()
+                # The transport also owns failures outside the generator's
+                # lifetime, including headers and the last empty frame.
+                if not completed:
+                    await self._disconnect()
+                try:
+                    await self.body_iterator.aclose()
+                finally:
+                    if not completed:
+                        await run_in_threadpool(runtime.abandon_local_stream, self.inbox_id, self.run_id)
         if self.background is not None:
             await self.background()
 
@@ -230,7 +243,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
 
         try:
             with runtime.run(inbox["run_id"], client=req.clientId, lease=req.leaseId,
-                             cancelled=disconnected.is_set):
+                             cancelled=disconnected.is_set) as (_, admitted_generation):
                 if disconnected.is_set():
                     return
                 runtime.inbox_status(inbox["id"], "processing")
@@ -252,6 +265,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         req.presentation.model_dump() if req.presentation else None,
                         first_meeting=req.firstMeeting,
                         run_id=inbox["run_id"],
+                        expected_generation=admitted_generation,
                         observation=observed,
                         validate_event=still_connected,
                         stage_proof=proof,
@@ -287,11 +301,16 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         if pin_search and ev["text"].strip() and pin_search.consume():
                             ev = {**ev, "recalledPin": True}
                         generation = ev["generation"]
-                        presentation_token = runtime.present(inbox["run_id"], generation)
+                        # A stop can commit after Pi produces a sentence but
+                        # before it obtains presentation. Never reopen that turn.
+                        with runtime.condition:
+                            if disconnected.is_set() or generation != checkpoint.generation():
+                                return
+                            presentation_token = runtime.present(inbox["run_id"], generation)
                         if presentation_token:
                             ev = {**ev, "presentationToken": presentation_token}
                     yield _sse(ev)
-                if disconnected.is_set():
+                if disconnected.is_set() or admitted_generation != checkpoint.generation():
                     return
                 # A cancelled inner turn can return without one last sentence.
                 # Retire its already streamed presentation rather than letting
@@ -317,19 +336,15 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
         finally:
             if iterator is not None:
                 iterator.close()
-            status = "interrupted" if disconnected.is_set() else "failed" if errored else "generated"
-            runtime.inbox_status(inbox["id"], status)
-            if errored or not generated:
-                with runtime.condition:
-                    if runtime.presentation and runtime.presentation["runId"] == inbox["run_id"]:
-                        runtime.presentation = None
-                    if runtime.active in (None, inbox["run_id"]) and not runtime.presentation:
-                        runtime.interrupt_hold = False
-                    runtime.condition.notify_all()
+            if not disconnected.is_set():
+                if errored or not generated:
+                    runtime.abandon_local_stream(inbox["id"], inbox["run_id"], failed=errored)
+                else:
+                    runtime.inbox_status(inbox["id"], "generated")
         if not errored:
             yield _sse({"t": "done", "runId": inbox["run_id"], "generation": generation, **({"presentationToken": presentation_token} if presentation_token else {})})
 
-    return ChatStreamingResponse(stream(), inbox["run_id"], disconnected)
+    return ChatStreamingResponse(stream(), inbox, disconnected)
 
 
 @router.post("/api/chat/interrupt", status_code=204)
@@ -343,7 +358,7 @@ def interrupt(req: InterruptIn) -> Response:
         runtime.require_meeting(req.clientId, req.leaseId)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
-    from ..services import checkpoint, delivery_ledger
+    from ..services import delivery_ledger
 
     # A tool can execute before the first sentence has supplied a run ID.
     # Resolve the player's existing request ID, never the most recent turn.

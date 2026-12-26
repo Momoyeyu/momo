@@ -351,6 +351,109 @@ def test_late_interrupt_does_not_cancel_replay_of_the_same_run(local, monkeypatc
     assert control.target and "native.stop" not in calls
 
 
+@pytest.mark.parametrize("boundary", ["headers", "subtitle", "done", "end"])
+def test_disconnected_stream_releases_waiting_phone_work(local, monkeypatch, boundary):
+    """Losing a stream must not leave the durable queue paused until the next input."""
+    from starlette.requests import ClientDisconnect
+    from app.services import delivery_ledger
+
+    runtime = local[0]
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    monkeypatch.setattr("app.services.intro.restricted", lambda: False)
+    generation = checkpoint.generation()
+
+    def reply(*args, **kwargs):
+        assert boundary != "headers"
+        yield {"t": "sentence", "generation": generation, "text": "Seen."}
+
+    monkeypatch.setattr(chat.turn, "run_turn", reply)
+    response = chat.chat(chat.ChatIn(**OWNER, messageId="offline", text=REQUEST))
+    waiting = runtime.enqueue("virtual", "local", "pending", "Next")
+    assert waiting["status"] == "held_interrupt"
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(packet):
+        if packet["type"] == "http.response.start":
+            stage = "headers"
+        elif not packet.get("body"):
+            stage = "end"
+        else:
+            stage = json.loads(packet["body"].decode().removeprefix("data: "))["t"]
+            if stage == "sentence":
+                stage = "subtitle"
+        if stage == boundary:
+            raise OSError("Closed by client")
+
+    with pytest.raises(ClientDisconnect):
+        asyncio.run(response({"type":"http", "asgi":{"spec_version":"2.4"}}, receive, send))
+    assert not runtime.presentation and not runtime.active and not runtime.interrupt_hold
+    assert not runtime.queue and runtime.agenda.head is None
+    assert delivery_ledger.incoming_for_run(response.run_id)["status"] == "interrupted"
+    assert delivery_ledger.next_queued()["id"] == waiting["id"]
+    assert checkpoint.generation() == generation
+
+
+def test_late_disconnect_does_not_release_a_new_reservation(local, monkeypatch):
+    from app.services import delivery_ledger
+
+    runtime = local[0]
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr("app.services.intro.restricted", lambda: False)
+    earlier = runtime.enqueue("meeting", OWNER["clientId"], "earlier", REQUEST)
+    runtime.inbox_status(earlier["id"], "processing")
+    replacement = runtime.enqueue("meeting", OWNER["clientId"], "next", REQUEST)
+    runtime.prepare_local(OWNER["clientId"], OWNER["leaseId"])
+    phone = runtime.enqueue("virtual", "local", "pending", "Next")
+    runtime.abandon_local_stream(earlier["id"], earlier["run_id"])
+    assert runtime.interrupt_hold
+    assert delivery_ledger.incoming_for_run(phone["run_id"])["status"] == "held_interrupt"
+    runtime.abandon_local_stream(replacement["id"], replacement["run_id"])
+    assert not runtime.interrupt_hold
+    assert delivery_ledger.next_queued()["id"] == phone["id"]
+
+
+def test_interruption_between_admission_and_model_start_cannot_authorize_a_new_turn(pi_window, local, monkeypatch):
+    """The stop may arrive while Python is setting up the request, before Pi starts."""
+    runtime = local[0]
+    original = runtime.inbox_status
+    before = checkpoint.generation()
+    pi_window.decide = lambda *_: "Too late."
+
+    def interrupt_before_prompt(inbox_id, status, **kwargs):
+        original(inbox_id, status, **kwargs)
+        if status == "processing":
+            chat.interrupt(chat.InterruptIn(**OWNER, user=REQUEST, messageId="new"))
+            assert checkpoint.generation() == before + 1
+
+    monkeypatch.setattr(runtime, "inbox_status", interrupt_before_prompt)
+    assert asyncio.run(_answer(REQUEST)) == []
+    assert not pi_window.requests and not runtime.presentation
+    assert not db.query("SELECT 1 FROM messages WHERE text='Too late.'")
+    assert db.query("SELECT status FROM inbox WHERE external_id='new'")[0]["status"] == "interrupted"
+
+
+def test_late_caption_cannot_reclaim_presentation_after_stop(local, monkeypatch):
+    runtime = local[0]
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    before = checkpoint.generation()
+
+    def interrupted(*args, run_id, **kwargs):
+        assert checkpoint.begin_turn(REQUEST, before, "at", run_id=run_id)
+        assert checkpoint.append_sentence("Late.", before, "at")
+        chat.interrupt(chat.InterruptIn(**OWNER, runId=run_id, generation=before, user=REQUEST))
+        # The worker already produced this event, but it was not yet published.
+        yield {"t":"sentence", "generation":before, "runId":run_id, "text":"Late."}
+
+    monkeypatch.setattr(chat.turn, "run_turn", interrupted)
+    assert asyncio.run(_answer(REQUEST)) == []
+    assert not runtime.presentation and not runtime.interrupt_hold
+    assert checkpoint.generation() == before + 1
+
+
 def test_stop_owns_only_the_latest_local_presentation(local):
     runtime, control, _, _, calls = local
     runtime.schema()
