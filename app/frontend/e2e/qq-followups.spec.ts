@@ -121,6 +121,8 @@ test('local QQ library uploads and removes a file without granting proactive con
     await more.click();
     const library=dialog.getByRole('region',{name:'可发送的附件'});
     const upload=library.locator('input[type=file]');
+    const formats=(await upload.getAttribute('accept'))?.split(',');
+    expect(formats).toEqual(expect.arrayContaining(['.wav','.mp3','.ogg','.aac','.m4a','.flac','.mp4']));
     await expect(library.getByRole('button',{name:'添加附件'})).toBeEnabled();
     await upload.setInputFiles({name:'readme.txt',mimeType:'text/plain',buffer:Buffer.from('For this profile only.')});
     await expect(library.getByText('readme.txt')).toBeVisible();

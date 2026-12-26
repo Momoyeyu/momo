@@ -6,10 +6,29 @@ import wave
 
 RATE = 16000
 MAX_PCM = 120 * RATE * 2
-AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/ogg", "audio/x-momo-pcm16"}
+AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/ogg", "audio/flac", "audio/aac", "audio/mp4"}
+_FORMATS = {"audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac", "audio/aac": "aac"}
 
 
-def _resample(data, fmt):
+def recording_type(data: bytes) -> str | None:
+    """Select a bounded decoder by signature, never by the sender's filename."""
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data.startswith(b"OggS"):
+        return "audio/ogg"
+    if data.startswith(b"fLaC"):
+        return "audio/flac"
+    if data.startswith(b"ID3"):
+        return "audio/mpeg"
+    if len(data) >= 7 and data[0] == 0xff:
+        if data[1] & 0xf6 == 0xf0:  # ADTS
+            return "audio/aac"
+        if data[1] & 0xe6 == 0xe2:  # MPEG Layer III
+            return "audio/mpeg"
+    return None
+
+
+def _resample(data, fmt, *, video=False):
     import av
 
     output = bytearray()
@@ -27,12 +46,14 @@ def _resample(data, fmt):
         if fmt == "mp4":
             options.update(enable_drefs="0", use_absolute_path="0")
         with av.open(io.BytesIO(data), format=fmt, options=options) as container:
-            if fmt == "mp4" and not container.streams.audio:
+            if video and not container.streams.audio:
                 return b""
+            if not video and any(not s.disposition & av.stream.Disposition.attached_pic for s in container.streams.video):
+                raise ValueError("Expected an audio recording")
             if len(container.streams.audio) != 1:
                 raise ValueError("Expected one audio track")
             stream = container.streams.audio[0]
-            if (stream.codec_context.name not in {"mp3", "mp3float", "aac", "vorbis", "opus", "libopus",
+            if (stream.codec_context.name not in {"mp3", "mp3float", "aac", "flac", "vorbis", "opus", "libopus",
                                                    "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_u8"}
                     or not 8000 <= (stream.rate or 0) <= 96000 or not 1 <= len(stream.layout.channels) <= 2):
                 raise ValueError("Unsupported speech encoding")
@@ -43,7 +64,7 @@ def _resample(data, fmt):
             for frame in container.decode(stream):
                 append(resampler.resample(frame))
             append(resampler.resample(None))
-    except (av.FFmpegError, OSError, OverflowError) as error:
+    except (av.FFmpegError, OSError, OverflowError, ZeroDivisionError) as error:
         raise ValueError("Unable to decode QQ audio") from error
     if not output:
         raise ValueError("No decodable audio samples")
@@ -54,7 +75,7 @@ def video_speech(data: bytes) -> bytes:
     """A local, explicit QQ attachment read can also request the speech track."""
     if not 12 <= len(data) <= 10 * 1024 * 1024 or data[4:8] != b"ftyp":
         raise ValueError("Expected MP4 attachment")
-    return _resample(data, "mp4")
+    return _resample(data, "mp4", video=True)
 
 
 def pcm_bytes(data: bytes, mime: str) -> bytes:
@@ -62,7 +83,7 @@ def pcm_bytes(data: bytes, mime: str) -> bytes:
         raise ValueError("Invalid audio size")
     if mime == "audio/x-momo-pcm16":
         pcm = data
-    elif data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+    elif (kind := recording_type(data)) == "audio/wav":
         # Preserve samples exactly when QQ or the player supplies our native format.
         try:
             with wave.open(io.BytesIO(data)) as source:
@@ -76,10 +97,10 @@ def pcm_bytes(data: bytes, mime: str) -> bytes:
                     pcm = _resample(data, "wav")
         except (wave.Error, EOFError) as error:
             raise ValueError("Invalid PCM WAV") from error
-    elif data.startswith(b"OggS"):
-        pcm = _resample(data, "ogg")
-    elif data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 0xff and data[1] & 0xe0 == 0xe0):
-        pcm = _resample(data, "mp3")
+    elif kind in _FORMATS:
+        pcm = _resample(data, _FORMATS[kind])
+    elif len(data) >= 12 and data[4:8] == b"ftyp":
+        pcm = _resample(data, "mp4")
     else:
         raise ValueError("Unsupported audio format")
     if not pcm or len(pcm) % 2 or len(pcm) > MAX_PCM:

@@ -11,12 +11,18 @@ import stat
 import threading
 import uuid
 from ..core import state
+from ..core.qq_install import _write_private
 from . import qq_audio
 from .social import social, SocialError
 
 MAX_BYTES=8*1024*1024
 MAX_TOTAL=64*1024*1024
-MIMES={'image/png','image/jpeg','image/webp','image/gif','audio/wav','audio/x-wav','audio/mpeg','audio/ogg','video/mp4','application/pdf','text/plain','application/octet-stream'}
+MIMES = qq_audio.AUDIO_TYPES | {
+    'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4',
+    'application/pdf', 'text/plain', 'application/octet-stream',
+}
+AUDIO_ALIASES = {'audio/x-m4a': 'audio/mp4', 'audio/x-flac': 'audio/flac', 'audio/x-aac': 'audio/aac',
+                 'audio/mp3': 'audio/mpeg', 'audio/wave': 'audio/wav', 'application/ogg': 'audio/ogg'}
 lock=threading.RLock()
 
 def binding():
@@ -112,6 +118,9 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
     if (not name or len(name)>160 or name in {'.','..'} or any(ord(c)<32 or c in '/\\' for c in name)
         or Path(name).suffix.lower() in {'.exe','.dll','.app','.sh','.bat','.cmd','.ps1','.js','.html','.svg'}):
         raise SocialError('Use a plain attachment filename')
+    if not isinstance(mime, str):
+        raise SocialError('Unsupported attachment type')
+    mime = AUDIO_ALIASES.get(mime, mime)
     if mime not in MIMES or not isinstance(data,bytes) or not 0<len(data)<=MAX_BYTES:
         raise SocialError('Unsupported attachment or size exceeds 8 MiB')
     digest = hashlib.sha256(data).hexdigest()
@@ -123,12 +132,19 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
                     continue
                 try:
                     old = _metadata(root, entry.stem)
-                    if (old.get('sourceRef') == source_ref and old.get('sha256') == digest
-                            and old.get('audience') == audience and old.get('size') == len(data)
-                            and _read(entry.with_suffix('.bin'), MAX_BYTES) == data):
-                        return _public(old)
+                    if (old.get('sourceRef') != source_ref or old.get('sha256') != digest
+                            or old.get('audience') != audience or old.get('size') != len(data)
+                            or _read(entry.with_suffix('.bin'), MAX_BYTES) != data):
+                        continue
+                    current = _public(old)
                 except (OSError, ValueError, KeyError):
                     continue
+                # A targeted re-read can recognize a formerly opaque recording.
+                # Preserve the media ID, reference, original bytes and audience.
+                if current['mime'] == 'application/octet-stream' and mime != current['mime']:
+                    _write_private(entry, json.dumps({**old, 'mime': mime}, ensure_ascii=False).encode())
+                    current['mime'] = mime
+                return current
         _make_room(root, len(data))
         media_id=uuid.uuid4().hex
         item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience,
@@ -171,18 +187,38 @@ def remove(media_id):
         for suffix in ('json','bin'):(root/(media_id+'.'+suffix)).unlink(missing_ok=True)
 
 
-def store_result(result,*,audience,expected=None):
-    if not isinstance(result,dict):raise SocialError('Invalid attachment result')
-    if not isinstance(result.get('dataBase64'),str) or len(result['dataBase64'])>4*((MAX_BYTES+2)//3):raise SocialError('Invalid attachment result')
-    try:data=base64.b64decode(result['dataBase64'],validate=True)
-    except (KeyError,ValueError,TypeError):raise SocialError('Invalid attachment result') from None
-    name, mime = result['name'], result['mime']
+def store_result(result, *, audience, expected):
+    """Decode only the attachment explicitly requested by this QQ turn."""
+    if not isinstance(result, dict):
+        raise SocialError('Invalid attachment result')
+    name, mime, encoded = result.get('name'), result.get('mime'), result.get('dataBase64')
+    if (not isinstance(name, str) or not isinstance(mime, str) or not isinstance(encoded, str)
+            or len(encoded) > 4 * ((MAX_BYTES + 2) // 3)):
+        raise SocialError('Invalid attachment result')
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        raise SocialError('Invalid attachment result') from None
+    if not 0 < len(data) <= MAX_BYTES:
+        raise SocialError('Invalid attachment size')
+
+    # QQ sends ordinary files without a specific media type. Keep the original
+    # bytes for file replies and only promote a recording after a real decode.
+    mime = AUDIO_ALIASES.get(mime, mime)
+    kind = mime
+    if mime == 'application/octet-stream':
+        if data[4:8] == b'ftyp':
+            from .qq_video import mp4_type
+            kind = mp4_type(data)
+        else:
+            kind = qq_audio.recording_type(data)
     metadata = {}
-    if mime in qq_audio.AUDIO_TYPES:
+    if kind in qq_audio.AUDIO_TYPES or kind == 'audio/x-momo-pcm16':
         from . import asr, dialogue_input
         from .prompt import conversation_lang
         try:
-            pcm = qq_audio.pcm_bytes(data, mime)
+            pcm = qq_audio.pcm_bytes(data, kind)
+            mime = kind
             if mime == 'audio/x-momo-pcm16':
                 data, mime = qq_audio.wav_bytes(pcm), 'audio/wav'
                 name = Path(name).stem + '.wav'
@@ -195,15 +231,7 @@ def store_result(result,*,audience,expected=None):
             metadata = vision.prepare_qq_preview(data, expected, {})
         except (ValueError, OSError):
             metadata['previewStatus'] = 'unavailable'
-    elif name.lower().endswith(('.txt', '.md', '.csv', '.json', '.log', '.yaml', '.yml')) or mime == 'text/plain':
-        try:
-            limit = 8192
-            text = codecs.getincrementaldecoder('utf-8-sig')().decode(data[:limit], final=len(data) <= limit)
-            if not any(ord(char) < 32 and char not in '\r\n\t' for char in text):
-                metadata.update(text=text[:3000], textTruncated=len(data)>limit or len(text)>3000)
-        except UnicodeDecodeError:
-            pass
-    elif result.get('kind') == 'video':
+    elif kind == 'video/mp4' or result.get('kind') == 'video':
         from . import asr, dialogue_input, qq_video, vision
         from .prompt import conversation_lang
         try:
@@ -225,6 +253,14 @@ def store_result(result,*,audience,expected=None):
                 metadata['audioStatus'] = 'no_track'
         except (ValueError, OSError, asr.AsrError):
             metadata['audioStatus'] = 'unavailable'
+    elif name.lower().endswith(('.txt', '.md', '.csv', '.json', '.log', '.yaml', '.yml')) or mime == 'text/plain':
+        try:
+            limit = 8192
+            text = codecs.getincrementaldecoder('utf-8-sig')().decode(data[:limit], final=len(data) <= limit)
+            if not any(ord(char) < 32 and char not in '\r\n\t' for char in text):
+                metadata.update(text=text[:3000], textTruncated=len(data)>limit or len(text)>3000)
+        except UnicodeDecodeError:
+            pass
     params = expected['params']
     source = [expected['peerId'], params['messageId'], params['elementId']]
     saved = store(name, mime, data, audience=audience, expected=expected, source_ref=source)

@@ -815,10 +815,12 @@ def test_qq_send_files_and_voice_roundtrip_through_declared_message_parts(monkey
     import wave
 
     from PIL import Image
+    from app.services import dialogue_input
 
     monkeypatch.setenv('QQ_FIXTURE_MEDIA_LOOPBACK', '1')
     core, trace = request.getfixturevalue('full_chain')
     peer = '20002'
+    monkeypatch.setattr(dialogue_input, 'transcribe', lambda pcm, _: 'spoken clip' if len(pcm) == 32000 else '')
     wav = io.BytesIO()
     with wave.open(wav, 'wb') as handle:
         handle.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
@@ -846,12 +848,18 @@ def test_qq_send_files_and_voice_roundtrip_through_declared_message_parts(monkey
             assert fetched['text'] == '材料清单'
         if name == 'photo.png':
             assert 'previewStatus' in fetched
+        if name == 'sound.wav':
+            assert fetched['transcript'] == 'spoken clip'
+            assert fetched['mime'] == 'audio/wav'
+        if name == 'clip.mp4':
+            assert fetched['sampleSeconds'] and fetched['duration'] == 0.5
+            assert fetched['mime'] == 'video/mp4'
+            assert fetched['audioStatus'] == 'no_track'
     video_history = success(core, 'qq_read', {'operation':'message','peerId':peer,'messageId':'90022'})['result']['messages']
     assert [part['type'] for part in video_history[0]['parts']] == ['video']
     assert [ref['kind'] for ref in video_history[0]['attachments']] == ['video']
     video_fetch = success(core, 'qq_read', {'operation':'attachment','peerId':peer,'messageId':'90022','elementId':'72001'})['result']
     assert base64.b64decode(social_media.payload(video_fetch['mediaId'])['dataBase64']) == video
-    from app.services import dialogue_input
     video_message = core.enqueue('qq','qq-main','90022','[QQ视频]',peer_id=peer,self_id='10001',sender_id=peer,
                                  attachments=[{'kind':'video','messageId':'90022','elementId':'72001'}])
     projected_video = dialogue_input.from_inbox(video_message, partial(core.social_action, "media.incoming"))
@@ -1461,17 +1469,29 @@ def test_slow_qq_write_does_not_block_the_host_reader(monkeypatch, request, tmp_
     assert [r[0] for r in db.query("SELECT text FROM inbox")] == ["wait"]
 
 
-def test_compressed_and_stereo_attachments_send_as_native_voice(full_chain):
-    from test_qq_voice import clip
-    core, trace = full_chain
-    for fmt, codec, mime in (("mp3", "libmp3lame", "audio/mpeg"), ("ogg", "libopus", "audio/ogg"),
-                              ("wav", "pcm_s16le", "audio/wav")):
+def test_compressed_and_stereo_attachments_send_as_native_voice(monkeypatch, request):
+    from test_qq_voice import RECORDINGS, clip
+    from app.services import dialogue_input
+
+    monkeypatch.setenv("QQ_FIXTURE_MEDIA_LOOPBACK", "1")
+    monkeypatch.setattr(dialogue_input, "transcribe", lambda pcm, _: "recording" if any(pcm) else "")
+    core, trace = request.getfixturevalue("full_chain")
+    peer = "20002"
+    for fmt, codec, mime in RECORDINGS:
         data = clip(fmt, codec)
-        item = social_media.store("speech." + fmt, mime, data)
-        success(core, "qq_send", {"peerId": "20002", "parts": [{"type": "voice", "mediaId": item["mediaId"]}]})
-        assert base64.b64decode(social_media.payload(item["mediaId"])["dataBase64"]) == data
+        upload = social_media.store("speech." + fmt, mime, data)
+        success(core, "qq_send", {"peerId": peer, "parts": [{"type": "attachment", "mediaId": upload["mediaId"]}]})
+        # QQNT returns generic files with opaque metadata. Reuse the ID
+        # returned by the tool, not the local upload, for the voice reply.
+        read = success(core, "qq_read", {"operation": "attachment", "peerId": peer,
+                                        "messageId": "90021", "elementId": "72001"})["result"]
+        assert read["transcript"] == "recording" and read["mime"] == mime
+        assert read["mediaId"] != upload["mediaId"]
+        success(core, "qq_send", {"peerId": peer, "parts": [{"type": "voice", "mediaId": read["mediaId"]}]})
+        for media in (upload, read):
+            assert base64.b64decode(social_media.payload(media["mediaId"])["dataBase64"]) == data
     sends = [json.loads(line) for line in trace.read_text().splitlines() if '"sendMsg"' in line]
-    assert [send["elementTypes"] for send in sends] == [[4], [4], [4]]
+    assert [send["elementTypes"] for send in sends] == [[3], [4]] * len(RECORDINGS)
 
 
 def test_oversized_qq_text_retains_its_native_reference_and_an_explicit_cut(monkeypatch, request, tmp_path, qq_package):
