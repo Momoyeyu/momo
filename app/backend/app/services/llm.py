@@ -93,7 +93,7 @@ def chat_completion(
          "maxTokens": payload["max_tokens"]},
         payload, timeout if timeout is not None else TIMEOUT,
         return_reasoning=reasoning_out is not None,
-        cancelled=cancelled,
+        **({"cancelled": cancelled} if cancelled is not None else {}),
     )
     if reasoning_out is not None:
         reasoning_out.update(reply.get("reasoning", {}))
