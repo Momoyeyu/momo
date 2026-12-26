@@ -300,6 +300,14 @@ def react(
         return (row.get("role") == "system" and isinstance(row.get("content"), str)
                 and row["content"].startswith(computer_tools.GAME_EVENT_PREFIX))
 
+    def final_phone_step():
+        return bool(qq_progress and qq_progress.active and prepared_count == round_limit - 1)
+
+    def current_catalog():
+        if ack_only or game_yielded or desktop.finish or final_phone_step():
+            return []
+        return tools if first_round else declarations()
+
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text, stream_local, round_limit
         nonlocal read_game_this_step
@@ -360,7 +368,7 @@ def react(
                 messages[:] = rows
         if isinstance(messages, prompt_projection.ContextMessages) and (refresh_preferences or messages.compact_performance):
             messages.refresh()
-        domain_tools = tools if first_round else declarations()
+        domain_tools = current_catalog()
         # Pi applies one grammar to the journal and spoken deltas. The
         # synthetic provider must use that path too, including after release.
         stream_local |= source == "meeting" and any(
@@ -369,10 +377,9 @@ def react(
         if ack_only:
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
         # Reserve the final bounded QQ step for a recipient-facing response.
-        finish_qq = bool(qq_progress and qq_progress.active and prepared_count == round_limit - 1)
+        finish_qq = final_phone_step()
         if finish_qq or desktop.finish:
             messages.append({"role": "system", "content": desktop.finish or qq_output.FINAL_REPLY})
-            domain_tools = []
         # The packaged sidecar offers only native read-only factories for this scope.
         # The host decides anew at every request and again immediately before reading.
         native_names = set(params.get("nativeReads", ()))
@@ -543,7 +550,7 @@ def react(
 
     model_config = {key:cfg[key] for key in ("url","key","model","thinking") if key in cfg}
     model_config.update(maxTokens=budget.limits.output, contextWindow=budget.limits.window)
-    start = {"requestBudgetGuard":True, "retryEmpty":not (observation_only or game_event), "source":source, "runId":scope["runId"], "scope":scope,
+    start = {"requestBudgetGuard":True, "compactionCatalog":True, "retryEmpty":not (observation_only or game_event), "source":source, "runId":scope["runId"], "scope":scope,
              "dbPath":str(state_store.DATA_DIR / "momo.db") if rid else ":memory:", "config":model_config,
              "messages":list(messages), "tools":tools, "bindings":capability.extension_bindings(tools, ext_tools),
              "readOnlyTools":capability.parallel_reads(tools, ext_tools),
@@ -558,6 +565,12 @@ def react(
                     method, params, request_id = frame["method"], frame["params"], frame["id"]
                     if method == "prepare":
                         run.send("result", id=request_id, result=wire.prepare(params, prepare))
+                    elif method == "compaction_catalog":
+                        # A read-only preview. The ordinary prepare/dispatch checks
+                        # still decide what this model and this call may do.
+                        if cancelled(refresh=True):
+                            return
+                        run.send("result", id=request_id, result={"tools": current_catalog()})
                     elif method == "authorize_session_read":
                         allowed = (params.get("name") in admitted_session_reads and not ack_only and
                                    not observation_only and not intro.restricted() and

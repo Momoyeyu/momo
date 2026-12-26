@@ -779,3 +779,63 @@ test("QQ cannot release another write to a peer whose receipt is uncertain in a 
   assert.deepEqual(r.calls.map(call=>call.id),["first"]);
   assert.match(r.requests[2].messages.find(m=>m.tool_call_id==="second").content,/not confirmed/i);
 });
+
+for (const policy of ["unchanged", "withdrawn", "changed-after-preview"]) {
+  test("the active catalog governs pending summaries: "+policy, async t=>{
+    const {AgentSession} = await import("../dist/cli.mjs");
+    const choices = [], events = [];
+    let actions = 0, previews = 0, posted = 0, summaries = 0;
+    const params = {
+      source:"meeting", eventMode:"dialogue", dialogueWire:2, requestBudgetGuard:true, compactionCatalog:true,
+      scope:{runId:"catalog-test",audience:"owner",generation:1}, dbPath:":memory:",
+      callbackModel:true, config:{model:"fixture",contextWindow:7200,maxTokens:512}, tools:[tool],
+      messages:[{role:"user",content:"Check the status, release, then report the result."}],
+    };
+    let session;
+    const rpc=async(method,p,push)=>{
+      if (method==="compaction_catalog") {
+        previews++;
+        assert.deepEqual(p,{});
+        return {tools:policy==="withdrawn"?[]:[tool]};
+      }
+      if (method==="prepare") {
+        const tools = actions===3 && policy!=="unchanged"?[]:[tool];
+        return {messages:p.messages, tools, callbackModel:true};
+      }
+      if (method==="tool") {
+        actions++;
+        return {role:"tool",tool_call_id:p.call.id,content:actions<3?"fact ".repeat(500):"released"};
+      }
+      assert.equal(method,"model");
+      posted++;
+      choices.push(p);
+      if (actions<3) {
+        if (actions===2) await new Promise(resolve=>setImmediate(resolve));
+        push({type:"tool_calls",calls:[makeCall("op"+actions)]});
+      } else push({type:"text",delta:"done"});
+      return {};
+    };
+    session = new AgentSession(params,rpc,event=>events.push(event),new AbortController().signal);
+    // Explicitly resolve the summarizer before the release receipt is sent,
+    // independently of the test provider and event-loop load.
+    session.compact.options.summarize = async()=>{
+      summaries++;
+      return "Verified the previous read.";
+    };
+    if (policy==="changed-after-preview") {
+      assert.equal(await session.run(),"error");
+      assert.match(events.findLast(e=>e.type==="message_end").message.errorMessage,/changed tool or model/);
+      assert.equal(posted,3);
+    } else {
+      assert.equal(await session.run(),"stop");
+      const last=choices.at(-1);
+      assert.equal(posted,4);
+      assert.equal(last.messages.at(-1).content,"released");
+      assert.equal(last.messages.some(row=>row.content?.includes("Verified the previous read.")),policy==="unchanged");
+      assert.equal(last.tools.some(t=>t.function.name==="observe"),policy==="unchanged");
+    }
+    assert.equal(actions,3);
+    assert.equal(previews,1);
+    assert.equal(summaries,1);
+  });
+}

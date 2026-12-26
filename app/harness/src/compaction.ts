@@ -93,7 +93,9 @@ export class ActiveCompaction {
     }
   }
 
-  private start(entries: StoredEntry[], tokens: number) {
+  get hasCandidate() { return this.candidate !== undefined; }
+
+  private start(entries: StoredEntry[], tokens: number, urgent: boolean) {
     if (this.job) return;
     const cuts = closedCuts(entries);
     if (!cuts.size) return;
@@ -114,6 +116,16 @@ export class ActiveCompaction {
     }
     if (!cut || !count) return;
     const evidence = messages.slice(0,count);
+    // Catalogs, system prompts and the newest user instruction survive a fold.
+    // With the host's final budget guard, only speculate if the removable part
+    // can recover the 8% safety margin (at most 4 KiB). Urgent recovery never waits
+    // for that much history to accrue.
+    if (this.options.requestBudgetGuard && !urgent) {
+      const pinned = messages.findLastIndex(row => row.role === "user");
+      const removable = evidence.reduce((bytes, row, i) =>
+        i === pinned ? bytes : bytes + cost(toWire(row)), 0);
+      if (removable < Math.min(4096, Math.ceil(windowTokens * .08))) return;
+    }
     const prefix = entries.slice(0,cut);
     const policy = this.options.policyVersion?.() ?? "";
     const key = String(store.branchRevision) + ":" + policy + ":" + entries[cut].id + ":" + prefix[0].id;
@@ -151,6 +163,7 @@ export class ActiveCompaction {
     try {
       metric.tokens = measure();
       if (compactBy !== undefined) hard = metric.tokens - compactBy;
+      const pendingAtPreflight = this.hasCandidate && hostPreflight;
       if (this.candidate && this.publish(manager.buildContextEntries())) {
         metric.published = true;
         metric.tokens = measure();
@@ -182,9 +195,18 @@ export class ActiveCompaction {
             return [{id:sourceEntry.id, saved, reduction}];
           })
           .sort((a,b) => b.saved - a.saved);
+        // The newest batch is the evidence for the next decision. Even a
+        // version growing from 9 to 10 would otherwise displace a live status
+        // ahead of every older read. Keep the whole batch when older results
+        // can cover the deficit. Fall back to largest-first for oversized data.
+        const boundary = projection.findLastIndex(row =>
+          row.sourceEntry.message?.role === "assistant" || row.sourceEntry.message?.role === "user");
+        const recent = new Set(projection.slice(boundary + 1).map(row => row.sourceEntry.id));
+        const older = candidates.filter(row => !recent.has(row.id));
+        const enough = older.reduce((sum, row) => sum + row.reduction, 0) >= metric.tokens - hard;
         const changes: string[] = [];
         let remaining = metric.tokens;
-        for (const row of candidates) {
+        for (const row of enough ? older : candidates) {
           changes.push(row.id);
           remaining -= row.reduction;
           if (remaining <= hard) break;
@@ -203,8 +225,12 @@ export class ActiveCompaction {
           }
         }
       }
-      if (metric.tokens > soft || (compactBy !== undefined && metric.tokens > hard))
-        this.start(manager.buildContextEntries(),metric.tokens);
+      const urgent = emergency && metric.tokens > hard;
+      // Once the host has reviewed a pending summary, let the foreground
+      // request establish its new catalog before paying for another one.
+      // A hard budget deficit still takes priority over that deferral.
+      if (urgent || (metric.tokens > soft && !pendingAtPreflight))
+        this.start(manager.buildContextEntries(),metric.tokens,urgent);
       // After any real shrink, let the exact host projection recheck before
       // spending even a bounded wait on a different background candidate.
       const remeasureAtHost = hostPreflight && (metric.offloaded > 0 || metric.published);

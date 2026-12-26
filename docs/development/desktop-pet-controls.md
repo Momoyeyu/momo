@@ -50,6 +50,15 @@ sequenceDiagram
 - **输入与回读**。只有下一步模型确实看见结果后，该版本才可用。输入前先消费版本，鼠标目标重查局部像素，文字逐块重查同一编辑器。复选框已经满足要求时不再点击。普通动作可带 `after=status` 或 `after=changes` 获取一次回读，`executed` 只说明动作已发出。
 - **不确定结果**。`TurnGuard` 阻止同轮重发。普通输入超时后最多再看一次，文字可能只送入一部分时先请玩家检查。多步执行时，旧版本、焦点变化和人手接管都优先于模型计划。
 
+### 工具退场时怎样保住回执
+
+勾选后再释放窗口，下一步需要看到释放结果，工具列表里却应当已经没有输入工具。若后台摘要仍基于勾选时的列表，直接把它写入会话会导致最后一句被拒绝。这里分两次核对。
+
+1. 有待用摘要或宿主报告预算不足时，Pi 通过 `compaction_catalog` 只读查询当前工具列表。它不授予执行权，不投递图片，不消耗模型轮次。列表已经变化就丢弃旧摘要，保留原始记录。
+2. `prepare` 按真实授权和模型配置生成请求。若摘要已经写入或结果已经分页，而请求与核对时的配置又不一致，本次请求停止发送。执行工具前仍要单独查权。
+
+可预先压缩的内容只算已闭合的步骤，排除系统提示、固定工具说明和仍需保留的当前玩家输入。宿主有最终预算检查时，只有预计可省下的字节达到窗口估算值的 8%（上限 4096 字节），才尝试后台摘要。宿主实际报告超限时跳过这道门槛。旧结果能补足缺口就优先分页旧结果，保留最新一批的版本和回执。补不足时仍可分页大结果，不能用旧版本或猜测的版本继续输入。
+
 ### 生命周期与成本
 
 | 约束 | 实现 |
@@ -75,11 +84,14 @@ sequenceDiagram
 在 `app` 目录准备好本地依赖和模型后运行。浏览器测试使用合成资料，默认不打开物理麦克风。
 
 ```sh
-(cd backend && .venv/bin/python -m pytest -q tests/test_local_computer_attention.py tests/test_pet_observation.py tests/test_pet_model_flow.py)
+(cd harness && npm run build && node --test test/storage.test.mjs test/protocol.test.mjs)
+(cd backend && .venv/bin/python -m pytest -q tests/test_pi_window_delivery.py tests/test_local_computer_attention.py tests/test_pet_observation.py tests/test_pet_model_flow.py)
 (cd plugin-host && node --test test/native-window-*.test.mjs test/window-reader.test.mjs)
 (cd frontend && node_modules/.bin/vitest run src/chat/microphone.test.ts src/chat/chatEngine.test.ts)
 node scripts/browser-e2e.mjs --spec e2e/46-desktop-pet.spec.ts --spec e2e/78-voice-interrupt.spec.ts --spec e2e/qq-followups.spec.ts
 ```
+
+`test_pi_window_delivery.py` 用本机 HTTP 服务固定模型回复，保留实际 Pi 进程、聊天流和 SQLite，窗口动作由夹具计数。先检查勾选、读回、释放、最终回复，短流程不应调用摘要。再把第一句延后，分别让停止回执先到、流先断开或两者并发。每种顺序都对勾选和文本输入各测一次。下一轮只有主动调用 `history_read` 才能看到上轮操作的确认程度，不能重放旧动作。
 
 在 macOS 上，用自备短合成 WAV 文件设置 `MOMO_BARGE_IN_WAV`，再运行最后一项里的语音用例。台词为「等一下，先不要点击，告诉我在哪里。」。测试把信号送入真实采集和识别路径，拦截聊天请求，不执行目标动作。分别记录音频起点、识别就绪、起音事件、发出停止请求和最终转录，禁止把起音到请求的局部耗时当成端到端延迟。
 

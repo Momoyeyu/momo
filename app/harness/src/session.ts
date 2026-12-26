@@ -80,6 +80,7 @@ export class AgentSession extends SessionHooks {
   private readOffers = new Map();
   private admittedReads = new Set<string>();
   private compactPolicy;
+  private maintenanceSchemas?: typeof this.schemas;
   private last;
   private loadedDomains = [];
   private nativeDefinitions = new Map();
@@ -147,15 +148,25 @@ export class AgentSession extends SessionHooks {
         do {
           // The first model call can already contain completed exchanges. Negotiate
           // capacity at the same boundary for the initial input and later tool steps.
+          // A completed action may have retired its own tools (e.g. window
+          // release). Check the catalog before committing a speculative prefix,
+          // without preparing pixels, granting tools or consuming a model round.
+          if (this.dialogueWire && params.compactionCatalog === true &&
+              (this.compact.hasCandidate || compactBy !== undefined)) {
+            const catalog = await rpc("compaction_catalog", {});
+            if (!Array.isArray(catalog?.tools)) throw new Error("Invalid compaction catalog");
+            this.maintenanceSchemas = catalog.tools;
+          }
           const update = await this.compact.prepare({hostPreflight:canRecover, compactBy});
           for (const event of this.compactionEvents.splice(0)) await this._extensionRunner.emit(event);
           if (update.messages) {
             projection = update.messages;
-            this.compactPolicy = this.policyVersion(this.prepared?.config ?? params.config, this.schemas);
+            this.compactPolicy = this.maintenancePolicy();
             if (this.manager.buildContextEntries().some(entry => entry.type === "context_edit")) this.reader = true;
           } else if (compactBy !== undefined) {
             canRecover = false; // Let the host report the exact irreducible request error.
           }
+          this.maintenanceSchemas = undefined;
           const current = this._extensionRunner.hasHandlers("context")
             ? await this._extensionRunner.emitContext(projection)
             : projection;
@@ -235,7 +246,7 @@ export class AgentSession extends SessionHooks {
       windowTokens: model.contextWindow,
       reserveTokens: model.maxTokens,
       requestBudgetGuard: params.requestBudgetGuard === true,
-      overheadTokens: () => Buffer.byteLength(JSON.stringify(this.schemas)),
+      overheadTokens: () => Buffer.byteLength(JSON.stringify(this.maintenanceSchemas ?? this.schemas)),
       summarize: async (messages, signal) => {
         if (params.callbackModel) throw new Error("No summary model configured in callback mode");
         const rows = [
@@ -250,7 +261,7 @@ export class AgentSession extends SessionHooks {
           .map((p) => p.text)
           .join("");
       },
-      policyVersion: () => this.policyVersion(this.prepared?.config ?? params.config, this.schemas),
+      policyVersion: () => this.maintenancePolicy(),
       onMetric: (metric) => {
         emit({ type: "compaction_metric", metric });
         if (metric.published)
@@ -279,6 +290,10 @@ export class AgentSession extends SessionHooks {
     this._installAgentToolHooks();
     this.agent.subscribe((event) => this.consume(event));
   }
+  private maintenancePolicy() {
+    return this.policyVersion(this.prepared?.config ?? this.params.config, this.maintenanceSchemas ?? this.schemas);
+  }
+
   policyVersion(config, schemas) {
     return createHash("sha256")
       .update(JSON.stringify([config, schemas]))

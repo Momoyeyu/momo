@@ -304,3 +304,78 @@ test("maintenance never sends a whole oversized transcript to its own summarizer
   assert(batches.length && messages.some(r=>r.role==="compactionSummary"));
   assert.equal(messages.at(-1).toolCallId,"11");
 });
+
+test("a large fixed catalog does not resummarize a few small receipts", async t => {
+  const m = setup(t).open();
+  const instruction = "Inspect the form. ".repeat(100);
+  m.appendMessage({role: "user", content: instruction});
+  for (const id of ["a", "b"]) {
+    m.appendMessage(call(id));
+    m.appendMessage(result(id, 42));
+  }
+  const jobs=[];
+  const c = new ActiveCompaction({
+    manager:m, store:m.store, windowTokens:16384, reserveTokens:2048,
+    requestBudgetGuard:true, overheadTokens:()=>10000,
+    summarize:async rows=>{jobs.push(rows);return "Inspected."},
+  });
+  t.after(()=>c.close());
+  await c.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(jobs.length,0);
+  assert.equal(c.hasCandidate,false);
+
+  // The same budget must still recover once a large, completed prefix exists.
+  m.appendMessage(call("c")); m.appendMessage(result("c",1800));
+  m.appendMessage(call("d")); m.appendMessage(result("d",20));
+  await c.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(jobs.length,1);
+  assert.equal(c.hasCandidate,true);
+  const {messages}=await c.prepare({hostPreflight:true});
+  assert(messages.some(row=>row.role==="user" && row.content===instruction));
+  assert.equal(messages.at(-1).toolCallId,"d");
+});
+
+test("pressure pages earlier receipts before a newly observed control, even as version IDs grow", async t=>{
+  const m=setup(t).open();
+  const observation = version => JSON.stringify({view:"status",pixelsFollow:false,version,focus:{role:"AXCheckBox",enabled:true}});
+  for (const batch of [["9"], ["10","11"]]) {
+    m.appendMessage({role:"assistant",content:batch.flatMap(id=>call(id).content)});
+    for (const id of batch)
+      m.appendMessage({...result(id,0),content:[{type:"text",text:observation(Number(id))}]});
+  }
+  const c = new ActiveCompaction({
+    manager:m, store:m.store, windowTokens:32768, reserveTokens:4096, requestBudgetGuard:true,
+    summarize:async()=>"",
+  });
+  t.after(()=>c.close());
+  const {messages}=await c.prepare({hostPreflight:true,compactBy:45});
+  assert.deepEqual(messages.slice(-2).map(msg=>msg.content[0].text),[observation(10),observation(11)]);
+  const reference=messages.find(msg=>msg.toolCallId==="9").content[0].text;
+  assert.match(reference,/^entryId=/);
+  assert.equal(m.readResult(reference.slice(8)).text,observation(9));
+
+  // No earlier results remain. Never push an over-budget batch to the provider.
+  const next=await c.prepare({hostPreflight:true,compactBy:80});
+  for (const row of next.messages.slice(-2)) {
+    const handle=row.content[0].text;
+    assert.match(handle,/^entryId=/);
+    assert.equal(m.readResult(handle.slice(8)).text,observation(Number(row.toolCallId)));
+  }
+});
+
+test("a host request for hard recovery bypasses the speculative savings threshold", async t=>{
+  const m=setup(t).open();
+  for(const id of ["a","b"]){m.appendMessage(call(id));m.appendMessage(result(id,1));}
+  let calls=0;
+  const c=new ActiveCompaction({
+    manager:m,store:m.store,windowTokens:32768,reserveTokens:4096,
+    requestBudgetGuard:true, summarize:async()=>{calls++;return "Step A."},
+  });
+  t.after(()=>c.close());
+  const {messages}=await c.prepare({hostPreflight:true,compactBy:40});
+  assert.equal(calls,1);
+  assert(messages.some(row=>row.role==="compactionSummary"));
+  assert.equal(messages.at(-1).toolCallId,"b");
+});
