@@ -46,7 +46,7 @@ export class NativeControl {
   this.version=0;
   this.observed=0;
   this.binding=null;
-  this.busy=false;
+  this.busyBinding=null;
  }
  async invoke(input) {
   if (this.execute) return this.execute(input);
@@ -170,9 +170,9 @@ export class NativeControl {
    verify();
   };
   check();
-  if(!binding||this.busy||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
+  if(!binding||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
   if(command.action!=='observe'&&this.locateMiss)throw new Error('STALE_OBSERVATION');
-  this.busy=true;
+  this.busyBinding=binding;
   let root,baseTime;
   try {
    const reading=command.action==='observe';
@@ -326,7 +326,7 @@ export class NativeControl {
    return {...result,version:this.version,observedAt:at,windowId:target.windowId,ownerPid:target.ownerPid};
   } finally {
    try { if(root)await rm(root,{recursive:true,force:true}); }
-   finally { this.busy=false; }
+   finally { if(this.busyBinding===binding)this.busyBinding=null; }
   }
  }
  async stop() {
@@ -336,6 +336,7 @@ export class NativeControl {
   this.forgetControl();
   this.canLocate=this.canControl=this.canPoint=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=false;
   this.inputProof=null;
+  this.busyBinding=null;
   this.imageVersion=null;
   this.binding=null;
   this.observed=0;
