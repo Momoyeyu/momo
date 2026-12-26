@@ -50,15 +50,21 @@ export class PluginHost {
     // Only trusted host startup code supplies this facade; plugin settings and
     // model tool arguments cannot replace a process factory or its resources.
     this.qqRuntime = qqRuntime ?? (qqModule && new qqModule.QQRuntimeManager({ now }));
-    this.watchdog = setInterval(() => {
-      if (this.coreInstance && !this.paused && this.now() - this.lastHeartbeat > this.heartbeatMs) {
-        this.paused = true;
-        this.awaitingGrant = false;
-        this.epoch++;
-        void this.stopAll('heartbeat_expired').then(result => this.event('host.paused', { reason: 'heartbeat_expired', ...result }));
-      }
-    }, 100);
+    this.watchdog = setInterval(() => this.expireHeartbeat(), 100);
     this.watchdog.unref();
+  }
+
+  expireHeartbeat() {
+    if (!this.coreInstance || this.paused || this.now() - this.lastHeartbeat <= this.heartbeatMs) return;
+    const activityEpoch = this.epoch;
+    this.paused = true;
+    this.awaitingGrant = false;
+    this.epoch++;
+    // Start stopping immediately, even if an unrelated mutation is pending.
+    // A later explicit revoke must await this stop before it can grant again.
+    const stopping = this.stopAll('heartbeat_expired');
+    this.expiredStop = stopping;
+    void stopping.then(result => this.event('host.paused', { ...result, reason:'heartbeat_expired', activityEpoch }));
   }
 
   event(event, data) { this.emit({ v: HOST_PROTOCOL_VERSION, event, data }); }
@@ -153,6 +159,9 @@ export class PluginHost {
         return { stopped: true, ...this.computer };
       case 'computer.status': return { ...this.computer, executionAvailable: false };
       case 'heartbeat': {
+        // A utility waking after suspension can receive an old ping before
+        // the interval callback. Check the old deadline before renewing it.
+        this.expireHeartbeat();
         if (!Number.isSafeInteger(params.activityEpoch) || params.activityEpoch < this.epoch) fail('STALE_EPOCH', 'Activity epoch is stale');
         // Heartbeats extend an existing grant, never unpause after failure/revocation.
         if (!this.boundEpoch) { this.epoch = params.activityEpoch; this.boundEpoch = true; this.paused = false; }
@@ -167,6 +176,10 @@ export class PluginHost {
         this.boundEpoch = true;
         this.epoch = params.activityEpoch;
         return this.mutate(async () => {
+          if (this.expiredStop) {
+            await this.expiredStop;
+            this.expiredStop = undefined;
+          }
           const result = await this.stopAll('revoked');
           // A stopped host may receive a new explicit grant; heartbeat alone cannot do so.
           this.awaitingGrant = result.stopped;

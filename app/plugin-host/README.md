@@ -1,8 +1,8 @@
 # Node 执行宿主
 
-Python 是唯一内核：生活记录、推理、记忆、队列和活动决策均由它负责。这个 Node 子进程只管理审核过的插件、常驻 MCP 连接和可取消的活动，不自行生成回答。`npm ci --ignore-scripts` 后执行 `npm test`；开发入口为 `node src/index.mjs`，由内核通过私有 stdin/stdout 启动。
+桌面版通过 Electron 的专用进程和私有消息通道运行宿主，独立开发服务器通过 stdin/stdout 通信。宿主管理插件、常驻 MCP 连接和可取消的活动。对话仍由 Pi 编排。在当前目录执行 `npm ci --ignore-scripts` 和 `npm test` 可验证两种通道的协议行为。
 
-MCP TypeScript SDK 锁定为 `1.32.2`。宿主显式启动 MCP 和内置 QQ 适配器。禁用时立即撤下工具和执行入口，随后关闭对应的连接。关闭失败会保留已禁用的记录，方便重试回收。Python 持有推理、权限与凭据。
+MCP TypeScript SDK 锁定为 `1.32.2`。宿主按配置启动 MCP 和已安装的模组。禁用时立即撤下工具和执行入口，随后关闭对应的连接。关闭失败会保留已禁用的记录，方便重试回收。Python 持有推理、权限与凭据。
 
 ## 本机协议 v1
 
@@ -39,6 +39,14 @@ MCP TypeScript SDK 锁定为 `1.32.2`。宿主显式启动 MCP 和内置 QQ 适�
 | `receipts.list` | `{after:seq}` → `{receipts,oldest,latest}`；发现序号缺口应核对事实，不能盲目重放。 |
 | `status` | 实例、代际、暂停状态、活动、在途数量、`unresolvedCommands` 命令 ID 列表和插件连通状态；不包含凭据和配置。 |
 | `shutdown` | 停止活动与自有连接；stdin EOF / SIGTERM 同样触发退出。 |
+
+### 心跳和暂停
+
+宿主按 5 秒检查最近一次有效心跳。后端每次收到应答后等待 1 秒，再为下一次应答预留 4 秒。宿主在接受迟到的心跳前也会检查过期，避免用迟到的请求恢复旧许可。界面租约另行续期。
+
+同一代际的本地超时和 `host.paused` 只触发一次中断。恢复需要先确认旧操作已停止，再由玩家重新连接。收到旧代际的延迟事件时保留当前连接。
+
+### 执行回执
 
 成功为 `{v,id,ok:true,result}`，失败为 `{v,id,ok:false,error:{code,message}}`。事件为 `{v,event,data}`，包括 `inbox`、`receipt`、`activity.tick`、`activity.stopped`、`tools.changed`、`host.paused`。回执固定携带原来的 `coreInstance / hostInstance / activityEpoch / runId / commandId`；过时代际的已知执行结果仍记录 `stale:true` 的事实，不能据此继续规划或改写当前对话。
 

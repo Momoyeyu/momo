@@ -1,3 +1,4 @@
+import {observeAudio} from './helpers/audio';
 import {openModLibrary} from './mod-fixtures';
 import {expect, test} from './fixtures';
 import {openTab} from './helpers';
@@ -14,6 +15,7 @@ test('all three previews play through the inline controls', async ({page,request
   await page.route('**/api/tts/speech', route => connected ? route.fulfill({
     contentType:'audio/pcm', headers:{'X-Sample-Rate':'32000'}, body:speech,
   }) : route.fulfill({status:503,json:{detail:'TTS 连接失败：fixture connection reset'}}));
+  const played = await observeAudio(page);
   await page.addInitScript(() => {
     const VoiceNode = window.AudioWorkletNode;
     window.AudioWorkletNode = class extends VoiceNode {
@@ -27,13 +29,6 @@ test('all three previews play through the inline controls', async ({page,request
         }
       }
     };
-    const start = AudioBufferSourceNode.prototype.start;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      if (!this.loop) {
-        document.documentElement.dataset.soundStarts = String(Number(document.documentElement.dataset.soundStarts || 0) + 1);
-      }
-      return start.apply(this, args);
-    };
   });
   await openTab(page, '声音');
   const sound = page.locator('#config-sound');
@@ -44,15 +39,18 @@ test('all three previews play through the inline controls', async ({page,request
   await expect(voice).toHaveAttribute('data-tip',/无法连接|连接失败|检查.*网络/);
   expect(await voice.boundingBox()).toEqual(beforeFailure);
   connected = true;
-  const played = async () => Number(await page.locator('html').getAttribute('data-sound-starts') || 0);
   await voice.click();
   await expect(page.locator('html')).toHaveAttribute('data-voice-rate', '32000');
   await expect(page.locator('html')).toHaveAttribute('data-voice-drained', 'true');
-  for (const name of ['试听音效','试听音乐']) {
-    const before = await played();
-    await sound.getByRole('button', {name, exact:true}).click();
-    await expect.poll(played).toBeGreaterThan(before);
-  }
+  const effectsAt = (await played()).length;
+  await sound.getByRole('button', {name:'试听音效', exact:true}).click();
+  await expect.poll(async () => (await played()).slice(effectsAt)
+    .filter(event => /-(phone-in|complete)\.wav$/.test(event.file)).map(event => event.file))
+    .toEqual([expect.stringMatching(/-phone-in\.wav$/), expect.stringMatching(/-complete\.wav$/)]);
+  const musicAt = (await played()).length;
+  await sound.getByRole('button', {name:'试听音乐', exact:true}).click();
+  await expect.poll(async () => (await played()).slice(musicAt)
+    .some(event => event.file.endsWith('.flac') && event.preview)).toBe(true);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 

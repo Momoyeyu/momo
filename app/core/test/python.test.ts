@@ -97,23 +97,24 @@ test("startup diagnostics identify missing dependencies without leaking stderr",
 
 test(
   "an unexpected exit never respawns on a renderer retry",
-  { timeout: 10000 },
+  { timeout: 5000 },
   async (t) => {
     const spawn = t.mock.method(childProcess, "spawn");
     let notifyFailure!: () => void;
-    const failed = new Promise<void>((resolve) => {
+    const failure = new Promise<void>((resolve) => {
       notifyFailure = resolve;
     });
     const backend = fixture("dies", undefined, notifyFailure);
-    t.after(() => backend.stop());
-    await backend.start();
-    // The failure callback runs after the worker has already started reaping.
-    // Join that cleanup instead of assuming the OS reports an exit in 150 ms.
-    await failed;
-    await backend.stop();
-    assert.equal(backend.pid, undefined);
-    await assert.rejects(backend.start(), /restart/);
-    assert.equal(spawn.mock.callCount(), 1);
+    try {
+      await backend.start();
+      await failure;
+      await backend.stop();
+      await assert.rejects(backend.start(), /restart/);
+      assert.equal(backend.pid, undefined);
+      assert.equal(spawn.mock.callCount(), 1);
+    } finally {
+      await backend.stop();
+    }
   },
 );
 

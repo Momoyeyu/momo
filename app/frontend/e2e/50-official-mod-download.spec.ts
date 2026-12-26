@@ -6,10 +6,13 @@ for(const [name,id] of [['QQ','momo.qq'],['Minecraft','momo.minecraft']] as cons
  const library=await openModLibrary(page);
  await library.getByRole('button',{name:'获取模组',exact:true}).click();
  const b=library.locator('.opt-row').filter({hasText:name}).getByRole('button',{name:'安装模组'});
+ const response=page.waitForResponse(r=>r.url().endsWith('/api/mods/official/'+id)&&r.request().method()==='POST',{timeout:120000});
  await b.click();
+ const install=await response;
+ expect(install.status(), 'Official download or install failed for '+id).toBe(200);
  const toggle=library.getByRole('switch',{name,exact:true});
  const configure=library.getByRole('button',{name:'配置 '+name,exact:true});
- await expect(toggle).toHaveAttribute('aria-checked','false',{timeout:120000});
+ await expect(toggle).toHaveAttribute('aria-checked','false',{timeout:15000});
  await expect(page.getByRole('dialog')).toHaveCount(1);
  await expect(configure).toBeDisabled();
  await toggle.click();

@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { observeAudio } from "./helpers/audio";
 
 import type { PersistedState } from "../src/lib/types";
 import { expect, test } from "./fixtures";
@@ -51,17 +52,10 @@ test("a local chat changes the saved audio and both language preferences", async
     state.settings.llm = { ...state.settings.llm, url: `http://127.0.0.1:${address.port}` };
     Object.assign(state.settings.general, { lang: "zh", chatLang: "auto", phonePresentation: "closed", musicMuted: true, voiceMuted: true });
     await writeState(request, state as unknown as Record<string, unknown>);
-    await page.addInitScript(() => {
-      const start = AudioBufferSourceNode.prototype.start;
-      AudioBufferSourceNode.prototype.start = function (...args: Parameters<typeof start>) {
-        start.apply(this, args);
-        if (this.loop) {
-          const data = document.documentElement.dataset;
-          data.testMusicStarts = String(Number(data.testMusicStarts ?? 0) + 1);
-        }
-      };
-    });
-    const musicStarts = () => page.evaluate(() => Number(document.documentElement.dataset.testMusicStarts ?? 0));
+    const played = await observeAudio(page);
+    const musicStarts = async () => (await played()).filter(
+      event => event.file.endsWith(".flac") && !event.preview,
+    ).length;
     await bootChat(page);
     await expect(page.getByLabel("语音·关")).toBeVisible();
     expect(await musicStarts()).toBe(0);

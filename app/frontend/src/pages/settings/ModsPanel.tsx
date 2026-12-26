@@ -47,6 +47,7 @@ export default function ModsPanel(){
   const [page,setPage]=useState(0);
   const [query,setQuery]=useState('');
   const [pending,setPending]=useState<ModChange|null>(null), [error,setError]=useState('');
+  const [failedDownloadId,setFailedDownloadId]=useState<string|null>(null);
   const busy=pending!==null;
   const working=useRef(false), code=(key:string)=>t('modManager.'+key);
   const item=selection ? mods.find(m=>m.id===selection.id) : undefined;
@@ -68,6 +69,7 @@ export default function ModsPanel(){
   },[manager,view,catalogRetry]);
   function showView(next:LibraryView) {
     setError('');
+    setFailedDownloadId(null);
     setView(next);
     setPage(0);
     setQuery('');
@@ -77,9 +79,15 @@ export default function ModsPanel(){
   const closeSelection=()=>open(null);
   async function run(change: ModChange){
     if(working.current)return;
-    working.current=true;setPending(change);setError('');
+    working.current=true;setPending(change);setError('');setFailedDownloadId(null);
     try{
       const failure = await changeMod(change);
+      if(failure==='download' && change.action==='installOfficial'){
+        // A signed package never reached installation. Keep this exact row
+        // and its focus instead of reloading a different (installed) list.
+        setFailedDownloadId(change.id);
+        return;
+      }
       if(failure){
         setError(failure);
         await Promise.allSettled([refreshMods(),refreshActivities()]);
@@ -96,6 +104,24 @@ export default function ModsPanel(){
   function button(label:string,onClick:()=>void,disabled=false,loading=false){
     return <Button className="config-action" size="sm" variant="ghost" disabled={disabled||busy}
       aria-busy={loading||undefined} onClick={onClick}>{loading?t('config.loading'):code(label)}</Button>;
+  }
+  function downloadAction(mod: OfficialMod) {
+    const failed=failedDownloadId===mod.id;
+    const loading=pending?.action==='installOfficial' && pending.id===mod.id;
+    const installed=mods.some(owned=>owned.id===mod.id);
+    const issue=failed?'mod-download-issue':undefined;
+    return <>
+      {!mod.compatible && <span className="config-value">{code('platformUnavailable')}</span>}
+      {failed && <span id={issue} className="mod-download-issue" role="alert">
+        <span className="mod-name-for-reader">{mod.name} </span>{code('downloadError')}
+      </span>}
+      <Button className="config-action" size="sm" variant="ghost" aria-describedby={issue}
+        aria-busy={loading||undefined} aria-disabled={loading||undefined}
+        disabled={!mod.compatible || (busy && !loading)}
+        onClick={()=>void run({action:'installOfficial',id:mod.id})}>
+        {loading?t('config.loading'):code(failed?'downloadAgain':installed?'update':'install')}
+      </Button>
+    </>;
   }
   function setEnabled(mod: InstalledMod, enabled: boolean) {
     void run({action:'configure',id:mod.id,enabled});
@@ -162,15 +188,11 @@ export default function ModsPanel(){
               onClick={()=>open({id:mod.id,mode:'configure'})}/>}
             <IconButton icon="trash" label={t('modManager.removeName',{name:mod.name})}
               tip={code('removeIcon')} danger disabled={busy} onClick={()=>open({id:mod.id,mode:'remove'})}/>
-          </Cluster> : <>
-            {!mod.compatible&&<span className="config-value">{code('platformUnavailable')}</span>}
-            {button(mods.some(owned=>owned.id===mod.id)?'update':'install',()=>void run({action:'installOfficial',id:mod.id}),
-              !mod.compatible,pending?.action==='installOfficial'&&pending.id===mod.id)}
-          </>}
+          </Cluster> : downloadAction(mod)}
         </FieldRow>)}
       </div>
       {paging.pages>1&&<Pager page={paging.page} pages={paging.pages} onChange={setPage}/>}
-      {!selection&&error&&<p role="alert">{code(error)} {button('retry',()=>{setError('');void load();})}</p>}
+      {!selection&&error&&<p role="alert">{code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}</p>}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}
     {selection?.mode === 'remove' && <Confirm title={code('remove')} subject={name}
