@@ -13,6 +13,53 @@ NAMED_FIELDS = {'press': (), 'set_checked': ('checked',), 'point': ()}
 READBACK = ('status', 'changes')
 
 
+def request_declaration(add, scope):
+    add('computer_request',
+        'For a known app, call this first with application (exact name). Include control for a named button '
+        'or checkbox (exact label, permissions ["observe","interact"]). This reads state without pixels or input. '
+        'Otherwise use windowId and ownerPid from computer_targets. Release before switching windows.',
+        {
+            'application': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+            'windowId': {'type': 'integer', 'minimum': 1},
+            'ownerPid': {'type': 'integer', 'minimum': 1},
+            'permissions': {'type': 'array', 'items': {'type': 'string', 'enum': ['observe','interact']},
+                            'minItems': 1, 'maxItems': 2, 'uniqueItems': True},
+            'control': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+            'plugin': scope,
+        }, ['permissions'])
+
+
+def parse_request(args):
+    """Validate the whole selection before discovery. A lookup never posts input."""
+    allowed = {'permissions', 'plugin', 'control'}
+    permissions = args.get('permissions')
+    if (not isinstance(permissions, list) or not 1 <= len(permissions) <= 2
+            or any(p not in ('observe', 'interact') for p in permissions)
+            or len(set(permissions)) != len(permissions) or 'observe' not in permissions
+            or args.get('plugin', 'computer') not in ('computer', 'browser')):
+        raise ValueError('Invalid observation request')
+    if 'application' in args:
+        allowed.add('application')
+        application = args['application']
+        if (not isinstance(application, str) or not application.strip() or len(application) > 128
+                or any(unicodedata.category(c) in {'Cc','Cf','Cs','Zl','Zp'} for c in application)):
+            raise ValueError('Invalid observation request')
+    else:
+        for key in ('windowId', 'ownerPid'):
+            allowed.add(key)
+            if type(args.get(key)) is not int or not 1 <= args[key] <= 0xffffffff:
+                raise ValueError('Invalid observation request')
+    if set(args) - allowed or ('control' in args and 'interact' not in permissions):
+        raise ValueError('Invalid observation request')
+    return permissions
+
+
+def application_match(targets, name):
+    # Visible document titles and web page content can never select an app.
+    return [row for row in targets if isinstance(row.get('name'), str)
+            and row['name'].strip().casefold() == name.strip().casefold()]
+
+
 def declaration(add, *, views, controls, text_only, point):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
@@ -205,7 +252,11 @@ class TurnGuard:
             outcome = ('The guide was shown. Explain the location briefly.' if shown else
                        'The guide could not be confirmed. Do not claim it appeared or guess the location.')
             self.finish = outcome + ' Never click or change the control to demonstrate it.'
-        elif name == 'computer_observe' and args.get('view') == 'control' and receipt.get('match') == 'ambiguous':
+        elif name == 'computer_request' and receipt.get('active') is False and receipt.get('match') == 'ambiguous':
+            self.finish = ('More than one window matches that application. Ask the player which window they mean. '
+                           'No window was selected. Do not guess or claim completion.')
+        elif (name in ('computer_observe', 'computer_request') and receipt.get('view') == 'control'
+              and receipt.get('match') == 'ambiguous'):
             self.finish = ('The control name is ambiguous. No input was sent to it. '
                            'Ask the player which one they mean. Do not guess.')
         elif name == 'computer_action' and args.get('action') == 'set_checked' and receipt.get('verified') is False:

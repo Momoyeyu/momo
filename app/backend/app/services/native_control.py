@@ -285,8 +285,10 @@ class NativeControl:
                     'permissions': sorted(self.grant['capabilities']) if self.grant else [],
                     'stopUnconfirmed': self.stop_unconfirmed, 'stopping': self.stopping}
 
-    def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None):
+    def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,application=None):
         game=purpose==game_window.PURPOSE
+        if application is not None and (game or window is not None or pid is not None or client is not None):
+            raise ValueError('Invalid application scope')
         if (purpose is not None and (not game or not client or not lease or not selection or plugin!='computer')
                 or purpose is None and selection is not None):
             raise ValueError('Invalid application scope')
@@ -323,9 +325,20 @@ class NativeControl:
                 text_only = True
             version,blocked=permissions.before_action(plugin=plugin)
             scope={'purpose':purpose} if game else {}
-            result=runtime.host.request('native.targets',{'windowId':window,'ownerPid':pid,**scope})
-            require_system_permissions(operation, result)
-            target=next((row for row in result['targets'] if row.get('windowId')==window and row.get('ownerPid')==pid), None)
+            if application is not None:
+                # Exact selection stays inside the host boundary. Only this
+                # one window will reach Pi, and native.start rechecks identity.
+                result = self.available_targets(plugin)
+                require_system_permissions(operation, result)
+                matches = window_input.application_match(result['targets'], application)
+                if len(matches) != 1:
+                    return {'active': False, 'match': 'ambiguous' if matches else 'missing'}
+                target = matches[0]
+                window, pid = target['windowId'], target['ownerPid']
+            else:
+                result=runtime.host.request('native.targets',{'windowId':window,'ownerPid':pid,**scope})
+                require_system_permissions(operation, result)
+                target=next((row for row in result['targets'] if row.get('windowId')==window and row.get('ownerPid')==pid), None)
             if not target or not target.get('bundleId') or not target.get('path'):
                 raise ValueError('Target window no longer exists')
             if game:

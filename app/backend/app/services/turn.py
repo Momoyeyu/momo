@@ -449,10 +449,11 @@ def react(
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
-        if name in {"computer_observe","screen_observe"}:
+        binding_read = name == "computer_request" and "control" in args
+        if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")
             latest_window_read = call["id"]
-            latest_window_source = name
+            latest_window_source = "computer_observe" if binding_read else name
             computer_tools.discard_observation()
         if (name == "minecraft_action" and read_game_this_step
                 and args.get("action") in {"submit","play","follow","chat","resume"}):

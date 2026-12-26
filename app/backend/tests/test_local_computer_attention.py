@@ -1531,3 +1531,141 @@ def test_interrupted_typing_cannot_restart_from_a_new_version_in_the_same_turn(w
     assert results["type"]["code"] == reason
     assert results["again"]["code"] == "TOOL_UNAVAILABLE"
     assert not catalogs[-1]
+
+@pytest.mark.parametrize("selection", [{"application": "Test"}, {"windowId": 1, "ownerPid": 12}])
+def test_pi_can_bind_and_locate_a_control_before_the_first_action(window, local, monkeypatch, selection):
+    runtime, native = local[:2]
+    native.stop()
+    window.calls.clear()
+    original = runtime.host.request
+    window.override = {"match": "unique", "enabled": True, "role": "AXCheckBox", "checked": False,
+                       "private": "SECRET", "controlToken": "SECRET", "data": "SECRET"}
+
+    def host(method, params=None):
+        result = original(method, params)
+        if method == "native.start":
+            result.update(observationProtocol=1, controlProtocol=1)
+        if method == "native.action":
+            return {"executed": True, "checked": True, "verified": True}
+        return result
+
+    runtime.host.request = host
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", **selection, permissions=["observe", "interact"],
+                                 control="  显示网格 ")]
+        if "set" not in results:
+            assert results["find"]["role"] == "AXCheckBox"
+            assert results["find"]["checked"] is False
+            return [_window_call("set", "computer_action", version=results["find"]["version"],
+                                 action="set_checked", checked=True)]
+
+    requests = _window_turn(monkeypatch, script)
+    assert len(requests) == 3 and requests[-1][0]["set"]["verified"] is True
+    assert all(not images for _, images in requests)
+    assert "SECRET" not in str(requests) and "/Applications" not in str(requests)
+    assert window.calls == ["native.targets", "native.start", {"action": "observe", "view": "control", "query": "显示网格"},
+                            {"action": "set_checked", "checked": True}]
+
+
+@pytest.mark.parametrize("extra", [
+    {"application": "Test", "ownerPid": 12},
+    {"application": "Test", "windowId": 1},
+    {"application": "Test", "action": "press"},
+    {"application": "Test", "control": ""},
+    {"application": "Test", "control": "A\nB"},
+    {"application": "Test", "control": "Show grid", "permissions": ["observe"]},
+    {"application": "Test", "control": True},
+    {"application": "Test", "permissions": ["interact"]},
+    {"application": "Test", "plugin": "not-a-plugin"},
+    {"application": "  "}, {"application": True}, {"application": "x"*129},
+    {"windowId": 1}, {"windowId": 1, "ownerPid": False},
+])
+def test_invalid_combined_window_request_has_no_effect(window, extra):
+    window.native.stop()
+    window.calls.clear()
+    result = json.loads(computer_tools.execute("computer_request", {"permissions": ["observe","interact"], **extra}))
+    assert result.get("ok") is False
+    assert not window.calls and not window.native.target
+
+
+@pytest.mark.parametrize("name, count, outcome", [("Test", 2, "ambiguous"), ("Test", 0, "missing"),
+                                                   ("Te", 1, "missing"), ("SECRET", 1, "missing")])
+def test_named_window_requires_exact_unique_allowed_application(window, local, monkeypatch, name, count, outcome):
+    window.native.stop()
+    window.calls.clear()
+    host = local[0].host
+    original = host.request
+
+    def duplicates(method, params=None):
+        result = original(method, params)
+        if method == "native.targets":
+            result["targets"] = [dict(result["targets"][0], windowId=1+i, title="SECRET") for i in range(count)]
+        return result
+
+    host.request = duplicates
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", application=name, permissions=["observe","interact"],
+                                 control="Apply")]
+
+    requests = _window_turn(monkeypatch, script)
+    result = requests[-1][0]["find"]
+    assert result["match"] == outcome and result["active"] is False
+    assert "SECRET" not in str(result) and "version" not in result
+    assert not window.native.target and window.calls == ["native.targets"]
+
+
+def test_combined_lookup_never_allows_a_same_batch_click(named_window, monkeypatch):
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", windowId=1, ownerPid=12,
+                                 permissions=["observe", "interact"], control="显示网格"),
+                    _window_call("blind", "computer_action", action="set_checked", checked=True, version=2)]
+
+    requests = _window_turn(monkeypatch, script)
+    assert requests[-1][0]["blind"]["code"] in ("STALE_OBSERVATION", "TOOL_UNAVAILABLE")
+    assert not any(isinstance(row, dict) and row.get("action") == "set_checked" for row in named_window.calls)
+
+@pytest.mark.parametrize("block", ["application", "scope", "visit", "interact"])
+def test_direct_window_search_respects_each_access_boundary(window, local, block, monkeypatch):
+    runtime, native, desktop, permissions, _ = local
+    native.stop()
+    window.calls.clear()
+    args = {"application": "Test", "permissions": ["observe", "interact"], "control": "Apply"}
+    if block == "application":
+        permissions.block("test.app", "Test", True)
+    if block == "scope":
+        args["plugin"] = "browser"
+    if block == "visit":
+        monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+        desktop.visit = computer.DesktopVisit("lease", runtime.epoch, 1, "pet", False)
+    if block == "interact":
+        original = runtime.host.request
+
+        def missing_input(method, params=None):
+            return {**original(method, params), "inputPermission": False}
+
+        runtime.host.request = missing_input
+    reply = json.loads(computer_tools.execute("computer_request", args))
+    assert not reply.get("active") and not native.target
+    assert "Test" not in str(reply)
+    assert window.calls in ([], ["native.targets"])
+
+
+def test_compound_ambiguous_read_cannot_be_used_to_trigger_a_second_lookup(named_window, monkeypatch):
+    named_window.override["match"] = "ambiguous"
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", windowId=1, ownerPid=12,
+                                 permissions=["observe", "interact"], control="Save"),
+                    _window_call("unexpected", view="window")]
+
+    requests = _window_turn(monkeypatch, script)
+    result = requests[-1][0]
+    assert result["find"]["match"] == "ambiguous"
+    assert result["unexpected"]["code"] == "TOOL_UNAVAILABLE"
+    assert all(not images for _, images in requests)

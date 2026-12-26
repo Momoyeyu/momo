@@ -412,8 +412,9 @@ def declarations(source='meeting'):
     companion_only = bool(visit and not visit.observation) or native_control.handed_back()
     if not minecraft.binding and not companion_only and (enabled.get('computer',False) or enabled.get('browser',False)):
         scope = {'type':'string','enum':[name for name in ('computer','browser') if enabled.get(name,False)]}
-        add('computer_targets','Find an open window for the current task. Choose browser to list supported browsers only, or computer for desktop apps. Listing does not capture screenshots.',{'plugin':scope})
-        add('computer_request','Bind a window returned by computer_targets for this task, using the same plugin. Release the current binding before switching windows. Both permission switches and the application blocklist apply.',{'plugin':scope,'windowId':{'type':'integer'},'ownerPid':{'type':'integer'},'permissions':{'type':'array','items':{'type':'string','enum':['observe','interact']}}},['windowId','ownerPid','permissions'])
+        window_input.request_declaration(add, scope)
+        add('computer_targets', 'List window titles only when the app is unknown or the player asks for a list. '
+            'For a known app use computer_request directly. Browser scope lists supported browsers.', {'plugin':scope})
     binding = native_control.status() if not companion_only else None
     if binding and binding['active']:
         # Window titles can contain application text. Do not put them in a tool definition.
@@ -536,6 +537,36 @@ def _window_result(control, name, args, game, visit):
             return window_input.unconfirmed()
 
 
+def _bind_window(control, args, visit):
+    from .activities import snapshot
+    from .native_control import observation_command
+
+    capabilities = window_input.parse_request(args)
+    lookup = None
+    if 'control' in args:
+        lookup = observation_command({'view': 'control', 'query': args['control']})
+    plugin = args.get('plugin')
+    if plugin is None:
+        plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
+    selector = {'application': args['application']} if 'application' in args else {}
+    result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin, **selector)
+    if not result.get('target'):
+        return result
+    target = window_input.target_summary(result['target'])
+    if selector:
+        target.pop('title', None)
+    result = {**result, 'target': target}
+    if lookup and result.get('active') is True:
+        # The host uses the new binding only. Its private AX reference is not
+        # actionable until Pi actually sees the matching tool response.
+        require_local()
+        if visit is not None and control.current_visit() is not visit:
+            raise ValueError('computer.revoked')
+        receipt = control.execute(lookup, expected_generation=result['generation'], for_projection=True)
+        result.update(receipt)
+    return result
+
+
 def execute(name,args):
     if name not in NAMES: return None
     game_dispatch=None
@@ -566,12 +597,7 @@ def execute(name,args):
             plugin = args.get('plugin') or ('computer' if enabled.get('computer') else 'browser')
             result=window_input.target_list(native_control.targets(plugin))
         elif name == 'computer_request':
-            from .native_control import native_control
-            from .activities import snapshot
-            plugin = args.get('plugin') or (native_control.plugin if native_control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser'))
-            result=native_control.start(args['windowId'],args['ownerPid'],args['permissions'],None,None,plugin)
-            if result.get('target'):
-                result={**result, 'target':window_input.target_summary(result['target'])}
+            result = _bind_window(native_control, args, visit)
         elif name == 'computer_release':
             generation = game['generation'] if game else native_control.generation
             try:
