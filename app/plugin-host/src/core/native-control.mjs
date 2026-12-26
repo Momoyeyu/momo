@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {WindowReader} from './window-reader.mjs';
 import {controlEvidence, controlReceipt, desktopCommand} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
@@ -52,6 +53,10 @@ export class NativeControl {
   if (this.execute) return this.execute(input);
   const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;
   if (!binary) throw new Error('NATIVE_RESOURCE_NOT_PREPARED');
+  if(input.action==='observe' && this.reuseReads && !input.purpose) {
+   if(!this.reader || this.reader.closed) this.reader=new WindowReader(binary,{timeoutMs:CAPTURE_TIMEOUT_MS});
+   return this.reader.read(input);
+  }
   const pulse=input.action==='game';
   const leased=pulse||input.inputLease===true;
   const payload=JSON.stringify(input);
@@ -109,7 +114,7 @@ export class NativeControl {
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
-  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,gameInputProtocol}=await this.targets(params);
+  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -122,6 +127,7 @@ export class NativeControl {
   } else if (target.gameInstance!==undefined) throw new Error('INVALID_SCOPE');
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
+  this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
   this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
@@ -340,7 +346,10 @@ export class NativeControl {
   this.imageVersion=null;
   this.binding=null;
   this.observed=0;
-  await Promise.all([...this.children].map(child=>new Promise((resolve,reject)=>{
+  this.reuseReads=false;
+  const closing=this.reader?.close();
+  this.reader=null;
+  const stopping=[...this.children].map(child=>new Promise((resolve,reject)=>{
    if(child.exitCode!==null||child.signalCode!==null){resolve();return;}
    const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
    child.once('exit',()=>{clearTimeout(timer);resolve();});
@@ -348,7 +357,8 @@ export class NativeControl {
    // text and game movement are cancelled when the helper sees EOF.
    if(this.pulses.has(child))child.stdin.end();
    else child.kill('SIGKILL');
-  })));
+  }));
+  await Promise.all([closing,...stopping]);
   return {stopped:true};
  }
 }

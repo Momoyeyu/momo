@@ -9,6 +9,9 @@ struct ControlState {
     let token: String
     let enabled: Bool
     let checked: Bool?
+    // Internal traversal path for checking the same element after AXPress.
+    // Never expose it in a receipt or accept it from the model.
+    var path: [Int] = []
 
     var evidence: [String: Any] {
         var result: [String: Any] = [
@@ -207,7 +210,26 @@ struct WindowControls {
         let token = ControlState.identity([
             role, query, identifier, heading, String(describing: frame), String(describing: path),
         ])
-        return .match(ControlState(role: role, token: token, enabled: enabled, checked: checked))
+        return .match(ControlState(role: role, token: token, enabled: enabled, checked: checked, path: path))
+    }
+
+    /// Read back only the exact object we just pressed, at its original
+    /// path. A changed tree or replacement object cannot confirm the write.
+    func readback(_ expected: AXUIElement, path: [Int], available: () -> Bool) -> ControlState? {
+        var element = window
+        for index in path {
+            guard available(), index >= 0, index < 256 else { return nil }
+            var raw: CFArray?
+            guard AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString,
+                                                 index, 1, &raw) == .success,
+                  let nodes = raw as? [AXUIElement], nodes.count == 1 else { return nil }
+            element = nodes[0]
+            _ = AXUIElementSetMessagingTimeout(element, 0.1)
+        }
+        guard CFEqual(element, expected), available(),
+              case .match(let state) = inspect(element, path: path, remaining: 0), available()
+        else { return nil }
+        return state
     }
 
     func resolve(available: () -> Bool) -> ControlMatch<AXUIElement> {

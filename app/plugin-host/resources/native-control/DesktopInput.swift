@@ -41,9 +41,9 @@ struct DesktopProof {
     // focused text field's AXValue or accessibility description.
     static func keyboardTarget(_ pid: pid_t, window: AXUIElement) -> String? {
         let app = AXUIElementCreateApplication(pid)
-        _ = AXUIElementSetMessagingTimeout(app, 0.045)
+        _ = AXUIElementSetMessagingTimeout(app, 0.15)
         guard let item = axElement(axAttribute(app, kAXFocusedUIElementAttribute)) else { return nil }
-        _ = AXUIElementSetMessagingTimeout(item, 0.045)
+        _ = AXUIElementSetMessagingTimeout(item, 0.15)
         var owner: pid_t = 0
         guard AXUIElementGetPid(item, &owner) == .success, owner == pid,
               CFEqual(item, window) || axElement(axAttribute(item, kAXWindowAttribute)).map({ CFEqual($0, window) }) == true,

@@ -44,9 +44,9 @@ def build_native_control(source: Path, output: Path, arch: str):
     """Retry only SDK/compiler mismatches when Command Line Tools has a different default."""
     sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
     sources = [source, *(source.with_name(name) for name in (
-        'WindowControls.swift', 'DesktopInput.swift', 'WindowCapture.swift', 'ControlGuide.swift',
+        'WindowControls.swift', 'DesktopInput.swift', 'WindowCapture.swift', 'ControlGuide.swift', 'WindowRequest.swift',
     ))]
-    args = ['-target', f'{arch}-apple-macos14.0', *map(str, sources), '-o', str(output)]
+    args = ['-O', '-whole-module-optimization', '-target', f'{arch}-apple-macos14.0', *map(str, sources), '-o', str(output)]
     build = subprocess.run(['swiftc', '-sdk', sdk, *args], stderr=subprocess.PIPE, text=True)
     if build.returncode and 'this SDK is not supported by the compiler' in build.stderr:
         # /usr/bin/python3 can inherit a newer SDKROOT than its own toolchain.
