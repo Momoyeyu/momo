@@ -128,7 +128,7 @@ test('failed model validation cannot advance or Boot; retry saves the same setti
  const model=page.locator('[data-intro=llm]');
  await model.locator('input').nth(0).fill('https://preview.test');await model.locator('input').nth(2).fill('wrong');
  await page.route('**/api/intro/verify',route=>route.fulfill({status:409,json:{detail:'invalid model'}}));
- await model.locator('.probe-btn').click();await expect(page.locator('.intro-guide [role=alert]')).toBeVisible();
+ await model.locator('.probe-btn').click();await expect(page.locator('.intro-guide [role=alert]')).toContainText('工具调用');
  expect(JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('setup');
  await expect(model.locator('input').nth(2)).toHaveValue('wrong');
  await page.unroute('**/api/intro/verify');await meeting.attach(page,{configured:false,intro:true});

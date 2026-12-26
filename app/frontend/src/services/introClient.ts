@@ -2,7 +2,13 @@ import { command } from "../../../contracts/commands";
 import { useSyncExternalStore } from "react";
 import { apiJson, jsonBody } from "./http";
 import type { LlmConfig } from "../lib/types";
-import { getState, pausePersistence, refreshSettings, update, updateGeneral } from "../lib/store";
+import {
+  getState,
+  pausePersistence,
+  refreshSettings,
+  update,
+  updateGeneral,
+} from "../lib/store";
 import { probeTts } from "./probe";
 export interface IntroState {
   phase:
@@ -21,17 +27,14 @@ export interface IntroState {
   legacy?: boolean;
 }
 type Step =
-  | "language"
-  | "verify"
-  | "finish"
-  | "speech"
-  | "memory"
-  | "acknowledge";
+  | { path: "language" | "finish" | "memory" | "acknowledge" }
+  | { path: "verify"; candidate?: LlmConfig }
+  | { path: "speech"; checkVoice: boolean };
 interface Snapshot {
   data: IntroState | null;
   readFailed: boolean;
   busy: boolean;
-  error: "model" | "voice" | "save" | "finish" | null;
+  error: "model" | "voice" | "save" | "finish" | "connection" | null;
 }
 let current: Snapshot = {
   data: null,
@@ -39,7 +42,7 @@ let current: Snapshot = {
   busy: false,
   error: null,
 };
-let serial = 0;
+let pendingRead: AbortController | undefined;
 const listeners = new Set<() => void>();
 const emit = (patch: Partial<Snapshot>) => {
   current = { ...current, ...patch };
@@ -54,17 +57,25 @@ export const useIntro = () =>
   useSyncExternalStore(subscribeIntro, introSnapshot);
 export async function refreshIntro() {
   if (current.busy) return;
-  const version = ++serial;
+  pendingRead?.abort();
+  const read = new AbortController();
+  pendingRead = read;
   try {
     const data = await apiJson<IntroState>(command("intro.snapshot"), {
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.any([read.signal, AbortSignal.timeout(8000)]),
     });
-    if (version !== serial) return;
+    if (read.signal.aborted) return;
     // A successful model check may have saved a new connection before its
     // response was lost. Boot must not send the old settings back.
-    if (current.data?.phase === "setup" && data.phase === "tts" && data.configurationValid) {
-      const restored = await refreshSettings();
-      if (version !== serial) return;
+    if (
+      current.data?.phase === "setup" &&
+      data.phase === "tts" &&
+      data.configurationValid
+    ) {
+      const restored = await refreshSettings(
+        AbortSignal.any([read.signal, AbortSignal.timeout(5000)]),
+      );
+      if (read.signal.aborted) return;
       if (!restored) {
         emit({ readFailed: true });
         return;
@@ -78,43 +89,57 @@ export async function refreshIntro() {
       data.memoryId !== current.data.memoryId;
     emit({ data, readFailed: false, error: advanced ? null : current.error });
   } catch {
-    if (version === serial) emit({ readFailed: true });
+    if (!read.signal.aborted) emit({ readFailed: true });
+  } finally {
+    if (pendingRead === read) pendingRead = undefined;
   }
 }
 export function introRestricted() {
   return current.data?.phase !== "completed";
 }
-async function action(path: Step, options: { candidate?: LlmConfig; checkVoice?: boolean } = {}) {
+async function action(step: Step) {
   if (current.busy) throw new Error("Introduction step already running");
-  serial++;
+  pendingRead?.abort();
   emit({ busy: true, error: null });
+  const { path } = step;
+  const checkVoice = path === "speech" && step.checkVoice;
   let resume: (() => void) | undefined;
-  let failure: Snapshot["error"] = "save";
   try {
     if (path === "language") updateGeneral({ chatLang: "auto" });
-    if (path === "language" || path === "verify" || options.checkVoice)
+    if (path === "language" || path === "verify" || checkVoice)
       resume = await pausePersistence();
     const { settings } = getState();
-    if (options.checkVoice) {
+    if (checkVoice) {
       const result = await probeTts(settings.tts);
       if (!result.ok) {
         emit({ error: "voice" });
         return;
       }
     }
-    const body = path === "language" ? { lang: settings.general.lang } :
-      path === "verify" ? options.candidate ?? settings.llm : {};
-    if (path === "verify") failure = "model";
-    if (path === "finish") failure = "finish";
+    const body =
+      path === "language"
+        ? { lang: settings.general.lang }
+        : path === "verify"
+          ? (step.candidate ?? settings.llm)
+          : {};
     const data = await apiJson<IntroState>(
       command(`intro.${path}`),
       jsonBody(body),
     );
-    if (options.candidate)
-      update({ settings: { ...getState().settings, llm: options.candidate } });
+    if (path === "verify" && step.candidate)
+      update({ settings: { ...getState().settings, llm: step.candidate } });
     emit({ data, readFailed: false });
     return data;
   } catch (error) {
+    // Only a rejected model check is evidence about the model. A failed
+    // settings flush, disconnected window or missing reply is not.
+    let failure: Snapshot["error"] = "save";
+    if (path === "finish") failure = "finish";
+    if (path === "verify" && resume)
+      failure =
+        error instanceof Error && "status" in error && error.status === 409
+          ? "model"
+          : "connection";
     emit({ error: failure });
     throw error;
   } finally {
@@ -122,10 +147,12 @@ async function action(path: Step, options: { candidate?: LlmConfig; checkVoice?:
     emit({ busy: false });
   }
 }
-export const confirmIntroLanguage = () => action("language");
-export const verifyIntro = (candidate?: LlmConfig) => action("verify", { candidate });
-export const finishIntro = () => action("finish");
-export const completeIntroTts = () => action("speech", { checkVoice: true });
-export const skipIntroTts = () => action("speech");
-export const confirmIntroMemory = () => action("memory");
-export const acknowledgeIntro = () => action("acknowledge");
+export const confirmIntroLanguage = () => action({ path: "language" });
+export const verifyIntro = (candidate?: LlmConfig) =>
+  action({ path: "verify", candidate });
+export const finishIntro = () => action({ path: "finish" });
+export const completeIntroTts = () =>
+  action({ path: "speech", checkVoice: true });
+export const skipIntroTts = () => action({ path: "speech", checkVoice: false });
+export const confirmIntroMemory = () => action({ path: "memory" });
+export const acknowledgeIntro = () => action({ path: "acknowledge" });

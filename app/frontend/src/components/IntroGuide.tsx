@@ -12,6 +12,14 @@ import '../styles/intro.css';
 type Rect={x:number;y:number;width:number;height:number};
 type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;noGreeting?:boolean};
 
+const errorMessages = {
+ model:'intro.modelError',
+ connection:'config.unreachable',
+ voice:'intro.ttsError',
+ save:'intro.saveError',
+ finish:'intro.finishError',
+} as const;
+
 // A first-run guide restricts navigation, but leaving the app remains available.
 function quitTicket(target: HTMLElement | null) {
  return target?.closest('.title-menu')?.querySelector<HTMLElement>('[data-intro="quit"]') ?? null;
@@ -63,8 +71,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    else message='';
  }
  useEffect(()=>{
-   if(!restricted)return;
-   if(intro.busy)return;
+   if(!restricted||intro.busy)return;
    let stopped=false;
    const poll=async()=>{
      await refreshIntro();
@@ -160,11 +167,13 @@ export default function IntroGuide({ready}:{ready:boolean}){
  },[ready,phase,route,intro.busy,intro.error,intro.readFailed]);
  if(!ready||!restricted)return null;
  const onReturn=phase==='return_title'&&route==='title';
- const shown=onReturn?null:phase==='celebration'?{box:box??lastGuide.current?.box,message:'celebrate',anchor:'celebration',confirm:false}:box?{box,message,anchor,confirm}:lastGuide.current;
+ const shown=onReturn ? null
+   : phase==='celebration' ? {box,message:'celebrate',anchor:'celebration',confirm:false}
+   : box ? {box,message,anchor,confirm}
+   : lastGuide.current;
  const placement=shown?.box;
  const displayedAnchor=shown?.anchor??anchor;
  const pinFailed=displayedAnchor==='name-pin' && box?.pinFailed;
- const errorText=intro.error==='voice'?'intro.ttsError':intro.error==='model'?'intro.error':'intro.saveError';
  let style:React.CSSProperties={left:'50%',top:'40%',transform:'translateX(-50%)'};
  if(placement){
    const rightSpace=placement.stageWidth-placement.x-placement.width-32;
@@ -209,7 +218,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
          {pinFailed?<span role="alert" className="intro-error">{t('intro.pinError')}</span>:t(`intro.${shown?.message||message||'loading'}`)}
          {displayedAnchor==='name-pin'&&<><br/>{t('intro.pinHelp')}</>}
        </p>
-       {!pinFailed&&intro.error&&<p role="alert" className="intro-error">{t(errorText)}</p>}
+       {!pinFailed&&intro.error&&<p role="alert" className="intro-error">{t(errorMessages[intro.error])}</p>}
        {displayedAnchor==='tts'&&<>
          <Button size="sm" disabled={intro.busy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.continue')}</Button>
          <Button size="sm" variant="ghost" disabled={intro.busy||!box} onClick={()=>void skipIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>

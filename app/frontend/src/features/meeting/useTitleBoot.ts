@@ -40,7 +40,8 @@ export function useTitleBoot(active: boolean) {
       if (!getChatEngine().muted) warmVoice();
       navigate('chat','boot');
     } catch {
-      if (stillOnTitle()) setFailed(true);
+      // During setup the guide already shows which check failed and how to retry.
+      if (stillOnTitle() && !introSnapshot().error) setFailed(true);
     } finally {
       bootAttempt.current = null;
       setStarting(false);

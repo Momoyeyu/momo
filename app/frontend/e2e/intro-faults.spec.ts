@@ -1,161 +1,234 @@
-import {test,expect,type Page} from './fixtures';
-import {IsolatedMeeting} from './helpers/meeting';
-let meeting:IsolatedMeeting;
-test.beforeEach(async({page})=>{
-  meeting=new IsolatedMeeting();
-  await meeting.attach(page,{configured:false,intro:true});
-  await page.goto('/');
-  await expect(page.locator('#startup')).toHaveCount(0,{timeout:30000});
-  await page.locator('[data-intro=settings]').click();
+import { test, expect, type Page } from "./fixtures";
+import { IsolatedMeeting } from "./helpers/meeting";
+import { en } from "../src/i18n/en";
+import { ja } from "../src/i18n/ja";
+import { zh } from "../src/i18n/zh";
+let meeting: IsolatedMeeting;
+test.beforeEach(async ({ page }) => {
+  meeting = new IsolatedMeeting();
+  await meeting.attach(page, { configured: false, intro: true });
+  await page.goto("/");
+  await expect(page.locator("#startup")).toHaveCount(0, { timeout: 30000 });
+  await page.locator("[data-intro=settings]").click();
 });
-test.afterEach(async({page})=>{ await meeting.close(page); });
+test.afterEach(async ({ page }) => {
+  await meeting.close(page);
+});
 
-async function failOnce(page:Page, step:string, commit=false) {
-  let calls=0;
-  const pathname='/api/intro/'+step;
-  await page.route('**'+pathname,async route=>{
-    if(++calls>1)return route.fallback();
-    if(commit) expect((await meeting.call(pathname,'POST',route.request().postDataJSON())).status).toBe(200);
-    await route.fulfill({status:503,json:{detail:'No reply'}});
+async function failOnce(page: Page, step: string, commit = false) {
+  let calls = 0;
+  const pathname = "/api/intro/" + step;
+  await page.route("**" + pathname, async (route) => {
+    if (++calls > 1) return route.fallback();
+    if (commit)
+      expect(
+        (await meeting.call(pathname, "POST", route.request().postDataJSON()))
+          .status,
+      ).toBe(200);
+    await route.fulfill({ status: 503, json: { detail: "No reply" } });
   });
-  return ()=>calls;
+  return () => calls;
 }
-test('saving language can recover without a tool error',async({page},info)=>{
-  const guide=page.locator('.intro-guide');
-  const calls=await failOnce(page,'language');
-  const confirm=guide.getByRole('button',{name:'继续',exact:true});
-  await confirm.click();
-  await expect(guide.getByRole('alert')).toBeVisible();
-  await page.screenshot({path:info.outputPath('language-error.png')});
-  await expect(guide.getByRole('alert')).toContainText('进度');
-  await expect(guide.getByRole('button',{name:'重试'})).toHaveCount(0);
-  await confirm.click();
-  await expect(guide).toHaveAttribute('data-step','tab-models');
-  expect(calls()).toBe(2);
-  await expect(guide.getByRole('alert')).toHaveCount(0);
-});
-test('a missing language receipt advances once',async({page},info)=>{
-  const calls=await failOnce(page,'language',true);
-  const guide=page.locator('.intro-guide');
-  await guide.getByRole('button',{name:'继续',exact:true}).click();
-  await expect(guide).toHaveAttribute('data-step','tab-models');
-  await page.screenshot({path:info.outputPath('late-receipt.png')});
-  await expect(guide.getByRole('alert')).toHaveCount(0);
+for (const lang of ["zh", "en", "ja"] as const) {
+  const copy = { zh, en, ja }[lang];
+  test(`saving language in ${lang} can recover without a tool error`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    const guide = page.locator(".intro-guide");
+    if (lang !== "zh") {
+      await page.locator("[data-intro=language] .sel-face").click();
+      await page
+        .getByRole("option", { name: copy.settings.langs[lang], exact: true })
+        .click();
+    }
+    const calls = await failOnce(page, "language");
+    const confirm = guide.getByRole("button", {
+      name: copy.intro.continue,
+      exact: true,
+    });
+    await confirm.click();
+    await expect(guide.getByRole("alert")).toHaveText(copy.intro.saveError);
+    await expect(guide.getByRole("button")).toHaveCount(1);
+    await expect(guide).toBeInViewport({ ratio: 1 });
+    await expect(confirm).toBeInViewport({ ratio: 1 });
+    await page.screenshot({
+      path: info.outputPath("language-error-" + lang + ".png"),
+    });
+    await confirm.click();
+    await expect(guide).toHaveAttribute("data-step", "tab-models");
+    expect(calls()).toBe(2);
+    await expect(guide.getByRole("alert")).toHaveCount(0);
+  });
+}
+test("a missing language receipt advances once", async ({ page }, info) => {
+  const calls = await failOnce(page, "language", true);
+  const guide = page.locator(".intro-guide");
+  await guide.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(guide).toHaveAttribute("data-step", "tab-models");
+  await page.screenshot({ path: info.outputPath("late-receipt.png") });
+  await expect(guide.getByRole("alert")).toHaveCount(0);
   expect(calls()).toBe(1);
 });
 
-async function configure(page:Page) {
-  const guide=page.locator('.intro-guide');
-  await guide.getByRole('button',{name:'继续',exact:true}).click();
-  await page.locator('[data-intro=tab-models]').click();
-  const model=page.locator('[data-intro=llm]');
-  await model.locator('input').nth(0).fill('https://preview.test');
-  await model.locator('input').nth(2).fill('test');
-  await model.getByRole('button',{name:'测试',exact:true}).click();
-  await expect(guide).toHaveAttribute('data-step','tts');
+async function configure(page: Page) {
+  const guide = page.locator(".intro-guide");
+  await guide.getByRole("button", { name: "继续", exact: true }).click();
+  await page.locator("[data-intro=tab-models]").click();
+  const model = page.locator("[data-intro=llm]");
+  await model.locator("input").nth(0).fill("https://preview.test");
+  await model.locator("input").nth(2).fill("test");
+  await model.getByRole("button", { name: "测试", exact: true }).click();
+  await expect(guide).toHaveAttribute("data-step", "tts");
 }
-test('a lost model receipt must not make the next Boot recheck an empty address',async({page})=>{
-  const checks=await failOnce(page,'verify',true);
+test("a lost model receipt must not make the next Boot recheck an empty address", async ({
+  page,
+}) => {
+  const checks = await failOnce(page, "verify", true);
   await configure(page);
-  await page.locator('.intro-guide').getByRole('button',{name:'暂时跳过'}).click();
-  await page.locator('[data-intro=settings-back]').click();
-  await page.locator('[data-intro=boot]').click();
-  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await page
+    .locator(".intro-guide")
+    .getByRole("button", { name: "暂时跳过" })
+    .click();
+  await page.locator("[data-intro=settings-back]").click();
+  await page.locator("[data-intro=boot]").click();
+  await expect(page.locator(".subtitle")).toHaveText("我该怎么称呼你呀？");
   expect(checks()).toBe(2);
 });
-test('voice probes, progress writes and reads recover with one action each',async({page},info)=>{
+test("a disconnected first Boot reports the connection problem once", async ({
+  page,
+}) => {
   await configure(page);
-  const guide=page.locator('.intro-guide');
-  const skip=guide.getByRole('button',{name:'暂时跳过',exact:true});
-  const calls=await failOnce(page,'tts');
-  await guide.getByRole('button',{name:'继续',exact:true}).click();
-  await expect(guide.getByRole('alert')).toContainText('语音');
-  await skip.click();
-  await expect(guide.getByRole('alert')).toHaveCount(1);
-  await expect(guide.getByRole('alert')).toContainText('进度');
-  await page.screenshot({path:info.outputPath('tts-error.png')});
-  await skip.click();
-  await expect(guide).toHaveAttribute('data-step','settings-back');
-  expect(calls()).toBe(2);
-  let offline=true;
-  await page.route('**/api/intro',route=>offline?route.fulfill({status:503}):route.fallback());
-  await expect(guide.getByRole('alert')).toContainText('读不到');
-  await expect(guide.getByRole('button')).toHaveCount(1);
-  offline=false;
-  await guide.getByRole('button',{name:'重试'}).click();
-  await expect(guide.getByRole('alert')).toHaveCount(0);
-  await expect(guide).toContainText('返回标题');
+  const guide = page.locator(".intro-guide");
+  await guide.getByRole("button", { name: zh.intro.skip }).click();
+  await page.locator("[data-intro=settings-back]").click();
+  const calls = await failOnce(page, "verify");
+  const boot = page.locator("[data-intro=boot]");
+  await boot.click();
+  await expect(guide.getByRole("alert")).toHaveText(zh.config.unreachable);
+  await expect(page.locator(".title-boot-error")).toHaveCount(0);
+  await expect(boot).toBeEnabled();
+  await boot.click();
+  await expect(page.locator(".subtitle")).toHaveText("我该怎么称呼你呀？");
   expect(calls()).toBe(2);
 });
-test('a pin, nickname receipt and closing handshake can fail independently',async({page},info)=>{
+test("voice probes, progress writes and reads recover with one action each", async ({
+  page,
+}, info) => {
+  await configure(page);
+  const guide = page.locator(".intro-guide");
+  const skip = guide.getByRole("button", { name: "暂时跳过", exact: true });
+  const calls = await failOnce(page, "tts");
+  await guide.getByRole("button", { name: "继续", exact: true }).click();
+  await expect(guide.getByRole("alert")).toContainText("语音");
+  await skip.click();
+  await expect(guide.getByRole("alert")).toHaveCount(1);
+  await expect(guide.getByRole("alert")).toContainText("进度");
+  await page.screenshot({ path: info.outputPath("tts-error.png") });
+  await skip.click();
+  await expect(guide).toHaveAttribute("data-step", "settings-back");
+  expect(calls()).toBe(2);
+  let reads = 0;
+  await page.route("**/api/intro", (route) => {
+    reads++;
+    return route.fulfill({ status: 503 });
+  });
+  await expect(guide.getByRole("alert")).toContainText("读不到");
+  await expect(guide.getByRole("button")).toHaveCount(1);
+  const retry = guide.getByRole("button", { name: zh.meeting.retry });
+  const before = reads;
+  await retry.click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await page.unroute("**/api/intro");
+  await expect(guide.getByRole("alert")).toHaveCount(0);
+  await expect(guide).toContainText("返回标题");
+  expect(calls()).toBe(2);
+});
+test("a pin, nickname receipt and closing handshake can fail independently", async ({
+  page,
+}, info) => {
   test.setTimeout(130_000);
   await configure(page);
-  const guide=page.locator('.intro-guide');
-  await guide.getByRole('button',{name:'暂时跳过'}).click();
-  await page.locator('[data-intro=settings-back]').click();
-  await page.locator('[data-intro=boot]').click();
-  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
-  const field=page.locator('.input-row input');
-  await field.fill('叫我小星');
-  await field.press('Enter');
-  await expect(guide).toHaveAttribute('data-step','chat-settings');
-  await page.locator('[data-intro=chat-settings]').click();
-  await page.locator('[data-intro=tab-data]').click();
-  const pin=page.locator('[data-intro=name-pin]');
-  const next=guide.getByRole('button',{name:'继续',exact:true});
-  const receipt=await failOnce(page,'memory');
-  await page.route('**/api/memories/*',route=>route.fulfill({status:503}),{times:1});
+  const guide = page.locator(".intro-guide");
+  await guide.getByRole("button", { name: "暂时跳过" }).click();
+  await page.locator("[data-intro=settings-back]").click();
+  await page.locator("[data-intro=boot]").click();
+  await expect(page.locator(".subtitle")).toHaveText("我该怎么称呼你呀？");
+  const field = page.locator(".input-row input");
+  await field.fill("叫我小星");
+  await field.press("Enter");
+  await expect(guide).toHaveAttribute("data-step", "chat-settings");
+  await page.locator("[data-intro=chat-settings]").click();
+  await page.locator("[data-intro=tab-data]").click();
+  const pin = page.locator("[data-intro=name-pin]");
+  const next = guide.getByRole("button", { name: "继续", exact: true });
+  const receipt = await failOnce(page, "memory");
+  await page.route(
+    "**/api/memories/*",
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
   await pin.click();
   await expect(pin).toBeEnabled();
-  await expect(guide.getByRole('alert')).toContainText('图钉');
-  await page.screenshot({path:info.outputPath('pin-error.png')});
+  await expect(guide.getByRole("alert")).toContainText("图钉");
+  await page.screenshot({ path: info.outputPath("pin-error.png") });
   await expect(next).toBeDisabled();
-  let offline=false;
-  let writes=0;
-  await page.route('**/api/memories',route=>offline?route.fulfill({status:503}):route.fallback());
-  await page.route('**/api/memories/*',async route=>{
+  let offline = false;
+  let writes = 0;
+  await page.route("**/api/memories", (route) =>
+    offline ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  await page.route("**/api/memories/*", async (route) => {
     ++writes;
-    const request=route.request();
-    const saved=await meeting.call(new URL(request.url()).pathname,'PATCH',request.postDataJSON());
+    const request = route.request();
+    const saved = await meeting.call(
+      new URL(request.url()).pathname,
+      "PATCH",
+      request.postDataJSON(),
+    );
     expect(saved.status).toBe(200);
-    offline=true;
-    await route.fulfill({status:503});
+    offline = true;
+    await route.fulfill({ status: 503 });
   });
   await pin.click();
-  const reload=page.locator('[data-intro=name-reload]');
-  await expect(guide).toHaveAttribute('data-step','name-reload');
-  await expect(guide).toHaveAttribute('data-ready','true');
+  const reload = page.locator("[data-intro=name-reload]");
+  await expect(guide).toHaveAttribute("data-step", "name-reload");
+  await expect(guide).toHaveAttribute("data-ready", "true");
   await expect(pin).toHaveCount(0);
-  await expect(guide).not.toContainText('图钉');
-  const recovery=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/memories');
+  await expect(guide).not.toContainText("图钉");
+  const recovery = page.waitForRequest(
+    (r) => new URL(r.url()).pathname === "/api/memories",
+  );
   await reload.click();
   await recovery;
-  offline=false;
-  await expect(guide).toHaveAttribute('data-step','name-pin');
-  await expect(pin).toHaveAttribute('aria-pressed','true');
-  await expect(guide.getByRole('alert')).toHaveCount(0);
+  offline = false;
+  await expect(guide).toHaveAttribute("data-step", "name-pin");
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await expect(guide.getByRole("alert")).toHaveCount(0);
   expect(writes).toBe(1);
   await next.click();
-  await expect(guide.getByRole('alert')).toContainText('进度');
-  await expect(pin).toHaveAttribute('aria-pressed','true');
+  await expect(guide.getByRole("alert")).toContainText("进度");
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
   await next.click();
-  await expect(guide).toHaveAttribute('data-step','settings-back');
+  await expect(guide).toHaveAttribute("data-step", "settings-back");
   expect(receipt()).toBe(2);
-  const finish=await failOnce(page,'finish');
-  await page.locator('[data-intro=settings-back]').click();
-  await expect(guide.getByRole('alert')).toContainText('初次见面');
-  await page.waitForResponse(r=>new URL(r.url()).pathname==='/api/intro');
+  const finish = await failOnce(page, "finish");
+  await page.locator("[data-intro=settings-back]").click();
+  await expect(guide.getByRole("alert")).toContainText("初次见面");
+  await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/intro");
   expect(finish()).toBe(1);
-  await page.screenshot({path:info.outputPath('finish-error.png')});
-  await guide.getByRole('button',{name:'重试'}).click();
-  await expect(guide).toHaveAttribute('data-step','celebration');
+  await page.screenshot({ path: info.outputPath("finish-error.png") });
+  await guide.getByRole("button", { name: "重试" }).click();
+  await expect(guide).toHaveAttribute("data-step", "celebration");
   expect(finish()).toBe(2);
-  const confirm=await failOnce(page,'acknowledge');
-  await guide.getByRole('button',{name:'好的'}).click();
-  await expect(guide.getByRole('alert')).toContainText('进度');
-  await expect(guide.getByRole('button')).toHaveCount(1);
-  await guide.getByRole('button',{name:'好的'}).click();
+  const confirm = await failOnce(page, "acknowledge");
+  await guide.getByRole("button", { name: "好的" }).click();
+  await expect(guide.getByRole("alert")).toContainText("进度");
+  await expect(guide.getByRole("button")).toHaveCount(1);
+  await guide.getByRole("button", { name: "好的" }).click();
   await expect(guide).toHaveCount(0);
   expect(confirm()).toBe(2);
-  expect(JSON.parse((await meeting.call('/api/memories')).body)).toMatchObject([{content:expect.stringContaining('小星'),pinned:true}]);
+  expect(JSON.parse((await meeting.call("/api/memories")).body)).toMatchObject([
+    { content: expect.stringContaining("小星"), pinned: true },
+  ]);
 });

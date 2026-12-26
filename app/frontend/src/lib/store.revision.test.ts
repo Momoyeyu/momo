@@ -52,6 +52,16 @@ async function editor(initial?: StateSnapshot, oldCache?: object) {
   return { store, storage, announce: (revision: number) => event({ revision }) };
 }
 
+it("a stale setup read cannot replace a newer settings revision", async () => {
+  const { store } = await editor(snapshot(8, {lang:"en"}));
+  vi.mocked(fetchState).mockResolvedValueOnce(snapshot(7, {lang:"ja"}));
+  expect(await store.refreshSettings(new AbortController().signal)).toBe(false);
+  expect(store.getSettings().general.lang).toBe("en");
+  vi.mocked(fetchState).mockResolvedValueOnce(snapshot(9, {lang:"ja"}));
+  expect(await store.refreshSettings()).toBe(true);
+  expect(store.getSettings().general.lang).toBe("ja");
+});
+
 it("coalesces slider changes, writes only edited fields and ignores the acknowledgment echo", async () => {
   const current = snapshot(12);
   current.state.settings.extensions = [extension("installed")];

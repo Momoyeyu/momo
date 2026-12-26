@@ -102,6 +102,9 @@ function accept(snapshot: StateSnapshot) {
 
 async function refresh(signal?: AbortSignal): Promise<boolean> {
   const snapshot = await fetchState(signal ?? AbortSignal.timeout(5000));
+  // A superseded guide read can finish after another window saved a model.
+  if (signal?.aborted) return false;
+  if (signal && revision !== null && snapshot?.revision != null && snapshot.revision < revision) return false;
   if (!snapshot || (revision !== null && snapshot.revision === null)) {
     needsRefresh = true;
     return false;
