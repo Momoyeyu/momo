@@ -110,6 +110,9 @@ async function refresh(signal?: AbortSignal): Promise<boolean> {
   return true;
 }
 
+// A lost setup receipt can leave the renderer behind the committed profile.
+export { refresh as refreshSettings };
+
 /** A local acknowledgment only clears the values that were actually submitted. */
 function acknowledge(snapshot: PersistedState) {
   committed = snapshot;

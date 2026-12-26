@@ -1,18 +1,16 @@
 import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {ambient} from '../audio/ambient';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {useIntro,refreshIntro,confirmIntroLanguage,finishIntro,completeIntroTts,confirmIntroMemory,acknowledgeIntro} from '../services/introClient';
+import {useIntro,refreshIntro,confirmIntroLanguage,finishIntro,completeIntroTts,skipIntroTts,confirmIntroMemory,acknowledgeIntro} from '../services/introClient';
 import {navigate,useRoute} from '../router';
 import {getChatEngine} from '../chat/engineInstance';
 import {leaveMeeting,meetingSnapshot,subscribeMeeting} from '../services/meetingClient';
 import {useT} from '../i18n';
 import Button from '../ui/Button';
-import {probeTts} from '../services/probe';
-import {getState,pausePersistence} from '../lib/store';
 import '../styles/intro.css';
 
 type Rect={x:number;y:number;width:number;height:number};
-type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;noGreeting?:boolean};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;noGreeting?:boolean};
 
 // A first-run guide restricts navigation, but leaving the app remains available.
 function quitTicket(target: HTMLElement | null) {
@@ -26,10 +24,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const [models,setModels]=useState(false);
  const [dataTab,setDataTab]=useState(false);
  const [retryNote,setRetryNote]=useState(false);
- const [ttsError,setTtsError]=useState(false);
- const [ttsBusy,setTtsBusy]=useState(false);
  const panel=useRef<HTMLDivElement>(null),target=useRef<HTMLElement|null>(null);
- const finishing=useRef(false);
  const lastGuide=useRef<{box:Box;message:string;anchor:string;confirm:boolean}|null>(null);
  useLayoutEffect(()=>{if(box&&message)lastGuide.current={box,message,anchor,confirm};});
  const phase=intro.data?.phase;
@@ -69,10 +64,14 @@ export default function IntroGuide({ready}:{ready:boolean}){
  }
  useEffect(()=>{
    if(!restricted)return;
+   if(intro.busy)return;
    let stopped=false;
-   const poll=async()=>{if(!intro.busy)await refreshIntro();};
-   const timer=setInterval(()=>{if(!stopped)void poll();},1000);
-   return()=>{stopped=true;clearInterval(timer);};
+   const poll=async()=>{
+     await refreshIntro();
+     if(!stopped)timer=setTimeout(poll,1000);
+   };
+   let timer=setTimeout(poll,1000);
+   return()=>{stopped=true;clearTimeout(timer);};
  },[restricted,intro.busy]);
  useEffect(()=>{
    if(!phase||!restricted)return;
@@ -110,6 +109,8 @@ export default function IntroGuide({ready}:{ready:boolean}){
        // Read the confirmed state of the highlighted note, even after a reload.
        // Keep the instruction and Continue button in the same render.
        next.namePinned=el.getAttribute('aria-pressed')==='true';
+       next.pinPending=el.hasAttribute('disabled');
+       next.pinFailed=el.hasAttribute('data-pin-error');
        const card=el.closest('[data-intro-memory]')?.getBoundingClientRect();
        if(card)next.dialog={x:card.x-stage.x-4,y:card.y-stage.y-4,width:card.width+8,height:card.height+8};
      }
@@ -143,21 +144,27 @@ export default function IntroGuide({ready}:{ready:boolean}){
    return()=>{for(const [el,inert]of changed){el.inert=inert;delete el.dataset.introInert;}document.removeEventListener('focusin',focus,true);document.removeEventListener('keydown',key,true);document.removeEventListener('click',click,true);};
  },[ready,restricted,anchor,route,!!box]);
  useEffect(()=>{
-   if(!ready||phase!=='return_title'||route!=='title'||intro.busy||finishing.current)return;
+   if(!ready||phase!=='return_title'||route!=='title'||intro.busy||intro.readFailed||intro.error)return;
    let cancelled=false;
-   const timer=setTimeout(()=>{
+   const finishOnTitle=()=>{
      const title=document.querySelector('.page-wrap:not([aria-hidden]) .title-screen');
-     if(!title||title.closest('.is-front,.is-leaving'))return;
-     finishing.current=true;
-     void leaveMeeting(getChatEngine().finishMeeting()).then(()=>cancelled?undefined:finishIntro()).catch(()=>{}).finally(()=>{finishing.current=false;});
-   },800);
+     if(!title||title.closest('.is-front,.is-leaving')){
+       timer=setTimeout(finishOnTitle,120);
+       return;
+     }
+     void leaveMeeting(getChatEngine().finishMeeting()).then(()=>cancelled?undefined:finishIntro()).catch(()=>{});
+   };
+   // Progress polls must not restart this delay or replay a failed write.
+   let timer=setTimeout(finishOnTitle,800);
    return()=>{cancelled=true;clearTimeout(timer);};
- },[ready,phase,route,intro.busy,intro.data]);
+ },[ready,phase,route,intro.busy,intro.error,intro.readFailed]);
  if(!ready||!restricted)return null;
- const continueTts=async()=>{setTtsBusy(true);setTtsError(false);const resume=await pausePersistence();try{const result=await probeTts(getState().settings.tts);if(!result.ok){setTtsError(true);return;}await completeIntroTts();}finally{resume();setTtsBusy(false);}};
- const shown=phase==='celebration'?{box:box??lastGuide.current?.box,message:'celebrate',anchor:'celebration',confirm:false}:box?{box,message,anchor,confirm}:lastGuide.current;
+ const onReturn=phase==='return_title'&&route==='title';
+ const shown=onReturn?null:phase==='celebration'?{box:box??lastGuide.current?.box,message:'celebrate',anchor:'celebration',confirm:false}:box?{box,message,anchor,confirm}:lastGuide.current;
  const placement=shown?.box;
  const displayedAnchor=shown?.anchor??anchor;
+ const pinFailed=displayedAnchor==='name-pin' && box?.pinFailed;
+ const errorText=intro.error==='voice'?'intro.ttsError':intro.error==='model'?'intro.error':'intro.saveError';
  let style:React.CSSProperties={left:'50%',top:'40%',transform:'translateX(-50%)'};
  if(placement){
    const rightSpace=placement.stageWidth-placement.x-placement.width-32;
@@ -191,16 +198,26 @@ export default function IntroGuide({ready}:{ready:boolean}){
      {displayedAnchor==='llm'&&<UiButton variant="bare" className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></UiButton>}
      {displayedAnchor==='llm'&&helpOpen&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
 
-     <p>
-       {t(!phase||intro.failed?'intro.loading':`intro.${shown?.message||message||'loading'}`)}
-       {displayedAnchor==='name-pin'&&!intro.failed&&<><br/>{t('intro.pinHelp')}</>}
-     </p>
-     {displayedAnchor==='tts'&&<><Button size="sm" disabled={intro.busy||ttsBusy||!box} onClick={()=>void continueTts().catch(()=>setTtsError(true))}>{t('intro.continue')}</Button><Button size="sm" variant="ghost" disabled={intro.busy||ttsBusy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>{ttsError&&<p role="alert">{t('intro.ttsError')}</p>}</>}
-     {displayedAnchor==='name-pin'&&<Button size="sm" disabled={intro.busy||!box?.namePinned} onClick={()=>void confirmIntroMemory().catch(()=>{})}>{t('intro.continue')}</Button>}
-     {phase==='celebration'&&<Button size="sm" disabled={intro.busy} onClick={()=>void acknowledgeIntro().catch(()=>{})}>{t('intro.confirm')}</Button>}
-     {intro.error&&<p role="alert" className="intro-error">{t('intro.error')}</p>}
-     {shown?.confirm&&<Button size="sm" disabled={intro.busy||!box} onClick={()=>void confirmIntroLanguage().catch(()=>{})}>{t(intro.busy?'intro.checking':'intro.continue')}</Button>}
-     {(!phase||intro.failed||intro.error)&&<Button size="sm" variant="ghost" disabled={intro.busy} onClick={()=>void refreshIntro()}>{t('meeting.retry')}</Button>}
+     {intro.readFailed ? <>
+       <p role="alert" className="intro-error">{t('intro.readError')}</p>
+       <Button size="sm" disabled={intro.busy} onClick={()=>void refreshIntro()}>{t('meeting.retry')}</Button>
+     </> : onReturn && intro.error==='finish' ? <>
+       <p role="alert" className="intro-error">{t('intro.finishError')}</p>
+       <Button size="sm" disabled={intro.busy} onClick={()=>void finishIntro().catch(()=>{})}>{t('meeting.retry')}</Button>
+     </> : <>
+       <p>
+         {pinFailed?<span role="alert" className="intro-error">{t('intro.pinError')}</span>:t(`intro.${shown?.message||message||'loading'}`)}
+         {displayedAnchor==='name-pin'&&<><br/>{t('intro.pinHelp')}</>}
+       </p>
+       {!pinFailed&&intro.error&&<p role="alert" className="intro-error">{t(errorText)}</p>}
+       {displayedAnchor==='tts'&&<>
+         <Button size="sm" disabled={intro.busy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.continue')}</Button>
+         <Button size="sm" variant="ghost" disabled={intro.busy||!box} onClick={()=>void skipIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>
+       </>}
+       {displayedAnchor==='name-pin'&&<Button size="sm" disabled={intro.busy||!box?.namePinned||box.pinPending} onClick={()=>void confirmIntroMemory().catch(()=>{})}>{t('intro.continue')}</Button>}
+       {phase==='celebration'&&<Button size="sm" disabled={intro.busy} onClick={()=>void acknowledgeIntro().catch(()=>{})}>{t('intro.confirm')}</Button>}
+       {shown?.confirm&&<Button size="sm" disabled={intro.busy||!box} onClick={()=>void confirmIntroLanguage().catch(()=>{})}>{t(intro.busy?'intro.checking':'intro.continue')}</Button>}
+     </>}
    </div>
  </div>;
 }

@@ -47,6 +47,7 @@ export default function MemoryPanel() {
   const search = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
+  const [failedPin, setFailedPin] = useState<Pick<Memory, "id" | "pinned"> | null>(null);
   const locked = useRef(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -131,7 +132,15 @@ export default function MemoryPanel() {
   });
 
   const togglePin = (item: Memory) => save(async () => {
-    await apiSetPinned(item.id, !item.pinned);
+    setFailedPin(null);
+    try {
+      await apiSetPinned(item.id, !item.pinned);
+    } catch (error) {
+      if (item.id !== guidedName) throw error;
+      // The guide hides the general error banner. Re-read the pin before
+      // asking for another click in case only the receipt was lost.
+      setFailedPin({id: item.id, pinned: item.pinned});
+    }
     await refreshIntro();
   });
 
@@ -152,6 +161,7 @@ export default function MemoryPanel() {
           aria-description={m.id === guidedName ? m.content : undefined}
           data-tip={m.id === guidedName ? undefined : t("memory.pinTip")}
           data-intro={m.id===guidedName?"name-pin":undefined}
+          data-pin-error={m.id===guidedName && failedPin?.id===m.id && failedPin.pinned===m.pinned && !pending ? true : undefined}
           disabled={pending || !!editingId}
           aria-pressed={m.pinned}
           className={`mem-pinicon${m.pinned ? " on" : ""}`}
@@ -226,7 +236,7 @@ export default function MemoryPanel() {
       </div>
       <div className="col-grow" aria-busy={pending || status === "loading"}>
         {writeError && !adding && !editingId && <p className="memory-error" role="alert">{writeError}</p>}
-        {(guidedName ? !shown.length && status !== "loading" : status === "failed")
+        {(status === "failed" || (guidedName && !shown.length && status === "ready"))
           ? <BlankPage kind="error" title={t("memory.readFailed")}
               action={<Button size="sm" variant="ghost" data-intro={guidedName ? "name-reload" : undefined}
                 onClick={() => {
@@ -238,7 +248,7 @@ export default function MemoryPanel() {
             ? <BlankPage kind="search" title={t("memory.empty")}
                 action={<Button size="sm" variant="ghost" onClick={resetSearch}>{t("common.clearSearch")}</Button>}/>
             : <BlankPage kind="memory" title={t("memory.first")}>{t("memory.firstHint")}</BlankPage>)}
-        {shownSlice.map(memCard)}
+        {!(guidedName && status === "failed") && shownSlice.map(memCard)}
       </div>
       {pg.pages > 1 && <div className="list-foot" inert={!!editingId}>
         <Pager page={pg.page} pages={pg.pages} onChange={setPage} />
