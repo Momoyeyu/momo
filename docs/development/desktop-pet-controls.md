@@ -83,6 +83,19 @@ node scripts/browser-e2e.mjs --spec e2e/46-desktop-pet.spec.ts --spec e2e/78-voi
 
 在 macOS 上，用自备短合成 WAV 文件设置 `MOMO_BARGE_IN_WAV`，再运行最后一项里的语音用例。台词为「等一下，先不要点击，告诉我在哪里。」。测试把信号送入真实采集和识别路径，拦截聊天请求，不执行目标动作。分别记录音频起点、识别就绪、起音事件、发出停止请求和最终转录，禁止把起音到请求的局部耗时当成端到端延迟。
 
+### 播放与收音并行
+
+用两段合成语音复验。第一段是上一节的改口台词，开头含 250 毫秒静音。第二段是约 7 秒的英文播报，使用 48 kHz、单声道、16 位小端 PCM。测试把实际播放器的输出经延迟和衰减送入合成麦克风，同时使用内置 VAD 和 ASR，不访问物理设备。模型回答与 TTS 服务响应使用固定夹具。需要包含回声消除的语音实现。
+
+```sh
+export MOMO_BARGE_IN_WAV=/path/to/correction.wav MOMO_ECHO_PCM=/path/to/announcement.pcm
+node scripts/browser-e2e.mjs --spec e2e/78-voice-interrupt.spec.ts --spec e2e/voice-loopback.spec.ts
+MOMO_TEST_ECHO_DELAY=64 MOMO_TEST_ECHO_GAIN=0.7 MOMO_TEST_PLAYER_GAIN=0.12 \
+  node scripts/browser-e2e.mjs --spec e2e/voice-loopback.spec.ts
+```
+
+默认回声延迟 128 毫秒，回声和玩家增益分别为 0.58、0.18。每档检查三种情况。纯回声应播完且不触发停止。玩家说话后应只触发一次起音，先清除播放队列，转录保留「不要点击」。中途关闭麦克风并重新打开后，应没有残留文字提交。日志中的 `clear` 指向发给音频处理器的命令，不能用来推算物理扬声器停声时刻。
+
 ## 实测与设计依据
 
 在本机 macOS 的隔离 AppKit 测试窗对同一状态交替运行 30 对读操作，排除预热对。签名助手、真实插件宿主和授权检查均参与。分位数使用最近秩。中位耗时从 393.36 毫秒降到 127.17 毫秒，P95 从 721.17 毫秒降到 220.67 毫秒。窗口概览的 PNG 为 28657 字节，局部变化为 14083 字节，静止为 0 字节。
