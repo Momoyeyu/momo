@@ -18,6 +18,8 @@ Your chat provider processes what you send to momo. Check its terms and pricing 
 
 You can pick up the conversation after visiting Settings or History. Going back to the title screen ends the current activity. **Quit** saves pending settings and closes the game and the background processes it started. You can quit during setup too.
 
+On Windows, press **F11** in the main window to enter or leave full screen. To switch to desktop pet mode, leave full screen and restore the window if it’s maximized.
+
 ## Change her look
 
 The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories, voice and framing stay the same.
