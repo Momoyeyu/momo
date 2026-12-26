@@ -13,6 +13,42 @@ import {
 import path from "node:path";
 import { tmpdir } from "node:os";
 import resources from "../packaging/resources.cjs";
+import { publishRenderer } from "../packaging/renderer.mjs";
+
+test("parallel staging preserves each complete renderer and never publishes failed input", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momo-renderer-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stage = async (html: string, guide = true) => {
+    const work = await mkdtemp(path.join(root, ".build-"));
+    const content = path.join(work, "bundle");
+    await mkdir(content);
+    await writeFile(path.join(content, "index.html"), html);
+    if (guide)
+      await writeFile(path.join(content, "permission-guide.html"), "guide");
+    return publishRenderer(root, work);
+  };
+  const current = () => readFile(path.join(root, "current", "id"), "utf8");
+  const original = await stage("one");
+  assert.equal(await stage("one"), original);
+  const [next, same] = await Promise.all([stage("two"), stage("two")]);
+  assert.equal(next, same);
+  assert.notEqual(next, original);
+  await assert.rejects(stage("bad", false), /Incomplete desktop renderer/);
+  assert.equal(await current(), next);
+  for (const [id, page] of [
+    [original, "one"],
+    [next, "two"],
+  ]) {
+    assert.equal(
+      await readFile(path.join(root, id, "index.html"), "utf8"),
+      page,
+    );
+    assert.equal(
+      await readFile(path.join(root, id, "permission-guide.html"), "utf8"),
+      "guide",
+    );
+  }
+});
 
 const {
   copyModels,

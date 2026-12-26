@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node scripts/stage-ui.mjs && cargo run --locked -p momo-desktop --features custom-protocol",
     "build:shell": "node scripts/stage-ui.mjs && cargo build --locked -p momo-desktop --features custom-protocol",
-    "typecheck": "cargo check --workspace --locked --features custom-protocol",
+    "typecheck": "node scripts/stage-ui.mjs && cargo check --workspace --locked --features custom-protocol",
     "check:architecture": "node scripts/check-architecture.mjs",
     "test:shell": "node --test desktop/test/*.test.ts && node scripts/stage-ui.mjs && cargo test --locked --workspace --features custom-protocol",
     "build:backend": "node scripts/python.mjs freeze-backend.py",

@@ -12,6 +12,7 @@ name = "momo"
 path = "src/main.rs"
 
 [build-dependencies]
+serde_json.workspace = true
 tauri-build = { version = "2.8", features = [] }
 
 [target.'cfg(target_os = "macos")'.build-dependencies]

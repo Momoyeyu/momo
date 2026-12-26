@@ -37,9 +37,7 @@ def compress_clip(original: Path, encoded: Path) -> None:
     verify_samples(original, encoded)
 
 
-def stage_audio(build_path: Path) -> None:
-    source = Path(__file__).resolve().parents[1] / "frontend/dist/audio"
-    destination = build_path / "frontend/dist/audio"
+def stage_audio(source: Path, destination: Path) -> None:
     manifest = json.loads((destination / "manifest.json").read_bytes())
     for clip in manifest["music"].values():
         name = clip["file"]
@@ -57,4 +55,4 @@ def stage_audio(build_path: Path) -> None:
 
 
 if __name__ == "__main__":
-    stage_audio(Path(sys.argv[1]))
+    stage_audio(Path(sys.argv[1]) / "audio", Path(sys.argv[2]) / "audio")
