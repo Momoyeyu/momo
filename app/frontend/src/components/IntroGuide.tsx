@@ -10,7 +10,7 @@ import Button from '../ui/Button';
 import '../styles/intro.css';
 
 type Rect={x:number;y:number;width:number;height:number};
-type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;noGreeting?:boolean};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;greeting?:'shown'|'empty'};
 
 const errorMessages = {
  model:'intro.modelError',
@@ -70,7 +70,11 @@ export default function IntroGuide({ready}:{ready:boolean}){
    else if(!models){anchor='tab-models';message='models';}
    else{anchor='tts';message='tts';}
  }else if(phase==='memory'){
-   if(route==='chat'){anchor='chat-settings';message=box?.noGreeting?'nameSavedNoReply':'memorySettings';}
+   if(route==='chat'){
+     anchor='chat-settings';
+     if(!box?.greeting)message='nameSaved';
+     else message=box.greeting==='shown'?'memorySettings':'nameSavedNoReply';
+   }
    else if(route==='title'){anchor='settings';message='memorySettings';}
    else if(!dataTab){anchor='tab-data';message='memoryTab';}
    else if(retryNote){anchor='name-reload';message='reloadNote';}
@@ -85,6 +89,9 @@ export default function IntroGuide({ready}:{ready:boolean}){
    else if(route==='chat'){anchor='chat-back';message='finish';}
    else message='';
  }
+ // Saving the name and displaying the greeting finish independently. Keep
+ // the dialogue visible, but only point to Settings once it can be opened.
+ const targetReady=!!box&&(anchor!=='chat-settings'||!!box.greeting);
  useEffect(()=>{
    if(!restricted||intro.busy)return;
    let stopped=false;
@@ -115,7 +122,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
      setModels(!!document.querySelector('.page-wrap:not([aria-hidden]) [data-intro="tab-models"].active'));
      const stage=document.querySelector('.app-stage')?.getBoundingClientRect();
      const el=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
-     if(!stage||!el||el.closest('[inert]:not([data-intro-inert])')||(anchor==='chat-settings'&&!getChatEngine().replyTextShown || anchor==='chat-back'&&getChatEngine().status!=='idle')) {target.current=null;setBox(null);return;}
+     if(!stage||!el||el.closest('[inert]:not([data-intro-inert])')||(anchor==='chat-back'&&getChatEngine().status!=='idle')) {target.current=null;setBox(null);return;}
      const height=el.closest<HTMLElement>('.config-scroll')?.clientHeight??0;
      // A pin can be disabled while the receipt is in flight. Keep the whole
      // note in view even if the browser scrolls while restoring focus.
@@ -131,7 +138,10 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const next:Box={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height};
      const quit=quitTicket(el)?.getBoundingClientRect();
      if(quit)next.quit={x:quit.x-stage.x-2,y:quit.y-stage.y,width:quit.width+4,height:quit.height+2};
-     if(anchor==='chat-settings')next.noGreeting=!getChatEngine().display;
+     if(anchor==='chat-settings'){
+       const chat=getChatEngine();
+       if(chat.replyTextShown)next.greeting=chat.display?'shown':'empty';
+     }
      if(anchor==='name-pin'){
        // Read the confirmed state of the highlighted note, even after a reload.
        // Keep the instruction and Continue button in the same render.
@@ -154,7 +164,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  // An immediately clicked picker must not see the previous step's handlers.
  useLayoutEffect(()=>{
    if(!ready||!restricted)return;
-   const activeTarget=target.current;
+   const activeTarget=targetReady?target.current:null;
    const structuralTarget=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
    const quit=quitTicket(structuralTarget);
    const protectedNodes=[phase==='celebration'?null:structuralTarget,quit,panel.current].filter((el):el is HTMLElement=>!!el);
@@ -183,7 +193,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    const click=(e:MouseEvent)=>{if(!permits(e.target)){e.preventDefault();e.stopPropagation();}};
    document.addEventListener('focusin',focus,true);document.addEventListener('keydown',key,true);document.addEventListener('click',click,true);focus();
    return()=>{for(const [el,inert]of changed){el.inert=inert;delete el.dataset.introInert;}document.removeEventListener('focusin',focus,true);document.removeEventListener('keydown',key,true);document.removeEventListener('click',click,true);};
- },[ready,restricted,anchor,route,!!box]);
+ },[ready,restricted,anchor,route,targetReady]);
  useEffect(()=>{
    if(!ready||phase!=='return_title'||route!=='title'||intro.busy||intro.readFailed||intro.error)return;
    let cancelled=false;
@@ -231,7 +241,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
 
  if(phase==='celebration')style={left:'50%',top:'50%',transform:'translate(-50%,-50%)'};
  const rectangle=(r:Rect)=>`M${r.x} ${r.y} h${r.width} v${r.height} h-${r.width} Z`;
- let holes=box&&phase!=='celebration'?rectangle(box):'';
+ let holes=targetReady&&phase!=='celebration'?rectangle(box):'';
  if(box?.quit&&phase!=='celebration')holes+=rectangle(box.quit);
  if(box?.dialog){
    const d=box.dialog;
@@ -243,8 +253,8 @@ export default function IntroGuide({ready}:{ready:boolean}){
  }
  return <div className="intro-layer">
    <svg className="intro-shade" width="100%" height="100%" aria-hidden="true"><path fillRule="evenodd" d={box?`M0 0 H${box.stageWidth} V${box.stageHeight} H0 Z ${holes}`:'M0 0 H10000 V10000 H0 Z'}/></svg>
-   {box&&phase!=='celebration'&&<div className="intro-ring" style={{left:box.x,top:box.y,width:box.width,height:box.height}}/>}
-   <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}${inHeader?' intro-guide-banner':''}`} data-step={anchor} data-ready={!!box} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
+   {targetReady&&phase!=='celebration'&&<div className="intro-ring" style={{left:box.x,top:box.y,width:box.width,height:box.height}}/>}
+   <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}${inHeader?' intro-guide-banner':''}`} data-step={anchor} data-ready={targetReady} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
      {phase==='celebration'&&<div className="intro-fireworks" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{'--angle':`${i*137.5}deg`,'--delay':`${i%6*.12}s`,'--distance':`${65+i%5*22}px`} as React.CSSProperties}/>)}</div>}
      <span className="intro-guide-mark" aria-hidden="true">✦</span>
      {displayedAnchor==='llm'&&<UiButton variant="bare" className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></UiButton>}

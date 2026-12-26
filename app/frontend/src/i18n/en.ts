@@ -144,6 +144,7 @@ export const en: Dict = {
     tts: "For voice, enter the service URL and upload a clip. You can skip this.",
     skip: "Skip for now",
     ttsError: "Voice is unavailable. Check your settings or skip this step.",
+    nameSaved: "Name saved.",
     memorySettings: "Name saved. Take a look in Settings.",
     nameSavedNoReply: "No reply, but your nickname was saved. Open Settings to continue.",
     memoryTab: "Open Data to find the new memory.",
