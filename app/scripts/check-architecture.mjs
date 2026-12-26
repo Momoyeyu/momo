@@ -1,5 +1,6 @@
 /** Runtime imports must form a DAG. Erased type references still respect process boundaries. */
 import ts from "typescript";
+import { execFileSync } from "node:child_process";
 import { isBuiltin } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
@@ -253,15 +254,52 @@ export function checkArchitecture(root = app) {
   return { count: files.size, errors: [...errors] };
 }
 
+// Cargo already rejects cycles. Check the intended direction as well, including
+// optional features and platform-specific imports absent on the current host.
+export function rustBoundaries(packages) {
+  const layers = ["momo-sdk", "momo-runtime", "momo-desktop"];
+  const errors = [];
+  for (const { name, dependencies } of packages) {
+    const layer = layers.indexOf(name);
+    if (layer < 0 || name === "momo-desktop") continue;
+    for (const { name: dependency } of dependencies) {
+      if (
+        layers.indexOf(dependency) > layer ||
+        /^(?:tauri(?:-|$)|wry$|tao$)/.test(dependency)
+      )
+        errors.push(
+          name + " imports " + dependency + " across the desktop boundary",
+        );
+    }
+  }
+  return errors;
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const { count, errors } = checkArchitecture();
+  const { packages } = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["metadata", "--format-version", "1", "--locked", "--no-deps"],
+      {
+        cwd: app,
+        encoding: "utf8",
+      },
+    ),
+  );
+  errors.push(...rustBoundaries(packages));
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;
   } else {
-    console.log("Runtime modules checked:", count);
+    console.log(
+      "Runtime modules checked:",
+      count,
+      "Workspace crates:",
+      packages.length,
+    );
   }
 }

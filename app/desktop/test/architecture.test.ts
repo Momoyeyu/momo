@@ -9,7 +9,37 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { checkArchitecture } from "../../scripts/check-architecture.mjs";
+import {
+  checkArchitecture,
+  rustBoundaries,
+} from "../../scripts/check-architecture.mjs";
+
+test("the SDK stays standalone and the runtime does not import a window framework", () => {
+  const crate = (name: string, ...deps: string[]) => ({
+    name,
+    dependencies: deps.map((name) => ({ name })),
+  });
+  assert.deepEqual(
+    rustBoundaries([
+      crate("momo-sdk", "serde"),
+      crate("momo-runtime", "momo-sdk"),
+      crate("momo-desktop", "momo-runtime", "momo-sdk", "tauri"),
+    ]),
+    [],
+  );
+  const errors = rustBoundaries([
+    crate("momo-sdk", "momo-runtime", "tauri-build"),
+    crate("momo-runtime", "tauri-plugin-dialog", "wry"),
+    crate("momo-desktop", "momo-runtime"),
+  ]).join("\n");
+  for (const dependency of [
+    "momo-runtime",
+    "tauri-build",
+    "tauri-plugin-dialog",
+    "wry",
+  ])
+    assert.match(errors, new RegExp("imports " + dependency));
+});
 import inventory from "../packaging/runtime-files.cjs";
 
 function project(t: TestContext, files: Record<string, string>) {
