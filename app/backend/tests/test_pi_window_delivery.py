@@ -9,10 +9,10 @@ import pytest
 
 from app.api import chat
 from app.core import db, state
-from app.services import coordinator, pi_transport
+from app.services import checkpoint, coordinator, pi_transport
 from test_local_computer_attention import local, _window_call
 
-OWNER = {"clientId": "owner", "leaseId": "lease"}
+OWNER = {"clientId": "test-owner", "leaseId": "lease"}
 REQUEST = "请帮我操作测试窗口。"
 FOLLOW_UP = "只查一下刚才做了什么，不要再操作。"
 
@@ -36,6 +36,7 @@ def _status():
 @pytest.fixture
 def pi_window(local, monkeypatch):
     runtime, control, _, _, calls = local
+    runtime.owner.update(OWNER)
     control.stop()
     calls.clear()
     runtime.schema()
@@ -149,18 +150,22 @@ def test_window_release_preserves_final_reply_without_compacting_short_receipts(
     assert pi_window.control.target is None
 
 
-@pytest.mark.parametrize("action", ["set_checked", "type"])
+@pytest.mark.parametrize("boundary", ["bound", "set_checked", "type", "released"])
 @pytest.mark.parametrize("order", ["stop-first", "stream-first", "together"])
-def test_interrupt_after_input_before_first_sentence(pi_window, action, order):
-    """Interrupt between the actual effect and the first visible word. Do not replay it."""
+def test_interrupt_before_first_sentence(pi_window, boundary, order):
+    """A cancellation can arrive at any model boundary, including after release."""
     held, release = threading.Event(), threading.Event()
 
     def before_stop(step, previous):
         if step == 0:
+            if boundary == "bound":
+                return _command("computer_request", application="Test", permissions=["observe", "interact"])
             return _open()
-        if action == "set_checked" and step == 1:
+        if boundary in ("set_checked", "released") and step == 1:
             return _check(previous)
-        if action == "type":
+        if boundary == "released" and step == 2:
+            return _command("computer_release")
+        if boundary == "type":
             if step == 1:
                 return _status()
             if step == 2:
@@ -206,6 +211,13 @@ def test_interrupt_after_input_before_first_sentence(pi_window, action, order):
     assert asyncio.run(_answer(FOLLOW_UP)) == ["Read."]
     first, lookup = pi_window.requests[start:]
     assert "computer_action" not in first[0] | lookup[0] and not first[1]
+    assert pi_window.control.target is None and pi_window.stopped() == 1
+    assert not db.query("SELECT 1 FROM messages WHERE text LIKE '%Unseen late%'")
+    if boundary == "bound":
+        assert not pi_window.actions and "lastDesktopInput" not in lookup[1]
+        return
+    action = "type" if boundary == "type" else "set_checked"
+    assert pi_window.actions == [action]
     receipt = lookup[1]["lastDesktopInput"]
     assert set(receipt) <= {"action", "outcome", "checked", "notice"}
     assert receipt["action"] == action and "PRIVATE" not in str(receipt)
@@ -213,5 +225,71 @@ def test_interrupt_after_input_before_first_sentence(pi_window, action, order):
         assert receipt["outcome"] == "verified" and receipt["checked"] is True
     else:
         assert receipt["outcome"] == "unconfirmed" and "checked" not in receipt
-    assert pi_window.actions == [action] and pi_window.stopped() == 1
-    assert not db.query("SELECT 1 FROM messages WHERE text LIKE '%Unseen late%'")
+
+
+@pytest.mark.parametrize("released", [False, True])
+def test_interrupt_after_generation_during_presentation(pi_window, local, monkeypatch, released):
+    """Once the stream ends, the remaining interruption belongs to the displayed reply."""
+    from app.api import meeting
+
+    runtime = local[0]
+    monkeypatch.setattr(meeting, "runtime", runtime)
+
+    def script(step, previous):
+        if step == 0:
+            return _open()
+        if step == 1:
+            return _check(previous)
+        if released and step == 2:
+            return _command("computer_release")
+        return "Already checked the requested control."
+
+    async def generate():
+        response = chat.chat(chat.ChatIn(**OWNER, messageId="completed", text=REQUEST))
+        return [json.loads(s.removeprefix("data: ")) async for s in response.body_iterator]
+
+    pi_window.decide = script
+    events = asyncio.run(generate())
+    assert events[-1]["t"] == "done" and runtime.active is None
+    final = events[-1]
+    visible = "Already checked"
+    meeting.presentation(meeting.PresentationAckIn(**OWNER, runId=final["runId"], token=final["presentationToken"],
+                                                  generation=final["generation"], outcome="stopped", text=visible))
+    response = chat.interrupt(chat.InterruptIn(**OWNER, runId=final["runId"], generation=final["generation"],
+                                               user=REQUEST, assistant=visible))
+    assert int(response.headers["x-momo-generation"]) == final["generation"] + 1
+    pi_window.decide = lambda step, previous: _command("history_read") if step == 0 else "Read."
+    start = len(pi_window.requests)
+    assert asyncio.run(_answer(FOLLOW_UP)) == ["Read."]
+    first, lookup = pi_window.requests[start:]
+    assert "computer_action" not in first[0] | lookup[0]
+    assert pi_window.stopped() == 1 and not pi_window.control.target
+    assert pi_window.actions == ["set_checked"]
+    assert lookup[1]["lastDesktopInput"]["outcome"] == "verified"
+    assert lookup[1]["messages"][-1]["text"] == visible
+
+
+def test_stop_owns_only_the_latest_local_presentation(local):
+    runtime, control, _, _, calls = local
+    runtime.schema()
+    generation = checkpoint.generation()
+    client = {"client":"owner", "lease":"lease"}
+    with runtime.run("first", **client):
+        token = runtime.present("first", generation)
+    assert not runtime.owns_local_run("first")
+    assert runtime.can_interrupt_local_reply("first")
+    runtime.complete_presentation("owner", "lease", "first", token, generation, "stopped")
+    assert runtime.can_interrupt_local_reply("first")
+    with runtime.run("next", **client):
+        assert not runtime.can_interrupt_local_reply("first")
+        assert runtime.can_interrupt_local_reply("next")
+        runtime.present("next", generation)
+    assert not runtime.can_interrupt_local_reply("first")
+    control.interrupt_desktop("first")
+    assert not control.handed_back("first") and "native.stop" not in calls
+    assert runtime.can_interrupt_local_reply("next")
+    runtime.presentation["kind"] = "replay"
+    assert not runtime.can_interrupt_local_reply("next")
+    runtime.presentation.pop("kind")
+    runtime.owner["leaseId"] = "replacement"
+    assert not runtime.can_interrupt_local_reply("next")

@@ -791,6 +791,23 @@ class Coordinator:
                         and self._active_lease == self.owner["leaseId"]
                         and self.owner["expiresAt"] > time.monotonic())
 
+    def can_interrupt_local_reply(self, run_id: str | None) -> bool:
+        """A local reply can still own an input while its last words are on screen.
+
+        This check only permits stopping. It must never admit a tool call or
+        grant access to history once the inference ticket has been released.
+        """
+        with self.condition:
+            if self.active:
+                return self.owns_local_run(run_id)
+            lease = self.active_meeting_id()
+            if not run_id or not lease:
+                return False
+            items = (self.presentation,) if self.presentation else self.paused_presentations.values()
+            return any(item.get("runId") == run_id and item.get("kind") != "replay"
+                       and item.get("leaseId") == lease and item.get("clientId") == self.owner["clientId"]
+                       for item in items)
+
     def present(self, run_id, generation, *, display_run_id=None):
         if not self.started: return None
         with self.condition:

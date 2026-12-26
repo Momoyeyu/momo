@@ -177,11 +177,11 @@ class NativeControl:
             return bool(rid and self.handoff_run == rid)
 
     def interrupt_desktop(self, run_id):
-        """Cancel only the in-flight local turn, never a later binding or game."""
-        if not run_id or not runtime.owns_local_run(run_id):
+        """Retire the exact local reply's binding, even during subtitle playback."""
+        if not run_id or not runtime.can_interrupt_local_reply(run_id):
             return
         with self.lock:
-            if self.purpose or not runtime.owns_local_run(run_id):
+            if self.purpose or not runtime.can_interrupt_local_reply(run_id):
                 return
             self.handoff_run = run_id
             if not self.target or self.desktop_run != run_id:
@@ -321,12 +321,17 @@ class NativeControl:
             raise ValueError('Application executor unavailable')
         operation = 'control' if 'interact' in capabilities else 'observe'
         with runtime.host.control, self.lock:
+            # A model may bind without also reading a control. Its first
+            # cancellation must retire that grant even before an observation.
+            run = current_run.get() if client is None and not game else None
             if (not game and not self.purpose and self.target and not self.stop_unconfirmed and not self.stopping
                     and plugin == self.plugin and window == self.target['windowId']
                     and pid == self.target['ownerPid']
                     and set(capabilities) <= set(self.grant['capabilities'])):
                 self.validate(self.generation,client,lease)
                 require_system_permissions(operation, read_system_permissions(runtime.host))
+                if run:
+                    self.desktop_run = run
                 return self.status()
             if self.target or self.stop_unconfirmed or self.stopping:
                 raise ValueError('Stop the current application activity first')
@@ -395,6 +400,7 @@ class NativeControl:
                 self.stop()
                 raise
             self.desktop_visit = visit
+            self.desktop_run = run
             self.text_only=text_only
             self.purpose=purpose
             self.game_owner=lease if game else None
@@ -696,7 +702,12 @@ class NativeControl:
                 return self.status()
             if game_generation is not None and (game_generation != self.generation or not self.purpose):
                 raise ValueError('Application grant changed')
-            if reason != 'desktop-handoff':
+            # A tool release can precede the first sentence. Preserve only the
+            # current turn's bounded receipt, never the grant or observation.
+            own_release = (reason == 'momo_released_window' and not self.purpose
+                           and self.last_input is not None
+                           and self.last_input.run_id == current_run.get() == self.desktop_run)
+            if reason != 'desktop-handoff' and not own_release:
                 self.last_input = None
             if self.stopping:return self.status()
             self.game_tickets.clear()
@@ -711,7 +722,9 @@ class NativeControl:
         try:
             if host and had_binding:host.request('native.stop')
         except Exception:
-            with self.lock:self.stop_unconfirmed=True
+            with self.lock:
+                self.stop_unconfirmed = True
+                self.last_input = None
             raise
         else:
             with self.lock:self.stop_unconfirmed=False

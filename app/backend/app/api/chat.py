@@ -371,7 +371,7 @@ def interrupt(req: InterruptIn) -> Response:
         # A request can finish before its HTTP stop receipt arrives.
         return runtime.started and not checkpoint.latest_local_run(run_id)
 
-    if run_id and runtime.owns_local_run(run_id):
+    if run_id and runtime.can_interrupt_local_reply(run_id):
         with runtime.condition:
             if stale():
                 return acknowledged(checkpoint.generation())
