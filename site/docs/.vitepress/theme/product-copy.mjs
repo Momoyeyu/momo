@@ -55,7 +55,7 @@ export const copy = {
       visionBody: '你盖了房子，她挑了门前那棵树。后来有一次，你们在外面迷了路。你很自然地问了一句「咱们家往哪走？」',
       boundary: '这幅画面是我们的愿望。各版本支持的功能请看发布说明。',
     },
-    soundtrack: { label: '原声带', description: '从清晨窗边的长笛到傍晚电车的节拍，八首原创器乐曲陪你走过一天。这里收录完整专辑版。', error: '暂时无法播放，请再试一次。' },
+    soundtrack: { label: '原声带', description: '从《抢半拍》里爱插话的钢琴，到深夜《灯还留着》的轻声应答。这里收录十二首完整的原创配乐。', error: '暂时无法播放，请再试一次。' },
     faqTitle: '开始之前，你可能想知道。', faqs: [
       ['需要自己准备模型吗？', '需要。在设置里填入兼容 OpenAI API 的服务地址和模型名。服务要求密钥时再填写。对话会发给你选择的服务。'],
       ['没有语音服务也能聊吗？', '能。打字和麦克风输入都能用。想听她开口，再连接语音合成服务，上传有权使用的参考录音。'],
@@ -121,7 +121,7 @@ export const copy = {
       visionBody: 'You built the house. She picked out the tree by the front door. One day, lost on the way back, you find yourself asking her, “Which way to our place?”',
       boundary: 'That’s a scene we imagine. See the release notes for what each build supports.',
     },
-    soundtrack: { label: 'Original soundtrack', description: 'Eight original instrumentals, from a flute at the window to the rhythm of the last tram home. Listen to the full album arrangements here.', error: 'Couldn’t play this track. Try again.' },
+    soundtrack: { label: 'Original soundtrack', description: 'The piano jumps in a little early. A clarinet waits for you to finish. Hear all twelve original pieces in their full album arrangements.', error: 'Couldn’t play this track. Try again.' },
     faqTitle: 'A few things before your first hello.', faqs: [
       ['Do I need a chat model?', 'Yes. In Settings, enter the URL and model name for an OpenAI-compatible service. Add an API key if required. Your messages go to the service you choose.'],
       ['Can we chat without a voice service?', 'Yes. You can type or use your mic. To hear spoken replies, connect a text-to-speech service and add a recording you have permission to use.'],
@@ -187,7 +187,7 @@ export const copy = {
       visionBody: '家を建てたのは、あなた。玄関先の木を選んだのは、彼女。ある日、帰り道に迷って、ふと彼女に尋ねる。「うちって、どっちだっけ？」',
       boundary: 'こんなひとときを目指しています。各バージョンで使える機能はリリースノートをご覧ください。',
     },
-    soundtrack: { label: 'オリジナルサウンドトラック', description: '朝の窓辺に響くフルートから、帰りの電車が刻むリズムまで。全8曲をアルバム版で聴けます。', error: '再生できませんでした。もう一度お試しください。' },
+    soundtrack: { label: 'オリジナルサウンドトラック', description: '半拍早く飛び出すピアノと、話し終わるのを待ってくれるクラリネット。全12曲をアルバム版でお楽しみください。', error: '再生できませんでした。もう一度お試しください。' },
     faqTitle: 'はじめての挨拶の前に。', faqs: [
       ['会話モデルの用意は必要？', 'はい。設定で OpenAI API 互換サービスの URL とモデル名を入力します。必要な場合は API キーも入力してください。会話は選んだサービスに送られます。'],
       ['音声サービスがなくても話せる？', 'はい。文字でもマイクでも話せます。声での返事を聞きたいときは、音声合成サービスに接続し、使用許可のある録音を登録してください。'],

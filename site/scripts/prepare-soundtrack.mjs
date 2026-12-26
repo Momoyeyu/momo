@@ -10,4 +10,5 @@ export function prepareSoundtrack() {
     const file = `${id}-ost.mp3`
     copyFileSync(new URL(file, source), new URL(file, output))
   }
+  return soundtrackTracks
 }

@@ -50,7 +50,7 @@
 | **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
 | **一起玩 Minecraft** | 在 macOS 的聊天工具栏点手柄，选中正在玩的 Minecraft Java 窗口，就能问 momo「前面有什么？」。无需装模组，默认只看。还可以单独允许她走几步、跳跃或转头。 |
 
-[在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录八首完整的原创器乐曲。
+[在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录十二首完整的原创器乐曲。
 
 让长期相处更自然、让共同经历带来更细腻的回应，是接下来继续打磨的方向。当前可体验的能力以版本说明为准。
 
