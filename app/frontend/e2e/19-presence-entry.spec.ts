@@ -223,8 +223,23 @@ test('approved silhouette turns into visible ASCII, then releases real chat; set
   await expect(ink).toHaveCount(0);
   await expect(page.locator('.page-wrap.is-booting')).toHaveCount(0);
   await expect(page.locator('.input-row input')).toBeVisible();
+  // This animation can finish while Playwright is recording the click trace.
+  // Observe the actual start on the incoming settings layer, then its release.
+  await page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('.app-stage')!;
+    const started = (event: AnimationEvent) => {
+      const layer = event.target;
+      if (event.animationName !== 'page-bloom' || !(layer instanceof HTMLElement) ||
+          !layer.matches('.page-wrap.is-front') || !layer.querySelector('.settings-page')) return;
+      if (layer.getBoundingClientRect().width > 0 && getComputedStyle(layer).visibility === 'visible') {
+        stage.dataset.settingsAnimation = event.animationName;
+        stage.removeEventListener('animationstart', started);
+      }
+    };
+    stage.addEventListener('animationstart', started);
+  });
   await page.getByRole('button',{name:'设置',exact:true}).click();
-  await expect(page.locator('.page-wrap.is-front')).toBeVisible();
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-settings-animation','page-bloom');
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.settings-page')).toBeVisible();
   await expect(page.locator('.page-wrap.is-front')).toHaveCount(0);
