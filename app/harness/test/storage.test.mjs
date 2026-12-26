@@ -304,3 +304,50 @@ test("maintenance never sends a whole oversized transcript to its own summarizer
   assert(batches.length && messages.some(r=>r.role==="compactionSummary"));
   assert.equal(messages.at(-1).toolCallId,"11");
 });
+
+test("a large fixed catalog does not resummarize a few small receipts", async t => {
+  const m = setup(t).open();
+  const instruction = "Inspect the form. ".repeat(100);
+  m.appendMessage({role: "user", content: instruction});
+  for (const id of ["a", "b"]) {
+    m.appendMessage(call(id));
+    m.appendMessage(result(id, 42));
+  }
+  const jobs=[];
+  const c = new ActiveCompaction({
+    manager:m, store:m.store, windowTokens:16384, reserveTokens:2048,
+    requestBudgetGuard:true, overheadTokens:()=>10000,
+    summarize:async rows=>{jobs.push(rows);return "Inspected."},
+  });
+  t.after(()=>c.close());
+  await c.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(jobs.length,0);
+  assert.equal(c.hasCandidate,false);
+
+  // The same budget must still recover once a large, completed prefix exists.
+  m.appendMessage(call("c")); m.appendMessage(result("c",1800));
+  m.appendMessage(call("d")); m.appendMessage(result("d",20));
+  await c.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(jobs.length,1);
+  assert.equal(c.hasCandidate,true);
+  const {messages}=await c.prepare({hostPreflight:true});
+  assert(messages.some(row=>row.role==="user" && row.content===instruction));
+  assert.equal(messages.at(-1).toolCallId,"d");
+});
+
+test("a host request for hard recovery bypasses the speculative savings threshold", async t=>{
+  const m=setup(t).open();
+  for(const id of ["a","b"]){m.appendMessage(call(id));m.appendMessage(result(id,1));}
+  let calls=0;
+  const c=new ActiveCompaction({
+    manager:m,store:m.store,windowTokens:32768,reserveTokens:4096,
+    requestBudgetGuard:true, summarize:async()=>{calls++;return "Step A."},
+  });
+  t.after(()=>c.close());
+  const {messages}=await c.prepare({hostPreflight:true,compactBy:40});
+  assert.equal(calls,1);
+  assert(messages.some(row=>row.role==="compactionSummary"));
+  assert.equal(messages.at(-1).toolCallId,"b");
+});

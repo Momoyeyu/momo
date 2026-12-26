@@ -93,7 +93,9 @@ export class ActiveCompaction {
     }
   }
 
-  private start(entries: StoredEntry[], tokens: number) {
+  get hasCandidate() { return this.candidate !== undefined; }
+
+  private start(entries: StoredEntry[], tokens: number, urgent: boolean) {
     if (this.job) return;
     const cuts = closedCuts(entries);
     if (!cuts.size) return;
@@ -114,6 +116,16 @@ export class ActiveCompaction {
     }
     if (!cut || !count) return;
     const evidence = messages.slice(0,count);
+    // Catalogs, system prompts and the newest user instruction survive a fold.
+    // With the host's final budget guard, only speculate if the removable part
+    // can recover the 8% safety margin (at most 4 KiB). Urgent recovery never waits
+    // for that much history to accrue.
+    if (this.options.requestBudgetGuard && !urgent) {
+      const pinned = messages.findLastIndex(row => row.role === "user");
+      const removable = evidence.reduce((bytes, row, i) =>
+        i === pinned ? bytes : bytes + cost(toWire(row)), 0);
+      if (removable < Math.min(4096, Math.ceil(windowTokens * .08))) return;
+    }
     const prefix = entries.slice(0,cut);
     const policy = this.options.policyVersion?.() ?? "";
     const key = String(store.branchRevision) + ":" + policy + ":" + entries[cut].id + ":" + prefix[0].id;
@@ -203,8 +215,9 @@ export class ActiveCompaction {
           }
         }
       }
-      if (metric.tokens > soft || (compactBy !== undefined && metric.tokens > hard))
-        this.start(manager.buildContextEntries(),metric.tokens);
+      const urgent = emergency && metric.tokens > hard;
+      if (metric.tokens > soft || urgent)
+        this.start(manager.buildContextEntries(),metric.tokens,urgent);
       // After any real shrink, let the exact host projection recheck before
       // spending even a bounded wait on a different background candidate.
       const remeasureAtHost = hostPreflight && (metric.offloaded > 0 || metric.published);
