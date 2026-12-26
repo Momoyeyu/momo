@@ -195,7 +195,12 @@ class TurnGuard:
         return True
 
     def record(self, name, args, receipt):
-        if name == 'computer_action' and args.get('action') == 'point':
+        if name == 'computer_action' and args.get('action') == 'type' and receipt.get('ok') is False:
+            # An editor may take focus or ignore one chunk after a prefix was
+            # already posted. Neither replay nor appending a guessed suffix is safe.
+            self.finish = ('Typing stopped. Some text may have been entered. Ask the player to check the '
+                           'field before continuing. Do not repeat the text or claim it was inserted.')
+        elif name == 'computer_action' and args.get('action') == 'point':
             shown = receipt.get('indicated') is True and receipt.get('executed') is False
             outcome = ('The guide was shown. Explain the location briefly.' if shown else
                        'The guide could not be confirmed. Do not claim it appeared or guess the location.')

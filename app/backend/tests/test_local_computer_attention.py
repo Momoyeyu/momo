@@ -1502,3 +1502,32 @@ def test_failed_guide_never_confirms_or_allows_a_demonstration_click():
     assert not guard.allows("computer_action")
     assert "could not be confirmed" in guard.finish
     assert "guide was shown" not in guard.finish
+
+@pytest.mark.parametrize("reason", ["FOCUSED_WINDOW_UNAVAILABLE", "REVOKED", "INVALID_PERMIT"])
+def test_interrupted_typing_cannot_restart_from_a_new_version_in_the_same_turn(window, local, monkeypatch, reason):
+    from app.core.plugin_host import HostError
+    host = local[0].host
+    original = host.request
+    dispatched = []
+
+    def limited(method, params=None):
+        if method == "native.action":
+            dispatched.append(params["command"]["action"])
+            raise HostError(reason)
+        return original(method, params)
+
+    def script(results):
+        if "read" not in results:
+            return [_window_call("read", view="status")]
+        if "type" not in results:
+            return [_window_call("type", "computer_action", action="type",
+                                 text="hello, こんにちは", version=results["read"]["version"]),
+                    _window_call("again", view="status")]
+
+    host.request = limited
+    catalogs = []
+    results = _window_turn(monkeypatch, script, catalogs=catalogs)[-1][0]
+    assert dispatched == ["type"]
+    assert results["type"]["code"] == reason
+    assert results["again"]["code"] == "TOOL_UNAVAILABLE"
+    assert not catalogs[-1]
