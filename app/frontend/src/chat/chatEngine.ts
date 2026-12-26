@@ -97,18 +97,29 @@ export class ChatEngine {
   private readonly recordings = new SpokenLines();
   private readonly replay = new HistoryReplay(this.player, this.recordings);
   private listeningPose?: ReturnType<typeof setTimeout>;
+  // A transcript can still be waiting for the previous display receipt.
+  // Speech onset supersedes only pending local dictation, never typed input or phone follow-ups.
+  private speechRevision = 0;
   private readonly microphone = new Microphone({
     speechStarted: () => {
-      if (this.phase !== "idle") this.interrupt();
+      if (this.phase !== "idle" && !this.usingPhone()) {
+        this.interrupt();
+      } else {
+        this.speechRevision++;
+        void this.stopReplay();
+      }
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
       clearTimeout(this.listeningPose);
       withStage(stage => stage.setScene("listening", true));
       this.listeningPose = setTimeout(() => this.finishListeningPose(), 2200);
     },
-    transcript: text => this.sendText(text),
+    transcript: text => this.submit(text, [], undefined, this.speechRevision),
     statusChanged: () => {
-      if (!this.listening) this.finishListeningPose();
+      if (!this.listening) {
+        this.speechRevision++;
+        this.finishListeningPose();
+      }
       this.emitStatus();
     },
     error: reason => this.events.onError(toError(reason)),
@@ -225,6 +236,10 @@ export class ChatEngine {
   }
 
   sendText(text: string, images: ImageRef[] = [], imageResult?: ImageResult) {
+    this.submit(text, images, imageResult);
+  }
+
+  private submit(text: string, images: ImageRef[], imageResult?: ImageResult, speechRevision?: number) {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
     this.finishListeningPose();
@@ -238,7 +253,8 @@ export class ChatEngine {
       this.advanceFollowUps();
       return;
     }
-    this.enqueue(input);
+    if (speechRevision === undefined) this.speechRevision++;
+    this.enqueue(input, speechRevision);
   }
 
   private usingPhone() {
@@ -295,15 +311,20 @@ export class ChatEngine {
     return !this.followUpLease && this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
   }
 
-  private enqueue(input: Input) {
+  private enqueue(input: Input, speechRevision?: number) {
     if (!this.canStart(input)) return;
     const session = this.session;
+    const lease = meetingIdentity()?.leaseId;
+    const current = () => session === this.session && this.canStart(input) &&
+      (speechRevision === undefined || (speechRevision === this.speechRevision &&
+        lease === meetingIdentity()?.leaseId && !this.paused));
     // Never submit a new request ahead of the previous turn's interrupt receipt.
     this.sendQueue = this.sendQueue.then(async () => {
-      if (session !== this.session || !this.canStart(input)) return;
+      if (!current()) return;
       await this.stopReplay();
+      if (!current()) return;
       if (this.turn) await this.interruptNow(true);
-      if (session === this.session && this.canStart(input)) this.begin(input);
+      if (current()) this.begin(input);
     }).catch(reason => {
       if (input.kind === "message") input.imageResult?.(false);
       this.events.onError(toError(reason));
@@ -520,6 +541,7 @@ export class ChatEngine {
   }
 
   interrupt() {
+    this.speechRevision++;
     this.clearFollowUps();
     if (!this.turn) {
       hideActivity();

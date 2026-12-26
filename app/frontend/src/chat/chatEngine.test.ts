@@ -348,6 +348,35 @@ describe("麦克风开关语义", () => {
     }
   });
 
+  it("drops a phrase transcript superseded by speechStarted before interrupt settles", async () => {
+    let release!: () => void;
+    const pendingInterrupt = new Promise<void>(resolve => { release = resolve; });
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      eng.sendText("上一轮");
+      await tick();
+      interruptMock.mockImplementationOnce(() => pendingInterrupt);
+      input.onSpeechStarted?.();
+      await tick();
+      input.onTranscript?.("中间短语");
+      input.onSpeechStarted?.();
+      await tick();
+      release();
+      await tick(8);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["上一轮"]);
+      input.onTranscript?.("最终问题");
+      await tick(8);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["上一轮", "最终问题"]);
+    } finally {
+      eng.dispose();
+    }
+  });
+
   it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
     vi.useFakeTimers();
     const {eng} = makeEngine();
@@ -1001,6 +1030,28 @@ describe('QQ follow-ups', () => {
     expect(imageResult).toHaveBeenCalledExactlyOnceWith(false);
     expect(notify).toBeUndefined();
     eng.dispose();
+  });
+  it("keeps two voice transcripts in followUp FIFO without interrupting QQ",async()=>{
+    let finishFirst!:()=>void;
+    const firstGate = new Promise<void>(resolve=>{finishFirst=resolve;});
+    chatMock.mockImplementation(async function*(text){
+      if(text==='语音一')await firstGate;
+      yield {t:'done' as const};
+    });
+    const {eng}=makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      input.onSpeechStarted?.();input.onTranscript?.('语音一');
+      input.onSpeechStarted?.();input.onTranscript?.('语音二');
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      busy=false;notify?.();await tick();
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['语音一']);
+      finishFirst();await tick(9);
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['语音一','语音二']);
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally { eng.dispose(); }
   });
 });
 
