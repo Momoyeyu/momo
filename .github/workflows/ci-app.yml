@@ -13,6 +13,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Install Tauri build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target/debug
+          key: momo-rust-${{ runner.os }}-${{ hashFiles('app/Cargo.lock') }}
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: '3.14'
@@ -44,7 +57,7 @@ jobs:
         working-directory: app/frontend
       - run: pnpm install --frozen-lockfile
         working-directory: app
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: pnpm format:check && pnpm check:architecture && pnpm test:shell
+        working-directory: app
+      - run: cargo clippy --locked --workspace --all-targets --features custom-protocol -- -D warnings
         working-directory: app

@@ -1,4 +1,4 @@
-name: Electron macOS candidate
+name: Rust macOS candidate
 on:
   workflow_dispatch:
 permissions:
@@ -8,6 +8,7 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -29,14 +30,17 @@ jobs:
           uv run --project app/backend --frozen --with huggingface-hub==2.2.0 python app/backend/scripts/prepare_embedding.py
           uv run --project app/backend --frozen python app/backend/scripts/package_resources.py --output app/dist/momo-resources.zip
           uv run --project app/backend --frozen python app/scripts/prepare-models.py app/dist/momo-resources.zip
-          python3 app/scripts/prepare-plugin-runtime.py
+          app/backend/.venv/bin/python app/scripts/prepare-plugin-runtime.py
       - run: uv pip install --python app/backend/.venv pyinstaller==6.20.0
-      - run: python3 app/scripts/freeze-backend.py
-      - run: node app/scripts/frontend.mjs build
+      - run: app/backend/.venv/bin/python app/scripts/freeze-backend.py
       - run: pnpm test:shell && pnpm build:macos
         working-directory: app
+        env:
+          CSC_NAME: '-'
       - uses: actions/upload-artifact@v4
         with:
           name: momo-macos-arm64-unsigned-candidate
-          path: app/out/make/
+          path: |
+            app/out/*.zip
+            app/out/*.dmg
           if-no-files-found: error
