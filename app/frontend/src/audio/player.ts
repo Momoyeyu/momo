@@ -58,6 +58,7 @@ export class TtsPlayer {
     if (!Number.isFinite(level)) return;
     const volume = Math.max(0, Math.min(1, level));
     if (this.volume === volume) return;
+    const muteChanged = (this.volume === 0) !== (volume === 0);
     this.volume = volume;
     const gain = this.gain?.gain;
     if (gain && this.ctx) {
@@ -68,7 +69,9 @@ export class TtsPlayer {
       gain.setValueAtTime(current, now);
       gain.linearRampToValueAtTime(volume, now + VOLUME_RAMP_SEC);
     }
-    if (this.duplex) this.node?.port.postMessage({type: "audible", enabled: volume > 0});
+    if (this.duplex && muteChanged) {
+      this.node?.port.postMessage({type: "audible", enabled: volume > 0});
+    }
     if (!volume) this.quiet();
   }
 

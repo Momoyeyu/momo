@@ -291,6 +291,11 @@ it.each([22050, 32000, 48000])("chat at %i Hz permits opening the mic after outp
     expect(rates).toEqual([48000]);
     expect(processors[0]?.processorOptions?.duplex).toBe(true);
     expect(processors[0]?.processorOptions?.source ?? 48000).toBe(rate);
+    const beforeVolumeChange = nodes[0].frames.length;
+    player.setVolume(.75);
+    player.setVolume(.5);
+    // A live gain change must not discard the start of a late mic reference.
+    expect(nodes[0].frames).toHaveLength(beforeVolumeChange);
     mic.start(48000);
     expect(nodes[0].frames.at(-1)).toEqual({type: "reference", enabled: true});
     player.setVolume(0);
