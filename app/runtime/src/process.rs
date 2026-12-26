@@ -178,14 +178,29 @@ impl Owned {
             drop(self.child.stdin.take());
             let exited = timeout(grace, group_leader_exited(pid)).await;
             if !matches!(exited, Ok(Err(_))) {
+                let group = pid as libc::pid_t;
                 // SAFETY: process_group(0) created this launch's group. WNOWAIT
                 // keeps its leader reserved through the last group signal.
-                unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                let status = timeout(Duration::from_secs(2), self.child.wait()).await;
-                return exited.is_ok() && matches!(status, Ok(Ok(s)) if s.success());
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+                let drained = timeout(Duration::from_secs(2), async {
+                    let status = self.child.wait().await?;
+                    // wait() reaps only the leader. A helper may still hold a
+                    // file or bind a port until the group finishes exiting.
+                    while !group_gone(group) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    Ok::<_, std::io::Error>(status)
+                })
+                .await;
+                return exited.is_ok() && matches!(drained, Ok(Ok(s)) if s.success());
             }
-            // If waitid couldn't establish ownership, never signal a group.
+            // Without proof of group ownership, retire only the direct child.
+            // A missing group check cannot certify the probe's cleanup.
+            if let Ok(Ok(_)) = timeout(grace, self.child.wait()).await {
+                return false;
+            }
         }
+        #[cfg(not(unix))]
         if let Ok(Ok(status)) = timeout(grace, self.child.wait()).await {
             return status.success();
         }
@@ -193,6 +208,14 @@ impl Owned {
         let _ = timeout(Duration::from_secs(2), self.child.wait()).await;
         false
     }
+}
+
+#[cfg(unix)]
+fn group_gone(group: libc::pid_t) -> bool {
+    // The leader has been reaped. Never signal a potentially recycled ID.
+    // SAFETY: signal zero only tests existence. EPERM is not proof of exit.
+    (unsafe { libc::kill(-group, 0) }) == -1
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 #[cfg(unix)]
@@ -280,7 +303,11 @@ mod tests {
                 .arg(format!("sleep 10 & echo started; exit {status}"));
             let mut process = Owned::launch(command).unwrap();
             let mut pipe = process.child.stdout.take().unwrap();
+            let group = process.child.id().unwrap() as libc::pid_t;
             assert_eq!(process.retire(Duration::from_secs(3)).await, status == 0);
+            // A delayed EOF alone used to hide the gap before resources
+            // became available to the next probe.
+            assert!(group_gone(group), "process group survived retirement");
             let mut output = String::new();
             timeout(Duration::from_secs(2), pipe.read_to_string(&mut output))
                 .await

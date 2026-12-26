@@ -97,18 +97,26 @@ async function verifyPlugins(request) {
   );
 
   // A probe owns a separate plugin channel. Its server only speaks the two
-  // discovery methods and leaves its own PID for an independent exit check.
+  // discovery methods and records its process tree for an independent check.
   const directory = await mkdtemp(join(dataDir, "MCP 测试 "));
   const server = "local echo.mjs";
   try {
     await writeFile(
       join(directory, server),
       `
+      import { spawn } from "node:child_process";
       import { writeFileSync } from "node:fs";
       import { createInterface } from "node:readline";
       import assert from "node:assert/strict";
       assert.deepEqual(process.argv.slice(2), ["two words", "", "中文"]);
-      writeFileSync("child.pid", String(process.pid), { flag: "wx" });
+      const pids = [process.pid];
+      if (process.platform !== "win32") {
+        // The launcher can exit without closing a child it started.
+        const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], {stdio:"ignore"});
+        helper.unref();
+        pids.push(helper.pid);
+      }
+      writeFileSync("pids.json", JSON.stringify(pids), { flag: "wx" });
       for await (const line of createInterface({ input: process.stdin })) {
         const {id, method, params} = JSON.parse(line);
         if (id === undefined) continue;
@@ -131,9 +139,14 @@ async function verifyPlugins(request) {
       }),
     });
     assert.deepEqual(await probe.json(), { ok: true, tools: 1 });
-    const pid = Number(await readFile(join(directory, "child.pid"), "utf8"));
-    assert.ok(Number.isSafeInteger(pid) && pid > 0);
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    const pids = JSON.parse(
+      await readFile(join(directory, "pids.json"), "utf8"),
+    );
+    assert.equal(pids.length, process.platform === "win32" ? 1 : 2);
+    for (const pid of pids) {
+      assert.ok(Number.isSafeInteger(pid) && pid > 1);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
     console.error(
       "PASS packaged MCP stdio probe, Unicode cwd, arguments and owned exit",
     );

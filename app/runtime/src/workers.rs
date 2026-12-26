@@ -17,10 +17,15 @@ struct Channel {
     send: mpsc::Sender<Vec<u8>>,
 }
 
+enum Output {
+    Message(Value),
+    Closed { retired: bool },
+}
+
 struct Packet {
     channel: String,
     generation: u64,
-    value: Option<Value>,
+    output: Output,
 }
 
 pub(crate) struct Workers {
@@ -61,11 +66,17 @@ fn valid_reply(packet: &Value, plugin: bool) -> bool {
         && (packet["event"].is_string() || (packet["id"].is_string() && packet["ok"].is_boolean()))
 }
 
-fn reply(worker: &str, channel: &str, packet: Option<Value>) -> Frame {
-    let mut header = json!({"type":"worker","worker":worker,"channel":channel,"op":"closed"});
-    if let Some(value) = packet {
-        header["op"] = "packet".into();
-        header["packet"] = value;
+fn reply(worker: &str, channel: &str, output: Output) -> Frame {
+    let mut header = json!({"type":"worker","worker":worker,"channel":channel});
+    match output {
+        Output::Message(value) => {
+            header["op"] = "packet".into();
+            header["packet"] = value;
+        }
+        Output::Closed { retired } => {
+            header["op"] = "closed".into();
+            header["retired"] = retired.into();
+        }
     }
     Frame::new(header)
 }
@@ -97,7 +108,7 @@ impl Workers {
             "pi" => false,
             _ => return None,
         };
-        let closed = || reply(worker, channel, None);
+        let closed = || reply(worker, channel, Output::Closed { retired: false });
         if frame["op"] == "open" {
             if self.channels.contains_key(channel) {
                 return None;
@@ -125,12 +136,12 @@ impl Workers {
             let sender = self.sender.clone();
             let channel = channel.to_owned();
             self.tasks.spawn(async move {
-                run_node(child, rx, &sender, &channel, generation, plugin).await;
+                let retired = run_node(child, rx, &sender, &channel, generation, plugin).await;
                 let _ = sender
                     .send(Packet {
                         channel,
                         generation,
-                        value: None,
+                        output: Output::Closed { retired },
                     })
                     .await;
             });
@@ -150,7 +161,7 @@ impl Workers {
                     return Some(reply(
                         worker,
                         channel,
-                        Some(
+                        Output::Message(
                             json!({"v":1,"id":packet["id"],"ok":false,"error":{"code":"FORBIDDEN"}}),
                         ),
                     ));
@@ -181,14 +192,14 @@ impl Workers {
                 continue;
             }
             let worker = if active.plugin { "plugin" } else { "pi" };
-            if let Some(value) = packet.value {
-                if active.probe && value.get("event").is_some() {
-                    continue;
+            match &packet.output {
+                Output::Message(value) if active.probe && value.get("event").is_some() => continue,
+                Output::Message(_) => {}
+                Output::Closed { .. } => {
+                    self.channels.remove(&packet.channel);
                 }
-                return reply(worker, &packet.channel, Some(value));
             }
-            self.channels.remove(&packet.channel);
-            return reply(worker, &packet.channel, None);
+            return reply(worker, &packet.channel, packet.output);
         }
     }
 
@@ -206,7 +217,7 @@ async fn run_node(
     id: &str,
     generation: u64,
     plugin: bool,
-) {
+) -> bool {
     let mut input = process.child.stdin.take().unwrap();
     let mut output = BufReader::new(process.child.stdout.take().unwrap());
     let read = async {
@@ -229,7 +240,7 @@ async fn run_node(
                 .send(Packet {
                     channel: id.to_owned(),
                     generation,
-                    value: Some(value),
+                    output: Output::Message(value),
                 })
                 .await
                 .map_err(|_| Error::Stopped)?;
@@ -250,7 +261,7 @@ async fn run_node(
     }
     drop(input);
     drop(output);
-    process.retire(Duration::from_millis(6500)).await;
+    process.retire(Duration::from_millis(6500)).await
 }
 
 #[cfg(test)]
@@ -285,19 +296,27 @@ mod tests {
         let _pi_rx = channel(&mut workers, &pi, 2, false, false);
         let _probe_rx = channel(&mut workers, &probe, 3, true, true);
         let done = json!({"type":"completed","text":"current"});
-        for (name, generation, value) in [
-            (&pi, 1, Some(json!({"type":"completed","text":"stale"}))),
-            (&pi, 1, None),
-            (&probe, 3, Some(json!({"v":1,"event":"inbox","data":{}}))),
-            (&pi, 2, Some(done.clone())),
-            (&probe, 3, None),
+        for (name, generation, output) in [
+            (
+                &pi,
+                1,
+                Output::Message(json!({"type":"completed","text":"stale"})),
+            ),
+            (&pi, 1, Output::Closed { retired: true }),
+            (
+                &probe,
+                3,
+                Output::Message(json!({"v":1,"event":"inbox","data":{}})),
+            ),
+            (&pi, 2, Output::Message(done.clone())),
+            (&probe, 3, Output::Closed { retired: true }),
         ] {
             workers
                 .sender
                 .try_send(Packet {
                     channel: name.clone(),
                     generation,
-                    value,
+                    output,
                 })
                 .unwrap();
         }
@@ -306,9 +325,10 @@ mod tests {
         })
         .await
         .unwrap();
+        assert_eq!(next.0, reply("pi", &pi, Output::Message(done)));
         assert_eq!(
-            next,
-            (reply("pi", &pi, Some(done)), reply("plugin", &probe, None))
+            next.1.header,
+            json!({"type":"worker","worker":"plugin","channel":probe,"op":"closed","retired":true})
         );
         assert!(workers.channels.contains_key(&pi));
         assert!(!workers.channels.contains_key(&probe));
@@ -338,10 +358,9 @@ mod tests {
         message["channel"] = probe.clone().into();
         message["packet"]["method"] = "heartbeat".into();
         assert!(workers.handle(&paths, &message).is_none());
-        assert_eq!(
-            workers.handle(&paths, &message),
-            Some(reply("plugin", &probe, None))
-        );
+        let rejected = workers.handle(&paths, &message).unwrap();
+        assert_eq!(rejected.header["op"], "closed");
+        assert_eq!(rejected.header["retired"], false);
         assert!(!workers.channels.contains_key(&probe));
         assert!(workers.channels.contains_key(&pi));
     }
