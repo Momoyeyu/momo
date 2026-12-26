@@ -103,12 +103,15 @@ class Computer:
             if vision.fingerprint(current) != vision.fingerprint(cfg):
                 raise ComputerError('vision.changed')
             vision.require_enabled(current)
+
+        def preflight():
             require_system_permissions('observe', read_system_permissions(runtime.host))
 
+        guard = observation.CaptureGuard(validate, preflight)
         with self.capture_lock:
-            validate()
+            guard(publish=True)
             result = runtime.host.request('native.screen', {'permit': runtime.host.permit(run_id), 'blocked': blocked})
-            dimensions = observation.stage(run_id, base64.b64decode(result['data'], validate=True), validate)
+            dimensions = observation.stage(run_id, base64.b64decode(result['data'], validate=True), guard)
             return {**dimensions, 'source':'Desktop', 'observedAt':time.time(), 'pixelsFollow':True}
 
     def reload_preferences(self):

@@ -300,9 +300,12 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
     if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
     try:
         require_local()
-        if isinstance(validate,_WindowPixels):validate(publish=True)
-        else:validate()
+        if isinstance(validate, (_WindowPixels, observation.CaptureGuard)):
+            validate(publish=True)
+        else:
+            validate()
     except Exception: raise vision.VisionError("computer.revoked") from None
+    if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
     image['content'][1]['image_url']['url']='data:image/jpeg;base64,'+base64.b64encode(data).decode()
     image['content'][1].pop('vision_tokens')
     return [*result,image]
