@@ -535,3 +535,42 @@ def test_qq_large_history_does_not_block_reply_to_latest_picture(monkeypatch):
     assert 'History question 0.' not in str(calls[0])
     assert 'History question 19.' not in str(calls[0])
     assert len(checkpoint.context_rows(limit=None)) >= history_count
+
+
+@pytest.mark.parametrize("case", [
+    "reasoning", "truncated", "wrong", "explanation", "reasoning-only",
+    "missing", "failed", "error-envelope", "truncated-exact", "structured",
+])
+def test_probe_requires_complete_exact_visible_answer_even_with_reasoning(monkeypatch, case):
+    cfg = {"url": "http://test.invalid", "model":"local-vision", "key":"fixture", "vision":False}
+    monkeypatch.setattr(vision.secrets, "choice", lambda _: "3")
+    calls = []
+
+    async def respond(self, url, *, json, headers):
+        calls.append(json["max_tokens"])
+        assert "333333" not in json["messages"][0]["content"][0]["text"]
+        # A reasoning model can consume the 128-token cap before its first visible digit.
+        exhausted = case.startswith("truncated") or json["max_tokens"] < 185
+        visible = {"wrong":"333334", "explanation":"The code is 333333", "structured":[{"text":"333333"}],
+                   "reasoning-only":None, "truncated":""}.get(case, "333333")
+        message = {"content":visible, "reasoning_content":"333333"}
+        if case == "missing":
+            del message["content"]
+        if exhausted and case != "truncated-exact":
+            message["content"] = ""
+        choice = {"finish_reason":"length" if exhausted else "stop", "message":message}
+        if case == "failed":
+            choice["finish_reason"] = "error"
+        payload = {"choices":[choice]}
+        if case == "error-envelope":
+            payload["error"] = {"message":"synthetic failure"}
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr(vision.httpx.AsyncClient, "post", respond)
+    result = asyncio.run(vision.probe(cfg))
+    assert len(calls) == 1 and calls[0] <= 1024
+    assert result["ok"] == (case == "reasoning")
+    assert vision.verified(cfg) == result["ok"]
+    assert not vision.enabled(cfg)
+    assert not vision.verified({**cfg,"model":"different"})
+    assert not vision.verified({**cfg,"key":"rotated"})
