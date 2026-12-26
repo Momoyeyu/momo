@@ -99,12 +99,17 @@ async function playAt(rate) {
   return rate;
 }
 
-async function recognize(wav) {
+async function recognize({ wav, residue = false }) {
   const bridge = window.momoDesktop;
   if ((await bridge.getRuntime()).transport !== "message-port")
     throw Error("Not a packaged app");
-  const id = 1_500_000_001;
-  let samples = new Float32Array(16000);
+  const id = 1_500_000_001 + (residue ? 1 : wav ? 2 : 0);
+  let samples = new Float32Array(residue ? 155 * 512 : 16000);
+  if (residue) {
+    // Two isolated least-significant bits from a repeatable VAD false start.
+    samples[108 * 512 + 42] = 1 / 32767;
+    samples[117 * 512 + 265] = -1 / 32767;
+  }
   if (wav) {
     const reader = new OfflineAudioContext(1, 1, 16000);
     const decoded = await reader.decodeAudioData(
@@ -174,14 +179,22 @@ try {
       "PASS worklet PCM and replay",
       await page.evaluate(playAt, rate),
     );
-  const silence = await page.evaluate(recognize, null);
+  const silence = await page.evaluate(recognize, {});
   assert.deepEqual(
     silence.map((e) => e.type),
     ["ready", "finalized"],
   );
   console.log("PASS silent microphone, no false onset");
+  const residue = await page.evaluate(recognize, { residue: true });
+  assert.deepEqual(
+    residue.map((e) => e.type),
+    ["ready", "finalized"],
+  );
+  console.log("PASS isolated PCM residue, no onset or transcript");
   if (voice) {
-    const events = await page.evaluate(recognize, voice.toString("base64"));
+    const events = await page.evaluate(recognize, {
+      wav: voice.toString("base64"),
+    });
     assert.deepEqual(
       events.map((e) => e.type),
       ["ready", "speech_started", "transcript", "finalized"],

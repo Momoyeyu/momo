@@ -490,3 +490,60 @@ def test_close_deallocates_the_detector_after_its_last_native_call(stub_models, 
         shutdown.result(timeout=2)
     assert session._vad is None and session._early is None
     assert asr._active_sessions == 0
+
+
+@pytest.mark.skipif(not asr.ready(), reason="Needs the bundled Silero detector")
+def test_rounding_residue_does_not_interrupt_or_trigger_decoding():
+    """Two isolated s16 samples after digital echo cancellation triggered Silero."""
+    import numpy as np
+
+    raw = np.zeros(155 * 512, dtype="<i2")
+    raw[108 * 512 + 42] = 1
+    raw[117 * 512 + 265] = -1
+    session = asr.AsrSession("zh", microphone=True)
+    try:
+        assert session.feed(raw.tobytes()) + session.flush() == []
+    finally:
+        session.close()
+
+
+def test_mic_confirms_audio_before_onset_preview_and_final(stub_models, monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+
+    class Detector:
+        def __init__(self):
+            self.front = None
+
+        def accept_waveform(self, frame):
+            self.front = SimpleNamespace(samples=frame.tolist())
+
+        def is_speech_detected(self):
+            return True
+
+        def empty(self):
+            return self.front is None
+
+        def pop(self):
+            self.front = None
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(asr, "_vad", lambda **_: Detector())
+    session = asr.AsrSession("en", microphone=True)
+    bits = np.zeros(512, dtype="<i2")
+    bits[42] = 1
+    quiet = np.tile(np.array([-3, -2, 2, 3], dtype="<i2"), 128)
+    try:
+        assert session.feed(bits.tobytes() * 7) == []
+        # The detector is still high. The first actual signal must be enough.
+        onset, preview, final = session.feed(quiet.tobytes())
+        assert onset == {"type": "speech_started"}
+        assert preview.preview and not final.preview
+        np.testing.assert_array_equal(final.audio, quiet / 32768.0)
+        assert not session.flush()
+        assert not session.feed(bits.tobytes() * 7)
+        assert not session.flush()
+    finally:
+        session.close()

@@ -236,6 +236,7 @@ class AsrSession:
         self._detector_lock = threading.Lock()
         self._closed = True
         self._lang = _LANG.get(lang, "auto")
+        self._microphone = microphone
         self._speaking = False
         self._quiet = 0
         self._early = None
@@ -365,7 +366,9 @@ class AsrSession:
     def _consume(self, samples: np.ndarray) -> list[dict[str, str] | SpeechSegment]:
         events: list[dict[str, str] | SpeechSegment] = []
         if self._audio is None:
-            self._audio = SpeechWindow(int(SAMPLE_RATE * (MAX_SEGMENT_SECONDS + 2)))
+            self._audio = SpeechWindow(
+                int(SAMPLE_RATE * (MAX_SEGMENT_SECONDS + 2)), microphone=self._microphone,
+            )
         # VAD 需要定长窗口；按 window_size 切，剩余留到下一帧
         win = 512
         n = samples.size
@@ -376,8 +379,12 @@ class AsrSession:
             self._vad.accept_waveform(frame)
             now = self._vad.is_speech_detected()
             if now and not self._speaking:
-                self._speaking = True
-                events.append({"type": "speech_started"})
+                # A residual single-bit impulse can fire Silero even in an
+                # otherwise silent stream. Recheck while high so a real quiet
+                # interruption can still start immediately after that impulse.
+                if self._audio.confirms_onset():
+                    self._speaking = True
+                    events.append({"type": "speech_started"})
             elif not now:
                 self._speaking = False
             if self._early is not None:
@@ -387,7 +394,7 @@ class AsrSession:
                     # Skip partial words, noisy pauses and speculative work
                     # on long speech. A missed preview only costs latency.
                     draft = self._early.front
-                    if now and self._quiet >= 6 and len(draft.samples) <= 7 * SAMPLE_RATE:
+                    if self._speaking and self._quiet >= 6 and len(draft.samples) <= 7 * SAMPLE_RATE:
                         audio = self._audio.take(draft, preview=True)
                         if audio.size:
                             events.append(SpeechSegment(self, audio.copy(), preview=True))

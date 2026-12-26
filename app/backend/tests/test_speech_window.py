@@ -105,3 +105,42 @@ def test_previewing_a_segment_does_not_claim_the_next_sentence_or_trim_its_start
     complete = window.take(seg(4, [4, 5, 6, 7]))
     np.testing.assert_array_equal(complete, np.arange(1, 9))
     np.testing.assert_array_equal(window.take(seg(10, [10]), preview=True), np.arange(9, 12))
+
+
+def test_mic_rejects_quantization_noise_before_adding_lead_or_consuming_audio():
+    window = SpeechWindow(4096, microphone=True)
+    bit = 1 / 32768
+    quiet = np.full(512, 3 * bit, dtype=np.float32)
+    residue = np.full(512, bit, dtype=np.float32)
+    window.push(quiet)
+    window.push(residue)
+    # The leading margin contains real audio, but the proposed segment does not.
+    for preview in (True, False):
+        assert not window.take(seg(512, residue), preview=preview).size
+    window.push(quiet)
+    np.testing.assert_array_equal(window.take(seg(1024, quiet)), np.concatenate([quiet, residue, quiet]))
+    assert not window.confirms_onset()
+
+
+def test_mic_verifies_only_recent_unclaimed_samples_across_ring_wrap():
+    window = SpeechWindow(2304, microphone=True)
+    bit = 1 / 32768
+    window.push(np.full(512, bit * 3))
+    window.push(np.zeros(2048))
+    assert not window.confirms_onset()
+    samples = np.zeros(512)
+    samples[:15] = -2 * bit
+    window.push(samples)
+    assert not window.confirms_onset()
+    window.push(np.array([2 * bit]))
+    assert window.confirms_onset()
+    window.finish()
+    assert not window.confirms_onset()
+
+
+def test_recording_keeps_original_samples_even_at_one_bit():
+    window = SpeechWindow(16)
+    source = np.full(16, 1 / 32768, dtype=np.float32)
+    window.push(source)
+    assert window.confirms_onset()
+    np.testing.assert_array_equal(window.take(seg(0, source)), source)
