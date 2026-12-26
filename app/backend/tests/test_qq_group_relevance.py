@@ -124,25 +124,41 @@ def test_provider_confirmation_after_this_message_cannot_wake_it(monkeypatch):
 def test_decision_deadline_cancels_an_unfinished_provider_request():
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Event, Thread
-    cancelled = Event()
+    received, cancelled = Event(), Event()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
-            self.rfile.read(int(self.headers['Content-Length']))
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            if body["model"] == "warm":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"choices":[{"message":{"role":"assistant","content":"OK"}}]}')
+                return
+            received.set()
             self.connection.settimeout(4)
-            if self.connection.recv(1) == b'':
+            try:
+                if self.connection.recv(1) == b"":
+                    cancelled.set()
+            except ConnectionResetError:
                 cancelled.set()
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
+            # A cold Pi process can consume 800 ms without opening a socket.
+            # Complete a local probe first, then exercise an in-flight request.
+            url = f"http://127.0.0.1:{server.server_port}"
+            messages = [{"role": "user", "content": "hi"}]
+            warm = llm.chat_completion({"url": url, "model": "warm"}, messages, timeout=12)
+            assert warm["content"] == "OK"
             with pytest.raises(llm.LlmError, match="llm timeout"):
-                llm.chat_completion({"url": f"http://127.0.0.1:{server.server_port}", "model":"test"},
-                                    [{"role":"user","content":"hi"}], timeout=.8)
-            assert cancelled.wait(2)
+                llm.chat_completion({"url": url, "model": "test"}, messages, timeout=.8)
+            assert received.wait(2), "provider never received the request"
+            assert cancelled.wait(2), "timeout left the provider connection open"
         finally:
             server.shutdown()
 
@@ -206,3 +222,31 @@ def test_optional_recent_read_rechecks_authorization(monkeypatch):
     monkeypatch.setattr(llm, "chat_completion", request_history)
     assert not relevance.relevant(latest, still_allowed=lambda: not calls)
     assert calls == ["那你上次说的呢？"]
+
+
+@pytest.mark.parametrize("expires_during", ["permission", "first_reply", "recent_reply", "revoked"])
+def test_stale_group_decisions_never_start_or_accept_a_late_reply(monkeypatch, expires_during):
+    from types import SimpleNamespace
+
+    accepted_for(incoming("上次的建议是什么？"), "看夜空前调暗灯光。")
+    latest = incoming("momo，应该调到多暗？")
+    now, calls = [0], []
+    monkeypatch.setattr(relevance, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def allowed():
+        if expires_during == "permission":
+            now[0] += 5
+        return not (expires_during == "revoked" and calls)
+
+    def decide(config, messages, **options):
+        calls.append(options["timeout"])
+        if expires_during == "recent_reply" and len(calls) == 1:
+            now[0] += 3
+            return {"content": "READ_RECENT"}
+        if expires_during != "revoked":
+            now[0] += 2 if len(calls) == 2 else 5
+        return {"content": "REPLY"}
+
+    monkeypatch.setattr(llm, "chat_completion", decide)
+    assert not relevance.relevant(latest, still_allowed=allowed)
+    assert calls == {"permission": [], "first_reply": [4], "recent_reply": [4, 1], "revoked": [4]}[expires_during]

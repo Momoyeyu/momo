@@ -117,11 +117,14 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
     deadline = time.monotonic() + 4
 
     def decision():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not still_allowed():
+        if not still_allowed():
             return "SKIP"
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": json.dumps(content, ensure_ascii=False)}]
+        # Scope checks and optional history share the same decision window.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "SKIP"
         result = llm.chat_completion(cfg, messages, skip_reasoning=True, timeout=remaining)
         answer = result.get("content")
         return answer.strip() if isinstance(answer, str) and not result.get("tool_calls") else "SKIP"
@@ -139,6 +142,6 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
                         content["quotedMomoText"] = item["body"]
                         break
             answer = decision()
-        return answer == "REPLY"
+        return answer == "REPLY" and still_allowed() and time.monotonic() < deadline
     except llm.LlmError:
         return False
