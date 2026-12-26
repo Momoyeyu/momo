@@ -7,6 +7,7 @@ import {
 } from "./packaged-app.mjs";
 import { expect } from "expect-webdriverio";
 import { expect as check } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -113,7 +114,25 @@ async function api(route, init = {}) {
 async function quit(fromTitle = false) {
   if (!child) return;
   const owned = new Set([child.pid]);
-  if (process.platform !== "win32") {
+  if (process.platform === "win32") {
+    const pids = execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process -Filter 'ParentProcessId=" +
+          child.pid +
+          "' | Select-Object -ExpandProperty ProcessId",
+      ],
+      { encoding: "utf8" },
+    )
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+    for (const id of pids) if (id > 0) owned.add(id);
+    assert.ok(owned.size >= 2, "Missing native child processes");
+  } else {
     const workers = execFileSync("ps", ["-axo", "pid=,ppid="], {
       encoding: "utf8",
     })
@@ -402,6 +421,34 @@ try {
         .map((anim) => anim.finished),
     );
   });
+  if (process.platform === "win32") {
+    const bounds = () =>
+      page.execute(() => [outerWidth, outerHeight, screenX, screenY]);
+    const fullscreen = () =>
+      page.execute(
+        async () => (await window.momoDesktop.getWindowState()).fullscreen,
+      );
+    const original = await bounds();
+    // The embedded driver creates synthetic DOM events, which the app ignores.
+    // Post only to the visible WebView owned by this specific test process.
+    const pressF11 = () =>
+      execFileSync("powershell.exe", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        fileURLToPath(new URL("./windows-f11.ps1", import.meta.url)),
+        "-Owner",
+        String(child.pid),
+      ]);
+    for (let index = 0; index < 3; index++) {
+      pressF11();
+      await check.poll(fullscreen).toBe(true);
+      pressF11();
+      await check.poll(fullscreen).toBe(false);
+      await check.poll(bounds).toEqual(original);
+    }
+    console.log("PASS F11 round trips", original);
+  }
   await page.saveScreenshot(path.join(evidence, "title.png"));
   await page.$("[data-intro=boot]").click();
   await page
@@ -631,7 +678,28 @@ try {
     );
     await page.$("aria/返回对话").click();
   } else {
+    // Platforms without native computer control still support the local pet.
     await observeReplies(page);
+    await page.execute(() => {
+      window.originalCanvas = document.querySelector(".portrait-canvas");
+    });
+    await page.$("aria/进入桌面").click();
+    await page.$("html.desktop-pet").waitForExist();
+    await page.$("aria/展开对话框").click();
+    await page.$(".dialog-drawer").waitForDisplayed();
+    await page.saveScreenshot(path.join(evidence, "desktop-pet.png"));
+    await page.$("aria/返回对话").click();
+    await page.$("html.desktop-pet").waitForExist({ reverse: true });
+    assert.equal(
+      await page.execute(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+      firstMeeting,
+    );
+    assert.ok(
+      await page.execute(
+        () =>
+          window.originalCanvas === document.querySelector(".portrait-canvas"),
+      ),
+    );
   }
   await page.$(".input-row input").setValue("native smoke");
   await expect(page.$(".input-row input")).toHaveValue("native smoke");
@@ -711,32 +779,15 @@ try {
       body: JSON.stringify({ content: "native backup smoke" }),
     })
   ).json();
-  await page.execute(() => {
-    const create = URL.createObjectURL,
-      click = HTMLAnchorElement.prototype.click;
-    URL.createObjectURL = function (blob) {
-      window.smokeExport = blob;
-      return create.call(URL, blob);
-    };
-    HTMLAnchorElement.prototype.click = function () {
-      if (this.download && this.href.startsWith("blob:")) {
-        URL.createObjectURL = create;
-        HTMLAnchorElement.prototype.click = click;
-        return;
-      }
-      return click.call(this);
-    };
-  });
+  const backup = path.join(profile, "momo-backup.zip");
   await page.$('[aria-controls="config-data"]').click();
   await page.$('#config-data [aria-label="导出备份"]').click();
   await check
-    .poll(() => page.execute(() => Boolean(window.smokeExport)))
-    .toBe(true);
-  const bytes = await page.execute(async () =>
-    Array.from(new Uint8Array(await window.smokeExport.arrayBuffer())),
-  );
-  const backup = path.join(profile, "backup.zip");
-  await writeFile(backup, Buffer.from(bytes));
+    .poll(async () => (await readFile(backup).catch(() => null))?.length ?? 0, {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(0);
+  const exported = (await readFile(backup)).toString("base64");
   execFileSync(process.platform === "win32" ? "python" : "python3", [
     "-c",
     "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.read('avatars/portable-smoke.zip')==b'synthetic-avatar-bytes'; assert z.read('momo.db').startswith(b'SQLite format 3')",
@@ -762,28 +813,48 @@ try {
   await expect(page.$("dialog.data-transfer-busy")).not.toBeDisplayed();
   // WebKit's native picker is OS-owned. Exercise the real change handler with
   // the bytes just exported, without taking over the user's file chooser.
-  await page.execute(() => {
+  await page.execute((data) => {
+    window.restoreStatuses = [];
+    window.momoDesktop.onRuntimeReply((frame) => {
+      if (frame.type === "response" && frame.status)
+        window.restoreStatuses.push(frame.status);
+    });
     const transfer = new DataTransfer();
     transfer.items.add(
-      new File([window.smokeExport], "backup.zip", { type: "application/zip" }),
+      new File([Uint8Array.fromBase64(data)], "backup.zip", {
+        type: "application/zip",
+      }),
     );
     const input = document.querySelector(
       '#config-data input[type=file][accept=".zip"]',
     );
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  }, exported);
   await page.$("button=恢复备份").click();
   await page.waitUntil(
     () =>
       page.execute(
         () =>
-          !window.smokeExport &&
-          !!window.momoDesktop &&
-          !document.querySelector("#startup") &&
-          !!document.querySelector(".settings-page"),
+          Boolean(
+            document.querySelector(
+              ".data-transfer-error, .confirm-box [role=alert]",
+            ),
+          ) ||
+          (!window.restoreStatuses &&
+            !!window.momoDesktop &&
+            !document.querySelector("#startup") &&
+            !!document.querySelector(".settings-page")),
       ),
     { timeout: 45000 },
+  );
+  const failedRestore = await page.execute(
+    () => window.restoreStatuses ?? null,
+  );
+  assert.equal(
+    failedRestore,
+    null,
+    "Restore rejected during native upload: " + JSON.stringify(failedRestore),
   );
   await check
     .poll(async () =>
@@ -853,13 +924,19 @@ try {
   );
   console.log("PASS packaged native smoke");
 } catch (error) {
-  if (page && child?.exitCode === null)
+  if (page && child?.exitCode === null) {
     await page
       .saveScreenshot(path.join(evidence, "diagnostic.png"))
       .catch(() => {});
+    const states = await page
+      .execute(() => window.restoreStatuses)
+      .catch(() => null);
+    if (states) console.error("Native restore statuses", states);
+    await closePackaged(instance).catch(() => {});
+  }
   throw error;
 } finally {
-  if (child) {
+  if (child?.exitCode === null && !child.signalCode) {
     const owned = child;
     owned.kill("SIGTERM");
     await new Promise((resolve) => {
@@ -873,5 +950,10 @@ try {
 
   provider.closeAllConnections();
   await new Promise((resolve) => provider.close(resolve));
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 150,
+  });
 }

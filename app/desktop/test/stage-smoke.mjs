@@ -368,6 +368,11 @@ try {
   } finally {
     service.closeAllConnections();
     service.close();
-    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+    await rm(profile, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 150,
+    });
   }
 }

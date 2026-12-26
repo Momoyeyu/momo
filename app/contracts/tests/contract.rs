@@ -70,6 +70,20 @@ fn every_operation_resolves_with_the_expected_arity() {
 }
 
 #[test]
+fn desktop_paths_are_already_decoded_and_query_text_stays_separate() {
+    let mut document = Document::default();
+    let mut frame = request(41, "mods.asset");
+    frame.header["args"] = json!(["music", "新年/100%25 完成.flac"]);
+    frame.header["query"] = json!("track=%2Ffoo&language=zh");
+    let resolved = service(document.submit(frame, &mut ()));
+    assert_eq!(
+        resolved.header["path"],
+        "/api/mods/music/assets/新年/100%25 完成.flac"
+    );
+    assert_eq!(resolved.header["query"], "track=%2Ffoo&language=zh");
+}
+
+#[test]
 fn frame_sizes_and_binary_contents_are_exact() {
     let frame = Frame {
         header: json!({"type":"pcm","id":7}),

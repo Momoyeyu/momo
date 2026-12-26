@@ -10,6 +10,9 @@ function installEchoLine({ delay, gain }) {
     frames: 0,
     voiced: 0,
     closed: 0,
+    created: 0,
+    connected: 0,
+    captureNodes: 0,
   });
   window.momoDesktop.onRuntimeReply((frame) => {
     if (frame.type !== "speech") return;
@@ -23,11 +26,18 @@ function installEchoLine({ delay, gain }) {
   function connect() {
     if (!output || !input) return;
     input.context.createMediaStreamSource(output.stream).connect(input);
+    stats.connected++;
   }
-  Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+  // Hold the mock at the navigator boundary. WebKit can recreate the native
+  // mediaDevices wrapper between evaluation and the first microphone click.
+  const devices = {};
+  Object.defineProperty(navigator, "mediaDevices", { value: devices });
+  Object.defineProperty(devices, "getUserMedia", {
     value: async () => {
+      stats.created++;
       const ctx = new AudioContext();
       await ctx.resume();
+      stats.started = ctx.state;
       const sink = (input = ctx.createMediaStreamDestination());
       // Keep the input clock ticking before TTS starts and after it drains.
       const zero = ctx.createConstantSource();
@@ -51,6 +61,11 @@ function installEchoLine({ delay, gain }) {
     constructor(ctx, name, options) {
       super(ctx, name, options);
       if (name === "momo-pcm-capture") {
+        stats.captureNodes++;
+        stats.captureState = ctx.state;
+        this.addEventListener("processorerror", () => {
+          stats.error = true;
+        });
         this.port.addEventListener("message", ({ data }) => {
           stats.frames++;
           // A disconnected or silent graph must fail the test.
@@ -76,6 +91,11 @@ export async function observeEcho(page, order) {
   const early = order === "before";
   const line = early ? { delay: 64, gain: 0.7 } : { delay: 128, gain: 0.58 };
   await page.execute(installEchoLine, line);
+  expect(
+    await page.execute(() =>
+      Object.hasOwn(navigator.mediaDevices, "getUserMedia"),
+    ),
+  ).toBe(true);
   const read = () => page.execute(() => window.echoProbe);
   const mic = page.$(".input-row .mic-btn");
   return async (engine, send) => {

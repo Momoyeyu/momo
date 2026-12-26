@@ -159,8 +159,22 @@ async function seed() {
   await verifyLease("gpt", false);
 }
 
-// Observe the shipping processor after EQ and dynamics. The Chromium device sink is muted.
+// Mute only the final hardware sink in this test window. The production
+// worklet and the duplex reference retain the actual sample amplitudes.
 function monitor() {
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (next, ...ports) {
+    if (
+      next !== this.context.destination ||
+      !(this.context instanceof AudioContext)
+    )
+      return connect.call(this, next, ...ports);
+    const silent = this.context.createGain();
+    silent.gain.value = 0;
+    connect.call(this, silent, ...ports);
+    connect.call(silent, next);
+    return next;
+  };
   window.AudioWorkletNode = class extends window.AudioWorkletNode {
     constructor(context, name, options) {
       super(context, name, options);
@@ -372,7 +386,7 @@ try {
   for (const name of Object.keys(engines))
     await verifyLease(name, false, 20000);
   console.log(JSON.stringify({ releaseMs: mark() - closing }));
-  console.log("PASS packaged GPU speech");
+  console.log("PASS packaged speech protocol, playback and session release");
 } catch (error) {
   if (page && instance?.child.exitCode === null) {
     console.log(
@@ -389,5 +403,10 @@ try {
   await stop();
   provider.closeAllConnections();
   provider.close();
-  await rm(profile, { force: true, recursive: true });
+  await rm(profile, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 150,
+  });
 }

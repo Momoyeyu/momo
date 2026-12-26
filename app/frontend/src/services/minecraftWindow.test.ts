@@ -24,7 +24,7 @@ beforeEach(async () => {
   let reply!: (frame: ReplyFrame) => void;
   vi.stubGlobal("window", {
     momoDesktop: {
-      getRuntime: async () => ({ transport: "message-port", instanceId: "window-test" }),
+      getRuntime: async () => ({ transport: "tauri-channel", instanceId: "window-test" }),
       onRuntimeReply(fn: typeof reply) { reply = fn; return () => {}; },
       postRuntime(frame: RequestFrame) {
         if (frame.type !== "request") return;

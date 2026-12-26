@@ -3,7 +3,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { address, resolveAddress, routes } from "../../contracts/commands.ts";
+import {
+  address,
+  resolveAddress,
+  routes,
+  webRequest,
+} from "../../contracts/commands.ts";
 import {
   CHUNK_SIZE,
   FrameDecoder,
@@ -47,6 +52,15 @@ test("every published desktop operation round-trips against the HTTP adapter", (
       query: "cursor=45",
     });
   }
+});
+
+test("only the Web adapter encodes literal percent signs and Unicode assets", () => {
+  const path = "/api/mods/music/assets/新年/100%25 完成.flac";
+  const query = "track=%2Ffoo&language=zh";
+  const url = encodeURI(path) + "?" + query;
+  const target = address("GET", url);
+  assert.deepEqual(resolveAddress(target), { method: "GET", path, query });
+  assert.deepEqual(webRequest(target), { method: "GET", path: url });
 });
 
 test("incremental frames tolerate any prefix split, concatenation and binary data", () => {
