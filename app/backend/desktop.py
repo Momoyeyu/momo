@@ -22,6 +22,11 @@ def compatibility_api():
 
 
 def main():
+    if sys.argv[1:] == ["--embed-stdio"]:
+        # A private inference child, with no profile, commands or service startup.
+        from app.core.e5 import serve as encode
+        raise SystemExit(encode())
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--resources-dir", required=True)

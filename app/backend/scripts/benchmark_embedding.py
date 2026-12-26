@@ -18,6 +18,11 @@ from app.core.text import bigrams, jaccard
 from app.services.memory import COARSE_TOP, rank_neighbours
 
 
+def peak_rss(who):
+    # Darwin reports bytes. On Linux ru_maxrss counts KiB.
+    return resource.getrusage(who).ru_maxrss * (1 if sys.platform == 'darwin' else 1024)
+
+
 def main():
     fixture = json.loads((Path(__file__).resolve().parents[1] / 'tests/fixtures/embedding_recall.json').read_text())
     memories = fixture['memories']
@@ -46,10 +51,12 @@ def main():
             stats[label+'_top3'] += expected in ranking[:3]
         stats['final_top5'] += expected in final
         cases.append({**case,'semantic_rank':semantic.index(expected)+1,'lexical_rank':lexical.index(expected)+1 if expected in lexical else None,'final_top5_hit':expected in final})
+    embed.shutdown()
     print(json.dumps({'platform':platform.platform(),'model':embed.MODEL_ID,'fixtures':len(cases),
           'hits':stats,'cold_seconds':cold,'warm_median_ms':statistics.median(latency),
           'warm_p95_ms':sorted(latency)[int(len(latency)*.95)],
-          'peak_rss_bytes':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+          'peak_rss_bytes':peak_rss(resource.RUSAGE_SELF),
+          'encoder_peak_rss_bytes':peak_rss(resource.RUSAGE_CHILDREN),
           'cases':cases},indent=2,ensure_ascii=False))
 
 
