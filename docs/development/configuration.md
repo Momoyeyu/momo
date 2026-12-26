@@ -23,7 +23,7 @@
 
 桌面应用核心通过带有 `--stdio`、`--data-dir` 和 `--resources-dir` 参数的私有子进程调用兼容服务。独立 Web 实例使用显式指定的开发端口。
 
-前端通过统一运行时适配器发送命令、订阅事件和传输二进制数据。桌面版使用消息端口，Web 开发版使用 HTTP、SSE 和 WebSocket。测试驱动只用于隔离环境。
+前端通过统一运行时适配器发送命令、订阅事件和传输二进制数据。桌面版使用 Tauri Channel 与私有二进制帧，Web 开发版使用 HTTP、SSE 和 WebSocket。测试驱动只用于隔离环境。
 
 测试专用变量：`MOMO_E2E_BASE_URL` 必须显式指向隔离浏览器实例。浏览器回归启动器会为该实例关闭 Vite 热更新，避免测试时发生页面重载。`MOMO_E2E_APP` 可覆盖测试构建可执行路径；`MOMO_E2E_LLM_CONFIG` 指向仅供真实模型 opt-in 原生 E2E 的私有 JSON 配置，`MOMO_BROWSER_LLM_CONFIG` 为浏览器真实模型用例提供私有 YAML。
 
@@ -36,16 +36,17 @@
 从 `app/` 运行下列命令。将 `MOMO_E2E_APP` 设为打包后的可执行文件。第一个参数是管理服务的回环地址或 HTTPS 基址，不带引擎后缀。用自己的专用测试路径替换三个文件参数。
 
 ```sh
-pnpm exec tsc -p desktop/tsconfig.json
+pnpm build:tests
+export MOMO_E2E_APP="$PWD/out/momo-darwin-arm64-test/momo.app/Contents/MacOS/momo"
 pnpm test:voice http://127.0.0.1:19890 "$TEST_KEYS" "$TEST_WAV" "$TEST_TRANSCRIPT"
 ```
 
-测试创建临时存档，固定对话模型的台词，不使用付费 LLM。点击游戏里的试听、聊天、记录回放与双向切换，核对实际音频线程的采样率、非静音、电平、播放结束及回放数据一致性，最后确认退出释放租约。测试期间关闭 Chromium 的扬声器输出，仍然检查音频线程。不要将密钥、玩家录音或真实配置附到测试报告。
+测试创建临时存档，固定对话模型的台词，不使用付费 LLM。点击游戏里的试听、聊天、记录回放与双向切换，核对实际音频线程的采样率、非静音、电平、播放结束及回放数据一致性，最后确认退出释放租约。测试驱动会检查 WebView 的音频线程。不要将密钥、玩家录音或真实配置附到测试报告。
 
 口型检查单独在配置了真实引擎的隔离浏览器实例中启用 `MOMO_REAL_TTS_E2E=1`，运行 `frontend/e2e/14-control-semantics.spec.ts`。默认浏览器套件使用合成数据。实测内容与判断方法见[语音验收指南](https://github.com/Momoyeyu/momo-tts/blob/main/docs/testing.md)。
 
-## Electron profile
+## 桌面资料目录
 
-`MOMO_DESKTOP_DATA_DIR` 指定隔离桌面 profile 根目录，默认系统 appData/momo（开发为 momo-development）；内含 Chromium 存储和业务 data/。安装资源从应用包解析，不读取开发用的 MOMO_NODE / MOMO_PLUGIN_HOST / MOMO_RESOURCES_DIR。
+`MOMO_DESKTOP_DATA_DIR` 指定独立的桌面资料根。默认采用平台配置目录下的 `momo`，开发版使用 `momo-development`。业务资料始终放在 `data/`。macOS 14 及以上按资料路径绑定 WebKit 存储，Windows 和 Linux 将 WebView 数据放在同级 `WebView/`。旧 Chromium 附件请用旧版完整 ZIP 转移。安装资源从应用包解析。
 
 浏览器回归启动器会在回环地址上创建临时模型服务，并通过 `MOMO_E2E_PROVIDER_URL` 把它的地址传给测试进程。识图测试只对这个地址发送合成的数字校验图和色块。此变量无需玩家配置。

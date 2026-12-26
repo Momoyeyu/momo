@@ -5,9 +5,9 @@
 ## 当前构建规则
 
 - 本机使用钥匙串里的固定 `momo Local Development` 代码签名身份。私钥不进仓库、安装包、数据备份或远程构建机；不在每次构建时重新生成证书。
-- Forge 默认要求这份有效身份，找不到就失败。`CSC_NAME` 可指定已有证书（优先用唯一指纹）。`CSC_NAME=-` 只允许无私钥的远端生成 staging，不作为可安装版本。
-- 收回 staging 后在本机运行 `node scripts/sign-local-macos.cjs /path/to/momo.app`。它签署 OS 交互 helper、Electron 嵌套代码及外层资源封印，执行 deep/strict 验证，并用已安装版本的 designated requirement 验证候选。资源中的第三方依赖保留其现有签名，受外层资源封印保护。
-- 稳定身份必须同时绑定 `dev.momo.electron` 和证书；拒绝 cdhash-only 或 identifier-only requirement。证书丢失或更换不能静默退回 ad-hoc。
+- 桌面打包脚本默认要求这份有效身份，找不到就失败。`CSC_NAME` 可指定已有证书（优先用唯一指纹）。`CSC_NAME=-` 只允许无私钥的远端生成 staging，不作为可安装版本。
+- 收回 staging 后在本机运行 `node scripts/sign-local-macos.cjs /path/to/momo.app`。它签署 OS 交互 helper 和 Rust 主程序并封印资源，执行 deep/strict 验证，并用已安装版本的 designated requirement 验证候选。资源中的第三方依赖保留其现有签名，受外层资源封印保护。
+- Tauri 沿用 `dev.momo.electron` 和固定证书来保持原有身份。拒绝 cdhash-only 或 identifier-only requirement。证书丢失或更换不能静默退回 ad-hoc。
 - 首次从旧 ad-hoc 身份迁移需要显式 `--migrate-identity`。这只允许记录一次身份迁移，不授予任何系统权限。之后升级不使用该参数。
 - 不直接重签 `/Applications` 中运行的应用。先签 staging、跑隔离 smoke，再退出旧进程，备份当前 profile，集中替换唯一安装版。
 

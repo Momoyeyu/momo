@@ -1,6 +1,6 @@
 # momo harness
 
-Electron loads the headless Pi endpoint in its application utility process. The standalone Web server launches the same endpoint with Node 22.19 or later. From this directory run `npm ci --ignore-scripts`, `npm run build` and `npm test`. The deployable entry is `dist/cli.mjs`; include its adjacent license directory.
+The Rust application runtime starts the headless Pi endpoint on a private stdio channel using the packaged Node executable. The standalone Web server launches the same endpoint with Node 22.19 or later. From this directory run `npm ci --ignore-scripts`, `npm run build` and `npm test`. The deployable entry is `dist/cli.mjs`; include its adjacent license directory.
 
 ## Upstream boundary
 
@@ -28,7 +28,7 @@ Two settings diagnostics deliberately exercise the provider's raw HTTP contract:
 
 The domain service opens `momo.db` under the existing data-directory lock. The first upgrade of an established v3 profile makes an integrity-checked SQLite online backup in `migrations/pre-pi-*.sqlite3` before marking the cutover. Fresh profiles start directly at the new version. Earlier pre-v3 profiles use the existing pre-v3 migration backup. The Node process verifies the current database generation and scope before advancing a run's leaf. Import and shutdown close the owned worker. Reopening a session never resubmits an unresolved external command.
 
-To inspect a rollback, quit both versions, retain the entire current profile as a backup, and use a separate copy of the profile with the matching previous binary. Restore the pre-Pi SQLite snapshot into that copy with SQLite backup (including its own WAL state). The previous version will see the dialogue and delivery state as of cutover. Keep the newer profile for changes made afterward. A rehearsal can start Electron with `MOMO_DESKTOP_DATA_DIR` pointing to the isolated profile.
+To inspect a rollback, quit both versions, retain the entire current profile as a backup, and use a separate copy of the profile with the matching previous binary. Restore the pre-Pi SQLite snapshot into that copy with SQLite backup (including its own WAL state). The previous version will see the dialogue and delivery state as of cutover. Keep the newer profile for changes made afterward. A rehearsal can start the desktop app with `MOMO_DESKTOP_DATA_DIR` pointing to the isolated profile.
 
 The paired benchmark in `backend/scripts/benchmark_pi_harness.py` runs the same temporary HTTP model and synthetic workload through the baseline and candidate. Results distinguish explicit waits for compaction from elapsed user-visible response latency.
 

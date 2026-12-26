@@ -1,25 +1,31 @@
 # Windows 桌面验证
 
+## Rust 构建
+
+在原生 Windows x64 使用 Rust stable、WebView2、Node 24、pnpm 和带 SQLite 的 Python。优先使用已安装的 MSVC 构建工具与 Windows SDK。项目另测了使用 MinGW 和独立 Rust GNU 工具链的路径。WebView2 的动态加载器随 GNU 构建的可执行文件一起交付。在使用 UCRT GCC 的机器上，GNU Rust 工具链可用 `RUSTFLAGS` 和 `RUSTDOCFLAGS` 同时指定 `-C link-self-contained=yes`，使常规构建与文档用例使用匹配的启动对象。保留旧资料根和独立的 `WebView` 子目录。
+
+按照[开发指南](migration.md)制备后端、离线模型和 Node，执行 `pnpm build` 生成 `out/momo-win32-x64.zip`。打包检查同时核对主程序、随包 DLL 和冻结后端。用 `pnpm build:tests` 制备带 WebDriver 的独立测试包。正式 ZIP 和测试包分开保存。
+
 ## 初见与窗口
 
 从解压目录运行主程序。将 `MOMO_DESKTOP_DATA_DIR` 指向本次新建的临时目录。只在检查重启和单实例时重复使用同一测试目录。保留玩家原有的资料和安装。
 
 | 场景 | 可核对的结果 |
 | --- | --- |
-| 初见 | 在 960 × 540 窗口以 125% 和 150% 各跑一轮。分别传入 `--force-device-scale-factor=1.25` 与 `--force-device-scale-factor=1.5`。中文、英文和日语下拉均可选。模型帮助、语音设置不盖住输入和按钮。长称呼显示完整，点图钉后重开仍置顶。 |
+| 初见 | 在 960 × 540 窗口以 125% 和 150% 各跑一轮。优先用系统原生缩放，单独记录 WebView2 模拟缩放的结果。中文、英文和日语下拉均可选。模型帮助、语音设置不盖住输入和按钮。长称呼显示完整，点图钉后重开仍置顶。 |
 | 操作与模组 | 权限区明确提示平台限制。没有 macOS 的录屏与辅助功能入口。QQ 和 Minecraft 标为不兼容。损坏记录无法阻止首次设置。 |
-| 全屏与单实例 | 主窗口按 F11，确认标题栏消失。再次启动，原窗口保持全屏。再按 F11，标题栏和原来的可用区域恢复。连续切换三轮。另去掉缩放参数，核实窗口覆盖整个显示器。 |
+| 全屏与单实例 | 主窗口按 F11，确认标题栏消失。再次启动，原窗口保持全屏。再按 F11，标题栏和原来的可用区域恢复。连续切换三轮。另用系统默认缩放，核实窗口覆盖整个显示器。 |
 | 桌宠 | 将普通窗口切换至桌宠，展开、收起并重新展开对话框。工具栏与输入框互不遮挡。开启鼠标穿透后再启动一次，原窗口恢复可操作状态，画布和会话保持不变。 |
 | 退出 | 从标题页退出，记录关闭耗时。记录本次启动的后端与编码进程 ID，退出后确认它们都已结束。同一目录可重开，设置、称呼、手记和角色保持一致。 |
 
-透明窗口在 Windows 下由 Electron 调整窗口边界来实现全屏。即使已发出 `enter-full-screen`，`isFullScreen()` 仍可能为假。[窗口控制器](../../app/desktop/main/window-mode.ts)按进入和离开事件同步状态，对同一位置的轻微缩放取整误差做有限校正。验证时使用实际窗口按键或仅投给本次测试窗口的按键消息。页面内合成的按键不一定到达主进程的 `before-input-event`。详见 [Electron 45.2.3 的实现](https://github.com/electron/electron/blob/v45.2.3/shell/browser/native_window_views.cc#L824-L907)。
+[Rust 窗口控制器](../../app/src-tauri/src/window.rs)在全屏前保存物理坐标和内容尺寸，退出全屏后按当前可用区域复位。用本次测试窗口的真实 F11 操作检验进入和还原。页面合成键盘事件会被忽略。
 
 ### 演出与持久化
 
-在 `app` 目录执行。先装好锁定依赖并运行 `pnpm build:shell`。测试用隔离资料，两个服务端都是本机固定应答。进程、Pi 工具循环、立绘、SQLite 和 MCP 客户端都走正式程序。
+在 `app` 目录执行。先装好锁定依赖并运行 `pnpm build:tests`。测试用隔离资料，两个服务端都是本机固定应答。进程、Pi 工具循环、立绘、SQLite 和 MCP 客户端都走正式程序。
 
 ```powershell
-$env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64\momo.exe').Path
+$env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64-test\momo.exe').Path
 node desktop/test/stage-smoke.mjs
 ```
 
@@ -42,13 +48,13 @@ $resources = (Resolve-Path '.\out\momo-win32-x64\resources').Path
 | 平台 | 设置报告电脑、浏览器和 Minecraft 原生集成不可用，未暴露授权入口。旧配置也不能重新启用 |
 | 语音与退出 | 静音帧正常结束。关闭应用通信后驱动在 18 秒内退出，同目录再次启动不被旧进程占用 |
 
-正常退出先请求后台关闭并等待实际退出。默认 9 秒未响应时，桌面进程只对当前持有的后端 PID 调用系统目录里的 `taskkill.exe /PID … /T /F`。回收命令启动失败或超时（2 秒）时只终止该子进程。父进程意外断开时，后端留出 9 秒自行清理，再退出自身。原生复验需另外检查本次启动的后端与 `--embed-stdio` 子进程是否均退出，不按进程名清理。
+[Rust 进程管理](../../app/runtime/src/process.rs)为每个子进程绑定 Windows Job Object。正常退出先允许后端通过私有管道结束事务，超时只处理由本次启动持有的进程及其子树。复验时确认应用、后端、WebView2、Node 与按需启动的编码进程全部退出。
 
 `smoke-frozen.py` 覆盖索引生命周期。排序、隐藏受众、撤销和编辑的断言分别在 `backend/tests/test_memory_recall.py` 和 `backend/tests/test_local_embedding.py` 中，不能由冻结包启动成功推断。
 
 ## 模组与插件宿主
 
-同一条 `smoke-frozen.py` 会从桌面通信入口读取官方目录、导入自带的内容包，再启用、停用、卸载它。最后用本机 Node 临时模拟一个 MCP 服务，检查带空格和中文的工作目录、相对脚本、空参数，以及探测返回后该服务的 PID 已退出。测试不连接真实 QQ 或游戏。Node 用于构建和测试，本体的插件宿主使用 Electron 自带的运行时。用户配置的本地 MCP 服务仍需相应的可执行文件。
+同一条 `smoke-frozen.py` 会从桌面通信入口读取官方目录、导入自带的内容包，再启用、停用、卸载它。最后用本机 Node 临时模拟一个 MCP 服务，检查带空格和中文的工作目录、相对脚本、空参数，以及探测返回后该服务的 PID 已退出。测试不连接真实 QQ 或游戏。Node 构建环境用于测试驱动，Pi 和模组使用包内版本。用户配置的本地 MCP 服务仍需相应的可执行文件。
 
 | 能力 | Windows 桌面包的预期 | 实机核对 |
 | --- | --- | --- |
@@ -59,7 +65,7 @@ $resources = (Resolve-Path '.\out\momo-win32-x64\resources').Path
 只复验插件时可在构建机的 `app` 目录运行以下隔离用例。测试包使用已安装的锁定依赖。第一条会启用本机回环服务与测试子进程。第二条包含 Mac 资料切换到 Windows x64 和 ARM64 的模拟，不能代替原生打包验证。
 
 ```powershell
-node --test --test-concurrency=1 plugin-host/test/packaged-mcp.test.mjs plugin-host/test/plugin-disposal.test.mjs plugin-host/test/utility.test.mjs plugin-host/test/host-shutdown.test.mjs
+node --test --test-concurrency=1 plugin-host/test/packaged-mcp.test.mjs plugin-host/test/plugin-disposal.test.mjs plugin-host/test/host-shutdown.test.mjs
 .\backend\.venv\Scripts\python.exe -m pytest -q backend/tests/test_mods.py backend/tests/test_native_queries.py backend/tests/test_extend.py
 ```
 
@@ -67,10 +73,10 @@ QQ 原生昵称、备注和收藏预览的证据来自 Mac 只读验证。合成
 
 ## 音频与麦克风
 
-在和构建产物配套的源码目录 `app` 下运行，使用 Node 24 和项目锁定的依赖。先运行 `pnpm build:shell`。下列命令使用临时存档、合成测试句和静音输出，不访问物理麦克风，不更改玩家设置。
+在和构建产物配套的源码目录 `app` 下运行，使用 Node 24 和项目锁定的依赖。先运行 `pnpm build:tests`。下列命令使用临时存档、合成测试句和静音输出，不访问物理麦克风，不更改玩家设置。
 
 ```powershell
-$env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64\momo.exe').Path
+$env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64-test\momo.exe').Path
 node desktop/test/audio-smoke.mjs
 ```
 

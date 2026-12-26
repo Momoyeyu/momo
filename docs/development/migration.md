@@ -1,48 +1,66 @@
 # 构建和验证 momo 桌面版
 
-从本仓库的 `app/` 目录构建。桌面版使用 Electron 内置的 Node 运行应用内核、Pi 和插件宿主。Python 工作进程通过私有管道接入。独立 Web 实例保留网络接口。两种入口使用不同的资料目录。
+从仓库的 `app/` 目录运行命令。Tauri 负责系统 WebView 和窗口，Rust 内核管理私有二进制通道、会话、设置与子进程。Pi 和插件分别通过随包的 Node 运行。Python 工作进程负责领域服务、推理与媒体。独立 Web 开发版继续使用独立资料和 HTTP 接口。
 
 [运行时分工与数据流](module-refactor.md) · [角色演出与立绘模组](portraits.md) · [配置](configuration.md) · [macOS 本机签名](local-macos-signing.md)
 
 ## 准备 macOS arm64 候选包
 
-构建环境需要 Node 22.19 以上、项目锁定的 pnpm、Python、uv 和 Xcode 命令行工具。请准备已获许可的离线 ASR 和向量模型归档。归档来源及校验方法见[模型资源说明](../../app/backend/resources/README.md)。安装后的玩家无需单独安装这些开发工具。
+构建环境需要 Rust 1.94 以上的 stable 工具链、Node 24、pnpm 12.6.0、uv、项目锁定的 Python 和 Xcode 命令行工具。请准备已获许可的离线 ASR 和向量模型归档。归档来源及校验方法见[模型资源说明](../../app/backend/resources/README.md)。安装后的玩家无需单独安装这些开发工具。
 
 ```sh
 cd app
 pnpm install --frozen-lockfile
 (cd backend && uv sync --frozen && uv pip install pyinstaller==6.20.0)
 (cd frontend && pnpm install --frozen-lockfile --ignore-workspace)
-python3 scripts/prepare-models.py /path/to/momo-resources.zip
-python3 scripts/prepare-plugin-runtime.py
-python3 scripts/freeze-backend.py
-node scripts/frontend.mjs build
+node scripts/python.mjs prepare-models.py /path/to/momo-resources.zip
+pnpm prepare:runtime
+pnpm build:backend
 pnpm check:architecture
 pnpm test:shell
-python3 scripts/smoke-frozen.py resources
+node scripts/python.mjs smoke-frozen.py resources
 pnpm build:macos
 ```
 
-`prepare-plugin-runtime.py` 从锁文件构建 Pi 入口和插件宿主，将 MCP SDK 及其许可证放进安装资源。QQ 和 Minecraft 由独立签名模组提供。用户登录数据、账号配置、个人参考音和调试驱动均留在包外。
+`prepare:runtime` 从项目锁文件构建 Pi 和 MCP 宿主，按目标平台校验 Node 24.24.0 压缩包并只收录可执行文件和许可。离线准备时可传 `pnpm prepare:runtime --node-archive /absolute/path/to/archive`。QQ 和 Minecraft 由独立的签名模组提供。
 
-Forge 从当前生产源码生成打包清单，排除测试、过期 JS 和映射文件。资源复制完成后，安装包内部链接必须能在搬迁后独立解析。打包时将音频转成 FLAC 并逐采样比对。切换设备应保留原始 ZIP 备份，切勿把开发目录当成玩家资料。
+`pnpm build` 调用 Tauri CLI，并在临时目录里组装已冻结的后端、模型、辅助程序和运行时。构建步骤逐采样校验音效，排除试听页和 OST，验证包内软链接，macOS 最后使用稳定的本地签名。产物位于 `out/momo-darwin-arm64/momo.app`，同时提供 ZIP 和 DMG。Windows 使用 [Windows 验收流程](windows.md)，Linux 使用 [Linux 验收说明](linux.md)。
 
-## 本机启动与验收
+## 日常改动与增量编译
 
-资源准备完毕后，`pnpm dev` 使用独立开发资料。正式资料位于系统应用数据目录的 `momo/` 下，开发资料位于 `momo-development/` 下。`MOMO_DESKTOP_DATA_DIR` 可为一次启动指定独立目录。资料锁防止两个进程同时写入同一份数据库。
+| 改动 | 最短反馈路径 |
+| --- | --- |
+| SDK 或内核 | `cargo test --locked -p momo-sdk -p momo-runtime`，无需安装 WebView 开发依赖或准备模型 |
+| 纯界面 | 在 `frontend/` 运行 `pnpm dev` 或 `pnpm test`。浏览器只连接隔离开发服务 |
+| 窗口、桌宠、IPC | 首次运行 `pnpm build:shell` 制备界面，随后用 `cargo check --locked -p momo-desktop --features custom-protocol` 和 `cargo run --locked -p momo-desktop --features custom-protocol` 迭代 |
+| Python、Pi、模组宿主 | 改动对应端后重跑 `pnpm build:backend` 或 `pnpm prepare:runtime`，再跑 `node scripts/python.mjs smoke-frozen.py resources` |
+
+开发配置启用增量编译并仅保留行号调试信息。Cargo workspace 复用同一目标目录。按需添加 `--timings` 查看 `target/cargo-timings/`。不必在每次 Rust 编辑后重打模型、重签或重建 DMG。
+
+桌面与 Web 各自生成界面。桌面构建先在临时目录压缩并校验音频，再按内容摘要选定一份完整的界面。每次 Rust 编译固定使用一份，其他构建可同时制备下一份。内容相同会保留原来的构建标记，文件系统支持时用硬链接复用未改变的资源。历史产物位于 `target/renderer/`，随 `cargo clean` 清理。
+
+调整 Rust 依赖后，检查新增依赖的许可和目标平台，更新[桌面许可清单](../../app/desktop/notices/RUST-NOTICES.txt)。使用 `cargo install cargo-about --version 0.9.3 --features cli --locked` 安装生成器，然后在 `app/` 运行 `cargo fetch --locked` 和 `pnpm notices:rust`。普通开发和打包直接使用仓库中的清单。
+
+## 原生验收
+
+`pnpm dev` 使用独立开发资料。正式资料位于系统应用配置目录的 `momo/` 下，开发资料位于 `momo-development/` 下。`MOMO_DESKTOP_DATA_DIR` 可为一次启动指定独立目录。资料锁防止两个进程同时写入同一份数据库。
+
+`pnpm build:tests` 生成单独的测试包。仅该构建包含本机 WebDriver，且启动时要求独立资料目录。普通构建不包含驱动。测试脚本按次分配回环端口与临时资料，使用本地固定应答，不进入玩家存档。测试包仅用于验证，勿安装或分发。
 
 ```sh
-cd app
-MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo node desktop/test/native-smoke.mjs
+pnpm build:tests
+export MOMO_E2E_APP="$PWD/out/momo-darwin-arm64-test/momo.app/Contents/MacOS/momo"
+pnpm test:native
+pnpm test:stage
+pnpm test:audio /absolute/path/to/synthetic.wav stop
 ```
 
-测试创建并删除自己的临时资料，在测试进程中临时开启回环调试端口。可在命令最后传入存放签名模组的目录。脚本从应用内目录取得当前版本，使用 `momo.qq-<版本>.momomod` 与 `momo.minecraft-<版本>.momomod`，核验安装、启用和卸载。测试不发送真实聊天消息，也不进入玩家存档。独立的[浏览器回归](../../app/frontend/e2e/README.md)覆盖 Web 入口。
+`test:native` 验证单实例、独立重启、桌宠、偏好、备份及附件恢复。测试可接收签名模组目录，核对安装、启用和卸载，不向真实 QQ 发送消息。`test:stage` 走真实 Pi 和 MCP 通道，验收工具回执及印记。音频与 GPU 专项见 [配置与验收](configuration.md)，Web 入口另跑 [浏览器回归](../../app/frontend/e2e/README.md)。
 
 验证尚未进入目录的候选包时，显式指定对应的版本号。未指定的模组继续用应用内目录版本。脚本核对签名包导入和启用后的版本，用临时资料检查 QQ 默认权限、联系人与群名单以及仅限提及的设置。实际版本记在 `app/target/native-smoke/result.json` 的 `testedMods` 中。
 
 ```sh
-MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo \
-  MOMO_E2E_QQ_VERSION=1.1.16 MOMO_E2E_MINECRAFT_VERSION=1.0.3 \
+MOMO_E2E_QQ_VERSION=1.1.17 MOMO_E2E_MINECRAFT_VERSION=1.0.3 \
   node desktop/test/native-smoke.mjs /absolute/path/to/signed-mods
 ```
 
@@ -50,7 +68,7 @@ MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo \
 
 ## 升级与回退
 
-1. 先导出[可移植备份](../usage/data.md)。本机替换应用时，额外保留完整资料副本与上一版应用，包含未打入 ZIP 的模组配置。
-2. 首次启动导入原有 `data/momo.yaml`。后续桌面写入集中到 `settings.sqlite`。旧 YAML 保留导入时的内容，导入失败时保留重试机会。
+1. 用原版先导出[可移植备份](../usage/data.md)。本机替换应用时，额外保留完整资料副本与上一版应用，包含未打入 ZIP 的模组配置。旧 Chromium IndexedDB 里的形象附件需要从原版完整导出后由新 WebView 导入。仅复制 SQLite 不会带上附件。
+2. 已有 `settings.sqlite` 时直接读取，仅在没有数据库时导入原有 `data/momo.yaml`。后续桌面写入集中到 `settings.sqlite`。旧 YAML 保留导入时的内容，导入失败时保留重试机会。
 3. 回退前关闭应用。整套回退应使用同一时间点的应用和资料副本。保留新版运行期间的修改时，先从新版导出 ZIP，再在独立旧版资料里导入并核对。直接换回旧程序可能会读取过期 YAML。
 4. 旧 Pi 会话升级和回滚细节见[会话内核说明](../../app/harness/README.md#existing-profiles-and-rollback)。

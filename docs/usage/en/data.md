@@ -23,4 +23,4 @@ The desktop app moves older settings from `momo.yaml` into `settings.sqlite` the
 
 The archive and its extracted contents must each fit within 512 MiB. The limit is 2,048 entries and a 4 MiB manifest. Leave space for temporary files and recovery.
 
-Use separate data folders for development, testing and regular play. Profiles from the old Rust version can’t be imported automatically.
+Keep separate data folders for development, testing and regular play. The new Rust desktop app reuses your Electron settings and memories. Legacy portrait attachments live in the previous browser store. To keep them, export a full ZIP from the old app and restore it before continuing in the new app. Early 0.2 profiles still need a manual transfer.
