@@ -46,7 +46,9 @@ function NotebookView({setApp}: BuiltinViewProps) {
   }, [attempt]);
 
   const groups = useMemo(() => {
-    const dates = new Intl.DateTimeFormat(lang, {dateStyle:'long',timeZone:zone || undefined});
+    const dates = new Intl.DateTimeFormat(lang, {
+      year: 'numeric', month: 'short', day: 'numeric', timeZone: zone || undefined,
+    });
     const grouped = new Map<string, Memory[]>();
     for (const note of [...(notes ?? [])].sort((a,b) => b.createdAt.localeCompare(a.createdAt))) {
       const date = new Date(note.createdAt);

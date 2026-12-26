@@ -235,6 +235,13 @@
  .phone-clock .momo-combobox-trigger{gap:4px;padding:5px;font-size:11px}
 }
 @container (max-width:186px){.phone-wallpaper{--clearance:31%}}
+@container (max-width:150px){
+ /* The paper may lose a scrollbar's width. Keep the date inside its tab. */
+ .phone-notes > h3{
+  margin-inline:-2px;max-width:calc(100% + 4px);padding-inline:3px;
+  letter-spacing:-.04em;text-wrap:balance;
+ }
+}
 @media(prefers-reduced-motion:reduce){
  .phone-surface,.portrait-home,.dialog-drawer,.dialog-reopen,.phone-app-icon,.phone-surface .phone-nav,
  .phone-home-bar,.phone-paper-plane,.phone-dial-trigger .phone-dial-marks{transition:none}

@@ -1,4 +1,5 @@
 import {test, expect, type Page, type APIRequestContext} from './fixtures';
+import {bootChat} from './helpers';
 import {IsolatedMeeting} from './helpers/meeting';
 import {mockEnabledMod} from './mod-fixtures';
 import {zh} from '../src/i18n/zh';
@@ -18,6 +19,33 @@ async function localizedTitle(page: Page, request: APIRequestContext, lang: stri
 }
 
 for (const [lang, words] of Object.entries(dictionaries)) {
+  test(`notebook dates stay on one line in ${lang}`, async ({page,request})=>{
+    const state = await (await request.get('/api/state')).json();
+    Object.assign(state.settings.general, {lang,phonePresentation:'closed',phoneTimeZone:'Asia/Tokyo'});
+    await page.route('**/api/state', route=>route.fulfill({json:state}));
+    await page.route('**/api/intro', route=>route.fulfill({json:{phase:'completed',configurationValid:true}}));
+    const notes = Array.from({length:12},(_,i)=>({
+      id:String(i),content:'Sora',pinned:false,createdAt:new Date(Date.UTC(2026,i,27,18)).toISOString(),
+    }));
+    await page.route('**/api/memories',route=>route.fulfill({json:notes}));
+    await bootChat(page);
+    await page.locator('.phone-toggle').click();
+    await page.locator('.phone-app[data-app=notebook]').click();
+    const dates = page.locator('.phone-notes > h3');
+    await expect(dates).toHaveCount(12);
+    await expect(dates.nth(1)).toHaveText(lang==='en'?'Nov 28, 2026':'2026年11月28日');
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of [640,960,1280]){
+      await page.setViewportSize({width,height:width*9/16});
+      const broken = await dates.evaluateAll(nodes=>nodes.filter(node=>{
+        const range=document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length!==1 || node.scrollWidth>node.clientWidth+1;
+      }).map(node=>node.textContent));
+      expect(broken).toEqual([]);
+    }
+  });
+
   test(`localized title buttons and an uncut world picker in ${lang}`, async ({page,request}) => {
     await page.route('**/api/minecraft/sessions', route => route.fulfill({json:{sessions:[]}}));
     await localizedTitle(page, request, lang, 'Minecraft');
