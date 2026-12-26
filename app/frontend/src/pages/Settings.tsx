@@ -59,10 +59,12 @@ export default function Settings() {
     const last = maxScroll > 0 && el.scrollTop >= maxScroll - 1
       ? headings.at(-1)
       : headings.filter(section => section.offsetTop <= readingLine).at(-1);
-    setActive(last?.dataset.chapter as Chapter ?? 'language');
+    // During setup only an explicit chapter choice advances the guide.
+    // Focusing a field, resizing or reloading notes can also move the scroll pane.
+    if (!guided) setActive(last?.dataset.chapter as Chapter ?? 'language');
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     grid.current?.setAngle(25 + (reduced ? 0 : el.scrollTop * 0.02));
-  }, []);
+  }, [guided]);
   useEffect(() => {
     const el = scroll.current;
     if (!el) return;
@@ -77,6 +79,7 @@ export default function Settings() {
     const el = scroll.current;
     const section = el?.querySelector<HTMLElement>('[data-chapter="'+id+'"]');
     if (!el || !section) return;
+    if (guided) setActive(id);
     const smooth = !guided && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({top: section.offsetTop - inset, behavior: smooth ? 'smooth' : 'instant'});
   }

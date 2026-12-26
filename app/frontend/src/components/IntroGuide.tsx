@@ -114,8 +114,11 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const el=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
      if(!stage||!el||el.closest('[inert]:not([data-intro-inert])')||(anchor==='chat-settings'&&!getChatEngine().replyTextShown || anchor==='chat-back'&&getChatEngine().status!=='idle')) {target.current=null;setBox(null);return;}
      const height=el.closest<HTMLElement>('.config-scroll')?.clientHeight??0;
-     if(el!==previous||height!==paneHeight){
-       revealInSettings(el);
+     // A pin can be disabled while the receipt is in flight. Keep the whole
+     // note in view even if the browser scrolls while restoring focus.
+     const note=anchor==='name-pin' ? el.closest<HTMLElement>('[data-intro-memory]') : null;
+     if(note||anchor==='name-reload'||el!==previous||height!==paneHeight){
+       revealInSettings(note??el);
        paneHeight=height;
        previous=el;
      }
@@ -132,7 +135,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
        next.namePinned=el.getAttribute('aria-pressed')==='true';
        next.pinPending=el.hasAttribute('disabled');
        next.pinFailed=el.hasAttribute('data-pin-error');
-       const card=el.closest('[data-intro-memory]')?.getBoundingClientRect();
+       const card=note?.getBoundingClientRect();
        if(card)next.dialog={x:card.x-stage.x-4,y:card.y-stage.y-4,width:card.width+8,height:card.height+8};
      }
      if(route==='chat'){

@@ -185,6 +185,10 @@ test("a pin, nickname receipt and closing handshake can fail independently", asy
   await expect(guide).toHaveAttribute("data-step", "chat-settings");
   await page.locator("[data-intro=chat-settings]").click();
   await page.locator("[data-intro=tab-data]").click();
+  await expect(page.locator(".intro-guide[data-step=name-pin]")).toHaveAttribute(
+    "data-ready",
+    "true",
+  );
   const pin = page.locator("[data-intro=name-pin]");
   const next = guide.getByRole("button", { name: "继续", exact: true });
   const receipt = await failOnce(page, "memory");
@@ -195,6 +199,11 @@ test("a pin, nickname receipt and closing handshake can fail independently", asy
   );
   await pin.click();
   await expect(pin).toBeEnabled();
+  // A scroll while the failed write settles must not send the guide back
+  // to the chapter picker or hide the only available recovery action.
+  await page.locator(".config-scroll").evaluate((pane) => {pane.scrollTop = 0;});
+  await expect(pin).toBeInViewport({ ratio: 1 });
+  await expect(guide).toHaveAttribute("data-step", "name-pin");
   await expect(guide.getByRole("alert")).toContainText("图钉");
   await page.screenshot({ path: info.outputPath("pin-error.png") });
   await expect(next).toBeDisabled();
