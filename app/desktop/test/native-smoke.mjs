@@ -11,6 +11,23 @@ import assert from "node:assert/strict";
 const executable = process.env.MOMO_E2E_APP;
 if (!executable) throw Error("Set MOMO_E2E_APP to a packaged executable");
 const modDirectory = process.argv[2];
+const candidateVersions = {
+  "momo.qq": process.env.MOMO_E2E_QQ_VERSION,
+  "momo.minecraft": process.env.MOMO_E2E_MINECRAFT_VERSION,
+};
+for (const [id, version] of Object.entries(candidateVersions)) {
+  if (version === undefined) continue;
+  assert.ok(
+    modDirectory,
+    "Pass a signed mod directory to test candidate versions",
+  );
+  assert.match(
+    version,
+    /^\d+\.\d+\.\d+$/,
+    "Invalid candidate version for " + id,
+  );
+}
+const testedMods = {};
 const profile = await mkdtemp(path.join(tmpdir(), "momo-electron-smoke-"));
 const evidence = path.resolve("target/native-smoke");
 await mkdir(evidence, { recursive: true });
@@ -110,6 +127,9 @@ async function quit(fromTitle = false) {
   for (let pass = 0; pass < 5; pass++)
     for (const [pid, parent] of workers) if (owned.has(parent)) owned.add(pid);
   assert.ok(owned.size >= 4, "missing utility processes");
+  // Main stops the application utility (12 s), then the plugin host (6.5 s).
+  // Require a clean exit and check the original children independently.
+  const startedAt = performance.now();
   const exit = new Promise((resolve) => process.once("exit", resolve));
   if (fromTitle) {
     const button = page.locator('.title-menu [data-intro="quit"]');
@@ -118,12 +138,21 @@ async function quit(fromTitle = false) {
     // The native window can disappear before Playwright receives the click reply.
     await Promise.race([button.click(), exit]);
   } else if (page && !page.isClosed()) await page.close();
-  await Promise.race([
-    exit,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(Error("Native quit timed out")), 12000),
-    ),
-  ]);
+  let timer;
+  try {
+    const code = await Promise.race([
+      exit,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Native quit timed out")), 20000);
+      }),
+    ]);
+    assert.equal(code, 0, "Application exited abnormally");
+  } finally {
+    clearTimeout(timer);
+  }
+  const quitMs = Math.round(performance.now() - startedAt);
+  timings.push({ quitMs });
+  console.log("PASS clean exit", quitMs, "ms");
   await browser?.close();
   child = undefined;
   await expect
@@ -193,7 +222,12 @@ try {
   // A mounted title can still be behind the startup curtain. Desktop access
   // is requested only once startup has released the actual game controls.
   await expect(page.locator("#startup")).toHaveCount(0, { timeout: 30000 });
-  await expect(access).toBeVisible({ timeout: 15000 });
+  const initialAccess = await api("/api/computer/access");
+  assert.equal(initialAccess.status, 200);
+  const initialPolicy = await initialAccess.json();
+  assert.equal(initialPolicy.available, true);
+  assert.equal(initialPolicy.granted, null);
+  await expect(access).toBeVisible({ timeout: 30000 });
   const passiveStatus = await api("/api/computer/access/system");
   if (passiveStatus.ok) {
     const { screenPermission, inputPermission } = await passiveStatus.json();
@@ -257,10 +291,11 @@ try {
   );
   if (modDirectory) {
     const { mods: catalog } = await (await api("/api/mods/official")).json();
-    for (const id of ["momo.qq", "momo.minecraft"]) {
+    for (const [id, candidate] of Object.entries(candidateVersions)) {
       const item = catalog.find((mod) => mod.id === id);
       assert.match(item?.version ?? "", /^\d+\.\d+\.\d+$/);
-      const filename = id + "-" + item.version + ".momomod";
+      const version = candidate ?? item.version;
+      const filename = id + "-" + version + ".momomod";
       const form = new FormData();
       form.append(
         "file",
@@ -275,7 +310,7 @@ try {
       const record = await installed.json();
       assert.equal(record.enabled, false);
       assert.equal(record.id, id);
-      assert.equal(record.version, item.version);
+      assert.equal(record.version, version);
       const activationStart = performance.now();
       const activated = await api("/api/mods/" + id, {
         method: "PATCH",
@@ -285,13 +320,48 @@ try {
       const enabled = await activated.json();
       assert.equal(enabled.id, id);
       assert.equal(enabled.enabled, true, id);
+      assert.equal(enabled.version, version);
+      testedMods[id] = version;
       console.log(
         "PASS enabled",
         id,
+        version,
         Math.round(performance.now() - activationStart),
         "ms",
       );
     }
+    // Exercise the real policy store in this disposable profile, without
+    // signing in or starting the QQ engine.
+    const { accounts } = await (await api("/api/social/accounts")).json();
+    const qq = accounts.find((account) => account.provider === "qq");
+    assert.equal(qq.enabled, false);
+    assert.equal(qq.ownerOnly, true);
+    assert.equal(qq.permissions.groups, false);
+    const policy = await api("/api/social/accounts/qq", {
+      method: "PUT",
+      body: JSON.stringify({
+        ownerOnly: false,
+        allowlistEnabled: true,
+        allowlist: [{ peerId: "20002" }],
+        groupAllowlist: [{ peerId: "30003" }],
+        permissions: { groups: true, groupProactiveReply: false },
+      }),
+    });
+    assert.equal(policy.status, 200);
+    const saved = await policy.json();
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.allowlistEnabled, true);
+    assert.deepEqual(
+      saved.allowlist.map((row) => row.peerId),
+      ["20002"],
+    );
+    assert.deepEqual(
+      saved.groupAllowlist.map((row) => row.peerId),
+      ["30003"],
+    );
+    assert.equal(saved.permissions.groups, true);
+    assert.equal(saved.permissions.groupProactiveReply, false);
+    console.log("PASS QQ defaults, people, allowed groups and mentions only");
     assert.equal(
       (await api("/api/mods/momo.qq", { method: "DELETE" })).status,
       200,
@@ -757,6 +827,7 @@ try {
         isolatedRestart: true,
         auth: true,
         officialModsAbsent: true,
+        testedMods,
         titleBootChatSettingsHome: true,
         titleQuitReclaimsWorkers: true,
         exitReclaimsBackend: true,
