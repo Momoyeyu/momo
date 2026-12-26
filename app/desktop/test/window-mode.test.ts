@@ -7,6 +7,12 @@ function fixture() {
   const calls: unknown[][] = [];
   const win = {
     getBounds: () => ({ ...bounds }),
+    getContentBounds: () => ({ ...bounds }),
+    getMinimumSize: () => [960, 540],
+    setContentBounds: (value: typeof bounds) => {
+      calls.push(["content", value.width, value.height]);
+      bounds = value;
+    },
     setBounds: (value: typeof bounds) => {
       bounds = value;
     },
@@ -120,18 +126,19 @@ test("recovery clears pet pass-through and emits state", () => {
   });
 });
 
+const f11 = {
+  type: "keyDown",
+  key: "F11",
+  isAutoRepeat: false,
+  isComposing: false,
+  alt: false,
+  control: false,
+  shift: false,
+  meta: false,
+} as const;
+
 test("one plain F11 press toggles the room, never the pet or an input method", () => {
   const { controller, win, calls } = fixture();
-  const key = {
-    type: "keyDown",
-    key: "F11",
-    isAutoRepeat: false,
-    isComposing: false,
-    alt: false,
-    control: false,
-    shift: false,
-    meta: false,
-  };
   const changes = () => calls.filter(([name]) => name === "fullscreen");
   for (const other of [
     { type: "keyUp" },
@@ -142,22 +149,76 @@ test("one plain F11 press toggles the room, never the pet or an input method", (
     { meta: true },
     { isComposing: true },
   ]) {
-    assert.equal(controller.toggleFullscreen({ ...key, ...other }), false);
+    assert.equal(controller.toggleFullscreen({ ...f11, ...other }), false);
   }
-  assert.equal(controller.toggleFullscreen(key), true);
+  assert.equal(controller.toggleFullscreen(f11), true);
   assert.equal(
-    controller.toggleFullscreen({ ...key, isAutoRepeat: true }),
+    controller.toggleFullscreen({ ...f11, isAutoRepeat: true }),
     true,
   );
   win.isFullScreen = () => true;
-  assert.equal(controller.toggleFullscreen(key), true);
+  assert.equal(controller.toggleFullscreen(f11), true);
   win.isFullScreen = () => false;
   controller.setMode("pet");
-  assert.equal(controller.toggleFullscreen(key), false);
+  assert.equal(controller.toggleFullscreen(f11), false);
   assert.deepEqual(changes(), [
     ["fullscreen", true],
     ["fullscreen", false],
   ]);
+});
+
+test("transparent windows trust fullscreen events and retain the window on recovery", () => {
+  const { controller, win, calls, states } = fixture();
+  const room = { x: 10, y: 10, width: 960, height: 540 };
+  win.setBounds(room);
+  win.setContentBounds = (content) =>
+    win.setBounds({
+      ...content,
+      width: content.width + 1,
+      height: content.height + 1,
+    });
+  const display = { x: 0, y: 0, width: 2458, height: 1383 };
+  for (let turn = 0; turn < 3; turn++) {
+    controller.toggleFullscreen(f11);
+    win.setBounds(display);
+    controller.fullscreenChanged(true);
+    assert.equal(win.isFullScreen(), false);
+    assert.equal(controller.getState().fullscreen, true);
+    assert.throws(() => controller.setMode("pet"));
+    controller.recover();
+    assert.deepEqual(win.getBounds(), display);
+    controller.toggleFullscreen(f11);
+    win.setBounds({ ...room, width: 962, height: 542 });
+    controller.fullscreenChanged(false);
+    assert.deepEqual(win.getBounds(), room);
+    assert.equal(controller.getState().fullscreen, false);
+  }
+  assert.deepEqual(
+    calls.filter(([op]) => op === "fullscreen").map((call) => call[1]),
+    [true, false, true, false, true, false],
+  );
+  assert.deepEqual(calls.at(-1), ["min", 960, 540]);
+  assert.deepEqual(states.at(-1), {
+    mode: "chat",
+    clickThrough: false,
+    fullscreen: false,
+  });
+});
+
+test("leaving fullscreen respects a new display and a resize chosen by Windows", () => {
+  const { controller, win, calls } = fixture();
+  for (const bounds of [
+    { x: 0, y: 50, width: 1281, height: 801 },
+    { x: 0, y: 50, width: 1145, height: 720 },
+  ]) {
+    controller.toggleFullscreen(f11);
+    controller.fullscreenChanged(true);
+    controller.toggleFullscreen(f11);
+    win.setBounds(bounds);
+    controller.fullscreenChanged(false);
+    assert.deepEqual(win.getBounds(), bounds);
+  }
+  assert.ok(!calls.some(([op]) => op === "content"));
 });
 
 test("fullscreen is reported without allowing pet mode", () => {

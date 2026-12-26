@@ -3,6 +3,9 @@ import type { WindowState } from "../contracts.ts";
 type ModeWindow = Pick<
   BrowserWindow,
   | "getBounds"
+  | "getContentBounds"
+  | "setContentBounds"
+  | "getMinimumSize"
   | "setBounds"
   | "setMinimumSize"
   | "setAlwaysOnTop"
@@ -34,6 +37,8 @@ export class WindowModeController {
     | { point: { x: number; y: number }; bounds: Rectangle }
     | undefined;
   private chatBounds: Rectangle | undefined;
+  private fullscreenEvent?: boolean;
+  private beforeFullscreen?: Rectangle;
   constructor(
     private window: ModeWindow,
     private workArea: () => Rectangle,
@@ -41,8 +46,59 @@ export class WindowModeController {
     private cursor?: () => { x: number; y: number },
     private now: () => number = Date.now,
   ) {}
+  private get fullscreen() {
+    return this.fullscreenEvent ?? this.window.isFullScreen();
+  }
   getState(): WindowState {
-    return { ...this.state, fullscreen: this.window.isFullScreen() };
+    return { ...this.state, fullscreen: this.fullscreen };
+  }
+  fullscreenChanged(full: boolean) {
+    // On Windows Electron implements fullscreen for transparent windows by
+    // resizing them. The native events fire but isFullScreen() stays false.
+    this.fullscreenEvent = full;
+    if (!full && this.beforeFullscreen) {
+      const saved = this.beforeFullscreen;
+      this.beforeFullscreen = undefined;
+      this.restoreContentSize(saved);
+    }
+    this.changed(this.getState());
+  }
+  private restoreContentSize(saved: Rectangle) {
+    const actual = this.window.getContentBounds();
+    const dx = actual.width - saved.width,
+      dy = actual.height - saved.height;
+    // Fractional scaling can round both edges outwards. Never undo a real
+    // resize or a move to another display when leaving fullscreen.
+    if (
+      actual.x !== saved.x ||
+      actual.y !== saved.y ||
+      Math.abs(dx) > 2 ||
+      Math.abs(dy) > 2 ||
+      (dx <= 0 && dy <= 0)
+    )
+      return;
+    const [minWidth, minHeight] = this.window.getMinimumSize();
+    // At the minimum, even an exact DIP request can round up. Allow one
+    // content correction before restoring the normal size constraints.
+    const relax = saved.width <= minWidth + 1 || saved.height <= minHeight + 1;
+    if (relax)
+      this.window.setMinimumSize(
+        Math.max(1, minWidth - 2),
+        Math.max(1, minHeight - 2),
+      );
+    try {
+      this.window.setContentBounds(saved);
+      const measured = this.window.getContentBounds();
+      if (measured.width > saved.width || measured.height > saved.height) {
+        this.window.setContentBounds({
+          ...saved,
+          width: saved.width - Number(measured.width > saved.width),
+          height: saved.height - Number(measured.height > saved.height),
+        });
+      }
+    } finally {
+      if (relax) this.window.setMinimumSize(minWidth, minHeight);
+    }
   }
   toggleFullscreen(
     input: Pick<
@@ -68,20 +124,22 @@ export class WindowModeController {
       input.meta
     )
       return false;
-    if (!input.isAutoRepeat)
-      this.window.setFullScreen(!this.window.isFullScreen());
+    if (!input.isAutoRepeat) {
+      const enter = !this.fullscreen;
+      if (enter && !this.window.isMaximized())
+        this.beforeFullscreen = this.window.getContentBounds();
+      this.window.setFullScreen(enter);
+    }
     return true;
   }
   setMode(mode: unknown): WindowState {
     if (mode !== "chat" && mode !== "pet") throw Error("Invalid window mode");
     if (mode === this.state.mode) {
-      if (mode === "chat") this.fitChat(this.window.getBounds());
+      if (mode === "chat" && !this.fullscreen && !this.window.isMaximized())
+        this.fitChat(this.window.getBounds());
       return this.getState();
     }
-    if (
-      mode === "pet" &&
-      (this.window.isFullScreen() || this.window.isMaximized())
-    )
+    if (mode === "pet" && (this.fullscreen || this.window.isMaximized()))
       throw Error("Exit fullscreen or maximized mode before desktop mode");
     this.stopTracking();
     this.dragOrigin = undefined;

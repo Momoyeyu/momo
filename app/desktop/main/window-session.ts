@@ -31,9 +31,8 @@ export function configureWindow(
       if (modes.toggleFullscreen(input)) event.preventDefault();
     });
   }
-  const fullscreenChanged = () => publish(modes.getState());
-  window.on("enter-full-screen", fullscreenChanged);
-  window.on("leave-full-screen", fullscreenChanged);
+  window.on("enter-full-screen", () => modes.fullscreenChanged(true));
+  window.on("leave-full-screen", () => modes.fullscreenChanged(false));
   window.once("closed", () => modes.dispose());
   window.webContents.on("did-finish-load", () => modes.recover());
 
