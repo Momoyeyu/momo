@@ -147,9 +147,9 @@ test('existing player is not redirected into a first meeting', async ({page}) =>
 });
 
 for (const [lang, question, message, name, note] of [
-  ['zh', '我该怎么称呼你呀？', '你好 momo，叫我小星就好。', '小星', '你喜欢的称呼是「小星」。第一次见面就告诉我了。'],
-  ['en', 'What should I call you?', 'You can call me Rain.', 'Rain', 'Your nickname is Rain. You told me when we first met.'],
-  ['ja', 'なんて呼んだらいい？', 'ユウって呼んでね。', 'ユウ', 'あなたの呼び名は「ユウ」。初めて会った日に教えてくれた。'],
+  ['zh', '我该怎么称呼你呀？', '你好 momo，叫我小星就好。', '小星', '第一次见面，你让我叫你「小星」。'],
+  ['en', 'What should I call you?', 'You can call me Rain.', 'Rain', 'When we met, you asked me to call you Rain.'],
+  ['ja', 'なんて呼んだらいい？', 'ユウって呼んでね。', 'ユウ', '初めて会った日、「ユウ」って呼ぶことにした。'],
 ] as const) {
   test(`real LLM first meeting forms a real editable memory in ${lang}`, async ({page}, info) => {
     test.skip(process.env.MOMO_REAL_ONBOARDING_E2E !== '1', 'opt-in real provider');

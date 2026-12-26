@@ -6,7 +6,7 @@ import pytest
 
 from app.core import db
 from app.models import first_meeting
-from app.services import archive, checkpoint, intro, llm, memory, onboarding, turn
+from app.services import archive, checkpoint, dictation, intro, llm, memory, onboarding, turn
 from test_intro import ready
 
 
@@ -91,6 +91,27 @@ def test_upgrade_recovers_only_the_saved_name_source(naming, backup):
     intro.initialize()
     assert_reachable()
     assert len(db.query("SELECT * FROM memories")) == 1
+
+
+@pytest.mark.parametrize("existing", [
+    "第一次见面，你让我叫你「小雨」。",
+    "When we met, you asked me to call you 小雨.",
+    "初めて会った日、「小雨」って呼ぶことにした。",
+])
+def test_recovered_note_keeps_its_original_spelling_for_voice_input(naming, existing):
+    # These are persisted release strings, deliberately independent of FIRST_NOTE.
+    target = save_name()
+    with db.tx() as c:
+        c.execute("UPDATE memories SET content=? WHERE id=?", (existing, target))
+        c.execute("""UPDATE messages SET text='叫我小雨',display_text='叫我小雨',
+                     visible=0,status='failed' WHERE run_id='naming'""")
+    assert not dictation._saved_name()
+    intro.initialize()
+    assert dictation._saved_name() == "小雨"
+    assert [row["content"] for row in memory.list_memories()] == [existing]
+    memory.delete_memory(target)
+    assert not dictation._saved_name()
+    assert intro.status()["phase"] == "naming"
 
 
 def test_deleted_note_can_be_reentered_without_recreating_it(naming):

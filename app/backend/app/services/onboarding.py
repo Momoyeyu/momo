@@ -27,9 +27,9 @@ OPENING = {
 # A note belongs to the conversation that created it. UI language changes
 # must never rewrite it or a player's later edits.
 FIRST_NOTE = {
-    "zh": "你喜欢的称呼是「{name}」。第一次见面就告诉我了。",
-    "en": "Your nickname is {name}. You told me when we first met.",
-    "ja": "あなたの呼び名は「{name}」。初めて会った日に教えてくれた。",
+    "zh": "第一次见面，你让我叫你「{name}」。",
+    "en": "When we met, you asked me to call you {name}.",
+    "ja": "初めて会った日、「{name}」って呼ぶことにした。",
 }
 
 

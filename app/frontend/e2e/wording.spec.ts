@@ -132,9 +132,9 @@ for (const [lang, words] of Object.entries(dictionaries)) {
 }
 
 for (const [locale, words, question, user, note] of [
-  ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '你喜欢的称呼是「小星」。第一次见面就告诉我了。'],
-  ['en', en, 'What should I call you?', 'Call me Rain', 'Your nickname is Rain. You told me when we first met.'],
-  ['ja', ja, 'なんて呼んだらいい？', 'ユウって呼んで', 'あなたの呼び名は「ユウ」。初めて会った日に教えてくれた。'],
+  ['zh', zh, '我该怎么称呼你呀？', '叫我小星', '第一次见面，你让我叫你「小星」。'],
+  ['en', en, 'What should I call you?', 'Call me Rain', 'When we met, you asked me to call you Rain.'],
+  ['ja', ja, 'なんて呼んだらいい？', 'ユウって呼んで', '初めて会った日、「ユウ」って呼ぶことにした。'],
 ] as const) {
   test(`the first note is in the conversation language and survives switching away from ${locale}`, async ({page}, info) => {
     test.setTimeout(100_000);
