@@ -196,8 +196,10 @@ class TurnGuard:
 
     def record(self, name, args, receipt):
         if name == 'computer_action' and args.get('action') == 'point':
-            self.finish = ('The visual guide ended. Explain the location briefly. No input was requested. '
-                           'Never click or change the control to demonstrate it.')
+            shown = receipt.get('indicated') is True and receipt.get('executed') is False
+            outcome = ('The guide was shown. Explain the location briefly.' if shown else
+                       'The guide could not be confirmed. Do not claim it appeared or guess the location.')
+            self.finish = outcome + ' Never click or change the control to demonstrate it.'
         elif name == 'computer_observe' and args.get('view') == 'control' and receipt.get('match') == 'ambiguous':
             self.finish = ('The control name is ambiguous. No input was sent to it. '
                            'Ask the player which one they mean. Do not guess.')

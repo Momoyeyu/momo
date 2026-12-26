@@ -1431,3 +1431,74 @@ def test_point_rejects_mixed_fields(named_window, extra):
     named_window.native.publish_status(version)
     assert named_window.act(version, action='point', **extra)['code'] == 'INVALID_OBSERVATION'
     assert named_window.calls == [{'action': 'observe', 'view': 'control', 'query': 'Save'}]
+
+@pytest.mark.parametrize("protocol", ["2.3", "2.4"])
+def test_stream_disconnect_stops_native_input_without_waiting_for_caption_or_http_interrupt(
+        local, monkeypatch, protocol):
+    """A cancel over the Electron pipe must be enough, even before sentence one."""
+    import asyncio
+    from app.api import chat
+    from app.services import delivery_ledger
+
+    runtime, native, _, _, calls = local
+    monkeypatch.setattr(chat, "runtime", runtime)
+    runtime.schema()
+    sent = threading.Event()
+    released = threading.Event()
+    outcomes = []
+    original = runtime.host.request
+
+    def host(method, params=None):
+        result = original(method, params)
+        if method == "native.action":
+            sent.set()
+            released.wait(3)
+        if method == "native.stop":
+            released.set()
+        return result
+
+    def run(*args, validate_event, **kwargs):
+        native.execute({"action": "observe"})
+        try:
+            native.execute({"action": "type", "text": "synthetic"}, 1)
+        except ValueError:
+            outcomes.append("revoked")
+        if chat.turn._event_revoked(validate_event):
+            outcomes.append("stopped")
+            return
+        outcomes.append("continued")
+        yield {"t": "sentence", "generation": checkpoint.generation(), "text": "late"}
+
+    runtime.host.request = host
+    monkeypatch.setattr(chat.turn, "run_turn", run)
+    before = checkpoint.generation()
+    response = chat.chat(chat.ChatIn(text="write", messageId="test-stream", clientId="owner", leaseId="lease"))
+    admitted = delivery_ledger.local_run("owner", "test-stream")
+    packets = []
+
+    async def exercise():
+        async def send(packet):
+            packets.append(packet)
+
+        async def receive():
+            assert await asyncio.to_thread(sent.wait, 2)
+            return {"type": "http.disconnect"}
+
+        await response({"type": "http", "asgi": {"spec_version": protocol}}, receive, send)
+
+    asyncio.run(exercise())
+    assert outcomes == ["revoked", "stopped"]
+    assert calls.count("native.action") == calls.count("native.stop") == 1
+    assert not any(packet.get("body") for packet in packets)
+    assert delivery_ledger.incoming_for_run(admitted)["status"] == "interrupted"
+    assert runtime.active is None and not runtime.interrupt_hold and not runtime.presentation
+    assert checkpoint.generation() == before  # Only the separate display receipt mutates history.
+
+
+def test_failed_guide_never_confirms_or_allows_a_demonstration_click():
+    from app.services.window_input import TurnGuard
+    guard = TurnGuard()
+    guard.record("computer_action", {"action": "point"}, {"ok": False, "code": "STALE_OBSERVATION"})
+    assert not guard.allows("computer_action")
+    assert "could not be confirmed" in guard.finish
+    assert "guide was shown" not in guard.finish
