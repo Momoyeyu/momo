@@ -84,12 +84,12 @@ def test_bad_mod_record_cannot_block_first_run_or_start_a_plugin(tmp_path, monke
 
     async def exercise():
         catalog, initial = await asyncio.gather(
-            read(native, "mods.list", "/api/mods"),
-            read(native, "intro.snapshot", "/api/intro"),
+            invoke(native, "mods.list", "/api/mods"),
+            invoke(native, "intro.snapshot", "/api/intro"),
         )
         assert catalog == (200, {"mods": [], "unavailable": ["momo.qq"]})
         assert initial[0] == 200 and initial[1]["phase"] == "setup"
-        assert await read(native, "intro.snapshot", "/api/intro") == initial
+        assert await invoke(native, "intro.snapshot", "/api/intro") == initial
 
     asyncio.run(exercise())
     assert broken.read_bytes() == b'{"manifest":'
