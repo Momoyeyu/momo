@@ -327,3 +327,37 @@ def test_cancel_while_finalizing_discards_pending_correction_and_queued_audio(mo
         assert delivered == ["ready"]
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_punctuation_only_asr_noise_never_enters_chat_or_consumes_a_number(monkeypatch, legacy):
+    from types import SimpleNamespace
+
+    from app.services.asr import SpeechSegment
+
+    corrected = []
+
+    async def correct(text):
+        corrected.append(text)
+        return text
+
+    monkeypatch.setattr(dictation, "correct", correct)
+
+    async def exercise():
+        sent = []
+
+        async def send(event):
+            sent.append(event)
+
+        delivery = TranscriptDelivery(send, True)
+        for text in ("。", " ,…！？ ", "嗯？", "あ", "42", "+"):
+            event = {"type": "transcript", "text": text} if legacy else SpeechSegment(
+                SimpleNamespace(_transcribe=lambda _, value=text: value), b""
+            )
+            await delivery.events([event])
+            await delivery.drain()
+        await delivery.close()
+        assert corrected == ["嗯？", "あ", "42", "+"]
+        assert [(v["text"], v["sequence"]) for v in sent] == [("嗯？", 1), ("あ", 2), ("42", 3), ("+", 4)]
+
+    asyncio.run(exercise())

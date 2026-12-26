@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 from collections import deque
 from contextlib import suppress
 
 from . import dictation
 from .asr import SpeechSegment
+
+
+def _has_speech(text: str) -> bool:
+    # A noisy endpoint can decode to a lone full stop. A single syllable,
+    # a number, or a spoken symbol can still be a complete response.
+    return any(not char.isspace() and not unicodedata.category(char).startswith(("P", "C")) for char in text)
 
 
 class TranscriptDelivery:
@@ -95,7 +102,7 @@ class TranscriptDelivery:
 
     async def _recognize(self, segment):
         text = (await self._decode(segment)).strip()
-        if not text or self.pending is not asyncio.current_task():
+        if not _has_speech(text) or self.pending is not asyncio.current_task():
             return ""
         self.original = text
         if self.active and len(self.retiring) < 2:
@@ -120,7 +127,7 @@ class TranscriptDelivery:
                 self._advance()
             elif event["type"] == "transcript":
                 text = event.get("text", "")
-                if not text.strip():
+                if not _has_speech(text):
                     continue
                 await self._interrupt()
                 if self.active and len(self.retiring) < 2:
