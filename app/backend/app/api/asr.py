@@ -30,7 +30,7 @@ async def asr_stream(ws: WebSocket) -> None:
     correction = dictation.enabled()
     lang = "auto" if correction else conversation_lang()
     try:
-        session = await asyncio.to_thread(asr.AsrSession, lang)
+        session = await asyncio.to_thread(asr.AsrSession, lang, microphone=True)
     except asr.AsrError as e:
         await ws.send_json({"type": "error", "message": str(e)})
         await ws.close()
@@ -64,7 +64,7 @@ async def asr_stream(ws: WebSocket) -> None:
         pass
     finally:
         await delivery.close()
-        session.close()
+        await asyncio.to_thread(session.close)
         try:
             await ws.close()
         except (RuntimeError, WebSocketDisconnect):

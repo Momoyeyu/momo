@@ -111,3 +111,95 @@ def test_disabled_correction_delivers_two_inputs_separately_without_model(monkey
             await delivery.close()
 
     asyncio.run(exercise())
+
+
+def test_vad_interrupts_during_decode_and_discards_the_obsolete_transcript():
+    import threading
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def decode(data):
+        entered.set()
+        release.wait(2)
+        return "obsolete"
+
+    async def exercise():
+        sent = []
+
+        async def send(event):
+            sent.append(event)
+
+        delivery = TranscriptDelivery(send, True)
+        segment = SpeechSegment(SimpleNamespace(_transcribe=decode), b"")
+        try:
+            await delivery.events([segment])
+            assert await asyncio.to_thread(entered.wait, 1)
+            await asyncio.wait_for(delivery.events([{"type": "speech_started"}]), 0.1)
+            assert sent == [{"type": "speech_started"}]
+        finally:
+            release.set()
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
+def test_finalizing_an_undecoded_segment_still_emits_once():
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    async def exercise():
+        sent = []
+
+        async def send(event):
+            sent.append(event)
+
+        delivery = TranscriptDelivery(send, False)
+        await delivery.events([SpeechSegment(SimpleNamespace(_transcribe=lambda _: "hello"), b"")])
+        await delivery.drain()
+        await delivery.drain()
+        assert sent == [{"type": "transcript", "text": "hello", "sequence": 1}]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("correction", [False, True])
+def test_batched_completed_segments_keep_order_and_do_not_wait_for_next_packet(monkeypatch, correction):
+    from types import SimpleNamespace
+
+    from app.services.asr import SpeechSegment
+
+    async def exercise():
+        sent = []
+        all_sent = asyncio.Event()
+
+        async def correct(text):
+            await asyncio.sleep(0)
+            return text.upper()
+
+        async def send(event):
+            sent.append(event)
+            if len(sent) == 3:
+                all_sent.set()
+
+        async def read():
+            await all_sent.wait()
+            return {"type": "websocket.disconnect"}
+
+        monkeypatch.setattr(dictation, "correct", correct)
+        delivery = TranscriptDelivery(send, correction)
+        voice = SimpleNamespace(_transcribe=lambda data: data)
+        try:
+            await delivery.events([SpeechSegment(voice, s) for s in ("one", "two", "three")])
+            await asyncio.wait_for(delivery.receive(read), 1)
+            await delivery.drain()
+        finally:
+            await delivery.close()
+        assert sent == [
+            {"type": "transcript", "text": s.upper() if correction else s, "sequence": i}
+            for i, s in enumerate(("one", "two", "three"), 1)
+        ]
+
+    asyncio.run(exercise())

@@ -183,7 +183,8 @@ def test_websocket_auth_before_asr_model_allocation(monkeypatch):
     allocated = []
 
     class Session:
-        def __init__(self, lang):
+        def __init__(self, lang, *, microphone):
+            assert microphone
             allocated.append(lang)
 
         def close(self):

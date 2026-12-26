@@ -1,9 +1,8 @@
 """内置 ASR：SenseVoice-Small(int8) + silero VAD，全部在 backend 进程内跑。
 
 设计要点：
-- **不做流式解码**。SenseVoice 是非自回归整段模型，实时性靠 VAD 切句：
-  音频进来先喂 VAD，检测到"说完一段"就把这段整段识别。对"用户说完一句
-  → 模型开始回复"的 VN 对话节奏，这个粒度刚好够用。
+- 麦克风逐帧运行 VAD。起音立即通知聊天层，完整语段交给后台识别。
+  SenseVoice 只能整段解码，下一次起音和停止录制不能等它返回。
 - **语言**跟随设置里的对话语言（chatLang）：SenseVoice 支持
   auto/zh/en/ja/ko/yue。麦克风轻纠错模式使用 auto，支持混合输入。
 - 安装资源不完整时报告错误；运行时不联网获取模型。
@@ -15,10 +14,11 @@ import hashlib
 import json
 import os
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .speech_window import SpeechWindow, mixed_tail
+from .speech_window import SpeechWindow, multilingual
 
 if TYPE_CHECKING:
     import numpy as np
@@ -161,18 +161,29 @@ def _recognizer(lang: str) -> Any:
         return rec
 
 
-def _vad() -> Any:
+def _vad(*, microphone=False) -> Any:
     _ensure_onnxruntime_lib()
     import sherpa_onnx
 
     cfg = sherpa_onnx.VadModelConfig()
     cfg.silero_vad.model = str(VAD_PATH)
-    cfg.silero_vad.threshold = VAD_THRESHOLD
-    cfg.silero_vad.min_silence_duration = MIN_SILENCE_SECONDS
-    cfg.silero_vad.min_speech_duration = MIN_SPEECH_SECONDS
+    # A short onset opens the interrupt path. Eleven silent 32 ms frames
+    # avoid cutting a pause between a name and the rest of the sentence.
+    cfg.silero_vad.threshold = .45 if microphone else VAD_THRESHOLD
+    cfg.silero_vad.min_silence_duration = .352 if microphone else MIN_SILENCE_SECONDS
+    cfg.silero_vad.min_speech_duration = .064 if microphone else MIN_SPEECH_SECONDS
     cfg.silero_vad.window_size = 512
     cfg.sample_rate = SAMPLE_RATE
     return sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=MAX_SEGMENT_SECONDS)
+
+
+@dataclass(frozen=True)
+class SpeechSegment:
+    session: AsrSession
+    audio: np.ndarray
+
+    def recognize(self) -> str:
+        return self.session._transcribe(self.audio)
 
 
 class AsrSession:
@@ -180,10 +191,10 @@ class AsrSession:
 
     事件形状（与前端约定）：
         {"type": "speech_started"}             VAD 判定开始说话（barge-in 用）
-        {"type": "transcript", "text": "..."}  一段话的最终识别结果
+        SpeechSegment                         等待后台解码的语段
     """
 
-    def __init__(self, lang: str) -> None:
+    def __init__(self, lang: str, *, microphone=False) -> None:
         if not ready():
             raise AsrError("模型缺失：" + ", ".join(missing_models()))
         # Loading the array runtime belongs to the audio session, not status checks.
@@ -197,7 +208,7 @@ class AsrSession:
         self._speaking = False
         with _rec_lock:
             _verify_models()
-            self._vad = _vad()
+            self._vad = _vad(microphone=True) if microphone else _vad()
             try:
                 _recognizer(self._lang)
             except Exception:
@@ -259,7 +270,7 @@ class AsrSession:
                     previous_end = end
         return " ".join(text)
 
-    def feed(self, pcm: bytes) -> list[dict[str, str]]:
+    def feed(self, pcm: bytes) -> list[dict[str, str] | SpeechSegment]:
         """喂一帧 s16le 16k mono，返回本帧产生的零到多个事件。"""
         if self._closed:
             raise AsrError("语音会话已关闭")
@@ -273,11 +284,11 @@ class AsrSession:
             self._carry = np.zeros(0, dtype=np.float32)
         return self._consume(samples)
 
-    def flush(self) -> list[dict[str, str]]:
+    def flush(self) -> list[dict[str, str] | SpeechSegment]:
         """收尾：把 VAD 里没吐完的尾段强制吐出来（用户松手/断连时调用）。"""
         if self._closed:
             return []
-        events: list[dict[str, str]] = []
+        events: list[dict[str, str] | SpeechSegment] = []
         if self._carry.size:
             import numpy as np
 
@@ -293,8 +304,8 @@ class AsrSession:
 
     # ---- 内部 ----
 
-    def _consume(self, samples: np.ndarray) -> list[dict[str, str]]:
-        events: list[dict[str, str]] = []
+    def _consume(self, samples: np.ndarray) -> list[dict[str, str] | SpeechSegment]:
+        events: list[dict[str, str] | SpeechSegment] = []
         if self._audio is None:
             self._audio = SpeechWindow(int(SAMPLE_RATE * (MAX_SEGMENT_SECONDS + 2)))
         # VAD 需要定长窗口；按 window_size 切，剩余留到下一帧
@@ -317,20 +328,21 @@ class AsrSession:
             self._carry = samples[usable:].copy()
         return events
 
-    def _drain_segments(self) -> list[dict[str, str]]:
-        out: list[dict[str, str]] = []
+    def _drain_segments(self) -> list[SpeechSegment]:
+        out = []
         while not self._vad.empty():
             samples = self._audio.take(self._vad.front)
             self._vad.pop()
             if not samples.size:
                 continue
-            text = self._transcribe(samples).strip()
-            if text:
-                out.append({"type": "transcript", "text": text})
+            # The recording ring is immediately reusable by the next frame.
+            out.append(SpeechSegment(self, samples.copy()))
         return out
 
     def _transcribe(self, samples: np.ndarray) -> str:
         with _rec_lock:
+            if self._closed:
+                return ""
             rec = _recognizer(self._lang)
 
             def decode(audio):
@@ -341,7 +353,7 @@ class AsrSession:
 
             result = decode(samples)
             if self._lang == "auto" and self._audio is not None:
-                return mixed_tail(result, samples, SAMPLE_RATE, decode)
+                return multilingual(result, samples, SAMPLE_RATE, decode)
             return str(result.text or "")
 
 

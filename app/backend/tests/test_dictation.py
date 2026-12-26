@@ -83,6 +83,7 @@ def config(monkeypatch):
         "general": {"asrCorrection": True},
         "llm": {"url": "https://voice.test", "model": "test", "thinking": True},
     }
+    monkeypatch.setattr(dictation, "_BUDGET", dictation._CallBudget())
     monkeypatch.setattr(state, "section", lambda key: dict(data[key]))
     monkeypatch.setattr(dictation, "_saved_name", lambda: "小雨")
     return data
@@ -94,7 +95,8 @@ def test_one_untrusted_input_no_tools_no_history_or_audio(monkeypatch, config):
     def answer(model, messages, **options):
         requests.append(messages)
         assert model["thinking"] is False and model["maxOutputTokens"] <= 24
-        assert set(options) == {"timeout", "skip_reasoning"} and options["skip_reasoning"]
+        assert set(options) == {"timeout", "skip_reasoning", "cancelled"} and options["skip_reasoning"]
+        assert not options["cancelled"]()
         assert 0 < options["timeout"] <= dictation.BUDGET
         return {"content": "[1]"}
 
@@ -187,7 +189,8 @@ def test_pending_request_never_blocks_new_onset_or_sends_after_stop(monkeypatch)
 
 def test_mic_websocket_corrected_once_on_input_and_once_on_flush(monkeypatch, config):
     class Recognizer:
-        def __init__(self, lang):
+        def __init__(self, lang, *, microphone):
+            assert microphone
             assert lang == "auto"
 
         def feed(self, pcm):
@@ -284,7 +287,8 @@ def test_disabled_correction_keeps_alias_over_websocket(monkeypatch):
         return text.replace("b g m", "BGM")
 
     class FakeAsrSession:
-        def __init__(self, lang):
+        def __init__(self, lang, *, microphone):
+            assert microphone
             assert lang == "zh"
 
         def feed(self, pcm):
@@ -337,3 +341,35 @@ def test_close_ignores_model_in_flight_even_if_it_returns_an_edit(monkeypatch, c
     asyncio.run(exercise())
     assert requests == [1]
     assert delivered == []
+
+
+@pytest.mark.parametrize("status", ["http 401", "http 402", "http 403", "http 429", "llm timeout"])
+def test_rejected_calls_stop_for_this_provider_until_reconfigured(monkeypatch, config, status):
+    raw = "别关 b g m。"
+    calls = []
+
+    def respond(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise dictation.llm.LlmError(status)
+        return {"content": "[1]"}
+
+    monkeypatch.setattr(dictation.llm, "chat_completion", respond)
+    assert asyncio.run(dictation.correct(raw)) == raw
+    assert asyncio.run(dictation.correct(raw)) == raw
+    assert calls == [1]
+    config["llm"]["key"] = "changed"
+    assert asyncio.run(dictation.correct(raw)) == "别关 BGM。"
+    assert calls == [1, 1]
+
+
+def test_burst_limit_resets_and_old_failure_cannot_block_new_provider():
+    budget = dictation._CallBudget()
+    for i in range(budget.MAX_PER_MINUTE):
+        assert budget.admit("first", i)
+    assert not budget.admit("first", 59.99)
+    assert budget.admit("first", 60)
+    assert not budget.admit("first", 60)
+    assert budget.admit("second", 60)
+    budget.pause("first", 300)
+    assert budget.admit("second", 60)

@@ -18,7 +18,8 @@ from app.services import asr
 class _StubSession:
     """协议用的替身：固定吐事件，验证 API 层的转发与收尾。"""
 
-    def __init__(self, lang: str) -> None:
+    def __init__(self, lang: str, *, microphone) -> None:
+        assert microphone
         self.lang = lang
 
     def feed(self, pcm: bytes):
@@ -63,7 +64,7 @@ def test_stream_protocol(monkeypatch):
 
 
 def test_stream_reports_missing_models(monkeypatch):
-    def boom(lang: str):
+    def boom(lang: str, *, microphone):
         raise asr.AsrError("模型缺失：sense-voice/model.int8.onnx")
 
     monkeypatch.setattr(asr, "AsrSession", boom)
@@ -214,10 +215,10 @@ def test_lazy_array_runtime_keeps_partial_pcm_and_decodes_completed_segments(stu
     monkeypatch.setattr(session, "_transcribe", lambda samples: str(len(samples)))
     try:
         assert session.feed(b"\x00\x40" * 256) == []
-        assert session.feed(b"\x00\xc0" * 256) == [
-            {"type": "speech_started"},
-            {"type": "transcript", "text": "512"},
-        ]
+        started, segment = session.feed(b"\x00\xc0" * 256)
+        assert started == {"type": "speech_started"}
+        assert isinstance(segment, asr.SpeechSegment)
+        assert segment.recognize() == "512"
         assert list(frames[0]) == [0.5] * 256 + [-0.5] * 256
     finally:
         session.close()
