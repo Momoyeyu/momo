@@ -148,6 +148,7 @@ class NativeControl:
         self.desktop_run=None
         self.handoff_run=None
         self.desktop_visit=None
+        self.last_input = None
 
     @staticmethod
     def current_visit():
@@ -158,8 +159,11 @@ class NativeControl:
     def end_visit(self, accepted):
         """Retire an in-flight window request when the player's desktop choice changes."""
         with self.lock:
-            if (not self.target or self.purpose or self.desktop_visit is accepted
-                    or self.current_visit() is not accepted):
+            if self.current_visit() is not accepted:
+                return
+            if self.last_input and self.last_input.visit is not accepted:
+                self.last_input = None
+            if not self.target or self.purpose or self.desktop_visit is accepted:
                 return
             if self.desktop_run:
                 self.handoff_run = self.desktop_run
@@ -186,6 +190,25 @@ class NativeControl:
         # The request thread may still be waiting for native.action. stop
         # must not take the operation lock or wait for that response first.
         self.stop('desktop-handoff', desktop_generation=generation)
+
+    def interrupted_input(self):
+        """Only the same local owner can consult a recent handoff via history_read."""
+        with self.lock:
+            step = self.last_input
+            if (not step or step.run_id != self.handoff_run or self.stopping or self.stop_unconfirmed
+                    or self.target or self.purpose or not runtime.owns_local_run(current_run.get())):
+                return None
+            if (time.monotonic() - step.dispatched > 45 or step.visit is not self.current_visit()
+                    or step.lease != runtime.active_meeting_id() or self.epoch != runtime.epoch
+                    or self.fingerprint != vision.fingerprint(state.load()['settings']['llm'])):
+                self.last_input = None
+                return None
+            try:
+                self.gate(allow_text=True)
+                permissions.before_action({'bundleId': step.bundle}, step.policy_version, plugin=self.plugin)
+            except ValueError:
+                return None
+            return step.run_id, step.summary()
 
     def gate(self,client=None,lease=None,allow_busy=False,*,allow_text=False):
         if client is None:
@@ -309,6 +332,7 @@ class NativeControl:
                 raise ValueError('Stop the current application activity first')
             if activity_lifecycle.occupied("minecraft") or game and activity_lifecycle.occupied('computer','browser'):
                 raise ValueError('Another activity owns attention')
+            self.last_input = None
             self.plugin=plugin
             visit = None if game else self.current_visit()
             if not game and visit and visit.mode == 'pet' and not visit.observation:
@@ -560,6 +584,15 @@ class NativeControl:
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
             if not game:
                 self.desktop_run = current_run.get()
+                if not reading:
+                    self.last_input = None
+                    if (self.desktop_run and (command['action'] in window_input.FIELDS
+                                              or command['action'] in window_input.NAMED_FIELDS)):
+                        lease = runtime.active_meeting_id()
+                        if lease:
+                            self.last_input = window_input.LastInput(
+                                self.desktop_run, lease, self.desktop_visit, observed, command['action'],
+                                self.target['bundleId'], self.grant['policyVersion'])
         try:
             result = host.request(method, params)
             if game and not reading and result.get('executed') is not True:
@@ -596,7 +629,9 @@ class NativeControl:
                 if game:
                     return {'executed':True,'verified':False,'notice':'Observe again to check the effect in game.'}
                 if command['action'] in window_input.NAMED_FIELDS:
-                    return window_input.control_receipt(command, result)
+                    result = window_input.control_receipt(command, result)
+                    if self.last_input:
+                        self.last_input.acknowledge(result)
                 return result
             hints=game_window.evidence(result) if game else {}
             if method=='native.targets':
@@ -661,6 +696,8 @@ class NativeControl:
                 return self.status()
             if game_generation is not None and (game_generation != self.generation or not self.purpose):
                 raise ValueError('Application grant changed')
+            if reason != 'desktop-handoff':
+                self.last_input = None
             if self.stopping:return self.status()
             self.game_tickets.clear()
             self.purpose=self.blocked_run=self.game_owner=self.desktop_run=self.desktop_visit=None

@@ -1731,3 +1731,96 @@ def test_active_chat_propagates_write_failure_without_leaking_presentation(local
         assert not runtime.active and not runtime.presentation and not runtime.queue
 
     asyncio.run(exercise())
+
+@pytest.mark.parametrize('scenario', [
+    'typing', 'checkbox', 'already', 'uncertain', 'changed-lease', 'revoked', 'visit',
+    'expired', 'rebound', 'later-turn', 'forgotten', 'release', 'other-owner', 'failed-stop',
+])
+def test_interrupted_input_receipt_is_private_and_only_in_next_recent_local_lookup(local, monkeypatch, scenario):
+    from app.core import db
+    from app.services import coordinator, dialogue_history
+
+    runtime, native, screen, permissions, calls = local
+    monkeypatch.setattr(coordinator, 'runtime', runtime)
+    runtime.schema()
+    request = runtime.host.request
+
+    def host_request(method, params=None):
+        result = request(method, params)
+        if method == 'native.stop' and scenario == 'failed-stop':
+            raise RuntimeError('stop unavailable')
+        if method == 'native.observe' and params['command'].get('view') == 'control':
+            return {'view': 'control', 'match': 'unique', 'version': 1, 'enabled': True,
+                    'role': 'AXCheckBox', 'checked': True, 'pixelsFollow': False}
+        if method == 'native.action' and params['command']['action'] == 'set_checked':
+            return {'checked': False, 'executed': scenario != 'already', 'verified': scenario != 'uncertain'}
+        return result
+
+    runtime.host.request = host_request
+    with runtime.run('first', client='owner', lease='lease'):
+        token = current_run.set('first')
+        try:
+            assert checkpoint.begin_turn('PRIVATE prompt', checkpoint.generation(), db.now_iso(), run_id='first')
+            if scenario in ('checkbox', 'already', 'uncertain'):
+                native.can_control = native.window_views = True
+                native.execute({'action':'observe', 'view':'control', 'query':'PRIVATE label'}, for_projection=True)
+                native.publish_status(1)
+                native.execute({'action':'set_checked', 'checked':False}, 1)
+            else:
+                native.execute({'action':'observe'})
+                native.execute({'action':'type', 'text':'PRIVATE draft'}, 1)
+            if scenario == 'failed-stop':
+                with pytest.raises(RuntimeError):
+                    native.interrupt_desktop('first')
+            else:
+                native.interrupt_desktop('first')
+            checkpoint.interrupt_turn('PRIVATE prompt', '', run_id='first')
+        finally:
+            current_run.reset(token)
+
+    if scenario == 'visit':
+        screen.visit = object()
+        native.end_visit(screen.visit)
+    if scenario == 'expired':
+        native.last_input.dispatched -= 46
+    if scenario == 'revoked':
+        permissions.consent(False)
+    if scenario == 'release':
+        native.stop()
+    if scenario == 'rebound':
+        native.start(1, 12, ['observe', 'interact'], 'owner', 'lease')
+    if scenario == 'changed-lease':
+        runtime.owner['leaseId'] = 'new'
+    if scenario == 'later-turn':
+        assert checkpoint.begin_turn('middle', checkpoint.generation(), db.now_iso(), run_id='middle')
+    if scenario == 'forgotten':
+        with db.tx() as conn:
+            conn.execute("DELETE FROM messages WHERE run_id='first'")
+    if scenario == 'other-owner':
+        with db.tx() as conn:
+            conn.execute("UPDATE run_audiences SET audience='external' WHERE run_id='first'")
+
+    with runtime.run('next', client='owner', lease=runtime.owner['leaseId']):
+        token = current_run.set('next')
+        try:
+            assert checkpoint.begin_turn('Wait, did you do it?', checkpoint.generation(), db.now_iso(), run_id='next')
+            before = list(calls)
+            page = dialogue_history.read({})
+            assert 'error' not in page
+            assert 'PRIVATE' not in str(page)
+            assert 'lastDesktopInput' not in dialogue_history.read({'query':'draft'})
+            assert 'lastDesktopInput' not in dialogue_history.read({'beforeSeq':2})
+            assert calls == before
+            if scenario in ('typing', 'checkbox', 'already', 'uncertain'):
+                receipt = page['lastDesktopInput']
+                assert receipt['action'] == ('type' if scenario == 'typing' else 'set_checked')
+                if scenario in ('checkbox', 'already'):
+                    assert receipt['outcome'] == 'verified' and receipt['checked'] is False
+                else:
+                    assert receipt['outcome'] == 'unconfirmed' and 'checked' not in receipt
+                assert set(receipt) <= {'action', 'outcome', 'checked', 'notice'}
+                assert not native.target and not native.observation
+            else:
+                assert 'lastDesktopInput' not in page
+        finally:
+            current_run.reset(token)

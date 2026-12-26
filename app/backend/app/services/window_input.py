@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import math
 import unicodedata
 
@@ -225,6 +226,35 @@ def control_receipt(command, reply):
         receipt['notice'] = ('The final local readback did not confirm the requested state. '
                              'Report the observed result. Do not repeat the input.')
     return receipt
+
+
+@dataclass
+class LastInput:
+    """Ephemeral evidence of a dispatch, never a reusable input or observation."""
+
+    run_id: str
+    lease: str
+    visit: object
+    dispatched: float
+    action: str
+    bundle: str
+    policy_version: int
+    outcome: str = 'unconfirmed'
+    checked: bool | None = None
+
+    def acknowledge(self, receipt):
+        if self.action == 'set_checked' and receipt.get('verified') is True:
+            self.outcome = 'verified'
+            self.checked = receipt['checked']
+        elif self.action == 'point' and receipt.get('indicated') is True:
+            self.outcome = 'indicated'
+
+    def summary(self):
+        result = {'action': self.action, 'outcome': self.outcome,
+                  'notice': 'Earlier step only. Check the current state before acting. Never replay an uncertain input.'}
+        if self.checked is not None:
+            result['checked'] = self.checked
+        return result
 
 
 class TurnGuard:
