@@ -62,3 +62,23 @@ def test_authenticated_vite_uses_browser_capture_consent(monkeypatch):
     monkeypatch.delenv('MOMO_WEB_ORIGIN')
     assert native_desktop()
     assert not activities.snapshot()['enabled']['computer']
+
+
+def test_frozen_windows_does_not_advertise_native_desktop_or_unix_integrations(monkeypatch, tmp_path):
+    from app.services import app_permissions
+
+    monkeypatch.setattr(activities.sys, 'platform', 'win32')
+    monkeypatch.setattr(activities.sys, 'frozen', True, raising=False)
+    monkeypatch.setenv('MOMO_DESKTOP_TOKEN', 'test')
+    monkeypatch.setenv('MOMO_WEB_ORIGIN', 'http://127.0.0.1:5177')
+    # A migrated profile can include previously enabled macOS features.
+    monkeypatch.setattr(activities.mods, 'integration_root', lambda _: tmp_path)
+    (tmp_path / 'activity-plugins.json').write_text('{"computer":true,"browser":true}')
+    assert not app_permissions.native_desktop()
+    assert not app_permissions.web_preview()
+    snapshot = activities.snapshot()
+    assert 'gameWindow' not in snapshot
+    for key in ('computer', 'browser', 'minecraft'):
+        assert not snapshot['supported'][key] and not snapshot['enabled'][key]
+        with pytest.raises(ValueError, match='not supported'):
+            activities.set_enabled(key, True)
