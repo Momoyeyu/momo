@@ -70,6 +70,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   },[desktopWindow.panel,desktopWindow.mode]);
   useEffect(()=>{if(desktopWindow.mode==='pet'&&route!=='chat')void setDesktopMode('chat').catch(()=>{});},[desktopWindow.mode,route]);
   const audioIntro=useIntro().data?.phase;
+  const [accessReady,setAccessReady]=useState(!window.momoDesktop);
   const [desktopGuideVisible,setDesktopGuideVisible]=useState(false);
   useEffect(() => bindScreenReaction(generation => getChatEngine().sendScreenReaction(generation)), []);
   useEffect(()=>ambient.install(),[]);
@@ -85,13 +86,13 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   const [sceneReady, setSceneReady] = useState(false);
   const scenePrepared = useCallback(() => setSceneReady(true), []);
   useEffect(() => {
-    if (ready || (route === 'chat' && !sceneReady)) return;
+    if (ready || !accessReady || (route === 'chat' && !sceneReady)) return;
     // Commit and paint the incoming scene under the opaque startup layer first.
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => { secondFrame = requestAnimationFrame(onPrepared); });
     const deadline = window.setTimeout(onPrepared, 120); // Background windows may pause RAF.
     return () => { cancelAnimationFrame(firstFrame); cancelAnimationFrame(secondFrame); clearTimeout(deadline); };
-  }, [ready, route, sceneReady, onPrepared]);
+  }, [ready, accessReady, route, sceneReady, onPrepared]);
   // 页面栈：换页时旧页不立即卸载，而是留在栈里淡出后再移除——
   // 这样"化开"的是真正的旧页实例（状态也还在），不是重挂一份复制品。
   const [stack, setStack] = useState<PageEntry[]>([{ id: 0, route }]);
@@ -311,7 +312,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
       <div id="desktop-controls-host"/>
       <TooltipLayer />
       <IntroGuide ready={ready && !desktopGuideVisible} />
-      <AppPermissions ready={ready} onGuideVisibility={setDesktopGuideVisible}/>
+      <AppPermissions ready={ready} onChecked={setAccessReady} onGuideVisibility={setDesktopGuideVisible}/>
 
       {/* 换场特效：落点 + 水面光晕（涟漪环已删——正圆光环盖过不规则边缘） */}
       <div className="tx-fx" aria-hidden="true">

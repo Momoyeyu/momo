@@ -1,4 +1,4 @@
-import {test, expect} from './fixtures';
+import {test, expect, type Page} from './fixtures';
 import {readState, writeState} from './helpers';
 
 test('desktop startup asks once, waits for system access, and saves the user decision', async ({page, request, baseURL}) => {
@@ -85,4 +85,81 @@ test('a late system check cannot bring back the guide after Not now', async ({pa
   await page.locator('[data-intro=settings]').click({timeout:3000});
   await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
   expect(decisions).toEqual([false]);
+});
+
+async function delayAccess(page: Page, baseUrl: string) {
+  await page.addInitScript(baseUrl => {
+    window.momoDesktop = {
+      getRuntime: async () => ({baseUrl, token: 'isolated-startup'}),
+      quit: async () => { document.documentElement.dataset.quit = 'requested'; },
+    };
+    const sequence: string[] = [];
+    new MutationObserver(() => {
+      const step = document.querySelector('.desktop-permission-modal') ? 'access'
+        : document.querySelector('.intro-guide[data-ready=true]') ? 'intro' : '';
+      if (step && sequence.at(-1) !== step) {
+        sequence.push(step);
+        document.documentElement.dataset.guides = sequence.join(',');
+      }
+    }).observe(document, {childList:true, attributes:true, attributeFilter:['data-ready'], subtree:true});
+  }, baseUrl);
+  const held = Promise.withResolvers<void>();
+  const decisions: boolean[] = [];
+  await page.route('**/api/intro', r => r.fulfill({json:{phase:'setup', languageConfirmed:false, configurationValid:false}}));
+  await page.route('**/api/computer/access', async r => {
+    await held.promise;
+    await r.fulfill({json:{available:true, granted:decisions.at(-1) ?? null}});
+  });
+  await page.route('**/api/computer/access/system', r => r.fulfill({json:{screenPermission:true, inputPermission:true}}));
+  await page.route('**/api/computer/access/consent', r => {
+    decisions.push(r.request().postDataJSON().granted);
+    return r.fulfill({json:{granted:false}});
+  });
+  const pending = page.waitForRequest('**/api/computer/access');
+  await page.goto('/');
+  await pending;
+  return {release:held.resolve, decisions};
+}
+
+test('first launch resolves local consent before highlighting settings and never reopens a decline', async ({page, baseURL}) => {
+  const {release, decisions} = await delayAccess(page, baseURL!);
+  const guide = page.getByRole('dialog', {name:'桌面访问', exact:true});
+  try {
+    // Hold only the access read until history and onboarding have both arrived.
+    await expect(page.locator('.title-screen')).toBeAttached();
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(page.locator('.intro-guide')).toHaveCount(0);
+    expect(decisions).toEqual([]);
+  } finally {
+    release();
+  }
+  await expect(guide).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-guides', 'access');
+  await guide.getByRole('button', {name:'暂不开启', exact:true}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-guides', 'access,intro');
+  await page.reload();
+  await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-guides', 'intro');
+  expect(decisions).toEqual([false]);
+});
+
+test('an unresponsive local access read leaves setup and Quit usable, with no late popup or implicit consent', async ({page,baseURL}) => {
+  const {release, decisions} = await delayAccess(page, baseURL!);
+  try {
+    await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true', {timeout:8000});
+    await expect(page.locator('.title-menu [data-intro=boot]')).toHaveAttribute('inert','');
+    const quit = page.getByRole('button', {name:'退出', exact:true});
+    await expect(quit).toBeEnabled();
+    await quit.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-quit','requested');
+    release();
+    await page.locator('.title-menu [data-intro=settings]').click();
+    await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
+    await expect(page.locator('html')).toHaveAttribute('data-guides','intro');
+    await expect(page.getByRole('dialog', {name:'桌面访问', exact:true})).toHaveCount(0);
+    expect(decisions).toEqual([]);
+  } finally {
+    release();
+  }
 });

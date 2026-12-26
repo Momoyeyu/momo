@@ -18,8 +18,10 @@ type PermissionProgress = {request: PermissionRequest; shown: PermissionKind[]; 
 const systemPermissions = ['screen', 'input'] as const;
 const kinds = ['access', ...systemPermissions] as const;
 
-export default function AppPermissions({ready, onGuideVisibility}: {
-  ready: boolean; onGuideVisibility?: (visible: boolean) => void;
+export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
+  ready: boolean;
+  onChecked: (checked: boolean) => void;
+  onGuideVisibility: (visible: boolean) => void;
 }) {
   const t = useT();
   const request = useSyncExternalStore(subscribePermissionRequest, permissionRequestSnapshot);
@@ -34,7 +36,9 @@ export default function AppPermissions({ready, onGuideVisibility}: {
   const [error, setError] = useState(false);
   const guideVisible = ready && guide && policy?.available === true;
   const visible = guideVisible || (ready && !!request);
-  useLayoutEffect(() => { onGuideVisibility?.(visible); }, [visible, onGuideVisibility]);
+  // Reserve the first step before the curtain lifts, including the render
+  // in which the first-run guide could otherwise grab focus.
+  useLayoutEffect(() => { onGuideVisibility(guide || !!request); }, [guide, request, onGuideVisibility]);
 
   const refreshSystem = useCallback(async (signal?: AbortSignal) => {
     const result = await readSystemAccess(signal);
@@ -54,26 +58,43 @@ export default function AppPermissions({ready, onGuideVisibility}: {
   }, []);
 
   useEffect(() => {
-    if (!ready || !window.momoDesktop) return;
+    if (!window.momoDesktop) return;
+    // Inspect the saved choice while the title paints. A slow optional check
+    // must not interrupt setup after the player has started using the app.
     const controller = new AbortController();
-    const {signal} = controller;
-    const showError = () => { if (!signal.aborted) setError(true); };
-    void readDesktopAccess(signal).then(async value => {
-      if (signal.aborted) return;
-      setPolicy(value);
-      if (!value.available || value.granted === false) return;
-      // A first decision opens the guide immediately. Its pending permission
-      // check may update the rows, but must never reopen a dismissed guide.
-      if (value.granted === null) {
-        setGuide(true);
-        await refreshSystem(signal);
-        return;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]);
+    async function prepare() {
+      try {
+        const value = await readDesktopAccess(signal);
+        if (signal.aborted || !value.available || value.granted === false) return;
+        setPolicy(value);
+        if (value.granted === null) {
+          setGuide(true);
+          return;
+        }
+        const current = await refreshSystem(signal);
+        if (!signal.aborted && (!current.screenPermission || !current.inputPermission)) setGuide(true);
+      } catch {
+        // No decision is written. Settings and an explicit operation can retry.
+      } finally {
+        if (!controller.signal.aborted) onChecked(true);
       }
-      const current = await refreshSystem(signal);
-      if (!signal.aborted && (!current.screenPermission || !current.inputPermission)) setGuide(true);
-    }).catch(showError);
+    }
+    void prepare();
     return () => controller.abort();
-  }, [ready, refreshSystem]);
+  }, [onChecked, refreshSystem]);
+
+  // The first decision never waits for the macOS rows. This read may finish
+  // after dismissal, but can never open a dialog or change consent.
+  useEffect(() => {
+    if (!guideVisible || policy?.granted !== null) return;
+    let active = true;
+    void readSystemAccess().then(
+      current => { if (active) setSystem(current); },
+      () => { if (active) setError(true); },
+    );
+    return () => { active = false; };
+  }, [guideVisible, policy?.granted]);
 
   useEffect(() => {
     if (!ready || !window.momoDesktop) return;
