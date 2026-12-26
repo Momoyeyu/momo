@@ -29,3 +29,20 @@ def test_crashed_owner_does_not_leave_stale_lock(tmp_path):
         'lock=DataDirectoryLock(Path(sys.argv[1])); lock.acquire(); os._exit(0)', str(tmp_path)], timeout=5)
     assert result.returncode == 0
     assert contender(tmp_path).returncode == 0
+
+
+def test_restore_keeps_the_owner_across_a_profile_swap(tmp_path):
+    current = tmp_path / 'data'
+    lock = DataDirectoryLock(current)
+    lock.acquire()
+    try:
+        current.rename(tmp_path / 'before')
+        # A competing launch must not recreate the live directory mid-swap.
+        assert contender(current).returncode != 0
+        assert not current.exists()
+        current.mkdir()
+        assert contender(current).returncode != 0
+        assert contender(tmp_path / 'another').returncode == 0
+    finally:
+        lock.release()
+    assert contender(current).returncode == 0

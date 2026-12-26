@@ -6,12 +6,13 @@ from pathlib import Path
 
 
 class InstanceLock:
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, *, startup=False):
         data_dir = Path(data_dir).resolve()
         data_dir.parent.mkdir(parents=True, exist_ok=True)
-        name = (
-            ".momo-" + hashlib.sha256(str(data_dir).encode()).hexdigest()[:20] + ".lock"
-        )
+        # The coordinator's original path stays interoperable with earlier builds.
+        prefix = ".momo-owner-" if startup else ".momo-"
+        key = os.path.normcase(str(data_dir)) if startup else str(data_dir)
+        name = prefix + hashlib.sha256(key.encode()).hexdigest()[:20] + ".lock"
         self.path = data_dir.parent / name
         self.file = None
 
