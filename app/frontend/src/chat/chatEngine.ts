@@ -103,7 +103,10 @@ export class ChatEngine {
   private readonly microphone = new Microphone({
     speechStarted: () => {
       if (this.phase !== "idle" && !this.usingPhone()) {
-        this.interrupt();
+        // Barge-in stops only the current local answer, not committed inputs
+        // waiting behind the phone. Keep draining even if VAD yields no text.
+        this.interruptCurrent();
+        this.advanceFollowUps();
       } else {
         this.speechRevision++;
         void this.stopReplay();
@@ -541,8 +544,12 @@ export class ChatEngine {
   }
 
   interrupt() {
-    this.speechRevision++;
     this.clearFollowUps();
+    this.interruptCurrent();
+  }
+
+  private interruptCurrent() {
+    this.speechRevision++;
     if (!this.turn) {
       hideActivity();
       void this.stopReplay();

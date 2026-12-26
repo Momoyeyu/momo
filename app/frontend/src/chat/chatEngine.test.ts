@@ -1031,6 +1031,39 @@ describe('QQ follow-ups', () => {
     expect(notify).toBeUndefined();
     eng.dispose();
   });
+  it.each([true, false])("keeps queued drafts on local barge-in after QQ (transcribed %s)", async transcribed => {
+    let acknowledge!: () => void;
+    const pending = new Promise<void>(resolve => { acknowledge = resolve; });
+    const typed = vi.fn();
+    chatMock.mockImplementation(async function* (text, signal) {
+      if (text === "first") await untilAborted(signal);
+      yield {t: "done"};
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      eng.sendText("first");
+      eng.sendText("second", [], typed);
+      busy = false;
+      notify?.();
+      await tick(6);
+      interruptMock.mockImplementationOnce(() => pending);
+      input.onSpeechStarted?.();
+      if (transcribed) input.onTranscript?.("correction");
+      await tick(6);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first"]);
+      expect(typed).not.toHaveBeenCalledWith(false);
+      acknowledge();
+      await vi.waitFor(() => expect(chatMock.mock.calls.map(([text]) => text))
+        .toEqual(transcribed ? ["first", "second", "correction"] : ["first", "second"]));
+      expect(interruptMock).toHaveBeenCalledTimes(1);
+      expect(notify).toBeUndefined();
+    } finally {
+      acknowledge();
+      eng.dispose();
+    }
+  });
   it("keeps two voice transcripts in followUp FIFO without interrupting QQ",async()=>{
     let finishFirst!:()=>void;
     const firstGate = new Promise<void>(resolve=>{finishFirst=resolve;});
