@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { win32 } from "node:path";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { FrameDecoder, sendFrame } from "./framing.ts";
 
@@ -157,13 +158,14 @@ export class PythonWorker {
       child.stdin.on("error", () => fail("Backend pipe closed"));
       child.once("error", () => fail("Backend could not start"));
       child.once("exit", () => {
-        const reason = /Library not loaded|No module named|dlopen\(/.test(
-          diagnostic,
-        )
-          ? "Backend dependency missing; reinstall the application."
-          : /already in use|another process/.test(diagnostic)
-            ? "Backend data directory is in use; close its other owner."
-            : "Backend exited before readiness";
+        const reason =
+          /Library not loaded|No module named|dlopen\(|DLL load failed|WinError (126|127|193)\b/i.test(
+            diagnostic,
+          )
+            ? "Backend dependency missing; reinstall the application."
+            : /already in use|another process/.test(diagnostic)
+              ? "Backend data directory is in use; close its other owner."
+              : "Backend exited before readiness";
         fail(reason);
       });
     });
@@ -187,21 +189,31 @@ export class PythonWorker {
       this.child === child &&
       child.exitCode === null &&
       child.signalCode === null;
+    let reclaiming = false;
     const force = () => {
-      if (!child.pid || !alive()) return;
+      if (!child.pid || !alive() || reclaiming) return;
+      reclaiming = true;
       if (process.platform === "win32") {
-        const kill = spawn(
-          "taskkill.exe",
-          ["/PID", String(child.pid), "/T", "/F"],
-          { windowsHide: true, stdio: "ignore" },
-        );
+        // A broken pipe and the shutdown timer can race. Start at most one
+        // tree cleanup, and never resolve stop() on the helper's exit alone.
+        const root = process.env.SystemRoot ?? process.env.SYSTEMROOT;
         const fallback = () => {
-          if (alive()) child.kill();
+          if (alive() && !child.killed) child.kill();
         };
-        kill.once("error", fallback);
-        kill.once("exit", (code) => {
-          if (code !== 0) fallback();
-        });
+        if (!root || !win32.isAbsolute(root)) return fallback();
+        try {
+          const cleanup = spawn(
+            win32.join(root, "System32", "taskkill.exe"),
+            ["/PID", String(child.pid), "/T", "/F"],
+            { windowsHide: true, stdio: "ignore", timeout: 2000 },
+          );
+          cleanup.once("error", fallback);
+          cleanup.once("exit", (code) => {
+            if (code !== 0) fallback();
+          });
+        } catch {
+          fallback();
+        }
       } else {
         try {
           process.kill(-child.pid, "SIGKILL");

@@ -19,7 +19,10 @@ function fixture(
     const mode=${JSON.stringify(mode)};
     if(mode==='hang') process.on('SIGTERM',()=>{});
     if(mode==='exit') process.exit(9);
-    if(mode==='dependency') {console.error('Library not loaded: private-path token='+process.env.MOMO_DESKTOP_TOKEN);process.exit(1);}
+    if(mode==='dependency'||mode==='dll') {
+      console.error((mode==='dll'?'DLL load failed while importing extension':'Library not loaded')+': private-path token='+process.env.MOMO_DESKTOP_TOKEN);
+      process.exit(1)
+    }
     const ready={type:'ready', nonce:process.env.MOMO_DESKTOP_NONCE,pid:process.pid};
     if(mode==='forged') ready.nonce='wrong';
     if(mode!=='timeout') {
@@ -90,9 +93,11 @@ test("stopping an idle instance does not prevent cleanup after a later start", a
 });
 
 test("startup diagnostics identify missing dependencies without leaking stderr", async () => {
-  await assert.rejects(fixture("dependency").start(), {
-    message: "Backend dependency missing; reinstall the application.",
-  });
+  for (const mode of ["dependency", "dll"]) {
+    await assert.rejects(fixture(mode).start(), {
+      message: "Backend dependency missing; reinstall the application.",
+    });
+  }
 });
 
 test(
@@ -175,52 +180,102 @@ test("late pipe data and failures from an old child cannot reach a replacement",
   }
 });
 
-test("a failed Windows taskkill falls back to the same owned child", async () => {
-  const api = {} as typeof import("../transport/python.ts");
-  const child = Object.assign(new EventEmitter(), {
-    pid: 123,
-    stdin: new PassThrough(),
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null,
-    signalCode: null,
-    kill: () => child.emit("exit", 1),
-  });
-  const tasks: string[][] = [];
-  runInNewContext(
-    readFileSync(path.join(__dirname, "../transport/python.js"), "utf8"),
-    {
-      exports: api,
-      setTimeout,
-      clearTimeout,
-      console,
-      process: { env: {}, platform: "win32" },
-      require(name: string) {
-        if (name === "./framing.js") return require("../transport/framing.js");
-        if (name !== "node:child_process") return require(name);
-        return {
-          spawn(command: string, args: string[]) {
-            if (command === "fixture") return child;
-            tasks.push([command, ...args]);
-            const task = new EventEmitter();
-            setImmediate(() => task.emit("exit", 1));
-            return task;
+for (const mode of [
+  "exit",
+  "error",
+  "timeout",
+  "throw",
+  "missingRoot",
+  "exited",
+]) {
+  test(
+    "Windows teardown respects the owned child's lifetime: " + mode,
+    async () => {
+      let fallback = 0;
+      const api = {} as typeof import("../transport/python.ts");
+      const child = Object.assign(new EventEmitter(), {
+        pid: 123,
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        signalCode: null,
+        kill: () => {
+          fallback++;
+          return child.emit("exit", 1);
+        },
+      });
+      const tasks: string[][] = [];
+      runInNewContext(
+        readFileSync(path.join(__dirname, "../transport/python.js"), "utf8"),
+        {
+          exports: api,
+          setTimeout,
+          clearTimeout,
+          console,
+          process: {
+            env: mode === "missingRoot" ? {} : { SystemRoot: "C:\\Windows" },
+            platform: "win32",
           },
-        };
-      },
+          require(name: string) {
+            if (name === "./framing.js")
+              return require("../transport/framing.js");
+            if (name !== "node:child_process") return require(name);
+            return {
+              spawn(command: string, args: string[], options: object) {
+                if (command === "fixture") return child;
+                tasks.push([command, ...args, JSON.stringify(options)]);
+                if (mode === "throw") throw new Error("helper unavailable");
+                const task = new EventEmitter();
+                setImmediate(() => {
+                  if (mode === "exited") {
+                    Object.assign(child, { exitCode: 0 });
+                    child.emit("exit", 0);
+                  }
+                  if (mode === "error")
+                    task.emit("error", Error("unavailable"));
+                  else if (mode === "timeout")
+                    task.emit("exit", null, "SIGTERM");
+                  else task.emit("exit", 1);
+                });
+                return task;
+              },
+            };
+          },
+        },
+      );
+      const backend = new api.PythonWorker(
+        {
+          command: "fixture",
+          resourcesDir: "",
+          dataDir: "",
+          shutdownTimeoutMs: 5,
+        },
+        () => {},
+      );
+      const starting = assert.rejects(backend.start(), /cancelled/);
+      await Promise.all([starting, backend.stop()]);
+      assert.deepEqual(
+        tasks,
+        mode === "missingRoot"
+          ? []
+          : [
+              [
+                "C:\\Windows\\System32\\taskkill.exe",
+                "/PID",
+                "123",
+                "/T",
+                "/F",
+                JSON.stringify({
+                  windowsHide: true,
+                  stdio: "ignore",
+                  timeout: 2000,
+                }),
+              ],
+            ],
+      );
+      assert.equal(fallback, mode === "exited" ? 0 : 1);
+      assert.equal(backend.pid, undefined);
     },
   );
-  const backend = new api.PythonWorker(
-    {
-      command: "fixture",
-      resourcesDir: "",
-      dataDir: "",
-      shutdownTimeoutMs: 5,
-    },
-    () => {},
-  );
-  const starting = assert.rejects(backend.start(), /cancelled/);
-  await Promise.all([starting, backend.stop()]);
-  assert.deepEqual(tasks, [["taskkill.exe", "/PID", "123", "/T", "/F"]]);
-  assert.equal(backend.pid, undefined);
-});
+}

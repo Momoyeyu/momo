@@ -400,6 +400,16 @@ def test_crash_guard_never_kills_inherited_process_group(monkeypatch):
     assert calls == [(1234, desktop.signal.SIGKILL)]
 
 
+def test_windows_orphan_guard_exits_only_the_backend(monkeypatch):
+    import desktop
+    from types import SimpleNamespace
+
+    exits = []
+    monkeypatch.setattr(desktop, 'os', SimpleNamespace(name='nt', _exit=exits.append))
+    desktop.force_owned_group_exit()
+    assert exits == [1]
+
+
 def test_trusted_native_view_can_read_auth_denial(monkeypatch):
     monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "a" * 64)
     response = TestClient(app).get(
