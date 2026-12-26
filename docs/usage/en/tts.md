@@ -2,6 +2,14 @@
 
 Typing and microphone input work without text-to-speech (TTS). To hear replies, connect a speech service and choose a recording you have permission to use. Your chosen service receives the lines and the reference recording.
 
+## Microphone spelling corrections
+
+Turn on **Voice corrections** in **Settings → Sound**. The change takes effect the next time you open the microphone. It is off by default. Local speech recognition works either way.
+
+When enabled, momo listens for Chinese, Japanese and English in the same utterance. If a name, game title or term sounds ambiguous, she sends that segment’s transcript and candidate spellings to your chat model. This can cost extra. A matching name can come from your first meeting if the confirmed name is still visible. The correction request excludes recordings, screen contents and chat history.
+
+The model can only pick from the proposed spellings. You keep the original transcript if the result is uncertain, the request fails, 850 ms pass, or you start speaking again. Turning off the microphone drops any pending segment. Type important numbers and names if you need an exact match.
+
 ## Connect a voice service
 
 Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key.

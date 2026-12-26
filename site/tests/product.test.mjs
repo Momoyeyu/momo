@@ -27,6 +27,9 @@ test('help is generated from actual usage documents and shipped with the site', 
       if (code === 'zh') ids.push(...anchors)
       else assert.deepEqual(anchors, ids)
       if (path === helpLinks.voice) {
+        assert.ok(anchors.includes('microphone'))
+        assert.ok(text.includes('850'))
+        assert.ok(text.includes({zh: '语音轻纠错', en: 'Voice corrections', ja: '音声入力の補正'}[code]))
         assert.ok(text.includes('https://github.com/Momoyeyu/momo-tts#readme'))
         assert.ok(text.includes('Hi，我是 momo'))
         assert.doesNotMatch(text, /make (?:deploy|upgrade)|admin-key/)
