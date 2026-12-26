@@ -7,6 +7,7 @@ const MOUTH_ATTACK = .60;
 const MOUTH_RELEASE = .25;
 const MOUTH_GAIN = 3;
 const VOLUME_RAMP_SEC = .005;
+const DEVICE_RECOVERY_MS = 1500;
 
 interface WorkletOutMsg {
   type: "rms" | "drain";
@@ -27,6 +28,7 @@ export class TtsPlayer {
   private node: AudioWorkletNode | null = null;
   private gain: GainNode | null = null;
   private initPromise: Promise<void> | null = null;
+  private recovery?: ReturnType<typeof setTimeout>;
   private pending: Float32Array[] = [];
   private pushed = 0;
   private clearedThrough = 0;
@@ -90,8 +92,28 @@ export class TtsPlayer {
       this.playbackRate = this.ctx.sampleRate || this.rate;
     }
     const ctx = this.ctx;
-    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    if (ctx.state === "suspended" || ctx.state === "interrupted") {
+      if (this.node) this.resumeOutput(ctx);
+      else void ctx.resume().catch(() => {});
+    }
     return ctx;
+  }
+
+  // A replay may already be entirely queued when the device is interrupted.
+  // No further push will wake it, and a blocked resume() may never settle.
+  private resumeOutput(ctx: AudioContext) {
+    if (!this._playing || this.paused || this.recovery !== undefined) return;
+    this.recovery = setTimeout(() => {
+      this.recovery = undefined;
+      if (this.ctx === ctx && ctx.state !== "running" && this._playing && !this.paused)
+        this.unavailable();
+    }, DEVICE_RECOVERY_MS);
+    void ctx.resume().catch(() => {}); // The deadline also covers a rejected resume.
+  }
+
+  private cancelRecovery() {
+    clearTimeout(this.recovery);
+    this.recovery = undefined;
   }
 
   push(pcm: Uint8Array) {
@@ -118,8 +140,10 @@ export class TtsPlayer {
     if (this.paused === paused) return;
     this.paused = paused;
     this.node?.port.postMessage({type: "pause", paused});
-    if (paused) this.quiet();
-    else if (this.ctx && this._playing) this.activate();
+    if (paused) {
+      this.cancelRecovery();
+      this.quiet();
+    } else if (this.ctx && this._playing) this.activate();
   }
 
   private quiet() {
@@ -129,6 +153,7 @@ export class TtsPlayer {
   }
 
   stop() {
+    this.cancelRecovery();
     this.pending = [];
     this.clearedThrough = this.pushed;
     this.node?.port.postMessage({type: "clear"});
@@ -195,9 +220,11 @@ export class TtsPlayer {
       this.unavailable();
     };
     ctx.onstatechange = () => {
-      if (this.ctx !== ctx || ctx.state === "running") return;
-      if (ctx.state === "closed") this.unavailable();
-      else this.quiet();
+      if (this.ctx !== ctx) return;
+      if (ctx.state === "running") return this.cancelRecovery();
+      if (ctx.state === "closed") return this.unavailable();
+      this.quiet();
+      this.resumeOutput(ctx);
     };
     node.port.postMessage({type: "pause", paused: this.paused});
     if (this.duplex && !this.volume) node.port.postMessage({type: "audible", enabled: false});
@@ -226,6 +253,7 @@ export class TtsPlayer {
       this.onMouthOpen?.(this.mouth);
     } else if (msg.type === "drain" && msg.sequence === this.pushed) {
       // A drain can cross a newer push in transit to the audio thread.
+      this.cancelRecovery();
       this._playing = false;
       this.quiet();
       this.onDrain?.();

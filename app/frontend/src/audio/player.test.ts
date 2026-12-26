@@ -212,6 +212,81 @@ it('never leaves speech ducking active if the device is suspended or lost', asyn
 });
 
 
+function changeDevice(ctx: AudioContext, state: AudioContextState) {
+  Object.defineProperty(ctx, "state", {value: state, configurable: true});
+  ctx.onstatechange?.(new Event("statechange"));
+}
+
+it("resumes a suspended device once and drains the original replay", async () => {
+  const {player, nodes, drain, unavailable} = fixture(true);
+  const ctx = player.activate();
+  const resume = vi.spyOn(ctx, "resume");
+  player.push(new Uint8Array(480));
+  await flush();
+  changeDevice(ctx, "suspended");
+  expect(resume).toHaveBeenCalledOnce();
+  player.push(new Uint8Array(480));
+  expect(resume).toHaveBeenCalledOnce();
+  expect(player.audible).toBe(false);
+  changeDevice(ctx, "running");
+  const sequence = nodes[0].lastPush().sequence;
+  nodes[0].port.onmessage!({data: {type: "drain", sequence}});
+  expect(drain).toHaveBeenCalledOnce();
+  expect(unavailable).not.toHaveBeenCalled();
+  player.dispose();
+});
+
+it("releases a stuck interruption without reporting a successful drain", async () => {
+  const {player, nodes, drain, unavailable} = fixture(true);
+  const ctx = player.activate();
+  vi.spyOn(ctx, "resume").mockReturnValue(new Promise(() => {}));
+  player.push(new Uint8Array(480));
+  await flush();
+  vi.useFakeTimers();
+  try {
+    changeDevice(ctx, "interrupted");
+    vi.advanceTimersByTime(2000);
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(player.playing).toBe(false);
+    expect(drain).not.toHaveBeenCalled();
+    expect(nodes[0].port.close).toHaveBeenCalledOnce();
+    player.push(new Uint8Array(480));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(nodes).toHaveLength(2);
+    expect(player.audible).toBe(true);
+  } finally {
+    player.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("never wakes a paused scene or times out a replacement voice", async () => {
+  const {player, unavailable} = fixture();
+  const ctx = player.activate();
+  const resume = vi.spyOn(ctx, "resume");
+  player.push(new Uint8Array(480));
+  await flush();
+  vi.useFakeTimers();
+  try {
+    player.setPaused(true);
+    changeDevice(ctx, "suspended");
+    vi.advanceTimersByTime(3000);
+    expect(resume).not.toHaveBeenCalled();
+    expect(player.playing).toBe(true);
+    player.setPaused(false);
+    expect(resume).toHaveBeenCalledOnce();
+    player.stop();
+    player.setSampleRate(32000);
+    player.push(new Uint8Array(480));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(player.audible).toBe(true);
+    expect(unavailable).not.toHaveBeenCalled();
+  } finally {
+    player.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("routes only audible output to a live microphone and detaches on rate change",async()=>{
   const {player,nodes}=fixture();
   const mic=new EchoReference();

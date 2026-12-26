@@ -8,8 +8,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-async function install(top = true) {
-  const page = { addEventListener: vi.fn() };
+async function install(top = true, platform = "Win32") {
+  const page = { addEventListener: vi.fn(), navigator: { platform } };
   vi.stubGlobal("window", Object.assign(page, { top: top ? page : {} }));
   await import("./tauriBridge");
   return window.momoDesktop!;
@@ -24,6 +24,19 @@ afterEach(() => {
 it("does not expose a second bridge to a child frame", async () => {
   expect(await install(false)).toBeUndefined();
   expect(invoke).not.toHaveBeenCalled();
+});
+
+it("only exposes WebView textures on the Mac player", async () => {
+  const bridge = await install(true, "MacIntel");
+  const png = new ArrayBuffer(8);
+  invoke.mockResolvedValueOnce(png);
+  const bounds = [0, 0.05, 1, 0.9] as const;
+  expect(await bridge.snapshotStage!([...bounds])).toBe(png);
+  expect(invoke).toHaveBeenCalledWith("stage_frame", { rect: bounds });
+});
+
+it("keeps the DOM texture path on WebView2", async () => {
+  expect((await install()).snapshotStage).toBeUndefined();
 });
 
 it("shares a handshake, serializes uploads and rejects late frames after reconnect", async () => {

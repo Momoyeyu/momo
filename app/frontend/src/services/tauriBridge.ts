@@ -152,6 +152,11 @@ function install() {
     onPhoneChanged: (fn) => subscribe(phone, fn, phoneCursor),
     onSettingsChanged: (fn) => subscribe(settings, fn, settingsCursor),
     onMinecraftDecision: (fn) => subscribe(minecraft, fn),
+    // WKWebView decodes nested SVG images after their parent. Use the page
+    // already composited in that WebView. Other shells use the DOM renderer.
+    snapshotStage: window.navigator?.platform.startsWith("Mac")
+      ? (rect) => invoke<ArrayBuffer>("stage_frame", { rect })
+      : undefined,
     quit: () => control("quit"),
     async saveBackup(zip) {
       const id = await invoke<number | null>("begin_export", {

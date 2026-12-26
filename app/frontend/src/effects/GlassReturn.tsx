@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef} from 'react';
 import {glassCracks,glassPhase,glassShards,glassTimeline,shardPose,CRACK_MS,SHATTER_MS} from '../lib/glassShatter';
 import './glassReturn.css';
 
-/** The live pane cracks during capture. Only the prepared pane separates/falls. */
+/** Keep the unbroken scene underneath the first cracks. Only a finished texture can separate and fall. */
 export default function GlassReturn({frame,seed,start,onComplete}:{frame:HTMLCanvasElement|null;seed:number;start:number;onComplete:()=>void}){
  const canvasRef=useRef<HTMLCanvasElement>(null),complete=useRef(onComplete),textureAt=useRef<number|null>(null);
  complete.current=onComplete;
@@ -18,8 +18,11 @@ export default function GlassReturn({frame,seed,start,onComplete}:{frame:HTMLCan
   const deadline=window.setTimeout(finish,frame?SHATTER_MS+450:3200);
   const resize=()=>finish();
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);reduced.addEventListener('change',preference);
+  // During a WebView snapshot keep the cancellation listeners active, but
+  // leave the pane transparent so its cracks cannot enter the captured frame.
+  const awaitingView = !frame && !!window.momoDesktop?.snapshotStage;
   if(!ctx||document.hidden||reduced.matches)finish();
-  else{
+  else if(!awaitingView){
    const w=frame?.width??Math.round(Math.min(1280,canvas.clientWidth));
    const h=frame?.height??Math.round(w*canvas.clientHeight/canvas.clientWidth);
    canvas.width=w;canvas.height=h;

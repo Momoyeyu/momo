@@ -47,14 +47,20 @@ flowchart LR
 
 [显示回执](../../app/backend/app/services/presentation_receipts.py)以 `requestId` 去重。丢失响应时重试同一操作，服务端只回读结果。旧请求不会再次暂停、恢复或写入记忆。最近 64 个请求只在当前会话内保留标识、正文摘要及新增类别。切换会话或恢复备份会清空。
 
-## 在安装包里复验
+## 在桌面测试包里复验
 
-从 `app/` 运行以下命令。测试使用临时资料、回环模型和示例船期服务，无需提供个人密钥。它依次检查满速双表情、置顶检索与真实记事、换装、MCP 调用和重启后记事本的三个印记。
+在 `app/` 按[构建指南](migration.md)准备运行资源。只有 `build:tests` 的隔离测试包带 WebDriver。使用这个包运行，避免启动玩家正在用的安装版。
 
 ```sh
-pnpm build:shell
-MOMO_E2E_APP=/Applications/momo.app/Contents/MacOS/momo pnpm test:stage
+pnpm build:tests
+MOMO_E2E_APP="$PWD/out/momo-darwin-arm64-test/momo.app/Contents/MacOS/momo" pnpm test:stage
 ```
+
+Windows 命令见[原生验收](windows.md)。测试用临时资料、回环模型和示例船期服务。它检查满速双表情、置顶检索、真实记事、换装、MCP 和重启后的三枚印记。
+
+开启动效时，测试还会从立绘画布取样，对比返回标题的第一张完整玻璃画面。取样避开对白遮挡、深色衣料与半透明轮廓。只检查画面不透明度会漏掉「房间还在，角色消失」这类问题。
+
+macOS 的 WKWebView 可能在内嵌图片绘制前报告 SVG 已就绪。桌面壳通过 `stage_frame` 只取当前游戏 WebView 的舞台区域，纹理仅在内存中使用，无需录屏权限。其他平台继续使用 DOM 合成。玻璃开裂、分离和下落共用原有时间线。切页、缩放、切至后台或打开减少动态时，丢弃迟到的纹理。
 
 [浏览器专项](../../app/frontend/e2e/76-room-activity.spec.ts)额外覆盖切页、回执丢失、失败、减少动态与自定义背景。[会话测试](../../app/backend/tests/test_stage_activity.py)检查过期、重复及错序回执。
 
