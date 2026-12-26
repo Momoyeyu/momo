@@ -20,6 +20,7 @@ function fixture() {
     setResizable: (v: boolean) => calls.push(["resize", v]),
     setHasShadow: (v: boolean) => calls.push(["shadow", v]),
     isFullScreen: () => false,
+    setFullScreen: (full: boolean) => calls.push(["fullscreen", full]),
     isMaximized: () => false,
     isMinimized: () => false,
     restore: () => {},
@@ -117,6 +118,46 @@ test("recovery clears pet pass-through and emits state", () => {
     clickThrough: false,
     fullscreen: false,
   });
+});
+
+test("one plain F11 press toggles the room, never the pet or an input method", () => {
+  const { controller, win, calls } = fixture();
+  const key = {
+    type: "keyDown",
+    key: "F11",
+    isAutoRepeat: false,
+    isComposing: false,
+    alt: false,
+    control: false,
+    shift: false,
+    meta: false,
+  };
+  const changes = () => calls.filter(([name]) => name === "fullscreen");
+  for (const other of [
+    { type: "keyUp" },
+    { key: "F1" },
+    { alt: true },
+    { shift: true },
+    { control: true },
+    { meta: true },
+    { isComposing: true },
+  ]) {
+    assert.equal(controller.toggleFullscreen({ ...key, ...other }), false);
+  }
+  assert.equal(controller.toggleFullscreen(key), true);
+  assert.equal(
+    controller.toggleFullscreen({ ...key, isAutoRepeat: true }),
+    true,
+  );
+  win.isFullScreen = () => true;
+  assert.equal(controller.toggleFullscreen(key), true);
+  win.isFullScreen = () => false;
+  controller.setMode("pet");
+  assert.equal(controller.toggleFullscreen(key), false);
+  assert.deepEqual(changes(), [
+    ["fullscreen", true],
+    ["fullscreen", false],
+  ]);
 });
 
 test("fullscreen is reported without allowing pet mode", () => {

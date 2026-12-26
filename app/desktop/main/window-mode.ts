@@ -1,4 +1,4 @@
-import type { BrowserWindow, Rectangle } from "electron";
+import type { BrowserWindow, Input, Rectangle } from "electron";
 import type { WindowState } from "../contracts.ts";
 type ModeWindow = Pick<
   BrowserWindow,
@@ -13,6 +13,7 @@ type ModeWindow = Pick<
   | "setResizable"
   | "setHasShadow"
   | "isFullScreen"
+  | "setFullScreen"
   | "isMaximized"
   | "show"
   | "focus"
@@ -42,6 +43,34 @@ export class WindowModeController {
   ) {}
   getState(): WindowState {
     return { ...this.state, fullscreen: this.window.isFullScreen() };
+  }
+  toggleFullscreen(
+    input: Pick<
+      Input,
+      | "type"
+      | "key"
+      | "isAutoRepeat"
+      | "isComposing"
+      | "alt"
+      | "control"
+      | "shift"
+      | "meta"
+    >,
+  ): boolean {
+    if (
+      this.state.mode !== "chat" ||
+      input.type !== "keyDown" ||
+      input.key !== "F11" ||
+      input.isComposing ||
+      input.alt ||
+      input.control ||
+      input.shift ||
+      input.meta
+    )
+      return false;
+    if (!input.isAutoRepeat)
+      this.window.setFullScreen(!this.window.isFullScreen());
+    return true;
   }
   setMode(mode: unknown): WindowState {
     if (mode !== "chat" && mode !== "pet") throw Error("Invalid window mode");
