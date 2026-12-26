@@ -1,4 +1,4 @@
-"""Build the renderer's lossless game clips directly into the temporary ASAR tree."""
+"""Build and verify lossless game clips in the staged WebView assets."""
 
 import hashlib
 import json
