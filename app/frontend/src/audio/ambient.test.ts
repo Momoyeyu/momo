@@ -222,6 +222,11 @@ describe('gesture, peak and voice lifecycle', () => {
  });
 
  it('does not play a delayed effect after its gesture expired or recording started', async () => {
+  // A failed background read should retry on demand, subject to the same
+  // freshness and recording limits as any unprimed cue.
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, options) =>
+    /-(clock|memory-save)\.wav$/.test(String(url)) ? Promise.reject(Error('loading')) : original(url, options));
   const a = new AmbientAudio();
   await a.unlock(); await tick();
   vi.useFakeTimers();

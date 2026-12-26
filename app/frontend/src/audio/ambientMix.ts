@@ -1,4 +1,6 @@
 import {tempo, type Music, type Sound} from './ambientAssets';
+import type {MusicClip} from './flacTrack';
+import {ScoreVoice} from './scoreVoice';
 
 function hold(gain: AudioParam, now: number) {
   // A constant plateau has no automation event at "now". Anchor it explicitly
@@ -86,7 +88,7 @@ export class Effects {
   }
 }
 
-type Loop = {id: Music; source: AudioBufferSourceNode; gain: GainNode; started: number};
+type Loop = {id: Music; voice: ScoreVoice; gain: GainNode; started: number};
 
 // Piecewise sine/cosine avoids a loudness trough halfway between unrelated cues.
 // Keep every piece interruptible, including when the player changes scene twice.
@@ -107,9 +109,9 @@ export class Soundtrack {
   constructor(private ctx: AudioContext, private output: GainNode) {}
 
   get current() { return this.foreground?.id; }
-  buffer(id: Music) { return this.current === id ? this.foreground?.source.buffer : undefined; }
+  buffer(id: Music) { return this.current === id ? this.foreground?.voice.clip : undefined; }
 
-  play(id: Music, clip: AudioBuffer) {
+  play(id: Music, clip: MusicClip) {
     const now = this.ctx.currentTime;
     const previous = this.foreground;
     // Title and connection share a pulse. Never wait more than a third of a
@@ -120,23 +122,18 @@ export class Soundtrack {
       const wait = (beat - (now - previous.started) % beat) % beat;
       if (wait <= .33) started += wait;
     }
-    const source = this.ctx.createBufferSource();
-    source.buffer = clip;
-    source.loop = true;
-    source.loopEnd = clip.duration;
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
-    source.connect(gain);
     gain.connect(this.output);
-    const loop = {id, source, gain, started};
-    source.onended = () => {
+    const voice = new ScoreVoice(this.ctx, gain, clip, () => {
       this.loops.delete(loop);
-      source.disconnect();
+      if (this.foreground === loop) this.foreground = undefined;
       gain.disconnect();
-    };
+    });
+    const loop = {id, voice, gain, started};
     const duration = previous ? 1.2 : .45;
     fade(gain.gain, started, duration, true);
-    source.start(started);
+    voice.start(started);
     // Retain at most two fading stems under the new one, even when a user
     // races through the entire music list on a high sample rate device.
     const oldLoops = [...this.loops].sort((a, b) => b.gain.gain.value - a.gain.gain.value);
@@ -148,7 +145,7 @@ export class Soundtrack {
         // carrying most of the music. Fade that tail too, never hard-cut it.
         hold(old.gain.gain, now);
         fade(old.gain.gain, started, duration, false);
-        old.source.stop(started + duration + .01);
+        old.voice.stop(started + duration + .01);
       }
     }
     this.foreground = loop;
@@ -157,7 +154,7 @@ export class Soundtrack {
 
   private retire(loop: Loop) {
     const now = this.ctx.currentTime;
-    loop.source.stop(loop.started > now ? now : fadeOut(loop.gain, now));
+    loop.voice.stop(loop.started > now ? now : fadeOut(loop.gain, now));
     this.loops.delete(loop);
     if (this.foreground === loop) this.foreground = undefined;
   }

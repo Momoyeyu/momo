@@ -51,13 +51,17 @@ it('finishes an obsolete decode before expanding the next score, without blockin
 
 it('warms the current palette just once and drops its retired clips on switch', async () => {
   const bank = create();
-  bank.prime('warm');
+  await bank.prime('warm');
   await bank.load('warm-tap');
   const count = decode.mock.calls.length;
-  bank.prime('warm');
+  expect(count).toBe(19);
+  for (const cue of ['send', 'memory-save', 'memory-recall', 'clock'] as const) {
+    expect(bank.get(`warm-${cue}`)).toBeDefined();
+  }
+  await bank.prime('warm');
   await bank.load('warm-tap');
   expect(decode).toHaveBeenCalledTimes(count);
-  bank.prime('glass');
+  await bank.prime('glass');
   await bank.load('glass-tap');
   expect(bank.get('warm-tap')).toBeUndefined();
   expect(bank.get('glass-tap-4')).toBeDefined();

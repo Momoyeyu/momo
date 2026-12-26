@@ -1,4 +1,5 @@
 import {AmbientAssets, type Music, type Palette, type Sound} from './ambientAssets';
+import {FlacTrack} from './flacTrack';
 import {Effects, approach, playPreview, protectPeaks, Soundtrack} from './ambientMix';
 
 export type {Music, Sound} from './ambientAssets';
@@ -18,7 +19,11 @@ const level = (value: number | undefined, fallback: number) =>
   Math.min(100, Math.max(0, Number.isFinite(value) ? value! : fallback)) / 100;
 
 function createEngine() {
-  const ctx = new AudioContext();
+  // Keep adjacent lossless segments on one sample clock. Let the platform
+  // resample the continuous mix once when the physical device runs at 44.1 kHz.
+  let ctx: AudioContext;
+  try { ctx = new AudioContext({sampleRate: 48000}); }
+  catch { ctx = new AudioContext(); }
   const music = ctx.createGain();
   const sfx = ctx.createGain();
   const background = ctx.createGain();
@@ -64,7 +69,7 @@ export class AmbientAudio {
     const previousSfx = this.effectsLevel;
     this.config = config;
     if (!this.engine) return;
-    if (this.effectsLevel && this.owned && (palette !== this.palette || !previousSfx)) this.engine.assets.prime(this.palette);
+    if (this.effectsLevel && this.owned && (palette !== this.palette || !previousSfx)) void this.engine.assets.prime(this.palette);
     if (previousMusic !== this.musicLevel || previousSfx !== this.effectsLevel) this.mix();
     if (!this.effectsLevel || palette !== this.palette) {
       this.cooldown.clear();
@@ -125,7 +130,7 @@ export class AmbientAudio {
     if (this.desired === id) return;
     this.desired = id;
     this.revision++;
-    this.engine?.assets.cancelMusic(id);
+    this.engine?.assets.cancelMusic(id, this.engine.score.current);
     void this.syncMusic();
   }
 
@@ -150,9 +155,12 @@ export class AmbientAudio {
     this.retryMusicAt = 0;
     try {
       const clip = await engine.assets.load(id);
+      // A scene change must never retire healthy music for a partial file.
+      if (clip instanceof FlacTrack && engine.score.current) await clip.complete;
       if (revision !== this.revision || !this.owned || engine.ctx.state !== 'running' ||
         !this.musicLevel || engine.score.current === id) return;
       engine.score.play(id, clip);
+      if (clip instanceof FlacTrack) await clip.complete;
     } catch {
       // Keep the previous loop. A later gesture may retry a transient failure.
       if (revision === this.revision) this.retryMusicAt = performance.now() + 3000;
@@ -208,7 +216,7 @@ export class AmbientAudio {
         this.mix(0);
       }
       this.activating = this.activate(this.engine.ctx, session);
-      if (this.effectsLevel) this.engine.assets.prime(this.palette);
+      if (this.effectsLevel) void this.engine.assets.prime(this.palette);
       await this.activating;
     } catch { /* Autoplay denial must never block an interaction. */ }
     finally { if (session === this.session) this.activating = undefined; }
@@ -259,7 +267,8 @@ export class AmbientAudio {
     if (!enabled()) return;
     // A long mod track may exceed the cache budget. Preview the live buffer
     // rather than decoding a second copy just to play four seconds of it.
-    const buffers = music ? [engine.score.buffer(track) ?? await engine.assets.load(track)] :
+    const clip = music && (engine.score.buffer(track) ?? await engine.assets.load(track));
+    const buffers = clip ? [clip instanceof FlacTrack ? await clip.preview() : clip] :
       await Promise.all([engine.assets.load(`${palette}-phone-in`), engine.assets.load(`${palette}-complete`)]);
     signal.throwIfAborted();
     if (!enabled()) return;
