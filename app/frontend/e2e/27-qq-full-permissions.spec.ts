@@ -1,5 +1,6 @@
 import {mockEnabledMod,openModSettings} from './mod-fixtures';
 import {test,expect} from './fixtures';
+import {zh} from '../src/i18n/zh';
 
 const policyKeys=['proactive','friendRequests','groups','groupManagement'] as const;
 const policyLabels=['主动发消息','处理好友申请','群管理'];
@@ -149,7 +150,7 @@ test('QQ full permissions autosave explicit scopes and limits; explanations stay
   await page.screenshot({path:info.outputPath('qq-basic-permissions.png')});
   await expect(dialog.locator('.social-unsupported')).toHaveCount(0);
   await dialog.getByRole('button',{name:'白名单',exact:true}).click();
-  await expect(dialog.getByText('按回车或点添加。多个号码用空格、逗号或换行分隔。',{exact:true})).toHaveCount(0);
+  await expect(dialog.getByText(zh.social.contactHint,{exact:true})).toHaveCount(0);
   await expect(dialog.locator('.qq-people .qq-scope-note')).not.toBeEmpty();
   await expect(dialog.locator('.social-allowlist .social-scope-heading .hint')).toHaveAttribute('data-tip',/白名单为空/);
   await page.mouse.move(15,15);await page.waitForTimeout(450);
