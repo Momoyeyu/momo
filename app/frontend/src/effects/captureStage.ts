@@ -1,3 +1,4 @@
+import type { StageSnapshot } from "../services/desktopWindow";
 import {captureFonts} from './captureFonts';
 import {getStage} from '../stage/stage';
 import {roomImages} from '../stage/roomTime';
@@ -15,6 +16,7 @@ export function prepareTitle(){
 }
 export function warmCapture(node:HTMLElement){
   void prepareTitle();
+  if (window.momoDesktop?.snapshotStage) return Promise.resolve('');
   void prepareCapture().catch(()=>{});
   return captureFonts(node).catch(()=> '');
 }
@@ -40,34 +42,83 @@ function textureStyleProperties() {
     .filter(name => !/^(--|animation-|transition-|view-transition-|scroll-|overscroll-|touch-|caret-|pointer-events$|cursor$|user-select$|will-change$)/.test(name));
 }
 
-export async function captureStage(node:HTMLElement):Promise<HTMLCanvasElement|null>{
-  let expired=false,timer=0;
-  const start=performance.now();
-  const work=Promise.all([prepareCapture(),warmCapture(node)]).then(([{toCanvas},fontEmbedCSS])=>{
-    if(expired)return null;
-    const {width,height}=node.getBoundingClientRect();
-    const grid = coveredGrid(node);
-    return toCanvas(node,{width,height,pixelRatio:Math.min(1,1280/width),preferredFontFormat:'woff2',
-      fontEmbedCSS, skipFonts: !fontEmbedCSS,
-      includeStyleProperties: textureStyleProperties(),
-      style:{position:'relative',inset:'0',margin:'0'},
-      filter:element=>{
-        if (expired || element === grid) return false;
-        if(element instanceof Element){
-          if(element.matches('.tooltip-layer,.chat-entry-canvas,.glass-return-canvas,.tx-fx'))return false;
-          const css=getComputedStyle(element);
-          if(css.display==='none')return false;
-          // The room retains all four photographs for its time-of-day fade.
-          // Transparent, out-of-flow layers contribute no pixels or layout.
-          if(css.opacity==='0' && (css.position==='absolute'||css.position==='fixed'))return false;
-        }
-        // WebGL discards its buffer between paints. Repaint in the same task
-        // immediately before html-to-image serializes this particular canvas.
-        if(element instanceof HTMLCanvasElement && element.classList.contains('portrait-canvas'))getStage().renderForSnapshot();
-        return true;
-      },
-    });
-  }).then(canvas=>{if(expired&&canvas){canvas.width=0;canvas.height=0;return null;}return canvas;}).catch(()=>{performance.mark('momo-home-capture-failed');return null;});
-  const deadline=new Promise<null>(resolve=>{timer=window.setTimeout(()=>{expired=true;performance.mark('momo-home-capture-timeout');resolve(null);},1400);});
-  const result=await Promise.race([work,deadline]);clearTimeout(timer);performance.measure('momo-home-capture',{start,end:performance.now()});return result;
+// Only ask for the game rectangle. Browser zoom and Retina backing pixels
+// need not match either the CSS viewport or the size of the actual texture.
+async function viewTexture(node: HTMLElement, snapshot: StageSnapshot, expired: () => boolean) {
+  const {left, top, width, height} = node.getBoundingClientRect();
+  const bytes = await snapshot([
+    Math.max(0, left / window.innerWidth), Math.max(0, top / window.innerHeight),
+    Math.min(1, width / window.innerWidth), Math.min(1, height / window.innerHeight),
+  ]);
+  if (expired() || !bytes.byteLength) return null;
+  const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+  try {
+    if (expired()) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(image, 0, 0);
+    return canvas;
+  } finally {
+    image.close();
+  }
+}
+
+async function domTexture(node: HTMLElement, expired: () => boolean) {
+  const [{toCanvas}, fontEmbedCSS] = await Promise.all([prepareCapture(), warmCapture(node)]);
+  if(expired())return null;
+  const {width,height}=node.getBoundingClientRect();
+  const grid = coveredGrid(node);
+  return toCanvas(node,{width,height,pixelRatio:Math.min(1,1280/width),preferredFontFormat:'woff2',
+    fontEmbedCSS, skipFonts: !fontEmbedCSS,
+    includeStyleProperties: textureStyleProperties(),
+    style:{position:'relative',inset:'0',margin:'0'},
+    filter:element=>{
+      if (expired() || element === grid) return false;
+      if(element instanceof Element){
+        if(element.matches('.tooltip-layer,.chat-entry-canvas,.glass-return-canvas,.tx-fx'))return false;
+        const css=getComputedStyle(element);
+        if(css.display==='none')return false;
+        // The room retains all four photographs for its time-of-day fade.
+        // Transparent, out-of-flow layers contribute no pixels or layout.
+        if(css.opacity==='0' && (css.position==='absolute'||css.position==='fixed'))return false;
+      }
+      // Resolve the current pose before serializing its pixels into the clone.
+      if(element instanceof HTMLCanvasElement && element.classList.contains('portrait-canvas'))getStage().renderForSnapshot();
+      return true;
+    },
+  });
+}
+
+export async function captureStage(node: HTMLElement): Promise<HTMLCanvasElement | null> {
+  const snapshot = window.momoDesktop?.snapshotStage;
+  const start = performance.now();
+  let timedOut = false;
+  let timer = 0;
+  const expired = () => timedOut;
+  const deadline = new Promise<null>(resolve => {
+    timer = window.setTimeout(() => {
+      timedOut = true;
+      performance.mark("momo-home-capture-timeout");
+      resolve(null);
+    }, 1400);
+  });
+
+  const render = snapshot ? viewTexture(node, snapshot, expired) : domTexture(node, expired);
+  const work = render.then(canvas => {
+    if (!timedOut || !canvas) return canvas;
+    canvas.width = canvas.height = 0;
+    return null;
+  }).catch(() => {
+    performance.mark("momo-home-capture-failed");
+    return null;
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+    performance.measure("momo-home-capture", {start, end: performance.now()});
+  }
 }

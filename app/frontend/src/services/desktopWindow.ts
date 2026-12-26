@@ -14,7 +14,10 @@ export interface PermissionGuideCopy {
  openSettingsLabel?:string;
  revealLabel?:string;
 }
+/** Left, top, width and height relative to the game window. */
+export type StageSnapshot = (rect: [number, number, number, number]) => Promise<ArrayBuffer>;
 export interface DesktopWindowBridge {
+ readonly snapshotStage: StageSnapshot | undefined;
  saveBackup?(zip: Blob):Promise<void>;
  quit?():Promise<void>;
  chooseMinecraftInstance?(): Promise<string | null>;

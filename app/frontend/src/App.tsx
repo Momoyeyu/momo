@@ -128,8 +128,9 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
     if(!stillInChat()||capturePending.current)return;
     if(matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden||!stageRef.current){navigate('title');return;}
     const token=++captureToken.current;capturePending.current=true;setCapturing(true);
-    setExitScene({seed:crypto.getRandomValues(new Uint32Array(1))[0],start:performance.now()});
-    // The intact pane can crack immediately while its texture/title decode.
+    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
+    // Mount cancellation handlers immediately, also while WebKit prepares its frame.
+    setExitScene({seed, start:performance.now()});
     const title=prepareTitle();
     const frame=await captureStage(stageRef.current);
     // Decoding is only a visual optimization; unavailable art cannot block Home.
@@ -143,7 +144,13 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
       }
       return;
     }
-    capturePending.current=false;setCapturing(false);setExitFrame(frame);if(!frame)setExitScene(null);navigate('title');
+    capturePending.current=false;
+    setCapturing(false);
+    setExitFrame(frame);
+    if (!frame) setExitScene(null);
+    // The native capture kept the overlay clear. Give it the full crack sequence.
+    else if (window.momoDesktop?.snapshotStage) setExitScene({seed, start:performance.now()});
+    navigate('title');
   };
 
   // 对话框不透明度 → CSS 变量，保存后即时生效。
