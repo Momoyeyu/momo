@@ -277,3 +277,55 @@ it.each([160, -160, 81, -272])("reacquires the speaker when input timing jumps %
   }
   expect(power(captured.subarray(start + 512))).toBeLessThan(.001);
 });
+
+it.each([8, 20, 548, 700, 1123])("locks onto a quiet leading consonant at hardware offset %i", shift => {
+  const rate = 48000, delay = 4800 + shift;
+  const noise = sound(rate / 2, 493);
+  const playing = noise.map((x, i) => {
+    const level = Math.min(1, Math.max(0, (i - 1080) / 740));
+    return level * (.3 * (x - (noise[i-1] ?? 0)) + .07 * Math.sin(2 * Math.PI * 6284 * i / rate));
+  });
+  const mic = playing.map((_, i) => i < delay ? 0 : .7 * playing[i - delay]);
+  const echo = new EchoReference();
+  const framer = new S16leFramer(rate, 16000, 32, frame => echo.reduce(frame));
+  let sent = 0, leak = 0;
+  for (let i = 0; i + 768 <= mic.length; i += 768) {
+    while (sent + 576 <= i + 768) {
+      echo.append(playing.subarray(sent, sent + 576), rate, undefined, sent);
+      sent += 576;
+    }
+    for (const packet of framer.push(mic.subarray(i, i + 768))) leak += power(s16leToFloat32(packet));
+  }
+  expect(leak).toBeLessThan(.00001);
+});
+
+it.each([44100, 48000, 96000])("keeps an unrelated quiet voice over an unaligned %i Hz output", rate => {
+  const echo = new EchoReference();
+  echo.append(sound(Math.ceil(rate * .45), 912), rate);
+  const quiet = sound(512, 65).map(x => .035 * x);
+  const captured = quiet.slice();
+  echo.reduce(captured);
+  expect(captured).toEqual(quiet);
+});
+
+it("preserves speech starting in the same frame as the first echo", () => {
+  const rate = 48000;
+  const play = sound(rate / 4, 415);
+  const delay = 5120;
+  const voice = sound(play.length, 16).map((x, i) => i >= delay ? x * .2 : 0);
+  const input = voice.map((x, i) => x + .7 * (play[i - delay] ?? 0));
+  const echo = new EchoReference();
+  const mic = new S16leFramer(rate, 16000, 32, frame => echo.reduce(frame));
+  const clean = new S16leFramer(rate);
+  let kept = 0, target = 0;
+  for (let start = 0; start < input.length; start += 1536) {
+    echo.append(play.subarray(start, start + 1536), rate, undefined, start);
+    const [expected] = clean.push(voice.subarray(start, start + 1536));
+    const [packet] = mic.push(input.subarray(start, start + 1536));
+    if (!expected) continue;
+    const near = s16leToFloat32(expected);
+    kept += s16leToFloat32(packet).reduce((sum, sample, i) => sum + sample * near[i], 0);
+    target += power(near);
+  }
+  expect(kept / target).toBeGreaterThan(.8);
+});

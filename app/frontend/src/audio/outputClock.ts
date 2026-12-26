@@ -1,5 +1,8 @@
 import {ASR_SAMPLE_RATE, type Resampler} from "./pcm";
 
+export const MAX_ECHO_GAIN = 2.5;
+const SEARCH_POINTS = 13;
+
 // A digital loopback may arrive at any phase of the output clock
 // (e.g. 48 kHz -> 16 kHz). Fitting already-decimated audio cannot recover
 // lost high-frequency phase. Keep the anti-aliased source for 450 ms and
@@ -62,24 +65,33 @@ export class OutputClock {
   // then verify the entire waveform before committing to a delay.
   private locatePhase(frame: Float32Array, span: number) {
     const size = this.history.length;
-    const stride = Math.floor(frame.length / 13);
+    const stride = Math.floor(frame.length / SEARCH_POINTS);
+    // The first consonant may only occupy the end of this frame. Anchor
+    // the sparse search on a real peak, including for sub-frame starts.
+    let anchor = 0;
+    for (let i = 1; i < frame.length; i++) {
+      if (Math.abs(frame[i]) > Math.abs(frame[anchor])) anchor = i;
+    }
+    const loudest = frame[anchor];
+    const minimum = Math.abs(loudest) / MAX_ECHO_GAIN;
     const last = this.written - span;
     const first = Math.max(-span, this.written - size);
-    let head = (last + size) % size;
-    let score = 0, position = 0;
+    let score = 0, position: number | undefined;
     for (let start = last; start >= first; start--) {
-      let dot = 0, energy = 0;
-      for (let i = 0; i < 13; i++) {
+      const head = (start + size) % size;
+      const x = this.sample(head, anchor);
+      if (Math.abs(x) < minimum) continue;
+      let dot = x * loudest, energy = x * x;
+      for (let i = 0; i < SEARCH_POINTS; i++) {
         const value = this.sample(head, i * stride);
         dot += frame[i * stride] * value;
         energy += value * value;
       }
-      const current = energy > 1e-10 ? dot * dot / energy : 0;
+      const current = dot * dot / energy;
       if (current > score) {
         score = current;
         position = start;
       }
-      if (--head < 0) head = size - 1;
     }
     return position;
   }
@@ -106,8 +118,10 @@ export class OutputClock {
         candidate = pass - radius;
         if (candidate === this.phase) continue;
       } else {
-        if (locked || best < .3) break;
-        candidate = this.locatePhase(frame, span) - origin;
+        if (locked) break;
+        const start = this.locatePhase(frame, span);
+        if (start === undefined) break;
+        candidate = start - origin;
       }
 
       const start = origin + candidate;
@@ -121,7 +135,7 @@ export class OutputClock {
       }
       if (energy < frame.length * 1e-10) continue;
       const score = dot * dot / (energy * power);
-      if (score > best && Math.abs(dot / energy) <= 2.5) {
+      if (score > best && Math.abs(dot / energy) <= MAX_ECHO_GAIN) {
         best = score;
         peak = dot / energy;
         offset = candidate;

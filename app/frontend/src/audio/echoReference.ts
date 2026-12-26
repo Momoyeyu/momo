@@ -1,4 +1,4 @@
-import {OutputClock} from "./outputClock";
+import {MAX_ECHO_GAIN, OutputClock} from "./outputClock";
 import {ASR_SAMPLE_RATE, Resampler} from "./pcm";
 
 // Hardware and browser echo cancellation stay enabled. This last check is
@@ -337,8 +337,10 @@ export class EchoReference {
     if (power < frame.length * 1e-9) return;
 
     let locked = predicted !== undefined && predicted >= 0 && predicted <= end;
-    let center = locked ? predicted : locate(this.samples, end, frame, power);
-    if (center === undefined) return;
+    const coarse = locked ? predicted : locate(this.samples, end, frame, power);
+    // High frequencies and partial frames may have no coarse match after
+    // decimation. Only a full-rate waveform match can suppress them.
+    let center = coarse ?? end;
     const exact = this.clock?.match(frame, power, center + this.written - this.used, inputFrame, locked);
     if (exact) {
       this.aligned = {
@@ -347,6 +349,7 @@ export class EchoReference {
       };
       return;
     }
+    if (coarse === undefined) return;
     const radius = locked ? 4 : 2;
     let match = correlate(this.samples, frame, power, Math.max(0, center - radius), Math.min(end, center + radius));
     // A browser resampling a media stream may add or remove a whole render
@@ -367,7 +370,7 @@ export class EchoReference {
       }
     }
     const {at, gain, explained, detail} = match;
-    if (!Number.isFinite(gain) || Math.abs(gain) > 2.5) return;
+    if (!Number.isFinite(gain) || Math.abs(gain) > MAX_ECHO_GAIN) return;
 
     if (locked && this.aligned && this.aligned.count >= 3 && center+frame.length+HALF <= this.used &&
         this.fractional.estimate(frame,this.samples,center,this.aligned,power)) {
