@@ -19,17 +19,13 @@ def _history():
     return checkpoint.history_page(limit=100, wait_for_names=True)
 
 
-def _catalog():
-    return {"mods": mods.listing()}
-
-
 _READS: dict[str, Callable] = {
     "runtime.health": lambda: {"ok": True},
     "runtime.resources": resources.status,
     "session.snapshot": runtime.snapshot,
     "intro.snapshot": intro.status,
     "onboarding.snapshot": onboarding.status,
-    "mods.list": _catalog,
+    "mods.list": mods.installed_catalog,
     "extensions.activities": activities.snapshot,
 }
 

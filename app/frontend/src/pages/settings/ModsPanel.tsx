@@ -27,7 +27,7 @@ type LibraryView = 'installed' | 'catalog';
 type Selection = {id:string; mode:'configure'|'details'|'remove'};
 
 export default function ModsPanel(){
-  const t=useT(), mods=useMods(), file=useRef<HTMLInputElement>(null);
+  const t=useT(), {mods,unavailable}=useMods(), file=useRef<HTMLInputElement>(null);
   const [manager,setManager]=useState(false);
   const [history,setHistory]=useState(false);
   const [retired,setRetired]=useState<RetiredSocialRecord[]>([]);
@@ -131,6 +131,7 @@ export default function ModsPanel(){
     const owned=mods.find(item=>item.id===mod.id);
     return !owned || mod.version.localeCompare(owned.version,'en',{numeric:true})>0;
   })??[];
+  const missing=view==='installed' && unavailable.length>0;
   const filterable=entries.length>5;
   const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
   const paging=clampPage(page,matches.length,5);
@@ -162,10 +163,13 @@ export default function ModsPanel(){
         </>}
       </div>
       {filterable&&<input type="search" className="list-search" value={query} aria-label={code('search')} placeholder={code('search')} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
+      {missing && <p role="status" className="config-value" title={unavailable.join(', ')}>
+        {t('modManager.unavailable',{name:unavailable.length===1 ? unavailable[0] : `${unavailable[0]} (+${unavailable.length-1})`})}
+      </p>}
       {view==='installed' && loading && !mods.length ? <p role="status">{t('config.loading')}</p>
       : view==='catalog' && catalogFailed ? <p role="alert">{code('catalogError')} {button('retry',()=>setCatalogRetry(n=>n+1))}</p>
       : view==='catalog' && catalog===null ? <p role="status">{t('config.loading')}</p>
-      : !matches.length && !error && <BlankPage kind={entries.length ? 'search' : 'mods'}
+      : !matches.length && !error && (!missing || entries.length>0) && <BlankPage kind={entries.length ? 'search' : 'mods'}
           title={code(entries.length ? 'noMatches' : view==='installed' ? 'empty' : 'catalogEmpty')}
           action={entries.length ? <Button size="sm" variant="ghost" onClick={()=>{setQuery('');setPage(0);}}>{t('common.clearSearch')}</Button> : null}>
           {!entries.length && view==='installed' ? code('findHint') : null}

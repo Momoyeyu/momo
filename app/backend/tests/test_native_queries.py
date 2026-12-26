@@ -64,6 +64,31 @@ def test_native_read_equals_http_without_initializing_compatibility(monkeypatch,
     assert asyncio.run(read(native, command, url, untrusted=True))[0] == 403
 
 
+def test_bad_mod_record_cannot_block_first_run_or_start_a_plugin(tmp_path, monkeypatch):
+    from app.core.plugin_host import PluginHost
+
+    registry = tmp_path / "mods" / "installed"
+    registry.mkdir(parents=True)
+    broken = registry / "momo.qq.json"
+    broken.write_bytes(b'{"manifest":')
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "test" * 10)
+    monkeypatch.setattr(PluginHost, "start", lambda *_: pytest.fail("unexpected host launch"))
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: pytest.fail("unexpected child"))
+    native = native_operations(lambda: pytest.fail("unexpected web fallback"))
+
+    async def exercise():
+        catalog, initial = await asyncio.gather(
+            read(native, "mods.list", "/api/mods"),
+            read(native, "intro.snapshot", "/api/intro"),
+        )
+        assert catalog == (200, {"mods": [], "unavailable": ["momo.qq"]})
+        assert initial[0] == 200 and initial[1]["phase"] == "setup"
+        assert await read(native, "intro.snapshot", "/api/intro") == initial
+
+    asyncio.run(exercise())
+    assert broken.read_bytes() == b'{"manifest":'
+
+
 def test_parameter_validation_and_mutations_share_one_router():
     factories = []
 

@@ -420,6 +420,7 @@ export const ja: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    unavailable: "{name} を読み込めません。「MOD を入手」で対応環境を確認するか、再インストールしてください。",
     findHint: "「MOD を入手」で選ぶか、手元のファイルを読み込めます。",
     portrait: "立ち絵",
     activeCount: "{count} / {total} 有効",

@@ -12,10 +12,7 @@ def _contributions():
         record = mods._active_integration(ident)
         if not record or "settingsTools" not in record["manifest"]:
             continue
-        try:
-            manifest = mod_bundle._manifest(json.dumps(record["manifest"]))
-        except (TypeError, ValueError):
-            continue
+        manifest = record["manifest"]
         package = record["package"]
         extension = f"momo.mod-settings.{family}.{package}"
         for tool in manifest["settingsTools"]:

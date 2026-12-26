@@ -420,6 +420,7 @@ export const en: Dict = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    unavailable: "Can’t load {name}. Check compatibility or reinstall it in Get mods.",
     findHint: "Choose Get mods to browse or import a local file.",
     portrait: "Portrait",
     activeCount: "{count} of {total} active",

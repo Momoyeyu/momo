@@ -72,14 +72,17 @@ def _settings_tools(ident, value):
         names.add(name)
 
 
-def _manifest(data):
+def read_json(data):
     def unique(pairs):
         values = dict(pairs)
         if len(values) != len(pairs):
             raise ValueError("Duplicate manifest key")
         return values
 
-    m = json.loads(data, object_pairs_hook=unique)
+    return json.loads(data, object_pairs_hook=unique)
+
+
+def validate_manifest(m):
     if not isinstance(m, dict):
         raise ValueError("Expected manifest object")
     shared = {"formatVersion", "id", "name", "kind", "version", "momoApi", "platforms", "files"}
@@ -99,6 +102,7 @@ def _manifest(data):
         raise ValueError("Incompatible momo API")
     if not isinstance(m["name"], str) or not m["name"].strip() or len(m["name"]) > 100:
         raise ValueError("Invalid Mod name")
+    m["name"].encode("utf-8")  # Reject unpaired surrogates before the native/HTTP response is encoded.
     platforms = m["platforms"]
     if (not isinstance(platforms, list) or not platforms or any(not isinstance(p, str)
             or not re.fullmatch(r"\*|(?:linux|win32|darwin)-(?:x64|arm64)", p) for p in platforms)
@@ -241,7 +245,7 @@ def stage(bundle, root):
                 total += info.file_size
             if len(infos) > MAX_FILES + 1 or total > MAX_EXPANDED or archive.getinfo("manifest.json").file_size > 2**20:
                 raise ValueError("Package exceeds extraction limits")
-            manifest = _manifest(archive.read("manifest.json"))
+            manifest = validate_manifest(read_json(archive.read("manifest.json")))
             if {f.filename for f in infos if not f.is_dir()} != set(manifest["files"]) | {"manifest.json"} or "manifest.json" in manifest["files"]:
                 raise ValueError("Archive inventory mismatch")
             if manifest["kind"] == "content" and total > MAX_CONTENT:

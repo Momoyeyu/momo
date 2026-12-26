@@ -421,6 +421,7 @@ export const zh = {
     pageOf: "{cur} / {total}",
   },
   modManager: {
+    unavailable: "无法加载 {name}。请在「获取模组」里检查兼容性或重新安装。",
     findHint: "在「获取模组」里挑选，或导入本地文件。",
     portrait: "角色立绘",
     activeCount: "已启用 {count} / {total}",
