@@ -130,6 +130,16 @@ def verify_seam(x):
     }
 
 
+def index_loop(path, frames):
+    """Seek just past the pickup, then about every three seconds (RFC 9639)."""
+    first, stride = 6 * 4096, 32 * 4096
+    cuts = [0, *range(first, frames - SR, stride)]
+    subprocess.run(
+        ["metaflac", "--dont-use-padding", *(f"--add-seekpoint={frame}" for frame in cuts), str(path)],
+        check=True,
+    )
+
+
 def public_mp3(piece, number, master, dest):
     filename = f"{piece.name}-ost.mp3"
     tags = {
@@ -189,6 +199,8 @@ def render(make, album, bank, public, session, index):
     # Round once, at the destination bit depth. Retain exact silent gaps.
     raw = np.rint(signal * 32768).astype(np.int16)
     sf.write(master, raw, SR, subtype="PCM_16", compression_level=1.0)
+    if not album:
+        index_loop(master, len(raw))
     actual, sr = sf.read(master, dtype="int16")
     assert sr == SR and np.array_equal(actual, raw)
     pcm = actual.astype(np.float32) / 32768
