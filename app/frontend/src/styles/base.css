@@ -71,6 +71,10 @@ body,
   overflow: hidden;
 }
 
+:lang(en) {
+  --font-ui: "momo Latin Quotes", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
 :lang(ja) {
   --font-ui: "Noto Sans JP", "Hiragino Kaku Gothic ProN", sans-serif;
 }
