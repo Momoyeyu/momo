@@ -219,6 +219,38 @@ test('a failed greeting still leaves the confirmed name reachable after reload',
   expect((await notes()).filter((item:{pinned:boolean})=>item.pinned)).toEqual([{...saved[0],pinned:true}]);
 });
 
+test('an expired first meeting leaves Reconnect operable and resumes the nickname question',async ({page},info)=>{
+  const question='我该怎么称呼你呀？';
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText(question);
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  let sends=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/chat') sends++;});
+  await page.route('**/api/meeting/heartbeat',async route=>{
+    const released=await meeting.call('/api/meeting/leave','POST',route.request().postDataJSON());
+    expect(released.status).toBe(200);
+    await route.fulfill({status:409,json:{detail:'Activation lease expired or belongs to another window'}});
+  },{times:1});
+  const reconnect=page.locator('.meeting-gate button').first();
+  await expect(reconnect).toHaveText('重新连接');
+  await page.screenshot({path:info.outputPath('nickname-reconnect.png')});
+  await expect(guide).toHaveCount(0);
+  await expect(reconnect).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.meeting-gate')).toHaveCount(0);
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(page.locator('.subtitle')).toHaveText(question);
+  expect(sends).toBe(0);
+  const field=page.locator('.input-row input');
+  await field.fill('叫我小星');
+  await field.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  expect(sends).toBe(1);
+});
+
 test('a failed name check still asks for a name and never claims it was saved',async ({page})=>{
   await setup(page);
   await page.locator('[data-intro=boot]').click();

@@ -83,6 +83,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   const t = useT();
   const {meeting, activeLease, meetingReady, historyFailed, attentionFault, retry} =
     useMeetingSession(route, ready, desktopWindow.mode, audioIntro === 'completed');
+  const showMeetingGate = route === 'chat' && (!meetingReady || historyFailed);
   const [sceneReady, setSceneReady] = useState(false);
   const scenePrepared = useCallback(() => setSceneReady(true), []);
   useEffect(() => {
@@ -307,11 +308,11 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
         }
       }}/>}
 
-      {route === 'chat' && (!meetingReady || historyFailed) &&
+      {showMeetingGate &&
         <MeetingGate meeting={meeting} historyFailed={historyFailed} attentionFault={attentionFault} retry={retry} t={t}/>}
       <div id="desktop-controls-host"/>
       <TooltipLayer />
-      <IntroGuide ready={ready && !desktopGuideVisible} />
+      <IntroGuide ready={ready && !desktopGuideVisible && !showMeetingGate} />
       <AppPermissions ready={ready} onChecked={setAccessReady} onGuideVisibility={setDesktopGuideVisible}/>
 
       {/* 换场特效：落点 + 水面光晕（涟漪环已删——正圆光环盖过不规则边缘） */}
