@@ -187,7 +187,17 @@ async function close() {
 }
 async function seed(base) {
   const page = await open();
-  await page.getByRole("button", { name: "暂不开启", exact: true }).click();
+  const access = await request(page, "/api/computer/access");
+  assert.equal(access.status, 200);
+  const policy = await access.json();
+  assert.equal(policy.available, process.platform === "darwin");
+  if (policy.available) {
+    await page.getByRole("button", { name: "暂不开启", exact: true }).click();
+    await expect(page.locator(".desktop-permission-modal")).toHaveCount(0);
+  } else {
+    await expect(page.locator(".intro-guide[data-ready=true]")).toBeVisible();
+    await expect(page.locator(".desktop-permission-modal")).toHaveCount(0);
+  }
   const state = await (await request(page, "/api/state")).json();
   state.settings ??= {};
   state.settings.general ??= {};
@@ -366,6 +376,6 @@ try {
   } finally {
     service.closeAllConnections();
     service.close();
-    await rm(profile, { recursive: true, force: true });
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 }
