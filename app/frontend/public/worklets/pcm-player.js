@@ -184,6 +184,11 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     this.maxWait = Math.round(.022 * sampleRate);
     this.rendered = 0;
     this.reference = null;
+    // At mic activation the room may still be echoing an earlier word.
+    // Keep only the most recent output of the current, audible utterance.
+    this.history = config?.duplex ? new Float32Array(Math.ceil(sampleRate * .45)) : null;
+    this.audible = true;
+    this.historyCount = 0;
     this.referenceSize = Math.round(.012 * sampleRate);
     this.referenceUsed = 0;
     this.sequence = 0;
@@ -199,18 +204,47 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
         this.paused = data.paused;
         if (this.paused) {
           this.referenceUsed = 0;
+          this.forgetOutput();
           this.release();
         }
+      } else if (data.type === "audible") {
+        this.audible = data.enabled;
+        this.referenceUsed = 0;
+        this.forgetOutput();
       } else if (data.type === "reference") {
         this.reference = data.enabled ? new Float32Array(this.referenceSize) : null;
         this.referenceUsed = 0;
+        if (data.enabled && this.historyCount) this.primeReference();
       } else if (data.type === "clear") {
         this.reset();
       }
     };
   }
 
+  forgetOutput() {
+    if (this.historyCount) this.history.fill(0);
+    this.historyCount = 0;
+  }
+
+  rememberOutput(out) {
+    const n = this.history.length;
+    const at = this.historyCount % n;
+    for (let i = 0; i < out.length; i++) this.history[(at + i) % n] = out[i];
+    this.historyCount += out.length;
+  }
+
+  primeReference() {
+    const count = Math.min(this.historyCount, this.history.length);
+    const samples = new Float32Array(count);
+    const start = this.historyCount - count;
+    for (let i = 0; i < count; i++) samples[i] = this.history[(start + i) % this.history.length];
+    const firstFrame = this.rendered - count;
+    this.port.postMessage({ type: "reference", samples, firstFrame }, [samples.buffer]);
+    this.forgetOutput();
+  }
+
   reset() {
+    this.forgetOutput();
     this.referenceUsed = 0;
     this.queue = [];
     this.head = this.offset = this.buffered = 0;
@@ -298,7 +332,10 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < out.length && this.remaining > 0; i++) {
       out[i] += this.tail * smooth(--this.remaining / this.edge);
     }
-    if (this.reference && frames) this.sendReference(out, !this.buffered);
+    if (this.audible && frames) {
+      if (this.reference) this.sendReference(out, !this.buffered);
+      else if (this.history) this.rememberOutput(out);
+    }
     this.rendered += out.length;
     this.last = out[out.length - 1];
     if (frames && !this.buffered) {

@@ -7,7 +7,7 @@ function optional(effect: () => void) {
 
 /** One device is shared by live speech and authorized history replay. */
 export class AudioOutput {
-  private readonly player = new TtsPlayer();
+  private readonly player = new TtsPlayer({duplex: true});
 
   constructor(events: {
     mouth(value: number, playing: boolean): void;

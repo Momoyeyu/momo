@@ -35,14 +35,18 @@ class TestNode {
   lastPush() { return this.frames.filter(frame=>frame.type==='push').at(-1)!; }
 }
 
-function fixture() {
+function fixture(duplex = false, device = 48000) {
   const addModule=vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const rates:number[]=[];
   const processors: Array<AudioWorkletNodeOptions | undefined> = [];
   const gain = {value:1,cancelAndHoldAtTime:vi.fn(),setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn()};
   const nodes:TestNode[]=[];
   vi.stubGlobal('AudioContext', class {
-    constructor({sampleRate}:{sampleRate:number}) { rates.push(sampleRate); }
+    sampleRate: number;
+    constructor({sampleRate = device}: AudioContextOptions = {}) {
+      this.sampleRate = sampleRate;
+      rates.push(sampleRate);
+    }
     state='running';
     currentTime = 1;
     audioWorklet={addModule};
@@ -53,7 +57,7 @@ function fixture() {
   vi.stubGlobal('AudioWorkletNode',class extends TestNode {
     constructor(_: AudioContext, __: string, options?: AudioWorkletNodeOptions){super();nodes.push(this);processors.push(options);}
   });
-  const player = new TtsPlayer();
+  const player = new TtsPlayer({duplex});
   const unavailable=vi.fn(), drain=vi.fn(), mouth=vi.fn();
   player.onUnavailable=unavailable;
   player.onDrain=drain;
@@ -274,4 +278,40 @@ it.each([22050, 32000])("keeps the active utterance continuous when capture togg
     input.stop();
     player.dispose();
   }
+});
+
+it.each([22050, 32000, 48000])("chat at %i Hz permits opening the mic after output starts", async rate => {
+  const {player, nodes, rates, processors} = fixture(true);
+  const mic = new EchoReference();
+  const packet = new Uint8Array(512);
+  try {
+    player.setSampleRate(rate);
+    player.push(packet);
+    await flush();
+    expect(rates).toEqual([48000]);
+    expect(processors[0]?.processorOptions?.duplex).toBe(true);
+    expect(processors[0]?.processorOptions?.source ?? 48000).toBe(rate);
+    mic.start(48000);
+    expect(nodes[0].frames.at(-1)).toEqual({type: "reference", enabled: true});
+    player.setVolume(0);
+    expect(nodes[0].frames.at(-1)).toEqual({type: "audible", enabled: false});
+    player.setVolume(.8);
+    mic.stop();
+    player.push(packet);
+    expect(nodes).toHaveLength(1);
+    expect(player.playing).toBe(true);
+  } finally {
+    mic.stop();
+    player.dispose();
+  }
+});
+
+it("does not change audio speed when the hardware clock is slower than the source", async () => {
+  const {player, rates, processors} = fixture(true, 44100);
+  player.setSampleRate(48000);
+  player.push(new Uint8Array(1024));
+  await flush();
+  expect(rates).toEqual([44100, 48000]);
+  expect(processors[0]?.processorOptions?.kernel).toBeUndefined();
+  player.dispose();
 });

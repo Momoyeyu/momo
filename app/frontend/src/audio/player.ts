@@ -37,6 +37,12 @@ export class TtsPlayer {
   private rate = 24000;
   private playbackRate = 24000;
 
+  private readonly duplex: boolean;
+
+  constructor({duplex = false} = {}) {
+    this.duplex = duplex;
+  }
+
   private clock() {
     const mic = captureRate();
     return mic && mic > this.rate && Number.isSafeInteger(this.rate) ? mic : this.rate;
@@ -62,14 +68,23 @@ export class TtsPlayer {
       gain.setValueAtTime(current, now);
       gain.linearRampToValueAtTime(volume, now + VOLUME_RAMP_SEC);
     }
+    if (this.duplex) this.node?.port.postMessage({type: "audible", enabled: volume > 0});
     if (!volume) this.quiet();
   }
 
   /** A settings click can precede the first PCM by a cold model startup. */
   activate() {
     if (!this.ctx) {
-      this.playbackRate = this.clock();
-      this.ctx = new AudioContext({sampleRate: this.playbackRate});
+      // A chat can become duplex during any word. Start it on the same
+      // device clock as a future microphone, without requesting mic access.
+      const device = this.duplex ? new AudioContext() : undefined;
+      if (device && device.sampleRate >= this.rate) {
+        this.ctx = device;
+      } else {
+        if (device) void device.close().catch(() => {});
+        this.ctx = new AudioContext({sampleRate: this.clock()});
+      }
+      this.playbackRate = this.ctx.sampleRate || this.rate;
     }
     const ctx = this.ctx;
     if (ctx.state === "suspended") void ctx.resume().catch(() => {});
@@ -78,7 +93,7 @@ export class TtsPlayer {
 
   push(pcm: Uint8Array) {
     if (pcm.byteLength < 2) return;
-    if (this.ctx && !this._playing && this.clock() !== this.playbackRate) this.dispose();
+    if (!this.duplex && this.ctx && !this._playing && this.clock() !== this.playbackRate) this.dispose();
     const samples = s16leToFloat32(pcm);
     this._playing = true;
     if (this.node) {
@@ -162,8 +177,9 @@ export class TtsPlayer {
 
     // Build the coefficients outside the real-time thread. Rate changes
     // happen between utterances, never in the middle of a queued sentence.
+    const interpolation = voiceInterpolation(this.rate, this.playbackRate);
     const node = new AudioWorkletNode(ctx, "pcm-player", {
-      processorOptions: voiceInterpolation(this.rate, this.playbackRate),
+      processorOptions: this.duplex ? {...interpolation, duplex: true} : interpolation,
     });
     node.port.onmessage = (ev: MessageEvent<WorkletOutMsg | {type:"reference"; samples:Float32Array; firstFrame:number}>) => {
       if (this.node !== node) return;
@@ -181,6 +197,7 @@ export class TtsPlayer {
       else this.quiet();
     };
     node.port.postMessage({type: "pause", paused: this.paused});
+    if (this.duplex && !this.volume) node.port.postMessage({type: "audible", enabled: false});
     const gain = ctx.createGain();
     gain.gain.value = this.volume;
     node.connect(gain);

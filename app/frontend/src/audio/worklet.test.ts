@@ -4,7 +4,7 @@ import {expect, it} from 'vitest';
 
 import {voiceInterpolation} from "./voiceInterpolation";
 
-function worklet(rate = 24000, source = rate) {
+function worklet(rate = 24000, source = rate, duplex = false) {
   let Processor!: new (options: AudioWorkletNodeOptions) => {
     port: {onmessage: (event: {data: unknown}) => void};
     process: (_input: unknown, output: Float32Array[][]) => boolean;
@@ -15,7 +15,7 @@ function worklet(rate = 24000, source = rate) {
     registerProcessor: (_name: string, value: typeof Processor) => {Processor = value;},
     sampleRate: rate, Float32Array, Math,
   });
-  const processor = new Processor({processorOptions: voiceInterpolation(source, rate)});
+  const processor = new Processor({processorOptions: {...voiceInterpolation(source, rate), duplex}});
   const send = (data: object) => processor.port.onmessage({data});
   let sequence = 0;
   return {
@@ -25,6 +25,7 @@ function worklet(rate = 24000, source = rate) {
     pause: (paused: boolean) => send({type: 'pause', paused}),
     clear: () => send({type: 'clear'}),
     reference: (enabled: boolean) => send({type: 'reference',enabled}),
+    audible: (enabled: boolean) => send({type: 'audible', enabled}),
     render(size = 128) {
       const out = new Float32Array(size);
       expect(processor.process([], [[out]])).toBe(true);
@@ -327,4 +328,38 @@ it("discards interpolation history when a voice is interrupted", () => {
   stream.push(new Float32Array(1000));
   expect(peak(stream.render(2400))).toBe(0);
   expect(stream.drains()).toEqual([{type:"drain", sequence:2}]);
+});
+
+it("primes a late microphone with at most 450 ms of actually rendered speech", () => {
+  const voice = worklet(48000, 32000, true);
+  voice.push(tone(348, 32000, 32000));
+  const audio = new Float32Array(25600);
+  for (let i = 0; i < audio.length; i += 128) audio.set(voice.render(), i);
+  const references = () => voice.messages.filter(x => x.type === "reference");
+  expect(references()).toHaveLength(0);
+  voice.reference(true);
+  const first = references()[0];
+  expect(first.firstFrame).toBe(4000);
+  expect(first.samples).toEqual(audio.slice(4000));
+  voice.render(576);
+  expect(references()[1].firstFrame).toBe(audio.length);
+  voice.reference(false);
+  voice.reference(true);
+  expect(references()).toHaveLength(2);
+});
+
+it.each(["clear", "drain", "pause", "mute"])("forgets pre-roll on %s", state => {
+  const voice = worklet(48000, 48000, true);
+  voice.push(tone(441, 3072, 48000));
+  voice.render(1536);
+  if (state === "clear") voice.clear();
+  if (state === "drain") voice.render(1536);
+  if (state === "pause") voice.pause(true);
+  if (state === "mute") {
+    voice.audible(false);
+    voice.render(576);
+    voice.audible(true);
+  }
+  voice.reference(true);
+  expect(voice.messages.filter(x => x.type === "reference")).toHaveLength(0);
 });
