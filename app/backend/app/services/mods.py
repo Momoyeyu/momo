@@ -111,15 +111,20 @@ def _directory(record):
     return _root() / "packages" / uuid.UUID(hex=record["package"]).hex
 
 
+def _selections():
+    # Path.glob suppresses directory read errors. Absence or a partial scan
+    # must never be mistaken for an authoritative empty inventory.
+    return sorted(p.stem for p in (_root() / "installed").iterdir() if p.suffix.lower() == ".json")
+
+
 def _retire_package(record):
     # The selection was already changed under _lock. Never remove a directory
     # still referenced by another mod, or guess when the index is incomplete.
     try:
-        for path in (_root() / "installed").iterdir():
-            if path.suffix == ".json":
-                current = _read(path.stem)
-                if not current or current["package"] == record["package"]:
-                    return
+        for ident in _selections():
+            current = _read(ident)
+            if not current or current["package"] == record["package"]:
+                return
     except (OSError, ValueError):
         return
     shutil.rmtree(_directory(record), ignore_errors=True)
@@ -139,13 +144,21 @@ def installed_catalog():
     """A damaged selection must not hide working integrations or content packs."""
     items, unavailable = [], []
     with _lock:
-        for path in sorted((_root() / "installed").glob("*.json")):
+        try:
+            selections = _selections()
+        except FileNotFoundError:
+            return {"mods": []}
+        except OSError as error:
+            raise ModRuntimeError("Installation directory inaccessible") from error
+        for ident in selections:
             try:
-                record = _read(path.stem)
+                record = _read(ident)
                 if record:
                     items.append(_public(record))
-            except (ValueError, OSError):
-                unavailable.append(path.stem)
+            except (InvalidRecord, OSError):
+                unavailable.append(ident)
+            except ValueError:
+                continue  # Foreign filename, not a valid mod ID.
     return {"mods": items, "unavailable": unavailable} if unavailable else {"mods": items}
 
 
@@ -273,11 +286,18 @@ def restore(host):
     with _lock:
         pinned = set()
         can_clean = True
-        for path in sorted((_root() / "installed").glob("*.json")):
+        try:
+            selections = _selections()
+        except OSError:
+            return
+        for ident in selections:
             try:
-                record = _read(path.stem)
+                record = _read(ident)
+                if record is None:
+                    can_clean = False
+                    continue
                 pinned.add(record["package"])
-                if path.stem in mod_bundle.OFFICIAL and record["enabled"]:
+                if ident in mod_bundle.OFFICIAL and record["enabled"]:
                     _enable(record, host)
                 if record.get("runtimeError"):
                     can_clean = False

@@ -716,3 +716,31 @@ def test_retiring_a_shared_package_never_breaks_the_remaining_owner(action):
         mods.uninstall("other.art")
     mods.restore(Host())
     assert client.get(first["resources"][0]["url"]).content == image()
+
+
+def test_recovery_keeps_packages_while_installed_index_is_missing(tmp_path):
+    mods.install(package())
+    record = mods.set_enabled("artist.evening", True)
+    registry = tmp_path / "mods/installed"
+    hidden = tmp_path / "saved-index"
+    registry.rename(hidden)
+    mods.restore(Host())
+    assert mods.installed_catalog() == {"mods": []}
+    hidden.rename(registry)
+    assert client.get(record["resources"][0]["url"]).content == image()
+
+
+def test_partial_directory_scan_cannot_delete_or_report_an_empty_catalog(monkeypatch):
+    mods.install(package())
+    record = mods.set_enabled("artist.evening", True)
+
+    def unreadable():
+        raise PermissionError("private path")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mods, "_selections", unreadable)
+        mods.restore(Host())
+        response = client.get("/api/mods")
+        assert response.status_code == 409 and "private path" not in response.text
+
+    assert client.get(record["resources"][0]["url"]).content == image()
