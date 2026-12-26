@@ -103,7 +103,7 @@ def test_endpoint_admission_stages_pixels_without_player_interrupt(monkeypatch):
     monkeypatch.setattr(runtime, 'prepare_local', lambda *args: (_ for _ in ()).throw(AssertionError('observation is not player interruption')))
     @contextmanager
     def run(*args, **kwargs):
-        yield None
+        yield runtime.epoch, checkpoint.generation()
     monkeypatch.setattr(runtime, 'run', run)
     monkeypatch.setattr(runtime, 'inbox_status', lambda *args: None)
     monkeypatch.setattr(runtime, 'present', lambda *args: 'presentation-token')

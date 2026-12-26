@@ -86,12 +86,17 @@ class ChatStreamingResponse(StreamingResponse):
             async with create_task_group() as tasks:
                 async def watch():
                     await self.listen_for_disconnect(receive)
+                    # HTTP can report disconnect as soon as the final send
+                    # returns, before this watcher has observed cancellation.
+                    if completed:
+                        return
                     await self._disconnect()
                     tasks.cancel_scope.cancel()
 
                 tasks.start_soon(watch)
                 try:
                     await self.stream_response(send)
+                    completed = not self.disconnected.is_set()
                 except OSError:
                     send_failed = True
                     await self._disconnect()
@@ -99,7 +104,6 @@ class ChatStreamingResponse(StreamingResponse):
                     tasks.cancel_scope.cancel()
             if send_failed:
                 raise ClientDisconnect()
-            completed = not self.disconnected.is_set()
         finally:
             with CancelScope(shield=True):
                 # The transport also owns failures outside the generator's

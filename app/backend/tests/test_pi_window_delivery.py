@@ -396,6 +396,37 @@ def test_disconnected_stream_releases_waiting_phone_work(local, monkeypatch, bou
     assert checkpoint.generation() == generation
 
 
+def test_disconnect_after_terminal_frame_leaves_the_display_receipt_live(local, monkeypatch):
+    """A client can close its connection as soon as it has the whole body."""
+    from app.services import delivery_ledger
+
+    runtime, control = local[:2]
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    generation = checkpoint.generation()
+    finished = asyncio.Event()
+
+    def reply(*args, run_id, **kwargs):
+        control.desktop_run = run_id
+        yield {"t": "sentence", "generation": generation, "text": "Seen."}
+
+    async def receive():
+        await finished.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(packet):
+        if packet["type"] == "http.response.body" and not packet.get("more_body"):
+            finished.set()
+
+    monkeypatch.setattr(chat.turn, "run_turn", reply)
+    response = chat.chat(chat.ChatIn(**OWNER, messageId="completed", text=REQUEST))
+    asyncio.run(response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send))
+    assert finished.is_set() and not response.disconnected.is_set()
+    assert runtime.presentation["runId"] == response.run_id
+    assert control.target and not control.handed_back(response.run_id)
+    assert delivery_ledger.incoming_for_run(response.run_id)["status"] == "generated"
+
+
 def test_late_disconnect_does_not_release_a_new_reservation(local, monkeypatch):
     from app.services import delivery_ledger
 
