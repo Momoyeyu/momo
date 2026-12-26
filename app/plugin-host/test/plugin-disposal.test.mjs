@@ -34,3 +34,22 @@ test('stdio close cannot claim success while captured process is alive', async (
   await host.configure({ plugins: [] }, host.configRevision);
   await host.close();
 });
+
+test('MCP executable paths use filesystem bounds, not the opaque ID limit', async () => {
+  const command = 'C:\\Program Files\\' + '测试 tools\\'.repeat(22) + 'server.exe';
+  assert.ok(command.length > 200 && command.length < 260);
+  const session = new McpSession({ transport:'stdio', command }, { onClose() {}, onCatalogChanged() {} });
+  // Inspect the boundary before spawn. The fixture is a path, not a real program.
+  session.client.connect = async () => {};
+  session.client.listTools = async () => ({ tools: [] });
+  try {
+    assert.deepEqual(await session.connect(), []);
+  } finally {
+    await session.close(1000);
+  }
+  for (const fields of [{command:' '}, {command:'bad\0path'}, {cwd:'bad\0dir'}, {args:['bad\0arg']}, {command:'a'.repeat(32768)}]) {
+    const bad = new McpSession({transport:'stdio', command, ...fields}, {onClose() {}, onCatalogChanged() {}});
+    bad.client.connect = async () => assert.fail('invalid paths cannot reach the transport');
+    await assert.rejects(bad.connect(), {code:'CONFIG'});
+  }
+});
