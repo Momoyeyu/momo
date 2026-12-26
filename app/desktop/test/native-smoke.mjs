@@ -165,7 +165,7 @@ async function verifyPackagedAudio(page) {
     }
     return clips.length;
   });
-  assert.equal(decoded, 46);
+  assert.equal(decoded, 50);
   console.log("PASS packaged Web Audio clips:", decoded);
 }
 

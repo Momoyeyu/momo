@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from typing_extensions import NotRequired, TypedDict
 
+from ..contracts.music import MusicCommand
 from ..contracts.portraits import Face, Gesture, PortraitId
 
 # ==================== 配置层（桌面版 SQLite、独立 Web 版 YAML） ====================
@@ -258,7 +259,7 @@ class PerformanceCue(TypedDict):
     id: str
     offset: int
     expression: NotRequired[ExpressionCue | None]
-    music: NotRequired[Literal["next", "auto", "title", "connection", "daily", "night", "uplift", "comfort", "morning", "evening"]]
+    music: NotRequired[MusicCommand]
     mood: NotRequired[Literal["neutral", "bright", "quiet", "comfort"]]
     motion: NotRequired[Gesture]
 

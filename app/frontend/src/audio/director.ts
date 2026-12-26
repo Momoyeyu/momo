@@ -22,6 +22,10 @@ export class MusicDirector {
   private count = 0;
   private followsRoom = false;
   private custom = false;
+  private returning = false;
+  private visits = 0;
+  private playingMood?: Mood;
+  private brightScenes = 0;
 
   constructor(
     private readonly choose: (id: Music) => void,
@@ -35,10 +39,15 @@ export class MusicDirector {
 
   private normal(): Music {
     const light = roomPhase(this.hour());
-    if (light === "day") return "daily";
-    // Existing daytime BGM mods also cover the two new times of day.
+    // Alternate the arrangement across visits. Keep this stable on
+    // settings, history, focus changes and room lighting updates.
     if (this.custom && light !== "night") return "daily";
-    return light;
+    if (this.returning) {
+      if (light === "day") return "summer";
+      if (light === "night") return "lamp";
+      return "window";
+    }
+    return light === "day" ? "daily" : light;
   }
 
   private select(id: Music, followsRoom = false) {
@@ -61,7 +70,11 @@ export class MusicDirector {
   }
 
   page(route: string, intro: boolean) {
-    const entering = route === "chat" && this.route === "title";
+    const entering = route === "chat" && !intro && (this.route === "title" || this.intro);
+    if (entering) {
+      this.returning = this.visits++ % 2 === 1;
+      this.playingMood = undefined;
+    }
     this.route = route;
     this.intro = intro;
     if (route === "title") {
@@ -85,6 +98,7 @@ export class MusicDirector {
     this.commandTurn = this.turn = turn;
     this.resetMood();
     this.manual = value !== "auto";
+    this.playingMood = undefined;
     if (!this.manual) this.select(this.normal(), true);
     else if (value === "next") this.select(tracks[(tracks.indexOf(this.current) + 1) % tracks.length]);
     else this.select(value as Music);
@@ -96,10 +110,15 @@ export class MusicDirector {
     this.count = this.candidate === value ? this.count + 1 : 1;
     this.candidate = value;
     // Comfort takes priority over an energetic song immediately.
-    if (value === "comfort") return this.select("comfort");
-    if (this.count < 2 || this.now() - this.changed < 60_000) return;
+    if (value === "comfort") {
+      this.playingMood = value;
+      return this.select("comfort");
+    }
+    if (this.count < 2 || this.now() - this.changed < 60_000 || this.playingMood === value) return;
+    this.playingMood = value;
     if (value === "neutral") this.select(this.normal(), true);
-    else this.select(value === "bright" ? "uplift" : "night");
+    else if (value === "bright") this.select(this.brightScenes++ % 2 ? "early" : "uplift");
+    else this.select(this.current === "night" || this.returning ? "lamp" : "night");
   }
 }
 

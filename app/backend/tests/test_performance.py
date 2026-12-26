@@ -209,6 +209,8 @@ def test_music_mood_is_bounded_and_not_spoken():
 
 
 def test_explicit_music_commands_are_bounded_local_and_hidden():
+    from typing import get_args
+    from app.contracts.music import Track
     from app.core.performance import allowed_act, MUSIC_COMMANDS
     from app.services.prompt import build_system_prompt
     from app.core.state import normalize_state
@@ -222,6 +224,8 @@ def test_explicit_music_commands_are_bounded_local_and_hidden():
         assert parse('<|ACT {"music":'+value+'}|>Hi') == ('Hi', [])
     prompt = build_system_prompt(normalize_state({}), [], presentation)
     assert 'You CAN control' in prompt and '"music":"next"' in prompt
+    for track in get_args(Track):
+        assert f"{track} (" in prompt
     assert 'You CAN control' not in build_system_prompt(normalize_state({}), [], None)
 
 
