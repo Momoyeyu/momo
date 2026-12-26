@@ -189,6 +189,9 @@ def test_pending_request_never_blocks_new_onset_or_sends_after_stop(monkeypatch)
 
 def test_mic_websocket_corrected_once_on_input_and_once_on_flush(monkeypatch, config):
     class Recognizer:
+        def warmup(self):
+            pass
+
         def __init__(self, lang, *, microphone):
             assert microphone
             assert lang == "auto"
@@ -287,6 +290,9 @@ def test_disabled_correction_keeps_alias_over_websocket(monkeypatch):
         return text.replace("b g m", "BGM")
 
     class FakeAsrSession:
+        def warmup(self):
+            pass
+
         def __init__(self, lang, *, microphone):
             assert microphone
             assert lang == "zh"

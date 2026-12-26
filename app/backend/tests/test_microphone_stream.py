@@ -261,3 +261,69 @@ def test_preview_cannot_publish_or_charge_before_identical_final_audio(monkeypat
         assert not delivery._preview
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_cancel_while_finalizing_discards_pending_correction_and_queued_audio(monkeypatch, disconnect):
+    from types import SimpleNamespace
+
+    from app.api.asr import asr_stream
+    from app.services import asr
+    from app.services.asr import SpeechSegment
+
+    first = asyncio.Event()
+    calls, delivered = [], []
+    closed = asyncio.Event()
+
+    async def correct(text):
+        calls.append(text)
+        first.set()
+        await asyncio.Event().wait()
+
+    class Session:
+        def warmup(self):
+            pass
+
+        def __init__(self, lang, *, microphone):
+            assert microphone
+
+        def flush(self):
+            voice = SimpleNamespace(_transcribe=lambda text: text.decode())
+            return [SpeechSegment(voice, b"one"), SpeechSegment(voice, b"two")]
+
+        def close(self):
+            pass
+
+    class Socket:
+        def __init__(self):
+            self.finalized = False
+
+        async def accept(self):
+            pass
+
+        async def receive(self):
+            if not self.finalized:
+                self.finalized = True
+                return {"type": "websocket.receive", "text": '{"type":"finalize"}'}
+            await first.wait()
+            if disconnect:
+                return {"type": "websocket.disconnect"}
+            return {"type": "websocket.receive", "text": '{"type":"close"}'}
+
+        async def send_json(self, event):
+            delivered.append(event["type"])
+
+        async def close(self):
+            closed.set()
+
+    monkeypatch.setattr(asr, "AsrSession", Session)
+    monkeypatch.setattr(dictation, "enabled", lambda: True)
+    monkeypatch.setattr(dictation, "correct", correct)
+
+    async def exercise():
+        await asyncio.wait_for(asr_stream(Socket()), 2)
+        assert closed.is_set()
+        assert calls == ["one"]
+        assert delivered == ["ready"]
+
+    asyncio.run(exercise())

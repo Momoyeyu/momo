@@ -3,6 +3,7 @@
 Input is mono s16le at 16 kHz, followed by finalize or close. Output is ready,
 speech_started, one transcript per segment, finalized, or error.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -29,17 +30,29 @@ async def asr_stream(ws: WebSocket) -> None:
     await ws.accept()
     correction = dictation.enabled()
     lang = "auto" if correction else conversation_lang()
+    opening = asyncio.create_task(asyncio.to_thread(asr.AsrSession, lang, microphone=True))
     try:
-        session = await asyncio.to_thread(asr.AsrSession, lang, microphone=True)
+        session = await asyncio.shield(opening)
+    except asyncio.CancelledError:
+
+        def discard(job):
+            if not job.cancelled() and job.exception() is None:
+                job.result().close()
+
+        opening.add_done_callback(discard)
+        raise
     except asr.AsrError as e:
         await ws.send_json({"type": "error", "message": str(e)})
         await ws.close()
         return
 
     delivery = TranscriptDelivery(ws.send_json, correction)
+    warm = asyncio.create_task(asyncio.to_thread(session.warmup))
     try:
         await ws.send_json({"type": "ready", "language": asr.status(lang)["language"]})
         while True:
+            if warm.done() and not warm.cancelled():
+                warm.result()
             msg = await delivery.receive(ws.receive)
             if msg["type"] == "websocket.disconnect":
                 break
@@ -56,14 +69,17 @@ async def asr_stream(ws: WebSocket) -> None:
                 cmd = None
             if cmd == "finalize":
                 await delivery.events(await asyncio.to_thread(session.flush))
-                await delivery.drain()
-                await ws.send_json({"type": "finalized"})
+                await delivery.finalize()
             elif cmd == "close":
                 break
     except WebSocketDisconnect:
         pass
+    except asr.AsrError:
+        await ws.send_json({"type": "error", "message": "内置语音识别不可用，请检查模型资源"})
     finally:
         await delivery.close()
+        warm.cancel()
+        await asyncio.gather(warm, return_exceptions=True)
         await asyncio.to_thread(session.close)
         try:
             await ws.close()

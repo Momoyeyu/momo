@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,11 +57,12 @@ def _ensure_onnxruntime_lib() -> None:
     and discovers installed packages rather than assuming backend/.venv layout.
     Offline releases must pass native smoke tests during their platform build.
     """
+    import importlib.metadata
+
     try:
-        import sherpa_onnx  # noqa: F401
+        importlib.import_module("sherpa_onnx")
         return
     except ImportError as original:
-        import importlib.metadata
         import sys
         if sys.prefix != sys.base_prefix:
             try:
@@ -70,7 +72,7 @@ def _ensure_onnxruntime_lib() -> None:
                 candidates = list(Path(ort.locate_file("onnxruntime/capi")).glob("libonnxruntime*.dylib"))
                 if target.parent.is_dir() and candidates and not target.exists():
                     target.write_bytes(candidates[0].read_bytes())
-                    import sherpa_onnx  # noqa: F401
+                    importlib.import_module("sherpa_onnx")
                     return
             except (ImportError, OSError, importlib.metadata.PackageNotFoundError):
                 pass
@@ -101,6 +103,9 @@ def ready() -> bool:
 # duplicate recognizers concurrently.
 _recognizers: dict[str, Any] = {}
 _rec_lock = threading.RLock()
+_session_lock = threading.Lock()
+_verify_lock = threading.Lock()
+_inference_active = False
 _active_sessions = 0
 _integrity_stamp: tuple | None = None
 
@@ -135,6 +140,27 @@ def _verify_models() -> None:
     except OSError as exc:
         raise AsrError(f"内置语音资源缺失：{exc.filename}") from exc
     _integrity_stamp = stamp
+
+
+def _drop_unused():
+    # Called under _session_lock. A cancelled native ONNX call can finish
+    # in its own thread. It still owns the only recognizer until it returns.
+    if not _active_sessions and not _inference_active:
+        _recognizers.clear()
+
+
+@contextmanager
+def _inference():
+    global _inference_active
+    with _rec_lock:
+        with _session_lock:
+            _inference_active = True
+        try:
+            yield
+        finally:
+            with _session_lock:
+                _inference_active = False
+                _drop_unused()
 
 
 def _recognizer(lang: str) -> Any:
@@ -210,28 +236,35 @@ class AsrSession:
         self._speaking = False
         self._quiet = 0
         self._early = None
-        with _rec_lock:
+        with _verify_lock:
             _verify_models()
-            self._vad = _vad(microphone=True) if microphone else _vad()
-            # A second Silero endpoint can finish a local decode during the
-            # final three frames of silence. It never commits a transcript.
-            if microphone:
-                self._early = _vad(microphone=True, early=True)
-            try:
-                _recognizer(self._lang)
-            except Exception:
-                self._vad = None
-                raise
+        self._vad = _vad(microphone=True) if microphone else _vad()
+        # A second endpoint previews the final three silent frames locally.
+        if microphone:
+            self._early = _vad(microphone=True, early=True)
+        with _session_lock:
             _active_sessions += 1
             self._closed = False
         self._audio = None
         # int16 分帧残留（VAD 内部按 512 窗口处理，这里只需保证样本连续）
         self._carry = np.zeros(0, dtype=np.float32)
+        if not microphone:
+            try:
+                self.warmup()
+            except AsrError:
+                self.close()
+                raise
+
+    def warmup(self):
+        """Microphones start VAD immediately. Recorded clips load synchronously."""
+        with _inference():
+            if not self._closed:
+                _recognizer(self._lang)
 
     def close(self) -> None:
         """Release VAD and, after the final session, the shared recognizer."""
         global _active_sessions
-        with _rec_lock:
+        with _session_lock:
             if self._closed:
                 return
             self._closed = True
@@ -239,8 +272,7 @@ class AsrSession:
             self._audio = None
             self._carry = self._carry[:0].copy()
             _active_sessions -= 1
-            if _active_sessions == 0:
-                _recognizers.clear()
+            _drop_unused()
 
     # ---- 音频入口 ----
 
@@ -284,6 +316,8 @@ class AsrSession:
             raise AsrError("语音会话已关闭")
         if not pcm:
             return []
+        if len(pcm) % 2 or len(pcm) > SAMPLE_RATE * 2 * MAX_SEGMENT_SECONDS:
+            raise AsrError("语音片段长度无效")
         import numpy as np
 
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
@@ -365,21 +399,30 @@ class AsrSession:
         return out
 
     def _transcribe(self, samples: np.ndarray) -> str:
-        with _rec_lock:
+        with _inference():
             if self._closed:
                 return ""
             rec = _recognizer(self._lang)
 
             def decode(audio):
+                if self._closed:
+                    raise AsrError("语音会话已关闭")
                 stream = rec.create_stream()
                 stream.accept_waveform(SAMPLE_RATE, audio)
                 rec.decode_stream(stream)
                 return stream.result
 
+            if self._closed:
+                return ""
             if self._lang == "auto" and self._audio is not None:
                 samples = short_speech(samples, SAMPLE_RATE)
-                return multilingual(decode(samples), samples, SAMPLE_RATE, decode)
-            return str(decode(samples).text or "")
+                result = decode(samples)
+                if self._closed:
+                    return ""
+                text = multilingual(result, samples, SAMPLE_RATE, decode)
+            else:
+                text = str(decode(samples).text or "")
+            return "" if self._closed else text
 
 
 def status(lang: str) -> dict[str, Any]:

@@ -18,7 +18,10 @@ from app.services import asr
 class _StubSession:
     """协议用的替身：固定吐事件，验证 API 层的转发与收尾。"""
 
-    def __init__(self, lang: str, *, microphone) -> None:
+    def warmup(self):
+        pass
+
+    def __init__(self, lang, *, microphone) -> None:
         assert microphone
         self.lang = lang
 
@@ -103,8 +106,8 @@ def test_end_to_end_wav(tmp_path: Path):
 @pytest.fixture
 def stub_models(monkeypatch):
     """Exercise native resource ownership without loading the 228 MiB model."""
-    import types
     import sys
+    import types
     calls = []
 
     class Recognizer:
@@ -226,6 +229,7 @@ def test_lazy_array_runtime_keeps_partial_pcm_and_decodes_completed_segments(stu
 
 def test_prerecorded_voice_keeps_the_first_word_and_never_duplicates_overlapping_padding(stub_models, monkeypatch):
     from types import SimpleNamespace
+
     import numpy as np
 
     queue = []
@@ -277,3 +281,115 @@ def test_prerecorded_silence_and_empty_data_do_not_generate_speech(stub_models, 
         session.close()
     with pytest.raises(asr.AsrError):
         session.transcribe_recording(b"\0\0")
+
+
+def test_pending_native_decode_does_not_hold_a_closed_mic_or_delay_reconnect(stub_models, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    monkeypatch.setattr(asr, "_vad", lambda **opts: object())
+    started = threading.Event()
+    gate = threading.Event()
+
+    def decode(stream):
+        started.set()
+        assert gate.wait(5)
+        stream.result = SimpleNamespace(text="stale")
+
+    first = asr.AsrSession("zh", microphone=True)
+    first.warmup()
+    asr._recognizers["zh"] = SimpleNamespace(
+        create_stream=lambda: SimpleNamespace(accept_waveform=lambda rate, audio: None),
+        decode_stream=decode,
+    )
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        old = pool.submit(first._transcribe, np.ones(16000, dtype=np.float32))
+        try:
+            assert started.wait(2)
+            pool.submit(first.close).result(timeout=0.4)
+            other = pool.submit(asr.AsrSession, "auto", microphone=True).result(timeout=0.4)
+            assert not old.done()
+            other.close()
+            assert asr._active_sessions == 0
+            assert stub_models == ["zh"]
+        finally:
+            gate.set()
+        assert old.result(timeout=2) == ""
+        assert not asr._recognizers
+
+
+def test_microphone_ready_and_barge_in_do_not_wait_for_model(monkeypatch):
+    import threading
+
+    from app.services import dictation
+
+    entered, release, done = (threading.Event() for _ in range(3))
+
+    class Loading:
+        def __init__(self, lang, *, microphone):
+            assert microphone
+
+        def warmup(self):
+            entered.set()
+            release.wait(4)
+            done.set()
+
+        def feed(self, chunk):
+            return [{"type": "speech_started"}]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dictation, "enabled", lambda: False)
+    monkeypatch.setattr(asr, "AsrSession", Loading)
+    try:
+        with TestClient(app).websocket_connect("/api/asr/stream") as ws:
+            assert ws.receive_json()["type"] == "ready"
+            assert entered.wait(1) and not done.is_set()
+            ws.send_bytes(bytes(1024))
+            assert ws.receive_json() == {"type": "speech_started"}
+            assert not done.is_set()
+            release.set()
+    finally:
+        release.set()
+
+
+def test_cancelled_while_opening_eventually_disposes_local_model(monkeypatch):
+    import asyncio
+    import threading
+
+    from app.api.asr import asr_stream
+    from app.services import dictation
+
+    opening, release, closed = (threading.Event() for _ in range(3))
+
+    class Session:
+        def __init__(self, language, *, microphone):
+            opening.set()
+            release.wait(4)
+
+        def close(self):
+            closed.set()
+
+    class Socket:
+        async def accept(self):
+            pass
+
+    monkeypatch.setattr(dictation, "enabled", lambda: True)
+    monkeypatch.setattr(asr, "AsrSession", Session)
+
+    async def exercise():
+        task = asyncio.create_task(asr_stream(Socket()))
+        try:
+            assert await asyncio.to_thread(opening.wait, 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 1)
+        finally:
+            release.set()
+        assert await asyncio.to_thread(closed.wait,1)
+
+    asyncio.run(exercise())

@@ -19,6 +19,7 @@ class TranscriptDelivery:
         self._preview: tuple[SpeechSegment, asyncio.Task[str]] | None = None
         self.original = ""
         self.sequence = 0
+        self._finalizing = False
         self.retiring: set[asyncio.Task] = set()
 
     def _retire(self, job: asyncio.Task) -> None:
@@ -131,7 +132,20 @@ class TranscriptDelivery:
                 # Do not deliver a delayed old segment in the middle of a new one.
                 if event["type"] == "speech_started":
                     await self._interrupt()
+                    await self._acknowledge()
                 await self.send(event)
+
+    async def finalize(self):
+        # Continue receiving while inference drains. A closed port must
+        # cancel work even if a provider never acknowledges cancellation.
+        self._finalizing = True
+        await self._acknowledge()
+
+    async def _acknowledge(self):
+        if self._finalizing and not self.pending:
+            self._finalizing = False
+            self._forget_preview()
+            await self.send({"type": "finalized"})
 
     async def receive(self, read):
         if not self.pending:
@@ -142,11 +156,13 @@ class TranscriptDelivery:
                 done, _ = await asyncio.wait(
                     (incoming, self.pending), return_when=asyncio.FIRST_COMPLETED
                 )
-                if incoming in done and incoming.result().get("type") == "websocket.disconnect":
+                # A ready cancellation always takes precedence over worker output.
+                if incoming in done and not incoming.result().get("bytes"):
                     return incoming.result()
                 if self.pending in done:
                     await self._finish_one()
                     self._advance()
+                    await self._acknowledge()
             return await incoming
         finally:
             if not incoming.done():
@@ -154,6 +170,7 @@ class TranscriptDelivery:
                 await asyncio.gather(incoming, return_exceptions=True)
 
     async def close(self):
+        self._finalizing = False
         self._forget_preview()
         self.waiting.clear()
         if self.pending:
