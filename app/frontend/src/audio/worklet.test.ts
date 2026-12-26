@@ -7,7 +7,7 @@ function worklet(rate = 24000) {
     port: {onmessage: (event: {data: unknown}) => void};
     process: (_input: unknown, output: Float32Array[][]) => boolean;
   };
-  const messages: {type: string; sequence: number; rms?: number}[] = [];
+  const messages: {type: string; sequence: number; rms?: number; samples?: Float32Array}[] = [];
   runInNewContext(readFileSync(new URL('../../public/worklets/pcm-player.js', import.meta.url), 'utf8'), {
     AudioWorkletProcessor: class {port = {postMessage: (message: typeof messages[number]) => messages.push(message)};},
     registerProcessor: (_name: string, value: typeof Processor) => {Processor = value;},
@@ -22,6 +22,7 @@ function worklet(rate = 24000) {
     push: (samples: Float32Array) => send({type: 'push', sequence: ++sequence, samples}),
     pause: (paused: boolean) => send({type: 'pause', paused}),
     clear: () => send({type: 'clear'}),
+    reference: (enabled: boolean) => send({type: 'reference',enabled}),
     render(size = 128) {
       const out = new Float32Array(size);
       expect(processor.process([], [[out]])).toBe(true);
@@ -216,4 +217,48 @@ it('keeps constant room tone and the noise floor at unity', () => {
     const ratio = rms(out.subarray(24000,47000)) / rms(noise.subarray(24000,47000));
     expect(Math.abs(20 * Math.log10(ratio))).toBeLessThan(.1);
   }
+});
+
+
+it('sends only the rendered waveform to an active microphone', () => {
+  const original = worklet(), voice = worklet();
+  const input = tone(421, 2048);
+  original.push(input);
+  voice.push(input);
+  voice.reference(true);
+  const mix = new Float32Array(2048);
+  for (let i = 0; i < 16; i++) {
+    const frame = voice.render();
+    expect(frame).toEqual(original.render());
+    mix.set(frame, i*128);
+  }
+  const packets = voice.messages.filter(event => event.type === 'reference');
+  const joined = Float32Array.from(packets.flatMap(event => [...event.samples!]));
+  expect(joined).toEqual(mix);
+  expect(original.messages.every(event => event.type !== 'reference')).toBe(true);
+  expect(voice.messages.at(-1)?.type).toBe('drain');
+  voice.reference(false);
+  voice.push(input);
+  voice.render(2048);
+  expect(voice.messages.filter(event => event.type === 'reference')).toHaveLength(packets.length);
+});
+
+it.each([16000, 44100, 48000, 96000])('capture batches exact input at %i Hz and stays silent', rate => {
+  let Mic!: new () => {process: (inputs: Float32Array[][]) => boolean};
+  const messages: Float32Array[] = [];
+  runInNewContext(readFileSync(new URL('../../public/worklets/microphone.js', import.meta.url),'utf8'), {
+    AudioWorkletProcessor: class {port = {postMessage: (data: Float32Array, transfer: ArrayBuffer[]) => {
+      expect(transfer[0]).toBe(data.buffer);
+      messages.push(data);
+    }};},
+    registerProcessor: (_: string, value: typeof Mic) => {Mic = value;},
+    sampleRate: rate, Float32Array, Math,
+  });
+  const mic = new Mic();
+  expect(mic.process([])).toBe(true);
+  const chunk = Math.round(rate * .016);
+  const input = tone(517, chunk * 5, rate);
+  for (let i = 0; i < input.length; i+=129) mic.process([[input.subarray(i, i + 129)]]);
+  expect(messages.length).toBe(5);
+  expect(Float32Array.from(messages.flatMap(xs => [...xs]))).toEqual(input);
 });

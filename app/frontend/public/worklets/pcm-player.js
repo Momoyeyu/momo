@@ -132,6 +132,9 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     this.level = new SpeechLevel();
     this.startup = Math.round(.032 * sampleRate);
     this.maxWait = Math.round(.022 * sampleRate);
+    this.reference = null;
+    this.referenceSize = Math.round(.012 * sampleRate);
+    this.referenceUsed = 0;
     this.sequence = 0;
     this.paused = false;
     this.last = 0;
@@ -144,6 +147,9 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
       } else if (data.type === "pause" && this.paused !== data.paused) {
         this.paused = data.paused;
         if (this.paused) this.release();
+      } else if (data.type === "reference") {
+        this.reference = data.enabled ? new Float32Array(this.referenceSize) : null;
+        this.referenceUsed = 0;
       } else if (data.type === "clear") {
         this.reset();
       }
@@ -151,6 +157,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
   }
 
   reset() {
+    this.referenceUsed = 0;
     this.queue = [];
     this.head = this.offset = this.buffered = 0;
     this.waited = 0;
@@ -168,6 +175,24 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     this.remaining = this.tail ? this.edge : 0;
     this.attack = this.sum = this.count = 0;
     this.meter = Math.round(.012 * sampleRate);
+  }
+
+  // Forward only rendered speech, after EQ and limiting. Never report
+  // look-ahead samples, paused queues or packets that were later cancelled.
+  sendReference(out, draining) {
+    let offset = 0;
+    while (offset < out.length) {
+      const take = Math.min(out.length - offset, this.referenceSize - this.referenceUsed);
+      this.reference.set(out.subarray(offset, offset + take), this.referenceUsed);
+      this.referenceUsed += take;
+      offset += take;
+      if (this.referenceUsed === this.referenceSize || (draining && offset === out.length)) {
+        const samples = this.reference.subarray(0, this.referenceUsed);
+        this.port.postMessage({type: "reference", samples}, [samples.buffer]);
+        this.reference = new Float32Array(this.referenceSize);
+        this.referenceUsed = 0;
+      }
+    }
   }
 
   process(_inputs, outputs) {
@@ -209,6 +234,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < out.length && this.remaining > 0; i++) {
       out[i] += this.tail * smooth(--this.remaining / this.edge);
     }
+    if (this.reference && frames) this.sendReference(out, !this.buffered);
     this.last = out[out.length - 1];
     if (frames && !this.buffered) {
       this.port.postMessage({type: "drain", sequence: this.sequence});

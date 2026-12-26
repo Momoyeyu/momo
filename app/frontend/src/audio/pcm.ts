@@ -1,6 +1,3 @@
-// PCM 整形纯函数：Float32 ↔ s16le、重采样、定长切帧。vitest 直接对拍。
-// 可参考 momo/app/web/src/audio/pcm.ts 的 Resampler/UplinkFramer 设计。
-
 /** ASR 上行采样率（protocol：16kHz mono）。 */
 export const ASR_SAMPLE_RATE = 16000;
 
@@ -15,74 +12,112 @@ export function floatToS16le(samples: Float32Array): Uint8Array {
   return out;
 }
 
-/**
- * 流式线性插值重采样器：分块喂入原生采样率，产出目标采样率 Float32。
- * 跨块边界的插值用上一块末尾 sample 衔接，输出与一次性整段重采样一致。
- */
-export class Resampler {
-  /** 源流中的下一读取位置（相对下一块输入起点；负值表示与 tail 跨界插值）。 */
-  private pos = 0;
-  /** 上一块输入的最后一个 sample（跨界插值锚点）。 */
-  private tail = 0;
-  private readonly step: number;
+// Fourth-order Butterworth before 16 kHz decimation. Keeping filter state
+// across batches prevents an audible edge in each microphone packet.
+class LowPass {
+  private a: number;
+  private b: number;
+  private c: number;
+  private x = 0;
+  private y = 0;
 
-  constructor(srcRate: number, dstRate: number = ASR_SAMPLE_RATE) {
-    if (srcRate <= 0 || dstRate <= 0) throw new Error("sample rates must be positive");
-    this.step = srcRate / dstRate;
+  constructor(rate: number, cutoff: number, q: number) {
+    const w = Math.tan(Math.PI * cutoff / rate);
+    const scale = 1 / (1 + w / q + w * w);
+    this.a = w * w * scale;
+    this.b = 2 * (w * w - 1) * scale;
+    this.c = (1 - w / q + w * w) * scale;
   }
 
-  push(input: Float32Array): Float32Array {
-    const out: number[] = [];
-    let pos = this.pos;
-    // 源位置 t 读取 input[floor(t)] 与 input[floor(t)+1]；
-    // 只有 floor(t)+1 落在本块内才能产出（否则留给下一块）。
-    while (pos < input.length - 1) {
-      const i = Math.floor(pos);
-      const frac = pos - i;
-      const a = i < 0 ? this.tail : input[i];
-      const b = input[i + 1];
-      out.push(a + (b - a) * frac);
-      pos += this.step;
-    }
-    this.pos = pos - input.length;
-    if (input.length > 0) this.tail = input[input.length - 1];
-    return new Float32Array(out);
+  tick(input: number) {
+    const scaled = input * this.a;
+    const out = scaled + this.x;
+    this.x = 2 * scaled - this.b * out + this.y;
+    this.y = scaled - this.c * out;
+    return out;
   }
 }
 
-/** 重采样 + 定长切帧：push 原生 Float32，吐出 frameMs 毫秒的 s16le 完整帧。 */
-export class S16leFramer {
-  private readonly resampler: Resampler;
-  private readonly frameSamples: number;
-  private buf: Float32Array = new Float32Array(0);
+/** Streaming linear interpolation with a continuous phase across transfers. */
+export class Resampler {
+  private pos = 0;
+  private tail = 0;
+  private readonly step: number;
+  private readonly low?: LowPass;
+  private readonly high?: LowPass;
 
-  constructor(srcRate: number, dstRate: number = ASR_SAMPLE_RATE, frameMs: number = 50) {
-    this.resampler = new Resampler(srcRate, dstRate);
-    this.frameSamples = Math.max(1, Math.round((dstRate * frameMs) / 1000));
+  constructor(srcRate: number, dstRate: number = ASR_SAMPLE_RATE) {
+    if (!(srcRate > 0 && dstRate > 0 && Number.isFinite(srcRate + dstRate))) {
+      throw new Error("sample rates must be positive");
+    }
+    this.step = srcRate / dstRate;
+    if (dstRate === ASR_SAMPLE_RATE && srcRate > dstRate) {
+      this.low = new LowPass(srcRate, 6700, .5411961);
+      this.high = new LowPass(srcRate, 6700, 1.306563);
+    }
   }
 
-  /** 喂入一段原生采样率 Float32，返回 0..n 个完整帧（s16le，2×frameSamples 字节/帧）。 */
-  push(input: Float32Array): Uint8Array[] {
-    const resampled = this.resampler.push(input);
-    if (resampled.length === 0) return [];
-    const merged = new Float32Array(this.buf.length + resampled.length);
-    merged.set(this.buf);
-    merged.set(resampled, this.buf.length);
-    const frames: Uint8Array[] = [];
-    const whole = Math.floor(merged.length / this.frameSamples) * this.frameSamples;
-    for (let off = 0; off < whole; off += this.frameSamples) {
-      frames.push(floatToS16le(merged.subarray(off, off + this.frameSamples)));
+  push(input: Float32Array): Float32Array {
+    if (!input.length || this.step === 1) return input;
+    const out = new Float32Array(Math.max(0, Math.ceil((input.length - 1 - this.pos) / this.step)) + 1);
+    let index = 0;
+    // Interpolate as each filtered sample arrives. A negative position
+    // straddles this block and the final sample of the previous one.
+    let pos = this.pos, left = this.tail;
+    for (let i = 0; i < input.length; i++) {
+      const right = this.low && this.high ? this.high.tick(this.low.tick(input[i])) : input[i];
+      while (pos < i) {
+        out[index++] = left + (right - left) * (pos - i + 1);
+        pos += this.step;
+      }
+      left = right;
     }
-    this.buf = merged.subarray(whole);
+    this.pos = pos - input.length;
+    this.tail = left;
+    return out.subarray(0, index);
+  }
+}
+
+/** Pack exactly one VAD frame at a time. The scratch buffer never escapes. */
+export class S16leFramer {
+  private readonly resampler: Resampler;
+  private readonly frame: Float32Array;
+  private used = 0;
+
+  constructor(
+    srcRate: number,
+    dstRate: number = ASR_SAMPLE_RATE,
+    frameMs: number = 32,
+    private readonly beforeEncode?: (frame: Float32Array) => void,
+  ) {
+    this.resampler = new Resampler(srcRate, dstRate);
+    this.frame = new Float32Array(Math.max(1, Math.round(dstRate * frameMs / 1000)));
+  }
+
+  push(input: Float32Array): Uint8Array[] {
+    const samples = this.resampler.push(input);
+    const frames: Uint8Array[] = [];
+    let offset = 0;
+    while (offset < samples.length) {
+      const take = Math.min(this.frame.length - this.used, samples.length - offset);
+      this.frame.set(samples.subarray(offset, offset + take), this.used);
+      offset += take;
+      this.used += take;
+      if (this.used === this.frame.length) {
+        this.beforeEncode?.(this.frame);
+        frames.push(floatToS16le(this.frame));
+        this.used = 0;
+      }
+    }
     return frames;
   }
 
-  /** 收尾残余（不足一帧也返回）；无残余返回 null。 */
   flush(): Uint8Array | null {
-    if (this.buf.length === 0) return null;
-    const out = floatToS16le(this.buf);
-    this.buf = new Float32Array(0);
-    return out;
+    if (!this.used) return null;
+    const tail = this.frame.subarray(0, this.used);
+    this.beforeEncode?.(tail);
+    this.used = 0;
+    return floatToS16le(tail);
   }
 }
 

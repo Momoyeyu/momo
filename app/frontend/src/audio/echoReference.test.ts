@@ -1,0 +1,154 @@
+import {afterEach, expect, it, vi} from "vitest";
+import {EchoReference, observeOutput, playedVoice} from "./echoReference";
+
+afterEach(() => vi.restoreAllMocks());
+
+function sound(size: number, seed: number) {
+  let previous = 0;
+  return Float32Array.from({length: size}, () => {
+    seed = Math.imul(1664525, seed) + 1013904223 | 0;
+    previous = .72 * previous + .12 * (seed / 0x80000000);
+    return previous;
+  });
+}
+
+function power(signal: Float32Array) {
+  return signal.reduce((sum, x) => sum + x*x, 0);
+}
+
+it.each([0, 1, 37, 1806, 4519, 6003])("attenuates only delayed game audio at lag %i", lag => {
+  const echo = new EchoReference();
+  const ref = sound(9503, 12);
+  echo.append(ref.subarray(0, 4271), 16000);
+  echo.append(ref.subarray(4271), 16000);
+  const start = ref.length - lag - 512;
+  const input = ref.slice(start, start + 512).map(v => -.27 * v);
+  const before = power(input);
+  echo.reduce(input);
+  expect(power(input)).toBeLessThan(before * .0001);
+});
+
+it("preserves a quiet player over strong playback and leaves uncorrelated speech unchanged", () => {
+  const echo = new EchoReference();
+  const ref = sound(6000, 7);
+  const voice = sound(512, 99);
+  const doubleTalk = voice.map((x, i) => x * .25 + ref[2248 + i] * .66);
+  echo.append(ref, 16000);
+  echo.reduce(doubleTalk);
+  const residue = doubleTalk.map((x, i) => x - voice[i] * .25);
+  expect(power(residue)).toBeLessThan(power(voice) * .25 ** 2 * .08);
+  const direct = voice.slice();
+  echo.reduce(direct);
+  expect(direct).toEqual(voice);
+});
+
+it("stops reporting on the last mic close, rejects stale and disconnected playback", () => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(50);
+  const port = {postMessage:vi.fn()} as unknown as MessagePort;
+  const remove = observeOutput(port);
+  const a = new EchoReference(), b = new EchoReference();
+  const pcm = sound(512, 27);
+  const residual = (mic: EchoReference) => {
+    const data = pcm.slice();
+    mic.reduce(data);
+    return power(data);
+  };
+  try {
+    expect(port.postMessage).not.toHaveBeenCalled();
+    a.start();
+    b.start();
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith({type:"reference", enabled:true});
+    playedVoice(port, pcm, 16000);
+    expect(residual(a)).toBe(0);
+    a.stop();
+    expect(residual(a)).toEqual(power(pcm));
+    expect(port.postMessage).toHaveBeenCalledTimes(1);
+    expect(residual(b)).toBe(0);
+    now.mockReturnValue(800);
+    expect(residual(b)).toEqual(power(pcm));
+    b.stop();
+    expect(port.postMessage).toHaveBeenLastCalledWith({type:"reference", enabled:false});
+    remove();
+    b.start();
+    playedVoice(port, pcm, 16000);
+    expect(residual(b)).toEqual(power(pcm));
+  } finally {
+    remove();
+    a.stop();
+    b.stop();
+  }
+});
+
+it("subscribes a new player while capture is already running", () => {
+  const mic = new EchoReference();
+  const port = {postMessage:vi.fn()} as unknown as MessagePort;
+  mic.start();
+  const remove = observeOutput(port);
+  try {
+    expect(port.postMessage).toHaveBeenCalledWith({type:"reference", enabled:true});
+    remove();
+    mic.stop();
+    expect(port.postMessage).toHaveBeenCalledTimes(1);
+  } finally {
+    remove();
+    mic.stop();
+  }
+});
+
+
+// Vowel-like harmonics, sibilants and silence exercise alignment across
+// many frames. Intentionally generate fresh input in the test process.
+function spokenFrames(size: number) {
+  const breath = sound(size, 19);
+  return Float32Array.from(breath, (noise, i) => {
+    const phase = 2 * Math.PI * (210 * i + i * i / 1300) / 16000;
+    return (.25 + .75 * Math.sin(i / 984) ** 2) *
+      (.27 * Math.sin(phase) + .13 * Math.sin(phase*2) + noise);
+  });
+}
+
+it.each([113, 1489, 4537])("holds a reflection path across irregular worklet transfers at %i samples", lag => {
+  const echo = new EchoReference();
+  const playing = spokenFrames(512*45);
+  const captured = new Float32Array(playing.length+lag+512);
+  for (let i = 0; i < playing.length; i++) {
+    captured[lag+i] += playing[i]*.32;
+    captured[lag+i+47] += playing[i]*.052;
+  }
+  const output = new Float32Array(captured);
+  let at = 0;
+  for (let i = 0; i + 512 <= output.length; i+=512) {
+    while (at < playing.length && at + 192 <= i+512) {
+      echo.append(playing.subarray(at,at+192),16000);
+      at += 192;
+    }
+    echo.reduce(output.subarray(i,i+512));
+  }
+  expect(power(output)).toBeLessThan(.01 * power(captured));
+});
+
+it("keeps a simultaneous quieter voice after a digital path settles", () => {
+  const echo = new EchoReference();
+  const playing = spokenFrames(512*20);
+  const player = sound(playing.length,1009).map((v,i)=>i>=512*10 ? v * .52 : 0);
+  const mixed = playing.map((x,i)=>x*.6+player[i]);
+  for (let i=0; i<playing.length; i+=512) {
+    echo.append(playing.subarray(i,i+512),16000);
+    echo.reduce(mixed.subarray(i,i+512));
+  }
+  expect(power(mixed.map((x,i)=>x-player[i]))).toBeLessThan(power(player)*.11);
+});
+
+it("drops reference samples on a source change and on stop", () => {
+  const mic = new EchoReference();
+  const a = spokenFrames(512), b = sound(512,54);
+  mic.append(a,16000,{} as MessagePort);
+  mic.append(b,16000,{} as MessagePort);
+  const copy = a.slice();
+  mic.reduce(copy);
+  expect(copy).toEqual(a);
+  mic.stop();
+  const also = b.slice();
+  mic.reduce(also);
+  expect(also).toEqual(b);
+});

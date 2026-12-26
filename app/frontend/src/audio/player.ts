@@ -1,3 +1,4 @@
+import {observeOutput, playedVoice} from "./echoReference";
 import {ambient} from "./ambient";
 import {s16leToFloat32} from "./pcm";
 
@@ -20,6 +21,7 @@ export class TtsPlayer {
   onDrain: (() => void) | null = null;
   onUnavailable: (() => void) | null = null;
 
+  private unobserve?: () => void;
   private ctx: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
   private gain: GainNode | null = null;
@@ -122,6 +124,8 @@ export class TtsPlayer {
       node.port.onmessage = null;
       node.onprocessorerror = null;
     }
+    this.unobserve?.();
+    this.unobserve = undefined;
     this.node = null;
     this.gain = null;
     this.ctx = null;
@@ -145,8 +149,11 @@ export class TtsPlayer {
     if (ctx.state !== "running") throw new Error("Voice playback blocked");
 
     const node = new AudioWorkletNode(ctx, "pcm-player");
-    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg>) => {
-      if (this.node === node) this.onWorkletMsg(ev.data);
+    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg | {type:"reference"; samples:Float32Array}>) => {
+      if (this.node !== node) return;
+      if (ev.data.type === "reference") {
+        if (this.audible) playedVoice(node.port, ev.data.samples, this.rate);
+      } else this.onWorkletMsg(ev.data);
     };
     node.onprocessorerror = () => {
       if (this.node !== node) return;
@@ -164,6 +171,7 @@ export class TtsPlayer {
     gain.connect(ctx.destination);
     this.gain = gain;
     this.node = node;
+    this.unobserve = observeOutput(node.port);
     for (const samples of this.pending) this.postSamples(node, samples);
     this.pending = [];
   }

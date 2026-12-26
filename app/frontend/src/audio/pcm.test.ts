@@ -76,7 +76,7 @@ describe("S16leFramer", () => {
     // 16k→16k，50ms/帧 = 800 samples = 1600B。
     const f = new S16leFramer(16000, 16000, 50);
     const frames = f.push(new Float32Array(2000));
-    // 恒等重采样产出 1999 samples（末点留作跨界锚点）→ 2 完整帧 + 399 残余。
+    // 同采样率直接分帧，末尾 400 个采样全部保留。
     expect(frames.length).toBe(2);
     for (const frame of frames) expect(frame.byteLength).toBe(1600);
 
@@ -89,7 +89,7 @@ describe("S16leFramer", () => {
   });
 
   it("resamples then frames: 48k input → 16k 50ms frames", () => {
-    const f = new S16leFramer(48000); // 默认 16k / 50ms
+    const f = new S16leFramer(48000, 16000, 50); // 自定义 50 ms
     const frames = f.push(new Float32Array(4800)); // 100ms @48k → 1600 @16k
     expect(frames.length).toBe(2);
     for (const frame of frames) expect(frame.byteLength).toBe(1600);
@@ -100,10 +100,41 @@ describe("S16leFramer", () => {
     const f = new S16leFramer(16000, 16000, 10); // 160 samples/帧 = 320B
     expect(f.push(new Float32Array(100)).length).toBe(0);
     const frames = f.push(new Float32Array(200));
-    // 累计 99 + 200 = 299 samples → 1 帧 + 139 残余。
+    // 累计 300 samples → 1 帧 + 140 残余。
     expect(frames.length).toBe(1);
     expect(frames[0].byteLength).toBe(320);
     const tail = f.flush();
-    expect(tail!.byteLength).toBe(139 * 2);
+    expect(tail!.byteLength).toBe(140 * 2);
   });
+});
+
+
+it.each([44100, 48000, 96000])("preserves microphone samples across irregular %i Hz capture transfers", rate => {
+  const samples = Float32Array.from({length: rate}, (_, i) => .5 * Math.sin(2 * Math.PI * 512 * i / rate));
+  const f = new S16leFramer(rate);
+  const frames: Uint8Array[] = [];
+  for (let i = 0; i < samples.length; i += 97) frames.push(...f.push(samples.subarray(i, i+97)));
+  expect(frames).toHaveLength(31);
+  expect(frames.every(frame => frame.byteLength === 1024)).toBe(true);
+  const bytes = Uint8Array.from([...frames, f.flush()!].flatMap(frame => [...frame]));
+  expect(bytes.byteLength).toBe(32000);
+  const pcm = s16leToFloat32(bytes);
+  const expected = new Resampler(rate).push(samples);
+  expect(Math.max(...pcm.map((x,i) => Math.abs(x-expected[i])))).toBeLessThan(.0001);
+});
+
+it("resamples without folding ultrasonic hiss into the voice band", () => {
+  function energy(hz: number) {
+    const x = Float32Array.from({length: 48000}, (_, i) => .25 * Math.sin(2 * Math.PI * hz * i / 48000));
+    const out = new Resampler(48000).push(x).subarray(100);
+    return Math.sqrt(out.reduce((sum,t) => sum+t*t, 0)/out.length);
+  }
+  expect(energy(1000)).toBeCloseTo(Math.SQRT1_2 * .25,3);
+  expect(energy(14000)).toBeLessThan(.006);
+});
+
+it("keeps one full 16 kHz frame without waiting for another input sample", () => {
+  const frame = new S16leFramer(16000);
+  expect(frame.push(new Float32Array(512))[0]).toHaveLength(1024);
+  expect(frame.flush()).toBeNull();
 });

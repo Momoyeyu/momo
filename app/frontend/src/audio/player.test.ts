@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {TtsPlayer} from './player';
 import {ambient} from './ambient';
+import {EchoReference} from "./echoReference";
 vi.mock('./ambient', () => ({ambient:{speech:vi.fn()}}));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 it('releases the playback queue when browser autoplay remains suspended', async () => {
@@ -203,4 +204,38 @@ it('never leaves speech ducking active if the device is suspended or lost', asyn
   ctx.onstatechange?.(new Event('statechange'));
   expect(player.playing).toBe(false);
   expect(unavailable).toHaveBeenCalledOnce();
+});
+
+
+it("routes only audible output to a live microphone and detaches on rate change",async()=>{
+  const {player,nodes}=fixture();
+  const mic=new EchoReference();
+  const append=vi.spyOn(mic,'append');
+  const pcm=new Float32Array(256).fill(.25);
+  try {
+    player.push(new Uint8Array(2048));
+    await flush();
+    const node=nodes[0], old=node.port.onmessage!;
+    const played=()=>old({data:{type:"reference",samples:pcm}});
+    played();
+    expect(append).not.toHaveBeenCalled();
+    mic.start();
+    expect(node.frames.at(-1)).toEqual({type:'reference',enabled:true});
+    played();
+    expect(append).toHaveBeenCalledWith(pcm,24000,node.port);
+    player.setPaused(true);
+    played();
+    player.setPaused(false);
+    player.setVolume(0);
+    played();
+    expect(append).toHaveBeenCalledOnce();
+    player.setSampleRate(32000);
+    played();
+    expect(append).toHaveBeenCalledOnce();
+    mic.stop();
+    expect(node.frames.at(-1)?.type).toBe('clear');
+  } finally {
+    mic.stop();
+    player.dispose();
+  }
 });
