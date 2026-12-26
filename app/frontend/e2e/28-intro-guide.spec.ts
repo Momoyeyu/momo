@@ -169,10 +169,16 @@ test('a failed greeting still leaves the confirmed name reachable after reload',
   await input.fill('叫我'+nickname);
   const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
   await input.press('Enter');
+  expect((await reply).status()).toBe(200);
   await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('memory');
-  expect(await (await reply).text()).toContain('llm timeout');
   const guide=page.locator('.intro-guide');
   await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toContainText('没有收到回复');
+  await expect(guide).toContainText('称呼已保存');
+  await expect(page.locator('.subtitle')).not.toContainText('怎么称呼你');
+  await expect(page.locator('.chat-error')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('greeting-without-reply.png')});
   const notes = async () => JSON.parse((await meeting.call('/api/memories')).body);
   const saved = await notes();
   expect(saved).toMatchObject([{content:expect.stringContaining(nickname),pinned:false}]);
@@ -211,6 +217,26 @@ test('a failed greeting still leaves the confirmed name reachable after reload',
   await guide.getByRole('button',{name:'好的'}).click();
   await expect(guide).toHaveCount(0);
   expect((await notes()).filter((item:{pinned:boolean})=>item.pinned)).toEqual([{...saved[0],pinned:true}]);
+});
+
+test('a failed name check still asks for a name and never claims it was saved',async ({page})=>{
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  const field=page.locator('.input-row input');
+  await field.fill('模拟失败');
+  await field.press('Enter');
+  await expect(page.locator('.chat-error')).toBeVisible();
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  expect(JSON.parse((await meeting.call('/api/memories')).body)).toEqual([]);
+  await field.fill('叫我小星');
+  await field.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toContainText('称呼记好了');
+  await expect(page.locator('.subtitle')).toHaveText('你好呀，小星。');
+  await expect(page.locator('.chat-error')).toHaveCount(0);
 });
 
 test('a removed name returns to the question without repeating setup or restoring the old note', async ({page}) => {

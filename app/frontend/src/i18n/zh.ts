@@ -140,6 +140,7 @@ export const zh = {
     skip: "暂时跳过",
     ttsError: "语音还没就绪。请检查设置，或暂时跳过。",
     memorySettings: "称呼记好了。打开「设置」看看。",
+    nameSavedNoReply: "没有收到回复。称呼已保存，打开「设置」继续。",
     memoryTab: "打开「数据」，找到这条记忆。",
     pin: "点称呼旁的图钉。",
     pinned: "已置顶。",

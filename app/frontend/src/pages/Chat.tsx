@@ -8,7 +8,7 @@ import {useImageDraft} from '../chat/useImageDraft';
 import '../styles/images.css';
 import DialogDrawer from '../phone/DialogDrawer';
 import DialogHandle from '../phone/DialogHandle';
-import {useIntro} from "../services/introClient";
+import {introSnapshot, refreshIntro, useIntro} from "../services/introClient";
 // 对话页：VN 式对话框（铭牌 + 字幕 + 输入 + 快捷栏）。
 // 历史不在本页展示，走 backlog 子页（#/backlog）。
 // 引擎是应用级单例：离开本页回合不中断，回来即恢复显示。
@@ -51,11 +51,13 @@ const STATUS_LABEL_KEYS: Record<ChatStatus, string> = {
 
 /** Only the caption changes on a typewriter tick. Keep the input, toolbar and
  * phone outside this subscription, including when the transcript receives ACKs. */
-function Subtitle({streaming}: {streaming: boolean}) {
+function Subtitle({streaming, nameSaved}: {streaming: boolean; nameSaved: boolean}) {
   const engine = getChatEngine();
-  const text = useSyncExternalStore(subscribeTranscript, () =>
-    engine.display || (streaming ? "…" : lastLocalAssistant(engine.history)?.text ?? ""),
-  );
+  const text = useSyncExternalStore(subscribeTranscript, () => {
+    if (engine.display || streaming) return engine.display || "…";
+    // After the player answered, the preceding question is no longer a prompt.
+    return nameSaved ? "" : lastLocalAssistant(engine.history)?.text ?? "";
+  });
   return text || <span className="muted">……</span>;
 }
 
@@ -112,8 +114,17 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const errTimer = useRef<number | null>(null);
   useEffect(() => {
     const engine = getChatEngine();
-    const showErr = (e: Error): void => {
-      if (e instanceof ServiceError && e.service === "llm") setModelError(true);
+    let revision = 0;
+    const showErr = async (e: Error) => {
+      const current = ++revision;
+      if (e instanceof ServiceError && e.service === "llm") {
+        // A saved name and a failed classification need different next steps.
+        // The chat stream can fail before the guide's next status poll.
+        if (introSnapshot().data?.phase === "naming") await refreshIntro();
+        if (current !== revision) return;
+        if (introSnapshot().data?.phase === "memory" && !engine.display) return;
+        setModelError(true);
+      }
       setError(e);
       if (errTimer.current !== null) window.clearTimeout(errTimer.current);
       errTimer.current = window.setTimeout(() => setError(null), 3000);
@@ -124,10 +135,14 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
         setMicOn(engine.listening);
         if (s === "idle" || s === "listening") setStreamActive(false);
       },
-      onAssistantStart: () => setStreamActive(true),
+      onAssistantStart: () => {
+        revision++;
+        setError(previous => previous instanceof ServiceError && previous.service === "llm" ? null : previous);
+        setStreamActive(true);
+      },
       // 回合结束字幕不清空：末句保持驻留（VN 惯例，完整回复在 backlog）。
       onAssistantDone: () => setStreamActive(false),
-      onError: (e) => showErr(e),
+      onError: (e) => void showErr(e),
     };
     attachEngine(h);
     // 挂载即同步当前相位与字幕（可能已有回合在跑）。
@@ -135,6 +150,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     setMicOn(engine.listening);
     setStreamActive(engine.status !== "idle");
     return () => {
+      revision++;
       detachEngine(h);
       if (errTimer.current !== null) window.clearTimeout(errTimer.current);
     };
@@ -203,7 +219,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           handle={<DialogHandle active={phoneOpen} onClick={()=>{updateGeneral({phonePresentation:"closed"});setPhoneClose(v=>v+1);}}/>}
           lang={resolveChatLang(getState().settings.general)}
           name={name}
-          text={<Subtitle streaming={streamActive}/>}
+          text={<Subtitle streaming={streamActive} nameSaved={intro.data?.phase === "memory"}/>}
           typing={busy&&streamActive}
           // 状态并进对话框（铭牌右侧），不再是页面左上角的浮标
           status={<>

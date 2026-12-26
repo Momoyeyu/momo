@@ -140,6 +140,7 @@ export const en: Dict = {
     skip: "Skip for now",
     ttsError: "Voice isn’t ready. Check your settings or skip for now.",
     memorySettings: "Name saved. Take a look in Settings.",
+    nameSavedNoReply: "No reply, but your nickname was saved. Open Settings to continue.",
     memoryTab: "Open Data to find the new memory.",
     pin: "Pin the note with your name.",
     pinned: "Your name is pinned.",

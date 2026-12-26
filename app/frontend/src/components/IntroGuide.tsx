@@ -12,7 +12,7 @@ import {getState,pausePersistence} from '../lib/store';
 import '../styles/intro.css';
 
 type Rect={x:number;y:number;width:number;height:number};
-type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;noGreeting?:boolean};
 
 // A first-run guide restricts navigation, but leaving the app remains available.
 function quitTicket(target: HTMLElement | null) {
@@ -52,7 +52,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
    else if(!models){anchor='tab-models';message='models';}
    else{anchor='tts';message='tts';}
  }else if(phase==='memory'){
-   if(route==='chat'){anchor='chat-settings';message='memorySettings';}
+   if(route==='chat'){anchor='chat-settings';message=box?.noGreeting?'nameSavedNoReply':'memorySettings';}
    else if(route==='title'){anchor='settings';message='memorySettings';}
    else if(!dataTab){anchor='tab-data';message='memoryTab';}
    else if(retryNote){anchor='name-reload';message='reloadNote';}
@@ -105,6 +105,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const next:Box={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height};
      const quit=quitTicket(el)?.getBoundingClientRect();
      if(quit)next.quit={x:quit.x-stage.x-2,y:quit.y-stage.y,width:quit.width+4,height:quit.height+2};
+     if(anchor==='chat-settings')next.noGreeting=!getChatEngine().display;
      if(anchor==='name-pin'){
        // Read the confirmed state of the highlighted note, even after a reload.
        // Keep the instruction and Continue button in the same render.
