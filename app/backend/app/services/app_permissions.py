@@ -216,8 +216,12 @@ def access_snapshot(origin: str | None, credential: str | None):
     return {"available": True, **permissions.status()}
 
 
-def system_snapshot(origin: str | None, credential: str | None, host):
-    """Inspect macOS permissions only. Requesting a grant is a separate command."""
+def require_local_renderer(origin: str | None, credential: str | None):
     if not native_desktop() or not trusted_renderer(origin, credential):
         raise DesktopPermissionError("Local desktop required")
+
+
+def system_snapshot(origin: str | None, credential: str | None, host):
+    """Inspect macOS permissions only. Requesting a grant is a separate command."""
+    require_local_renderer(origin, credential)
     return read_system_permissions(host)

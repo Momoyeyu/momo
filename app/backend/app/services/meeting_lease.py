@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from . import pi_transport, stage_activity, tts_sessions
 
 if TYPE_CHECKING:
-    from ..contracts.lease import LeaseIn
+    from ..contracts.startup import LeaseIn
     from .coordinator import Coordinator
 
 

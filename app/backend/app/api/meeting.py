@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from ..contracts.lease import LeaseIn
+from ..contracts.startup import LeaseIn
 from ..services.coordinator import runtime, CoordinationError
 from ..services.presentation_receipts import Receipt
 from ..services.run_context import PresentationBusy

@@ -47,7 +47,7 @@ class Exchange:
         elif not header.get("upload"):
             # Single-frame JSON may be validated before consuming the ASGI body.
             # Keep that body intact so non-standard input still follows HTTP validation.
-            if data and self.scope["method"] == "POST" and self.scope["path"].startswith("/api/meeting/"):
+            if data and header.get("content-type") == "application/json":
                 self.scope["momo.inline"] = data
             self.incoming.put_nowait({"type": "http.request", "body": data, "more_body": False})
 
@@ -154,6 +154,8 @@ class Exchange:
             self.pipe.send({"id": self.id, "type": "closed", "code": message.get("code", 1000)})
 
     async def run(self, application):
+        if self.disconnected:
+            return
         self.uploading = not self.mic and self.incoming.empty()
         try:
             await application(self.scope, self.receive, self.send)

@@ -1,4 +1,4 @@
-"""Startup reads and meeting leases can run before the web router is ready.
+"""Startup, desktop consent and meeting leases can run before the web router is ready.
 
 Only command names from the checked application catalog are dispatched. The
 HTTP adapter handles other mutations, complex reads, uploads and streams.
@@ -15,8 +15,9 @@ from ..contracts.errors import HostError
 from ..core.desktop_auth import DesktopAuth
 from ..core.maintenance import DataMaintenance
 from ..services import (
-    activities, app_permissions, checkpoint, intro, meeting_lease, mods, onboarding, phone, resources,
+    activities, app_permissions, checkpoint, desktop_access, intro, meeting_lease, mods, onboarding, phone, resources,
 )
+from ..services.computer import computer
 from ..services.coordinator import CoordinationError, runtime
 
 
@@ -35,6 +36,11 @@ _READS: dict[str, Callable] = {
 }
 
 
+def _renderer(scope):
+    headers = dict(scope["headers"])
+    return tuple(headers.get(key, b"").decode("latin-1") for key in (b"origin", b"x-momo-token"))
+
+
 def _select(scope):
     if scope["type"] != "http" or scope["method"] != "GET":
         return None
@@ -48,14 +54,12 @@ def _select(scope):
         return phone.snapshot
     if query:
         return None
-    if command in ("computer.access", "computer.permissions"):
-        headers = dict(scope["headers"])
-        origin = headers.get(b"origin", b"").decode("latin-1")
-        token = headers.get(b"x-momo-token", b"").decode("latin-1")
-        if command == "computer.access" and scope["path"] == "/api/computer/access":
-            return partial(app_permissions.access_snapshot, origin, token)
-        if command == "computer.permissions" and scope["path"] == "/api/computer/access/system":
-            return partial(app_permissions.system_snapshot, origin, token, runtime.host)
+    if command == "computer.status" and scope["path"] == "/api/computer/status":
+        return computer.snapshot
+    if command == "computer.access" and scope["path"] == "/api/computer/access":
+        return partial(app_permissions.access_snapshot, *_renderer(scope))
+    if command == "computer.permissions" and scope["path"] == "/api/computer/access/system":
+        return partial(app_permissions.system_snapshot, *_renderer(scope), runtime.host)
     return _READS.get(command)
 
 
@@ -74,36 +78,36 @@ async def _reply(send, result, status=200):
     await send({"type": "http.response.body", "body": body})
 
 
-# Keep lease renewal independent of unrelated cold HTTP handlers. Use the
-# original path as well as the command so the maintenance rules cannot diverge.
+# Use the original method and path as well as the command so the profile
+# maintenance rules cannot differ from HTTP. Do not schedule other calls here.
 _LEASES = {
-    ("session.enter", "/api/meeting/enter"): meeting_lease.enter,
-    ("session.heartbeat", "/api/meeting/heartbeat"): meeting_lease.heartbeat,
-    ("session.leave", "/api/meeting/leave"): meeting_lease.leave,
+    ("POST", "session.enter", "/api/meeting/enter"): meeting_lease.enter,
+    ("POST", "session.heartbeat", "/api/meeting/heartbeat"): meeting_lease.heartbeat,
+    ("POST", "session.leave", "/api/meeting/leave"): meeting_lease.leave,
 }
+_CONSENT = ("PUT", "computer.consent", "/api/computer/access/consent")
 
 
-def _lease_action(scope, data):
-    if (
-        scope["type"] != "http" or scope["method"] != "POST"
-        or scope.get("query_string") or not data
-        or dict(scope["headers"]).get(b"content-type") != b"application/json"
-    ):
-        return None
-    return _LEASES.get((scope.get("momo.command"), scope["path"]))
+def _startup_result(scope, key, data):
+    # Validate in the worker thread. The title needs no schema imports.
+    from ..contracts.startup import Consent, LeaseIn
 
-
-def _lease_result(action, data):
-    # Only a meeting needs the schema. Do not import Pydantic on the title screen.
-    from ..contracts.lease import LeaseIn
-
+    if key == _CONSENT:
+        origin, credential = _renderer(scope)
+        model = Consent
+        execute = partial(desktop_access.update_consent, origin=origin, credential=credential)
+    else:
+        model = LeaseIn
+        execute = partial(_LEASES[key], runtime)
     try:
-        body = LeaseIn.model_validate(json.loads(data))
+        body = model.model_validate(json.loads(data))
     except (ValueError, RecursionError):
-        # No action has run. Let the regular validator return its precise errors.
+        # Only invalid input can fall back to HTTP validation. Never retry a write.
         return None
     try:
-        return action(runtime, body), 200
+        return execute(body), 200
+    except app_permissions.DesktopPermissionError:
+        return {"detail": "Local desktop required"}, 403
     except CoordinationError as error:
         return {"detail": str(error)}, 409
 
@@ -141,10 +145,12 @@ class NativeOperations:
             return await _reply(send, result)
 
         data = scope.pop("momo.inline", None)
-        if action := _lease_action(scope, data):
-            reply = await asyncio.to_thread(_lease_result, action, data)
-            if reply is not None:
-                return await _reply(send, *reply)
+        if data and not scope.get("query_string"):
+            key = scope["method"], scope.get("momo.command"), scope["path"]
+            if key == _CONSENT or key in _LEASES:
+                reply = await asyncio.to_thread(_startup_result, scope, key, data)
+                if reply is not None:
+                    return await _reply(send, *reply)
 
         app = await self.router()
         return await app(scope, receive, send)

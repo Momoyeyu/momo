@@ -21,6 +21,7 @@ READS = {
     "runtime.resources": "/api/resources/status",
     "session.snapshot": "/api/meeting",
     "computer.access": "/api/computer/access",
+    "computer.status": "/api/computer/status",
     "intro.snapshot": "/api/intro",
     "onboarding.snapshot": "/api/onboarding",
     "mods.list": "/api/mods",
@@ -40,12 +41,12 @@ class Reply:
         self.data.extend(body)
 
 
-async def invoke(application, command, url, *, untrusted=False, headers=None, body=None):
+async def invoke(application, command, url, *, untrusted=False, headers=None, body=None, method=None):
     reply = Reply()
     path, _, query = url.partition("?")
     exchange = Exchange(
         reply,
-        {"type": "request", "id": 1, "method": "GET" if body is None else "POST",
+        {"type": "request", "id": 1, "method": method or ("GET" if body is None else "POST"),
          "path": path, "command": command, "query": query, "content-type": "application/json"},
         b"" if body is None else json.dumps(body).encode(),
     )
@@ -314,3 +315,86 @@ def test_native_lease_respects_auth_and_does_not_dispatch_partial_uploads(monkey
 
     asyncio.run(cancel_upload())
     assert not calls
+
+
+def test_native_consent_matches_http_without_loading_other_routes(monkeypatch):
+    from app.services import app_permissions
+    from app.services.computer import computer
+    from app.services.native_control import native_control
+
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "test" * 10)
+    monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+    events = []
+    monkeypatch.setattr(computer, "stop", lambda reason: events.append(("capture", reason)))
+    monkeypatch.setattr(computer, "revoke_pet_observation", lambda: events.append("revoke"))
+    monkeypatch.setattr(native_control, "stop", lambda reason: events.append(("control", reason)))
+    native = native_operations(lambda: pytest.fail("Consent waited for unrelated routes"))
+    path = "/api/computer/access/consent"
+    args = (native, "computer.consent", path)
+    headers = {"x-momo-token": "test" * 10, "origin": "momo://app"}
+    client = TestClient(app)
+    for body in ({"granted": True, "plugin": "browser"}, {"granted": True}, {"granted": False}):
+        events.clear()
+        response = asyncio.run(invoke(*args, method="PUT", body=body))
+        assert response == (200, app_permissions.permissions.status())
+        assert response[1]["browserGranted"] is True
+        assert response[1]["granted"] is (None if "plugin" in body else body["granted"])
+        assert events == (["revoke"] if not body["granted"] else []) + [
+            ("capture", "permission-changed"), ("control", "permission-changed"),
+        ]
+        # An idempotent HTTP repeat reads the very same stored policy.
+        http = client.put(path, headers=headers, json=body)
+        assert response == (http.status_code, http.json())
+
+
+def test_consent_checks_origin_schema_and_platform_before_writing(monkeypatch):
+    from app.services import app_permissions
+
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "test" * 10)
+    monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+    token = (b"x-momo-token", b"test" * 10)
+    content = (b"content-type", b"application/json")
+    native = native_operations(lambda: routes(docs=False))
+    path = "/api/computer/access/consent"
+    args = (native, "computer.consent", path)
+    for headers in ([token], [(b"origin", b"https://untrusted.invalid"), token],
+                    [(b"origin", b"momo://app"), (b"authorization", b"Bearer " + token[1])]):
+        response = asyncio.run(invoke(*args, method="PUT", headers=[content, *headers], body={"granted": True}))
+        assert response[0] == 403
+    client = TestClient(app)
+    for body in ({}, {"granted": None}, {"granted": True, "plugin": "other"}):
+        http = client.put(path, headers={"x-momo-token": "test" * 10, "origin": "momo://app"}, json=body)
+        assert http.status_code == 422
+        assert asyncio.run(invoke(*args, method="PUT", body=body)) == (422, http.json())
+    assert asyncio.run(invoke(*args, method="POST", body={"granted": True}))[0] == 405
+    monkeypatch.setattr(app_permissions, "native_desktop", lambda: False)
+    assert asyncio.run(invoke(*args, method="PUT", body={"granted": True}))[0] == 403
+    assert not app_permissions.permissions.file().exists()
+
+
+def test_withdrawal_cannot_replay_or_ignore_a_cancellation(monkeypatch):
+    from app.services import app_permissions
+    from app.services.computer import computer
+
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "test" * 10)
+    monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+    calls = []
+
+    def failed_stop(reason):
+        calls.append(reason)
+        raise ValueError("internal details")
+
+    monkeypatch.setattr(computer, "stop", failed_stop)
+    native = native_operations(lambda: pytest.fail("Do not replay consent after any side effect"))
+    packet = {"type": "request", "id": 1, "method": "PUT", "command": "computer.consent",
+              "path": "/api/computer/access/consent", "content-type": "application/json"}
+    reply = Reply()
+    request = Exchange(reply, packet, b'{"granted":false}')
+    request.disconnect()
+    asyncio.run(request.run(native))
+    assert not reply.frames and not calls and not app_permissions.permissions.file().exists()
+    asyncio.run(Exchange(reply, packet, b'{"granted":false}').run(native))
+    assert calls == ["permission-changed"]
+    assert app_permissions.permissions.status()["granted"] is False
+    assert reply.frames == [{"type": "failed", "id": 1}]
+    assert not reply.data
