@@ -273,3 +273,67 @@ def test_a_name_deleted_before_reply_cannot_be_applied(monkeypatch, config):
     monkeypatch.setattr(dictation, "_saved_name", lambda: next(saved))
     monkeypatch.setattr(dictation.llm, "chat_completion", lambda *a, **k: {"content": "[1]"})
     assert asyncio.run(dictation.correct("小鱼，你在吗？")) == "小鱼，你在吗？"
+
+
+def test_disabled_correction_keeps_alias_over_websocket(monkeypatch):
+    raw = "先别开 b g m。"
+    calls = []
+
+    async def correct(text):
+        calls.append(text)
+        return text.replace("b g m", "BGM")
+
+    class FakeAsrSession:
+        def __init__(self, lang):
+            assert lang == "zh"
+
+        def feed(self, pcm):
+            return [{"type": "transcript", "text": raw}]
+
+        def flush(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(dictation, "correct", correct)
+    monkeypatch.setattr(asr, "AsrSession", FakeAsrSession)
+    with TestClient(app).websocket_connect("/api/asr/stream") as ws:
+        assert ws.receive_json() == {"type": "ready", "language": "zh"}
+        ws.send_bytes(b"\x00\x01" * 1600)
+        assert ws.receive_json() == {"type": "transcript", "text": raw, "sequence": 1}
+        ws.send_text('{"type":"finalize"}')
+        assert ws.receive_json()["type"] == "finalized"
+    assert calls == []
+
+
+def test_close_ignores_model_in_flight_even_if_it_returns_an_edit(monkeypatch, config):
+    entered = threading.Event()
+    release = threading.Event()
+    requests = []
+
+    def answer(*args, **kwargs):
+        requests.append(1)
+        entered.set()
+        release.wait(2)
+        return {"content": "[1]"}
+
+    monkeypatch.setattr(dictation.llm, "chat_completion", answer)
+    delivered = []
+
+    async def exercise():
+        async def send(event):
+            delivered.append(event)
+
+        channel = TranscriptDelivery(send, True)
+        try:
+            await channel.events([{"type": "transcript", "text": "不要开 b g m"}])
+            assert await asyncio.to_thread(entered.wait, 1)
+            await asyncio.wait_for(channel.close(), 0.3)
+        finally:
+            release.set()
+        await channel.drain()
+
+    asyncio.run(exercise())
+    assert requests == [1]
+    assert delivered == []

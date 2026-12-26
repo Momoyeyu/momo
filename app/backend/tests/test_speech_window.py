@@ -77,3 +77,18 @@ def test_short_foreign_suffix_requires_timing_and_a_second_acoustic_read():
         result = SimpleNamespace(text=unchanged)
         assert mixed_tail(result, samples, 16000, listen) == unchanged
     assert len(replayed) == 1
+
+
+def test_mixed_tail_second_decode_runtime_error_keeps_original():
+    raw = "ゲーム2シャンいーワ？"
+    result = SimpleNamespace(
+        text=raw, tokens=list(raw), timestamps=[0.5 + i * 0.18 for i in range(len(raw))]
+    )
+    calls = []
+
+    def decode(audio):
+        calls.append(audio.size)
+        raise RuntimeError("second decode failed")
+
+    assert mixed_tail(result, np.zeros(48000, dtype=np.float32), 16000, decode) == raw
+    assert len(calls) == 1
