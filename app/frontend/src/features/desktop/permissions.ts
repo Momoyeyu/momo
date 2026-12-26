@@ -49,6 +49,7 @@ export async function setDesktopConsent(granted: boolean, plugin: ApplicationSco
     }
   }
   window.dispatchEvent(new Event(desktopAccessChanged));
-  await Promise.allSettled([refreshActivities(), readComputer()]);
+  // The choice is already saved. A slow status read must not hold the dialog open.
+  void Promise.allSettled([refreshActivities(), readComputer()]);
   return policy;
 }

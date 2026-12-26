@@ -1,23 +1,16 @@
-from typing import Literal
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ..contracts.startup import Consent
 from ..contracts.errors import HostError
 from ..services.app_permissions import (
-    DesktopOperation, DesktopPermissionError, SystemPermission, denied_system_permissions,
-    missing_system_permissions, native_desktop, permissions, read_system_permissions, trusted_renderer,
+    DesktopOperation, DesktopPermissionError, SystemPermission, access_snapshot, denied_system_permissions,
+    missing_system_permissions, native_desktop, permissions, read_system_permissions, system_snapshot, trusted_renderer,
 )
-from ..services.computer import computer
 from ..services.coordinator import runtime
-from ..services.native_control import native_control
+from ..services.desktop_access import invalidate_activity, update_consent
 
 router = APIRouter(prefix='/api/computer/access')
-
-
-class Consent(BaseModel):
-    granted: bool
-    plugin: Literal['computer', 'browser'] = 'computer'
 
 
 class Block(BaseModel):
@@ -45,31 +38,20 @@ def system_permission_detail(error):
         return {'code': 'permission_required', 'missing': missing}
 
 
-def invalidate_activity(changed):
-    if changed:
-        computer.stop('permission-changed')
-        try:
-            native_control.stop('permission-changed')
-        except Exception:
-            return {**permissions.status(), 'stopUnconfirmed': True}
-    return permissions.status()
-
-
 @router.get('')
 def status(request: Request):
-    if not native_desktop():
-        return {'available': False}
-    require_desktop(request)
-    return {'available': True, **permissions.status()}
+    try:
+        return access_snapshot(request.headers.get("origin"), request.headers.get("x-momo-token"))
+    except DesktopPermissionError as error:
+        raise HTTPException(403, "Local desktop required") from error
 
 
 @router.put('/consent')
 def consent(body: Consent, request: Request):
-    require_desktop(request)
-    if body.plugin == 'computer' and not body.granted:
-        computer.revoke_pet_observation()
-    changed = permissions.consent(body.granted, body.plugin)
-    return invalidate_activity(changed or (not body.granted and native_control.stop_unconfirmed))
+    try:
+        return update_consent(body, request.headers.get("origin"), request.headers.get("x-momo-token"))
+    except DesktopPermissionError as error:
+        raise HTTPException(403, "Local desktop required") from error
 
 
 @router.put('/blocklist')
@@ -83,10 +65,12 @@ def block(body: Block, request: Request):
 
 @router.get('/system')
 def system(request: Request):
-    require_desktop(request)
-    if not runtime.host:
-        raise HTTPException(409, 'Application executor unavailable')
-    return read_system_permissions(runtime.host)
+    try:
+        return system_snapshot(request.headers.get("origin"), request.headers.get("x-momo-token"), runtime.host)
+    except DesktopPermissionError as error:
+        raise HTTPException(403, "Local desktop required") from error
+    except HostError:
+        raise HTTPException(409, "Application permission status unavailable") from None
 
 
 @router.post('/precheck')

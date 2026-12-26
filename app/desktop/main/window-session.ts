@@ -24,9 +24,15 @@ export function configureWindow(
     publish,
     () => screen.getCursorScreenPoint(),
   );
-  const fullscreenChanged = () => publish(modes.getState());
-  window.on("enter-full-screen", fullscreenChanged);
-  window.on("leave-full-screen", fullscreenChanged);
+  if (process.platform === "win32") {
+    // Windows has no native fullscreen button on the hidden title bar. Keep
+    // the shortcut local to this window and leave the desktop pet alone.
+    window.webContents.on("before-input-event", (event, input) => {
+      if (modes.toggleFullscreen(input)) event.preventDefault();
+    });
+  }
+  window.on("enter-full-screen", () => modes.fullscreenChanged(true));
+  window.on("leave-full-screen", () => modes.fullscreenChanged(false));
   window.once("closed", () => modes.dispose());
   window.webContents.on("did-finish-load", () => modes.recover());
 

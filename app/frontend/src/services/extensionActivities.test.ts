@@ -47,3 +47,19 @@ it.each([true, false])(
     expect(activitySupported("minecraft")).toBe(false);
   },
 );
+
+it("ignores a late activity snapshot from before a permission change", async () => {
+  const enabled = { computer: false, browser: false, minecraft: false };
+  vi.stubGlobal("window", { momoDesktop: {} });
+  let finish!: () => void;
+  vi.mocked(apiJson)
+    .mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ enabled, gameWindow: true });
+    }))
+    .mockResolvedValueOnce({ enabled, gameWindow: false });
+  const old = refreshActivities();
+  await refreshActivities();
+  finish();
+  await old;
+  expect(gameWindowAvailable()).toBe(false);
+});

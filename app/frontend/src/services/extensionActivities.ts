@@ -15,10 +15,13 @@ const subscribe = (listener: () => void) => {
   };
 };
 const snapshot = () => enabled;
+let activityRevision = 0;
 export async function refreshActivities() {
+  const revision = ++activityRevision;
   const value = await apiJson<{ enabled: Enabled; supported?: typeof supported; gameWindow?: boolean }>(
     command("extensions.activities"),
   );
+  if (revision !== activityRevision) return;
   // Window sharing is a local capability, independent of the optional Fabric mod.
   enabled = { ...value.enabled, gameWindow: desktop() && value.gameWindow === true };
   supported = value.supported ?? { computer: true, browser: true, minecraft: true };

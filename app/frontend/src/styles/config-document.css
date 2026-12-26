@@ -72,6 +72,10 @@
 .config-bookmarks i:nth-child(even)::after {transform: rotate(-12deg);}
 
 .config-layout {flex: 1; display: grid; min-height: 0; grid-template-columns: 154px minmax(0, 1fr); gap: clamp(20px, 4.4cqw, 56px);}
+/* Windows otherwise draws a bright system track over the dark paper. */
+.config-document, .config-modal-body, .mod-library {
+  scrollbar-color: var(--line-strong) transparent;
+}
 .config-index {padding: 24px 0 20px; overflow: auto; align-self: start; max-height: 100%; scrollbar-width: thin;}
 .config-index button {
   position: relative; display: block; width: 100%; min-height: clamp(36px, 6.1cqh, 49px); padding: 6px 6px 6px 28px;

@@ -153,3 +153,21 @@ it("separates local preferences from owner-scoped observation and capture", asyn
     owner,
   ]);
 });
+
+it("does not revive observing state when a status read races a revocation", async () => {
+  const client = await import("./computerClient");
+  const done = deferred();
+  vi.mocked(apiJson)
+    .mockReturnValueOnce(done.promise.then(() => ({
+      observing: true, generation: 100, desktopAccessGranted: true,
+    })))
+    .mockResolvedValueOnce({ observing: false, generation: 101, desktopAccessGranted: false });
+  const old = client.readComputer();
+  client.recordDesktopConsent(false);
+  await client.readComputer();
+  done.resolve();
+  await old;
+  expect(client.computerSnapshot().status).toMatchObject({
+    observing: false, generation: 101, desktopAccessGranted: false,
+  });
+});

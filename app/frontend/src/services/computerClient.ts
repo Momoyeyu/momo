@@ -25,6 +25,7 @@ let stream: MediaStream | null = null,
   timer: ReturnType<typeof setTimeout> | undefined,
   epoch = 0;
 let consentRevision = 0;
+let statusRevision = 0;
 let pendingStart: Promise<ComputerStatus> | null = null,
   stopping: Promise<void> | null = null;
 let screenReaction: ((generation: number) => void) | undefined;
@@ -36,6 +37,7 @@ export function bindScreenReaction(handler: (generation: number) => void) {
 }
 const listeners = new Set<() => void>();
 function publish(patch: Partial<ComputerView>) {
+  if ("status" in patch) statusRevision++;
   view = { ...view, ...patch };
   listeners.forEach((fn) => fn());
 }
@@ -62,7 +64,10 @@ async function readStatus(operation: Address, init?: RequestInit): Promise<Compu
   return status;
 }
 export async function readComputer() {
-  publish({ status: await readStatus(command("computer.status")) });
+  const revision = ++statusRevision;
+  const status = await readStatus(command("computer.status"));
+  // Discard a read overtaken by a refresh, a new capture or a revocation.
+  if (revision === statusRevision) publish({ status });
 }
 export function stopComputer(): Promise<void> {
   if (stopping) return stopping;
