@@ -818,7 +818,12 @@ test('the manager owns a real child over newline stdin and prefixed stdout, then
       output({id,result:{attemptId:params.attemptId}});
       if (method === 'stop') process.exit(0);
     });`;
-  const runtime = new loaded.QQRuntimeManager({ createTransport: () => (child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['pipe', 'pipe', 'pipe'], shell: false })), requestTimeoutMs: 1000, stopTimeoutMs: 100 });
+  // Real process startup uses the same budget as the installed manager.
+  const runtime = new loaded.QQRuntimeManager({ createTransport: () =>
+    (child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      stdio: ['pipe', 'pipe', 'pipe'], shell: false,
+    })),
+  });
   t.after(() => runtime.stop());
   await runtime.begin({ ownerAction: true });
   assert.equal(runtime.status({ authenticatedDetail: true }).qr.dataUrl, QR);
