@@ -10,6 +10,10 @@ When enabled, momo listens for Chinese, Japanese and English in the same utteran
 
 The model can only pick from the proposed spellings. You keep the original transcript if the result is uncertain, the request fails, 850 ms pass, or you start speaking again. Turning off the microphone drops any pending segment. Type important numbers and names if you need an exact match.
 
+While the microphone is open, momo compares incoming speech with a short local buffer of her own playback to reduce false interruptions. Closing the microphone clears the buffer. Headphones can help in a noisy room or with loud speakers.
+
+Capitalization is handled locally. The optional correction step makes at most 12 extra calls per minute. If you run out of credit, hit a rate limit or time out, momo keeps the transcript and pauses further requests. Regular chat is unaffected.
+
 ## Connect a voice service
 
 Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key.
