@@ -250,3 +250,48 @@ def test_stale_group_decisions_never_start_or_accept_a_late_reply(monkeypatch, e
     monkeypatch.setattr(llm, "chat_completion", decide)
     assert not relevance.relevant(latest, still_allowed=allowed)
     assert calls == {"permission": [], "first_reply": [4], "recent_reply": [4, 1], "revoked": [4]}[expires_during]
+
+
+def test_name_and_verified_quote_read_history_only_on_explicit_request(monkeypatch):
+    reads = []
+    recent = relevance._recent
+    monkeypatch.setattr(relevance, "_recent", lambda row: reads.append(row["id"]) or recent(row))
+    answers = iter(["SKIP", "REPLY", "READ_RECENT", "REPLY"])
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **kw: {"content": next(answers)})
+    assert not relevance.relevant(incoming("@小林，momo 呢？"))
+    assert not relevance.relevant(incoming("momo 刚刚在忙。"))
+    assert relevance.relevant(incoming("那个地方在哪里？"), self_quote=True)
+    assert not reads
+    latest = incoming("momo，上一条是什么意思？")
+    assert relevance.relevant(latest)
+    assert reads == [latest["id"]]
+
+
+@pytest.mark.parametrize("mismatch", ["expired", "old_policy", "other_group", "other_self", "unconfirmed"])
+def test_other_peoples_chat_needs_no_inbox_scan_or_model(monkeypatch, mismatch):
+    first = incoming("Hi")
+    changes = {
+        "expired": {}, "old_policy": {"policyRevision": 3}, "other_group": {"peerId": "group:81"},
+        "other_self": {"selfId": "901"}, "unconfirmed": {"status": "unknown"},
+    }
+    command = accepted_for(first, "Hello", **changes[mismatch])
+    if mismatch == "expired":
+        with db.tx() as conn:
+            conn.execute("UPDATE outbox SET at='2001-01-01T00:00:00+00:00' WHERE command_id=?", (command,))
+    monkeypatch.setattr(relevance, "_recent", lambda *_: pytest.fail("unnecessary inbox read"))
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **kw: pytest.fail("irrelevant group chat"))
+    assert not relevance.relevant(incoming("一起去吃晚饭吧。"))
+
+
+def test_a_revoked_judgment_cannot_read_the_group_after_asking_for_context(monkeypatch):
+    incoming("A previous message")
+    calls = []
+
+    def decide(*args, **kwargs):
+        calls.append(True)
+        return {"content": "READ_RECENT"}
+
+    monkeypatch.setattr(llm, "chat_completion", decide)
+    monkeypatch.setattr(relevance, "_recent", lambda *_: pytest.fail("scope was revoked"))
+    assert not relevance.relevant(incoming("momo，前面说了什么？"), still_allowed=lambda: not calls)
+    assert len(calls) == 1
