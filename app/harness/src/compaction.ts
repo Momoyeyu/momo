@@ -163,6 +163,7 @@ export class ActiveCompaction {
     try {
       metric.tokens = measure();
       if (compactBy !== undefined) hard = metric.tokens - compactBy;
+      const pendingAtPreflight = this.hasCandidate && hostPreflight;
       if (this.candidate && this.publish(manager.buildContextEntries())) {
         metric.published = true;
         metric.tokens = measure();
@@ -216,7 +217,10 @@ export class ActiveCompaction {
         }
       }
       const urgent = emergency && metric.tokens > hard;
-      if (metric.tokens > soft || urgent)
+      // Once the host has reviewed a pending summary, let the foreground
+      // request establish its new catalog before paying for another one.
+      // A hard budget deficit still takes priority over that deferral.
+      if (urgent || (metric.tokens > soft && !pendingAtPreflight))
         this.start(manager.buildContextEntries(),metric.tokens,urgent);
       // After any real shrink, let the exact host projection recheck before
       // spending even a bounded wait on a different background candidate.

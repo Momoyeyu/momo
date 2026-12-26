@@ -784,7 +784,7 @@ for (const policy of ["unchanged", "withdrawn", "changed-after-preview"]) {
   test("the active catalog governs pending summaries: "+policy, async t=>{
     const {AgentSession} = await import("../dist/cli.mjs");
     const choices = [], events = [];
-    let actions = 0, previews = 0, posted = 0;
+    let actions = 0, previews = 0, posted = 0, summaries = 0;
     const params = {
       source:"meeting", eventMode:"dialogue", dialogueWire:2, requestBudgetGuard:true, compactionCatalog:true,
       scope:{runId:"catalog-test",audience:"owner",generation:1}, dbPath:":memory:",
@@ -818,7 +818,10 @@ for (const policy of ["unchanged", "withdrawn", "changed-after-preview"]) {
     session = new AgentSession(params,rpc,event=>events.push(event),new AbortController().signal);
     // Explicitly resolve the summarizer before the release receipt is sent,
     // independently of the test provider and event-loop load.
-    session.compact.options.summarize = async()=>"Verified the previous read.";
+    session.compact.options.summarize = async()=>{
+      summaries++;
+      return "Verified the previous read.";
+    };
     if (policy==="changed-after-preview") {
       assert.equal(await session.run(),"error");
       assert.match(events.findLast(e=>e.type==="message_end").message.errorMessage,/changed tool or model/);
@@ -833,5 +836,6 @@ for (const policy of ["unchanged", "withdrawn", "changed-after-preview"]) {
     }
     assert.equal(actions,3);
     assert.equal(previews,1);
+    assert.equal(summaries,1);
   });
 }
