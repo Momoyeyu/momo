@@ -14,17 +14,34 @@ SAMPLE_PIXEL_BUDGET = 96_000_000
 CODECS = {"h264", "hevc", "mpeg4", "av1", "vp9", "mjpeg"}
 
 
-@contextmanager
-def _track(data: bytes):
+def _open(data: bytes):
     if not 12 <= len(data) <= MAX_BYTES or data[4:8] != b"ftyp":
         raise ValueError("Expected an MP4 video")
+    return av.open(io.BytesIO(data), format="mp4", options={
+        "enable_drefs": "0", "use_absolute_path": "0", "protocol_whitelist": "pipe",
+    })
+
+
+def mp4_type(data: bytes) -> str | None:
+    """MP4 and M4A share a container. A cover image alone is not a video track."""
     try:
-        with av.open(io.BytesIO(data), format="mp4", options={
-            "enable_drefs": "0", "use_absolute_path": "0", "protocol_whitelist": "pipe",
-        }) as container:
-            stream = next(iter(container.streams.video), None)
-            if (stream is None or stream.disposition & av.stream.Disposition.attached_pic
-                    or stream.codec_context.name not in CODECS):
+        with _open(data) as container:
+            if any(not track.disposition & av.stream.Disposition.attached_pic for track in container.streams.video):
+                return "video/mp4"
+            if container.streams.audio:
+                return "audio/mp4"
+    except (av.FFmpegError, OSError, ValueError, OverflowError, ZeroDivisionError):
+        return None
+    return None
+
+
+@contextmanager
+def _track(data: bytes):
+    try:
+        with _open(data) as container:
+            stream = next((track for track in container.streams.video
+                           if not track.disposition & av.stream.Disposition.attached_pic), None)
+            if stream is None or stream.codec_context.name not in CODECS:
                 raise ValueError("Unsupported MP4 video track")
             width, height = stream.width, stream.height
             if min(width, height) < 1 or max(width, height) > 8192 or width * height > MAX_PIXELS:

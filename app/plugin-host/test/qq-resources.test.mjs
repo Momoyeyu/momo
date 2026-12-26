@@ -323,3 +323,37 @@ test('a pinned internal link cannot qualify a missing canonical target', async t
   await addPinnedLink(args, 'QQRuntime.app/Contents/Frameworks/QQNT.framework/Versions/Current', 'Missing');
   await rejects(args);
 });
+
+test('a large dependency is fully verified in bounded chunks and preserves manifest order', async t => {
+  const args = await fixture(t);
+  const entry = args.manifest.entries.find(e => e.path === roles.runtime);
+  const bytes = Buffer.alloc(3 * 1024 * 1024 + 37, 51);
+  const path = join(args.root, entry.path);
+  await writeFile(path, bytes);
+  entry.sha256 = digest(bytes);
+  const result = await qualify(args);
+  assert.deepEqual(
+    result.entries.map(v => v.path),
+    args.manifest.entries.map(v => v.path),
+  );
+  bytes[bytes.length - 1] ^= 1;
+  await writeFile(path, bytes);
+  await rejects(args);
+});
+
+test('a cancelled verification drains its open files without accepting partial results', async t => {
+  const args = await fixture(t);
+  const controller = new AbortController();
+  const probe = await open(join(args.root, roles.runtime));
+  const prototype = Object.getPrototypeOf(probe),
+    create = prototype.createReadStream;
+  await probe.close();
+  let streams = 0;
+  t.mock.method(prototype, 'createReadStream', function (...options) {
+    streams++;
+    controller.abort();
+    return create.apply(this, options);
+  });
+  await rejects({ ...args, signal: controller.signal });
+  assert.ok(streams > 0 && streams <= 4);
+});

@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
-import {AmbientAssets} from './ambientAssets';
+import {readFileSync} from "node:fs";
+import {AmbientAssets, tempo} from './ambientAssets';
 
 const clip = (mb: number) => ({length: mb * 1024 * 1024 / 8, numberOfChannels: 2} as AudioBuffer);
 const decode = vi.fn(async () => clip(16));
@@ -65,4 +66,15 @@ it('warms the current palette just once and drops its retired clips on switch', 
   await bank.load('glass-tap');
   expect(bank.get('warm-tap')).toBeUndefined();
   expect(bank.get('glass-tap-4')).toBeDefined();
+});
+
+it('publishes one ordered set of tempo, titles and recording durations', () => {
+  const data = JSON.parse(readFileSync(new URL('../../public/audio/manifest.json', import.meta.url), 'utf8'));
+  expect(Object.keys(tempo)).toEqual(Object.keys(data.music));
+  expect(data.album.map((track: {id: string}) => track.id)).toEqual(Object.keys(tempo));
+  for (const [id, bpm] of Object.entries(tempo)) {
+    const clip = data.music[id];
+    expect(clip.bpm).toBe(bpm);
+    expect(clip.frames).toBe(Math.round(clip.bars * clip.beatsPerBar * 60 * clip.sampleRate / bpm));
+  }
 });

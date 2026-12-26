@@ -33,8 +33,28 @@ def _uses_name(text, name):
     return bool(re.search(left + re.escape(name) + right, text, re.IGNORECASE))
 
 
+# One predicate for the cheap activity check and the full, authorized read.
+# The existing qq_group_sent_scope index covers account, self, peer and time.
+_SENT_SCOPE = """
+    o.status IN ('completed','delivered') AND json_extract(o.receipt,'$.deliveryStatus')='provider_accepted'
+    AND json_extract(o.payload,'$.pluginId')='momo-qq' AND json_extract(o.payload,'$.accountId')=:account
+    AND json_extract(o.payload,'$.selfId')=:self AND json_extract(o.payload,'$.peerId')=:peer
+    AND json_extract(o.payload,'$.policyRevision')=:revision AND o.at<=:now
+    AND o.at>=strftime('%Y-%m-%dT%H:%M:%S',:now,'-10 minutes')
+    AND ((json_extract(o.payload,'$.method')='channels.send' AND json_extract(o.payload,'$.segment.generation')=:generation)
+      OR (json_extract(o.payload,'$.method')='channels.action' AND json_extract(o.payload,'$.action') IN ('message.send','group.send')
+          AND EXISTS (SELECT 1 FROM runs WHERE id=o.run_id AND generation=:generation)))
+"""
+
+
+def _scope(row):
+    return {"account": row["account_id"], "self": row["self_id"], "peer": row["peer_id"],
+            "audience": row["audience"], "revision": int(row["policy_revision"]), "seq": row["seq"],
+            "now": row["at"], "generation": checkpoint.generation()}
+
+
 def _recent(row):
-    return db.query("""
+    return db.query(f"""
         WITH prior AS (
             SELECT seq, run_id, at, sender_id, qq_metadata, substr(coalesce(display_text,text),1,320) AS body
             FROM inbox WHERE source='qq' AND account_id=:account AND self_id=:self AND peer_id=:peer
@@ -53,19 +73,10 @@ def _recent(row):
                    substr(coalesce(json_extract(o.payload,'$.segment.text'),json_extract(o.payload,'$.displayText')),1,320),
                    json_extract(o.receipt,'$.externalMessageId'), json_extract(o.receipt,'$.externalMessageSequence')
             FROM outbox o LEFT JOIN prior p ON o.run_id=p.run_id
-            WHERE o.status IN ('completed','delivered') AND json_extract(o.receipt,'$.deliveryStatus')='provider_accepted'
-              AND json_extract(o.payload,'$.pluginId')='momo-qq' AND json_extract(o.payload,'$.accountId')=:account
-              AND json_extract(o.payload,'$.selfId')=:self AND json_extract(o.payload,'$.peerId')=:peer
-              AND json_extract(o.payload,'$.policyRevision')=:revision AND o.at<=:now
-              AND o.at>=strftime('%Y-%m-%dT%H:%M:%S',:now,'-10 minutes')
-              AND ((json_extract(o.payload,'$.method')='channels.send' AND json_extract(o.payload,'$.segment.generation')=:generation)
-                OR (json_extract(o.payload,'$.method')='channels.action' AND json_extract(o.payload,'$.action') IN ('message.send','group.send')
-                    AND EXISTS (SELECT 1 FROM runs WHERE id=o.run_id AND generation=:generation)))
+            WHERE {_SENT_SCOPE}
         ) SELECT *, datetime(at)>=datetime(:now,'-90 seconds') AS just_spoken
           FROM dialogue WHERE length(body)>0 AND at<=:now ORDER BY at DESC LIMIT 12
-    """, {"account": row["account_id"], "self": row["self_id"], "peer": row["peer_id"],
-          "audience": row["audience"], "revision": int(row["policy_revision"]), "seq": row["seq"],
-          "now": row["at"], "generation": checkpoint.generation()})
+    """, _scope(row))
 
 
 def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: True):
@@ -87,19 +98,23 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
         if (account.get("accountId"), account.get("expectedSelfId")) == (row["account_id"], row["self_id"]):
             self_nickname, _ = qq_names.cache.resolve(account, [])
     names = list(dict.fromkeys(name for name in ("momo", self_nickname) if name))
-    prior = _recent(row)
     normalized = unicodedata.normalize("NFKC", text)
     # Some older QQ bridges flattened @mentions into text. A leading address to
     # a different participant is stronger evidence than momo's name later on.
     addressed = re.match(r"@([^\s,，:：!?！？]+)(?:\s|[,，:：!?！？]|$)", normalized)
     if addressed and not any(addressed[1].casefold() == name.casefold() for name in names):
         return False
-    # Another member can join immediately after momo speaks. Limit that open
-    # invitation to two utterances and 90 seconds; the judge still decides who is addressed.
-    if not (self_quote or any(_uses_name(normalized, name) for name in names)
-            or any(item["addressee"] == row["sender_id"] for item in prior)
-            or any(item["speaker"] is None and item["just_spoken"] for item in prior[:2])):
-        return False
+    prior = None
+    if not self_quote and not any(_uses_name(normalized, name) for name in names):
+        # No invitation by name or quote. Without a recent confirmed post
+        # from this account, nobody can be following up on what momo said.
+        if not db.query(f"SELECT 1 FROM outbox o WHERE {_SENT_SCOPE} LIMIT 1", _scope(row)):
+            return False
+        prior = _recent(row)
+        # An addressee can follow up. Others have two utterances and 90 seconds.
+        if not (any(item["addressee"] == row["sender_id"] for item in prior)
+                or any(item["speaker"] is None and item["just_spoken"] for item in prior[:2])):
+            return False
 
     # Keep participant identity stable inside this decision without disclosing account numbers or private remarks.
     speakers = {None: "momo"}
@@ -117,18 +132,27 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
     deadline = time.monotonic() + 4
 
     def decision():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not still_allowed():
+        if not still_allowed():
             return "SKIP"
         messages = [{"role": "system", "content": SYSTEM},
                     {"role": "user", "content": json.dumps(content, ensure_ascii=False)}]
+        # Scope checks and optional history share the same decision window.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return "SKIP"
         result = llm.chat_completion(cfg, messages, skip_reasoning=True, timeout=remaining)
         answer = result.get("content")
         return answer.strip() if isinstance(answer, str) and not result.get("tool_calls") else "SKIP"
 
     try:
         answer = decision()
-        if answer == "READ_RECENT" and prior:
+        if answer == "READ_RECENT":
+            if prior is None:
+                if time.monotonic() >= deadline or not still_allowed():
+                    return False
+                prior = _recent(row)
+            if not prior:
+                return False
             content["recent"] = [utterance(item["speaker"], item["name"], item["body"]) for item in reversed(prior)]
             if self_quote:
                 for item in prior:
@@ -139,6 +163,6 @@ def relevant(row, *, self_quote=False, self_nickname="", still_allowed=lambda: T
                         content["quotedMomoText"] = item["body"]
                         break
             answer = decision()
-        return answer == "REPLY"
+        return answer == "REPLY" and still_allowed() and time.monotonic() < deadline
     except llm.LlmError:
         return False

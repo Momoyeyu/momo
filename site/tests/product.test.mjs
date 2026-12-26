@@ -71,9 +71,18 @@ test('three complete locale dictionaries keep the same product structure', () =>
 })
 
 
-test('the soundtrack stages all eight desktop OST tracks byte for byte', () => {
+test('the soundtrack stages the complete album with matching names, order and run times', () => {
   prepareSoundtrack()
-  assert.equal(soundtrackTracks.length, 8)
+  assert.equal(soundtrackTracks.length, 12)
+  assert.deepEqual(soundtrackTracks.slice(-4).map(row => row[0]), ['early', 'window', 'summer', 'lamp'])
+  const manifest = JSON.parse(readFileSync(new URL('../../app/frontend/public/audio/manifest.json', import.meta.url)))
+  assert.deepEqual(soundtrackTracks.map(row => row[0]), Object.keys(manifest.music))
+  for (const [id, zh, en, ja, time] of soundtrackTracks) {
+    const loop = manifest.music[id]
+    assert.deepEqual([zh, en, ja], [loop.title, loop.titleEn, loop.titleJa])
+    const [m, s] = time.split(':').map(Number)
+    assert.equal(m * 60 + s, Math.floor(loop.ostSeconds))
+  }
   for (const [id] of soundtrackTracks) {
     const name = `${id}-ost.mp3`
     const file = readFileSync(new URL(`../docs/public/soundtrack/${name}`, import.meta.url))

@@ -608,6 +608,138 @@
         "input_tp": -6.47
       },
       "ostSeconds": 164.0
+    },
+    "early": {
+      "file": "early.flac",
+      "title": "抢半拍",
+      "titleEn": "Half a Beat Early",
+      "titleJa": "半拍フライング",
+      "bpm": 112,
+      "key": "F major",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 3291429,
+      "loopStart": 0,
+      "loopEnd": 3291429,
+      "peak": 0.505096,
+      "rms": 0.064033,
+      "seam": 0.0051575,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "c1c52296766800358146d1365cdbe8a5ca78bf9ee0f890e518ca6b8bbf652abe",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -5.93
+      },
+      "ostSeconds": 106.85714583333333
+    },
+    "window": {
+      "file": "window.flac",
+      "title": "窗边第二把椅子",
+      "titleEn": "A Second Chair",
+      "titleJa": "窓辺に椅子をもう一つ",
+      "bpm": 82,
+      "key": "A major",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 4495610,
+      "loopStart": 0,
+      "loopEnd": 4495610,
+      "peak": 0.482452,
+      "rms": 0.063972,
+      "seam": 0.0006104,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "660ec3b42335ad358ab6f34232e483b3c98622df6d2c57f4dd26ee1204cec6f8",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -6.33
+      },
+      "ostSeconds": 144.4878125
+    },
+    "summer": {
+      "file": "summer.flac",
+      "title": "借来的夏天",
+      "titleEn": "Borrowed Summer",
+      "titleJa": "借りものの夏",
+      "bpm": 102,
+      "key": "C major",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 3614118,
+      "loopStart": 0,
+      "loopEnd": 3614118,
+      "peak": 0.456787,
+      "rms": 0.062484,
+      "seam": 0.0022278,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "cc4f5282b12d1df1a6f3d26b27431d7fe89bf721e083aaa641672ec65872e0b3",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -6.8
+      },
+      "ostSeconds": 116.94116666666666
+    },
+    "lamp": {
+      "file": "lamp.flac",
+      "title": "灯还留着",
+      "titleEn": "One Light Left On",
+      "titleJa": "灯りはそのまま",
+      "bpm": 63,
+      "key": "E minor",
+      "bars": 32,
+      "beatsPerBar": 4,
+      "sampleRate": 48000,
+      "frames": 5851429,
+      "loopStart": 0,
+      "loopEnd": 5851429,
+      "peak": 0.478729,
+      "rms": 0.064119,
+      "seam": 0.0018311,
+      "switchBars": [
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28
+      ],
+      "sha256": "e2304e6e6e87b94907ad8a34af6cff1d9aeda7c32776e97b6c6af4a552e206d6",
+      "loudness": {
+        "input_i": -21.7,
+        "input_tp": -6.4
+      },
+      "ostSeconds": 186.85714583333333
     }
   },
   "album": [
@@ -657,7 +789,7 @@
           "bars": 8
         }
       ],
-      "sha256": "fb66a800dc48d4141d79566e406b016d661ccc072ee5a9f3c5709959330d77ba",
+      "sha256": "d525a0f345070dd31dee66b3f037d05398cb6cc163d321aad1171aed2b043dbf",
       "qc": {
         "seconds": 155.578937,
         "peak": 0.602642,
@@ -713,7 +845,7 @@
           "bars": 8
         }
       ],
-      "sha256": "91d3c414010ca77489bce724fbcc5204b9153f12366c3265e43664033ee6b323",
+      "sha256": "657b78627c14e9f0cdf872bd06cae8d5cb48173c0c346c3293d1b4b236b51640",
       "qc": {
         "seconds": 155.578937,
         "peak": 0.59347,
@@ -769,7 +901,7 @@
           "bars": 8
         }
       ],
-      "sha256": "d3ce812d17c56fe196ccc19fc3a0d61ec9d408a2b8ec1fed09d0f58c8bc863fc",
+      "sha256": "a74ebd8f5ddd0bf390a91b29429f82013470cbfa3d70e76c34cadf9f4e13e2f3",
       "qc": {
         "seconds": 141.142854,
         "peak": 0.652667,
@@ -825,7 +957,7 @@
           "bars": 8
         }
       ],
-      "sha256": "c3f9ced28a7f6004318a5c714be44fb5e4aabb88ca223228ca4ad3e29b6f1d32",
+      "sha256": "04e7bf01f1e9ae8957d10a69c5713bc90bba2bf98d026c071aff32b3639dba7e",
       "qc": {
         "seconds": 184.0,
         "peak": 0.648238,
@@ -881,7 +1013,7 @@
           "bars": 8
         }
       ],
-      "sha256": "978e81eb46209d3ccee310f9d65ab257853ceaa3d05746bc5b23ee7ae0c1c5f6",
+      "sha256": "4067aca3fbbbad779520b50427fac99c08d0cab2511b5bc15327ac98ca2ea6da",
       "qc": {
         "seconds": 124.0,
         "peak": 0.567147,
@@ -937,7 +1069,7 @@
           "bars": 8
         }
       ],
-      "sha256": "3f247a1e75cb225c4b2def433c87d650dc272bc1f9c37b88e57db811a442fb27",
+      "sha256": "b16c8029b138a52886715c2dc23a3ec37fd0cdc598a3dd1b217ed00d22a587a4",
       "qc": {
         "seconds": 173.411771,
         "peak": 0.562569,
@@ -993,7 +1125,7 @@
           "bars": 8
         }
       ],
-      "sha256": "23a14c81cb9e1e8b10a4694329ea66ed19c1a2775dcc8407d7394a860e6f10f5",
+      "sha256": "5ce04586f73fc8b80888ab2918126820c153b20ef9108736fd0be73641e515d5",
       "qc": {
         "seconds": 134.909083,
         "peak": 0.64919,
@@ -1049,7 +1181,7 @@
           "bars": 8
         }
       ],
-      "sha256": "e1c5732e318ea18d99576daaa9cf58b27fe661657bdce3415c38e8e7b75fea4c",
+      "sha256": "929fddc0a5422f155771cd1ac378c5e1bc2c89c37bc03cecd61dfeb2d87879f1",
       "qc": {
         "seconds": 164.0,
         "peak": 0.571294,
@@ -1057,6 +1189,230 @@
         "integratedLUFS": -19.58,
         "truePeak": -4.86,
         "monoLossDB": -0.443
+      }
+    },
+    {
+      "number": 9,
+      "id": "early",
+      "title": "抢半拍",
+      "titleEn": "Half a Beat Early",
+      "titleJa": "半拍フライング",
+      "seconds": 106.85714583333333,
+      "file": "early-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "knuckles on the desk",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "you go first",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "no, you",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "shared punch line",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "walk to the window",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "both at once",
+          "startBar": 36,
+          "bars": 8
+        },
+        {
+          "section": "after you",
+          "startBar": 44,
+          "bars": 4
+        }
+      ],
+      "sha256": "a5962b242862c4be73f37ee1baacf6ab2520aef56c2138a3d49ffaccd01f1f66",
+      "qc": {
+        "seconds": 106.857146,
+        "peak": 0.613515,
+        "rms": 0.079821,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.24,
+        "monoLossDB": -0.588
+      }
+    },
+    {
+      "number": 10,
+      "id": "window",
+      "title": "窗边第二把椅子",
+      "titleEn": "A Second Chair",
+      "titleJa": "窓辺に椅子をもう一つ",
+      "seconds": 144.4878125,
+      "file": "window-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "one chair",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "where we stopped",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "a place for you",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "the long way round",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "the shadow on the wall",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "two chairs",
+          "startBar": 36,
+          "bars": 8
+        },
+        {
+          "section": "your coat",
+          "startBar": 44,
+          "bars": 4
+        }
+      ],
+      "sha256": "35ec20586a2f52cb998778b8b6da1194453988d523ef83e9b8f7d74191aba729",
+      "qc": {
+        "seconds": 144.487812,
+        "peak": 0.692419,
+        "rms": 0.077784,
+        "integratedLUFS": -19.75,
+        "truePeak": -3.19,
+        "monoLossDB": -1.038
+      }
+    },
+    {
+      "number": 11,
+      "id": "summer",
+      "title": "借来的夏天",
+      "titleEn": "Borrowed Summer",
+      "titleJa": "借りものの夏",
+      "seconds": 116.94116666666666,
+      "file": "summer-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "bicycle stand",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "an invitation",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "two wheels",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "down the other side",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "salt on the rail",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "ride home",
+          "startBar": 36,
+          "bars": 8
+        },
+        {
+          "section": "footprints",
+          "startBar": 44,
+          "bars": 4
+        }
+      ],
+      "sha256": "03bf5cc3875c73b5a1d0a440fbe54e2f80bb2a2254e48975ade9ff4dd90ed34e",
+      "qc": {
+        "seconds": 116.941167,
+        "peak": 0.598102,
+        "rms": 0.078618,
+        "integratedLUFS": -19.58,
+        "truePeak": -4.46,
+        "monoLossDB": -0.69
+      }
+    },
+    {
+      "number": 12,
+      "id": "lamp",
+      "title": "灯还留着",
+      "titleEn": "One Light Left On",
+      "titleJa": "灯りはそのまま",
+      "seconds": 186.85714583333333,
+      "file": "lamp-ost.mp3",
+      "format": "MP3 224 kbps / 48 kHz",
+      "sections": [
+        {
+          "section": "keep a light on",
+          "startBar": 0,
+          "bars": 4
+        },
+        {
+          "section": "a small question",
+          "startBar": 4,
+          "bars": 8
+        },
+        {
+          "section": "room tone",
+          "startBar": 12,
+          "bars": 8
+        },
+        {
+          "section": "the whole answer",
+          "startBar": 20,
+          "bars": 8
+        },
+        {
+          "section": "before sleep",
+          "startBar": 28,
+          "bars": 8
+        },
+        {
+          "section": "still awake",
+          "startBar": 36,
+          "bars": 8
+        },
+        {
+          "section": "good night",
+          "startBar": 44,
+          "bars": 4
+        }
+      ],
+      "sha256": "11b5b88dca1bc80b0b0136829085f5b5c4dbe95a3cb9f990f8dbff37395b628d",
+      "qc": {
+        "seconds": 186.857146,
+        "peak": 0.670261,
+        "rms": 0.080125,
+        "integratedLUFS": -19.58,
+        "truePeak": -3.47,
+        "monoLossDB": -0.737
       }
     }
   ]

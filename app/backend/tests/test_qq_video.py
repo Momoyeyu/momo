@@ -174,3 +174,26 @@ def test_video_audio_is_only_transcribed_on_demand_and_never_replaces_the_origin
     row = inspect(clip.getvalue(), "3")
     assert row["audioStatus"] == "unavailable" and row["sampleSeconds"]
     assert "transcript" not in row
+
+
+def test_a_new_read_recognizes_video_in_a_legacy_generic_attachment_without_duplication():
+    from app.services import qq_video, social_media
+    from app.services.social import social
+    from conftest import configured_native_social
+    import base64
+
+    configured_native_social(social)
+    video = make_clip()
+    raw = base64.b64encode(video).decode()
+    source = ["20002", "17", "2"]
+    grant = dict(social_media.binding(), peerId=source[0], params={"messageId": source[1], "elementId": source[2]})
+    cached = social_media.store("海边.mp4", "application/octet-stream", video, audience="friend", source_ref=source)
+    update = social_media.store_result({"name": "海边.mp4", "mime": "application/octet-stream", "dataBase64": raw},
+                                       audience="friend", expected=grant)
+    assert update["mediaId"] == cached["mediaId"] and update["mime"] == "video/mp4"
+    assert update["sampleSeconds"] and update["audioStatus"] == "no_track"
+    payload = social_media.payload(cached["mediaId"], audience="friend", expected=grant)
+    assert payload["mime"] == "video/mp4" and payload["dataBase64"] == raw
+    assert qq_video.pack_video(payload)["type"] == "video"
+    assert len(list(social_media._root().glob("*.bin"))) == 1
+    assert not social_media.listing()

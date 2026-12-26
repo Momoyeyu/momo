@@ -431,3 +431,59 @@ def test_profile_swap_with_the_same_host_withdraws_the_original_login(boot_core)
     assert not worker.is_alive()
     assert configured(host) == []
     assert core.mode == "paused"
+
+
+def test_cold_restore_rechecks_timeouts_without_starting_a_second_login(boot_core):
+    from app.core.plugin_host import HostError
+
+    core, store = boot_core
+    host = core.host
+    dispatch = host.request
+    before = store._path().read_bytes()
+    reads = iter([
+        native_status(), None, native_status("preparing", attempt=ATTEMPT, revision=1),
+        native_status("verifying", attempt=ATTEMPT, revision=1),
+        native_status("connected", attempt=ATTEMPT, revision=1, identity="10001"),
+        native_status("connected", attempt=ATTEMPT, revision=1, identity="10001"),
+    ])
+
+    def slow_once(method, params=None, timeout=None):
+        if method == "qq.runtime.restore":
+            host.calls.append((method, params, timeout))
+            raise HostError("Plugin host timed out")
+        if method == "qq.runtime.status":
+            host.calls.append((method, params, timeout))
+            host.native = next(reads, host.native)
+            if host.native is None:
+                raise HostError("Plugin host timed out")
+            return host.native
+        return dispatch(method, params, timeout)
+
+    host.request = slow_once
+    core.enter("player")
+    joined(core)
+    assert len(configured(host)) == 1
+    assert sum(method == "qq.runtime.restore" for method, *_ in host.calls) == 1
+    assert not any(method == "qq.runtime.begin" for method, *_ in host.calls)
+    assert store._path().read_bytes() == before
+
+
+def test_timed_out_status_is_bounded_and_cannot_restart_login(boot_core):
+    from app.core.plugin_host import HostError
+
+    core, _ = boot_core
+    host = core.host
+    dispatch = host.request
+
+    def unavailable(method, params=None, timeout=None):
+        if method == "qq.runtime.status":
+            host.calls.append((method, params, timeout))
+            raise HostError("Plugin host timed out")
+        return dispatch(method, params, timeout)
+
+    host.request = unavailable
+    core.enter("player")
+    joined(core)
+    assert 1 < sum(method == "qq.runtime.status" for method, *_ in host.calls) < 60
+    assert not any(method in {"qq.runtime.restore", "qq.runtime.begin"} for method, *_ in host.calls)
+    assert not configured(host)

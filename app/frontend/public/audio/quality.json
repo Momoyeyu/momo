@@ -94,5 +94,53 @@
     "seam": 0.0005188,
     "localDerivativeLimit": 0.037745,
     "threeLoopBoundaryCheck": true
+  },
+  "early": {
+    "seconds": 68.571438,
+    "peak": 0.505096,
+    "rms": 0.064033,
+    "integratedLUFS": -21.7,
+    "truePeak": -5.93,
+    "monoLossDB": -0.568,
+    "stemsReconstructMaster": true,
+    "seam": 0.0051575,
+    "localDerivativeLimit": 0.0225662,
+    "threeLoopBoundaryCheck": true
+  },
+  "window": {
+    "seconds": 93.658542,
+    "peak": 0.482452,
+    "rms": 0.063972,
+    "integratedLUFS": -21.7,
+    "truePeak": -6.33,
+    "monoLossDB": -1.034,
+    "stemsReconstructMaster": true,
+    "seam": 0.0006104,
+    "localDerivativeLimit": 0.0287074,
+    "threeLoopBoundaryCheck": true
+  },
+  "summer": {
+    "seconds": 75.294125,
+    "peak": 0.456787,
+    "rms": 0.062484,
+    "integratedLUFS": -21.7,
+    "truePeak": -6.8,
+    "monoLossDB": -0.739,
+    "stemsReconstructMaster": true,
+    "seam": 0.0022278,
+    "localDerivativeLimit": 0.0187733,
+    "threeLoopBoundaryCheck": true
+  },
+  "lamp": {
+    "seconds": 121.904771,
+    "peak": 0.478729,
+    "rms": 0.064119,
+    "integratedLUFS": -21.7,
+    "truePeak": -6.4,
+    "monoLossDB": -0.833,
+    "stemsReconstructMaster": true,
+    "seam": 0.0018311,
+    "localDerivativeLimit": 0.0292232,
+    "threeLoopBoundaryCheck": true
   }
 }

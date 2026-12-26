@@ -5,7 +5,7 @@ import { copy, localePath } from './theme/product-copy.mjs'
 import { helpLinks, pageLocale, pagePath } from './theme/product-content.mjs'
 import { prepareSoundtrack } from '../../scripts/prepare-soundtrack.mjs'
 prepareHelp()
-prepareSoundtrack()
+const soundtrackTracks = prepareSoundtrack()
 const origin = 'https://momoyeyu.github.io/momo'
 export default defineConfig({
   vite: { server: { fs: { allow: [
@@ -13,6 +13,7 @@ export default defineConfig({
     fileURLToPath(new URL('../../../app/frontend/src/art',import.meta.url)),
     fileURLToPath(new URL('../../../app/frontend/public/stage',import.meta.url)),
   ] } } },
+  themeConfig: { soundtrackTracks },
   title: copy.zh.title,
   description: copy.zh.description,
   scrollOffset: 0, // Our header scrolls with the page; the default theme’s fixed-header offset does not apply.

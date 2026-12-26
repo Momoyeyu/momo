@@ -95,13 +95,28 @@ test("startup diagnostics identify missing dependencies without leaking stderr",
   });
 });
 
-test("an unexpected exit never respawns on a renderer retry", async () => {
-  const backend = fixture("dies");
-  await backend.start();
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  await assert.rejects(backend.start(), /restart/);
-  assert.equal(backend.pid, undefined);
-});
+test(
+  "an unexpected exit never respawns on a renderer retry",
+  { timeout: 5000 },
+  async (t) => {
+    const spawn = t.mock.method(childProcess, "spawn");
+    let notifyFailure!: () => void;
+    const failure = new Promise<void>((resolve) => {
+      notifyFailure = resolve;
+    });
+    const backend = fixture("dies", undefined, notifyFailure);
+    try {
+      await backend.start();
+      await failure;
+      await backend.stop();
+      await assert.rejects(backend.start(), /restart/);
+      assert.equal(backend.pid, undefined);
+      assert.equal(spawn.mock.callCount(), 1);
+    } finally {
+      await backend.stop();
+    }
+  },
+);
 
 test("quit during startup cannot accept late readiness or accidentally restart", async () => {
   const messages: unknown[] = [];

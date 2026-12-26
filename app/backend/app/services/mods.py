@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from urllib.parse import quote
 
@@ -357,6 +358,43 @@ def asset(ident, path, version=None):
         raise KeyError(path)
 
 
+_DOWNLOAD_SECONDS = 60
+
+
+def _interrupted_download(error: httpx.HTTPError) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        return (error.response.status_code in (408, 500, 502, 503, 504)
+                and "Retry-After" not in error.response.headers)
+    return isinstance(error, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
+
+
+def _download_release(url, bundle):
+    """Retry the public GET once. Never replay verification or installation."""
+    deadline = time.monotonic() + _DOWNLOAD_SECONDS
+    for attempt in range(2):
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise httpx.ReadTimeout("Download timed out")
+            timeout = httpx.Timeout(remaining, connect=min(10, remaining), read=min(20, remaining))
+            with httpx.stream("GET", url, follow_redirects=True, timeout=timeout) as response:
+                response.raise_for_status()
+                for chunk in response.iter_bytes(64 * 1024):
+                    if time.monotonic() >= deadline:
+                        raise httpx.ReadTimeout("Download timed out")
+                    if bundle.tell() + len(chunk) > mod_bundle.MAX_BUNDLE:
+                        raise ValueError("Official release exceeds size limit")
+                    bundle.write(chunk)
+            bundle.seek(0)
+            return
+        except httpx.HTTPError as error:
+            if attempt or not _interrupted_download(error) or time.monotonic() + 1 >= deadline:
+                raise ModRuntimeError("Official release download failed. Retry or import the signed package locally.") from error
+            bundle.seek(0)
+            bundle.truncate()
+            time.sleep(0.35)
+
+
 def install_official(ident):
     listing = next((row for row in official_catalog() if row["id"] == ident), None)
     if listing is None:
@@ -366,13 +404,5 @@ def install_official(ident):
     version = listing["version"]
     url = f"https://github.com/Momoyeyu/momo-plugin/releases/download/v{version}/{ident}-{version}.momomod"
     with tempfile.TemporaryFile() as bundle:
-        try:
-            with httpx.stream("GET", url, follow_redirects=True, timeout=60) as response:
-                response.raise_for_status()
-                for chunk in response.iter_bytes(1024 * 1024):
-                    if bundle.tell() + len(chunk) > mod_bundle.MAX_BUNDLE:
-                        raise ValueError("Official release exceeds size limit")
-                    bundle.write(chunk)
-        except httpx.HTTPError as error:
-            raise ModRuntimeError("Official release download failed. Retry or import the signed package locally.") from error
+        _download_release(url, bundle)
         return install(bundle, expected_release=(ident, version))

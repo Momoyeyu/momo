@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Button as UiButton } from '@momoyeyu/momo-ui/vue'
-import { withBase } from 'vitepress'
+import { useData, withBase } from 'vitepress'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { soundtrackTracks } from '../../../scripts/soundtrack-tracks.mjs'
 import { copy } from './product-copy.mjs'
 import SoundtrackDisc from './SoundtrackDisc.vue'
 
+const { theme } = useData<{ soundtrackTracks: string[][] }>()
+const soundtrackTracks = theme.value.soundtrackTracks
 const labels = {
   zh: { play: '播放', pause: '暂停', seek: '播放进度', mute: '静音', unmute: '取消静音', volume: '音量' },
   en: {
@@ -336,7 +337,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 2rem minmax(0, 1fr) 1.25rem 3.25rem;
   gap: clamp(0.4rem, 1vw, 1rem);
   align-items: center;
-  min-height: clamp(3.125rem, 4.6vw, 4rem);
+  min-height: clamp(2.75rem, 3.55vw, 3.375rem);
   padding: 0.625rem clamp(0.5rem, 1.25vw, 1.25rem);
   font-size: clamp(0.875rem, 1.15vw, 1rem);
   text-align: start;

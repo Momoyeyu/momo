@@ -38,6 +38,14 @@ MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo node desktop/test/nativ
 
 测试创建并删除自己的临时资料，在测试进程中临时开启回环调试端口。可在命令最后传入存放签名模组的目录。脚本从应用内目录取得当前版本，使用 `momo.qq-<版本>.momomod` 与 `momo.minecraft-<版本>.momomod`，核验安装、启用和卸载。测试不发送真实聊天消息，也不进入玩家存档。独立的[浏览器回归](../../app/frontend/e2e/README.md)覆盖 Web 入口。
 
+验证尚未进入目录的候选包时，显式指定对应的版本号。未指定的模组继续用应用内目录版本。脚本核对签名包导入和启用后的版本，用临时资料检查 QQ 默认权限、联系人与群名单以及仅限提及的设置。实际版本记在 `app/target/native-smoke/result.json` 的 `testedMods` 中。
+
+```sh
+MOMO_E2E_APP=/absolute/path/momo.app/Contents/MacOS/momo \
+  MOMO_E2E_QQ_VERSION=1.1.16 MOMO_E2E_MINECRAFT_VERSION=1.0.3 \
+  node desktop/test/native-smoke.mjs /absolute/path/to/signed-mods
+```
+
 安装前检查签名身份、数据库完整性、已确认的消息数量和形象备份。运行中的游戏活动和发送中的外部命令须先结束。发布版的 Developer ID、公证和其他平台验收另行记录。
 
 ## 升级与回退

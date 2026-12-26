@@ -245,9 +245,15 @@ test('a stale tool binding cannot execute against a replacement account configur
 });
 
 test('a dispatched MCP timeout blocks new execution until its outcome is reconciled', async t => {
-  const { req, permit, host } = await setup(t);
-  const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 1000 };
-  await req('plugins.configure', { plugins: [config] });
+  // Limit only the deliberately stalled call. Starting the SDK and the
+  // successful call after reconciliation use the application's normal budgets.
+  const { req, permit, host } = await setup(t, { heartbeatMs: 12000 });
+  const config = {
+    id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))],
+    connectTimeoutMs: 8000, timeoutMs: 30000,
+  };
+  await req('plugins.configure', { plugins: [{ ...config, timeoutMs: 30 }] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
   await assert.rejects(req('plugins.callTool', { name: 'echo__slow', permit: original }), { code: 'MCP_CALL' });
@@ -360,4 +366,43 @@ test('MCP refuses ambiguous routes before issuing a command',async t=>{
   await assert.rejects(req('plugins.callTool',{name:'a__b__c',permit:permit()}),{code:'TOOL_UNAVAILABLE'});
   assert.deepEqual(calls,[]);
   assert.equal(host.commands.size,0);
+});
+
+test('a queued heartbeat cannot revive an expired grant before the timer gets a turn',async t=>{
+  let now=1000;
+  const {host,req,events}=await setup(t,{now:()=>now,heartbeatMs:300});
+  now=1400;
+  // The utility may wake up with the message already in its port queue.
+  await assert.rejects(req('heartbeat',{activityEpoch:1}),{code:'STALE_EPOCH'});
+  assert.equal(host.paused,true);
+  await wait(125);
+  const stops=events.filter(e=>e.event==='host.paused');
+  assert.equal(stops.length,1);
+  assert.equal(stops[0].data.activityEpoch,1);
+  await req('heartbeat',{activityEpoch:host.epoch});
+  assert.equal(host.paused,true);
+});
+
+
+test('a fresh grant waits for the expired owner to finish stopping', async t=>{
+  let now=1000;
+  const {host,req,events}=await setup(t,{now:()=>now,heartbeatMs:300});
+  let finish;
+  const stopped=new Promise(resolve=>{finish=resolve});
+  const stopAll=host.stopAll.bind(host);
+  host.stopAll=async reason=>{
+    if(reason==='heartbeat_expired')await stopped;
+    return stopAll(reason);
+  };
+  now+=350;
+  host.expireHeartbeat();
+  const revoked=req('revoke',{activityEpoch:3,reason:'new_meeting'});
+  try {
+    await assert.rejects(req('grant',{activityEpoch:3}),{code:'PAUSED'});
+    assert.equal(host.paused,true);
+  } finally {finish();}
+  assert.equal((await revoked).stopped,true);
+  await req('grant',{activityEpoch:3});
+  assert.equal(host.paused,false);
+  assert.equal(events.filter(event=>event.event==='host.paused').length,1);
 });

@@ -6,6 +6,7 @@ on:
     paths:
       - 'site/**'
       - 'app/frontend/public/audio/*-ost.mp3'
+      - 'app/frontend/public/audio/manifest.json'
       - 'app/frontend/src/art/**'
       - 'app/frontend/public/stage/**'
       - 'docs/**'

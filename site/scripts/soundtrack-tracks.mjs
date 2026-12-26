@@ -1,10 +1,17 @@
-export const soundtrackTracks = [
-  ['title', '待机心跳', 'Standby Heart', '待機の鼓動', '2:35'],
-  ['connection', '初次连接', 'First Connection', '初めての接続', '2:35'],
-  ['daily', '同频日常', 'In Phase', '同じ波長の日々', '2:21'],
-  ['night', '夜间微光', 'Afterglow', '夜の残光', '3:04'],
-  ['uplift', '小小跃迁', 'Quantum Hop', '小さな跳躍', '2:04'],
-  ['comfort', '留在这里', 'Stay Here', 'ここにいて', '2:53'],
-  ['morning', '窗台来信', 'Letters at Dawn', '窓辺の手紙', '2:14'],
-  ['evening', '末班电车', 'Last Tram Home', '終電の帰り道', '2:44'],
-]
+import { readFileSync } from 'node:fs'
+
+// Build-time only. Do not ship production notes, hashes or the SFX bank to the page.
+const source = new URL('../../app/frontend/public/audio/manifest.json', import.meta.url)
+const { album, music } = JSON.parse(readFileSync(source, 'utf8'))
+const seen = new Set()
+
+export const soundtrackTracks = album.map((track, index) => {
+  const { id, number, title, titleEn, titleJa, seconds, file } = track
+  if (!/^[a-z][a-z0-9-]*$/.test(id) || seen.has(id) || number !== index + 1 ||
+      !Object.hasOwn(music, id) || file !== id + '-ost.mp3' || !Number.isFinite(seconds) || seconds <= 0 ||
+      ![title, titleEn, titleJa].every(value => typeof value === 'string' && value.trim()))
+    throw Error('Invalid soundtrack entry at position ' + (index + 1))
+  seen.add(id)
+  return [id, title, titleEn, titleJa, Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')]
+})
+if (seen.size !== Object.keys(music).length || !seen.size) throw Error('Incomplete soundtrack')
