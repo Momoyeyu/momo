@@ -119,6 +119,30 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 .desktop-pet-controls .tb{app-region:no-drag;-webkit-app-region:no-drag}
 .desktop-pet-controls .is-active{color:var(--accent);background:rgba(231,190,119,.1)}
 .desktop-pet-drag{pointer-events:auto;position:fixed;z-index:1;top:32px;bottom:30px;left:calc((100% - 56px)/2 - 70px);width:140px;cursor:grab;touch-action:none;user-select:none}
+.desktop-pet-controls .pet-interrupt {
+  position:absolute;
+  top:calc(100% + 8px);
+  right:0;
+  width:max-content;
+  min-height:32px;
+  padding:5px 10px 5px 8px;
+  display:flex;
+  align-items:center;
+  gap:4px;
+  -webkit-app-region:no-drag;
+  app-region:no-drag;
+  border-radius:16px;
+  border:1px solid var(--accent-soft);
+  background:var(--panel-solid);
+  box-shadow:0 3px 12px #0003;
+  color:var(--accent);
+  font-size:12px;
+  line-height:1.2;
+  white-space:nowrap;
+}
+.desktop-pet-controls .pet-interrupt svg {fill:currentColor}
+.desktop-pet-controls .pet-interrupt:hover,
+.desktop-pet-controls .pet-interrupt:focus-visible {border-color:var(--accent);color:var(--accent-strong)}
 .desktop-pet-controls [role=alert]{position:absolute;right:54px;top:0;width:180px;background:var(--panel-solid);padding:10px;border-radius:8px;font-size:12px}
 .desktop-pet .dialog-drawer{transition:transform .28s ease,opacity .2s ease;z-index:20}
 .desktop-pet .pet-dialog-collapsed .dialog-drawer{transform:translateY(calc(var(--drawer-travel,180px) + 40px));opacity:0;visibility:hidden;pointer-events:none;transition:transform .28s ease,opacity .2s ease,visibility 0s .28s}

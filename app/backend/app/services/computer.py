@@ -54,6 +54,7 @@ class Computer:
         self.visit: DesktopVisit | None = None
 
     def set_presence(self, client, lease, mode, revision, observation):
+        revoking = False
         with runtime.condition:
             if lease != runtime.active_meeting_id():
                 raise CoordinationError('Desktop observation requires the active meeting')
@@ -64,7 +65,13 @@ class Computer:
                     self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, mode == 'pet' and observation)
                     if mode == 'pet' or (old and old.mode == 'pet'):
                         self.stop('desktop-mode')
-                return {'mode': self.visit.mode, 'observation': self.visit.observation, 'revision': self.visit.revision}
+                        revoking = True
+                accepted = self.visit
+        # Do not call a child executor under the camera or coordinator lock.
+        # Game-window grants have their own lifetime and must survive pet mode.
+        if revoking:
+            activity_lifecycle.desktop_visit_changed(accepted)
+        return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision}
 
     def pet_visit(self):
         lease = runtime.active_meeting_id()
@@ -96,12 +103,15 @@ class Computer:
             if vision.fingerprint(current) != vision.fingerprint(cfg):
                 raise ComputerError('vision.changed')
             vision.require_enabled(current)
+
+        def preflight():
             require_system_permissions('observe', read_system_permissions(runtime.host))
 
+        guard = observation.CaptureGuard(validate, preflight)
         with self.capture_lock:
-            validate()
+            guard(publish=True)
             result = runtime.host.request('native.screen', {'permit': runtime.host.permit(run_id), 'blocked': blocked})
-            dimensions = observation.stage(run_id, base64.b64decode(result['data'], validate=True), validate)
+            dimensions = observation.stage(run_id, base64.b64decode(result['data'], validate=True), guard)
             return {**dimensions, 'source':'Desktop', 'observedAt':time.time(), 'pixelsFollow':True}
 
     def reload_preferences(self):

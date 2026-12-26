@@ -721,7 +721,8 @@ class Coordinator:
             raise CoordinationError("Phone work is held during intro")
 
     @contextmanager
-    def run(self, run_id, source="meeting", client=None, lease=None, *, account_id=None):
+    def run(self, run_id, source="meeting", client=None, lease=None, *, account_id=None,
+            cancelled: Callable[[], bool] | None = None):
         from . import checkpoint
 
         if source not in {"meeting", "qq", "virtual"}:
@@ -733,10 +734,14 @@ class Coordinator:
             self.queue.append(run_id)
             try:
                 while self.active or self.presentation or agenda.head != ticket:
+                    if cancelled is not None and cancelled():
+                        raise CoordinationError("Pending conversation cancelled")
                     self._wait_for_attention()
                     if self.closed.is_set() or agenda is not self.agenda:
                         raise CoordinationError("Session ended")
                     self._admit_turn(source, client, lease)
+                if cancelled is not None and cancelled():
+                    raise CoordinationError("Pending conversation cancelled")
                 admission = (self.epoch, checkpoint.generation())
             except BaseException:
                 self._release_ticket(agenda, run_id, ticket)

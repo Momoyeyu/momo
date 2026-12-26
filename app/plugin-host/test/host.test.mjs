@@ -91,8 +91,12 @@ test('virtual inbound can be received while paused without generating an outboun
   assert.equal(events.filter(item => item.event === 'receipt' && item.data.status === 'delivered').length, 0);
 });
 
+// Isolate SDK cold starts from the coordinator clock. The MCP transport still
+// owns real deadlines. Watchdog and lease expiry are exercised separately.
+const mcpFixture = t => setup(t, { now: () => 1000 });
+
 test('MCP connections persist across turns and config reconciliation never closes another plugin', async t => {
-  const { req, permit, host } = await setup(t);
+  const { req, permit, host } = await mcpFixture(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   const virtual = { id: 'virtual', type: 'virtual' };
   await req('plugins.configure', { plugins: [config, virtual] });
@@ -112,7 +116,7 @@ test('MCP connections persist across turns and config reconciliation never close
 });
 
 test('revoke closes an active MCP child but keeps its unknown outcome blocked', async t => {
-  const { req, permit, host } = await setup(t);
+  const { req, permit, host } = await mcpFixture(t);
   await req('plugins.configure', { plugins: [{ id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] }] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
@@ -132,7 +136,7 @@ test('revoke closes an active MCP child but keeps its unknown outcome blocked', 
 });
 
 test('MCP catalog notifications refresh the existing connection and advance its version', async t => {
-  const { req, permit, events } = await setup(t);
+  const { req, permit, events } = await mcpFixture(t);
   await req('plugins.configure', { plugins: [{ id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] }] });
   const before = await req('plugins.listTools');
   await req('plugins.callTool', { name: 'echo__echo', arguments: { addTool: true }, permit: permit() });
@@ -199,7 +203,7 @@ test('long activities require explicit renewal of the same authorized command', 
 });
 
 test('repeated MCP enable/disable leaves no owned child or active connection', async t => {
-  const { req, host } = await setup(t);
+  const { req, host } = await mcpFixture(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   for (let cycle = 0; cycle < 5; cycle++) {
     await req('plugins.configure', { plugins: [config] });
@@ -233,7 +237,7 @@ test('tolerating a failed plugin still starts later healthy plugins', async t =>
 });
 
 test('a stale tool binding cannot execute against a replacement account configuration', async t => {
-  const { req, permit, host } = await setup(t);
+  const { req, permit, host } = await mcpFixture(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], bindingFingerprint: 'account-one' };
   await req('plugins.configure', { plugins: [config] });
   assert.equal((await req('plugins.listTools')).tools[0].configurationFingerprint, 'account-one');
@@ -245,14 +249,14 @@ test('a stale tool binding cannot execute against a replacement account configur
 });
 
 test('a dispatched MCP timeout blocks new execution until its outcome is reconciled', async t => {
-  // Limit only the deliberately stalled call. Starting the SDK and the
-  // successful call after reconciliation use the application's normal budgets.
-  const { req, permit, host } = await setup(t, { heartbeatMs: 12000 });
+  const { req, permit, host } = await mcpFixture(t);
   const config = {
     id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath,
     args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))],
     connectTimeoutMs: 8000, timeoutMs: 30000,
   };
+  // Only the deliberately stalled call races 30ms. Startup and recovery
+  // use the normal transport budgets, independently of the watchdog clock.
   await req('plugins.configure', { plugins: [{ ...config, timeoutMs: 30 }] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
@@ -277,7 +281,7 @@ test('a dispatched MCP timeout blocks new execution until its outcome is reconci
 });
 
 test('an exited MCP child withdraws its catalog and can reconnect without toggling settings', async t => {
-  const { req, host, permit } = await setup(t);
+  const { req, host, permit } = await mcpFixture(t);
   const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] };
   await req('plugins.configure', { plugins: [config] });
   const plugin = host.plugins.get('echo'), oldClient = plugin.mcp.client;
@@ -333,7 +337,7 @@ test('a heartbeat racing revocation cannot extend a different epoch', async t =>
 
 
 test('MCP list notifications during initialization converge without a stale catalog or a second connection', async t => {
-  const {req,host}=await setup(t);
+  const {req,host}=await mcpFixture(t);
   const cfg={id:'sample',type:'mcp',transport:'stdio',command:process.execPath,
     args:[fileURLToPath(new URL('./fixtures/mcp-server.mjs',import.meta.url)), 'during-list']};
   await req('plugins.configure',{plugins:[cfg]});

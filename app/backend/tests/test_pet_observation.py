@@ -164,3 +164,40 @@ def test_queued_normal_screen_capture_cannot_cross_into_companion_only(pet, monk
         release.set()
         worker.join(3)
     assert errors == ['computer.revoked'] and not pixels and camera.frame is None
+
+
+@pytest.mark.parametrize("change", ["none", "permission", "visit", "filter", "expiry"])
+def test_pet_checks_os_at_capture_and_publication_only(pet, monkeypatch, change):
+    camera, core, pixels = pet
+    camera.set_presence("player", "visit-lease", "pet", 4, True)
+    checks = []
+    now = time.monotonic()
+
+    def preflight(host):
+        checks.append(len(pixels))
+        allowed = True
+        if len(checks) == 2:
+            if change == "permission":
+                allowed = False
+            if change == "visit":
+                camera.revoke_pet_observation()
+            if change == "filter":
+                cm.permissions.block("late.block", "Changed while checking", True)
+            if change == "expiry":
+                monkeypatch.setattr(time, "monotonic", lambda: now + 20)
+        return {"screenPermission": allowed, "inputPermission": False}
+
+    monkeypatch.setattr(cm, "read_system_permissions", preflight)
+    assert json.loads(tools.execute("screen_observe", {}))["pixelsFollow"]
+    cfg = {"contextWindow": 32768}
+    tools.fit_observation([], cfg)
+    assert checks == [0]
+    if change == "none":
+        output = tools.project([], cfg, require_observation=True)
+        assert output[-1]["content"][-1]["image_url"]["url"].startswith("data:image/")
+    else:
+        error = "observationExpired" if change == "expiry" else "revoked"
+        with pytest.raises(vision.VisionError, match=error):
+            tools.project([], cfg, require_observation=True)
+    assert checks == [0, 1]
+    assert not tools.observation_budget() and not camera.observing and len(pixels) == 1

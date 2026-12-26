@@ -158,6 +158,27 @@ test('a grant revoked while reading cannot publish a version or repopulate the b
  assert.equal(broker.version,0);
 });
 
+test('retiring a pending read cannot stall a new binding or unlock its own in-flight read', async () => {
+ const pending=[];
+ const broker=new NativeControl(()=>{},async input=>{
+  if(input.action==='targets')return {targets:[target],observationProtocol:1};
+  return new Promise(resolve=>pending.push(()=>resolve({view:'status',bounds:target.bounds,geometry:'monitor'})));
+ });
+ const start=()=>broker.start({...target,permissions:['observe'],permit:{}});
+ const read=({bindingId})=>broker.observe({},bindingId,{view:'status'});
+ const old=read(await start());
+ const replacement=await start();
+ const current=read(replacement);
+ assert.equal(pending.length,2);
+ pending.shift()();
+ await assert.rejects(old,/REVOKED/);
+ await assert.rejects(read(replacement),/NATIVE_UNAVAILABLE/);
+ pending.shift()();
+ assert.equal((await current).version,1);
+ assert.equal(broker.version,1);
+ await broker.stop();
+});
+
 test('scoped window reads forward only admitted edge limits and reject misleading unchanged receipts',async()=>{
  const {writeFile}=await import('node:fs/promises');
  const reads=[];

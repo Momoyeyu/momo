@@ -89,6 +89,31 @@ def _from_history(params):
                         WHERE old.run_id=m.run_id AND old.session_id=:session)"""
 
 
+def _handoff(params):
+    """An interrupted run may have made changes before any text became visible."""
+    if params["source"] != "meeting" or params["query"] or params["before"] != MAX_CURSOR:
+        return {}
+    from .native_control import native_control
+
+    previous = native_control.interrupted_input()
+    if not previous:
+        return {}
+    rid, receipt = previous
+    # Do not skip intervening turns or revive forgotten input when paging.
+    eligible = db.query("""SELECT 1 FROM runs r JOIN run_audiences a ON a.run_id=r.id
+        WHERE r.id=:previous AND r.status='interrupted' AND a.audience=:audience
+        AND r.rowid=(SELECT max(rowid) FROM runs WHERE source='meeting' AND rowid<:ordinal)
+        AND NOT EXISTS (SELECT 1 FROM intro_runs WHERE run_id=r.id)
+        AND NOT EXISTS (SELECT 1 FROM run_retries WHERE run_id=:run)
+        AND NOT EXISTS (SELECT 1 FROM messages m JOIN suppressed_sources s ON s.event_id=m.event_id
+                        WHERE m.run_id=r.id)
+        AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id=r.id AND m.session_id=:session AND m.role='user')""",
+        {**params, "previous": rid})
+    if eligible and not checkpoint.pi_revoked(rid):
+        return {"lastDesktopInput": receipt}
+    return {}
+
+
 def _page(params):
     qq = params["source"] == "qq"
     media_scope = """json_extract(v.scope,'$.source')='qq' AND json_extract(v.scope,'$.accountId')=:account
@@ -122,7 +147,8 @@ def _page(params):
         images.setdefault(ref["run_id"], []).append(ref["id"])
     messages = []
     # Account for the serialized envelope and largest cursor before adding rows.
-    envelope = {"messages": [], "hasMore": False, "nextBeforeSeq": MAX_CURSOR}
+    handoff = _handoff(params)
+    envelope = {"messages": [], "hasMore": False, "nextBeforeSeq": MAX_CURSOR, **handoff}
     remaining = MAX_PAGE_BYTES - len(json.dumps(envelope).encode("utf-8"))
     for row in selected:  # Keep newest matches first when byte capacity cuts a page short.
         text = row["body"]
@@ -151,7 +177,7 @@ def _page(params):
         messages.append(item)
         remaining -= size
     messages.reverse()
-    return {"messages": messages, "hasMore": more,
+    return {**handoff, "messages": messages, "hasMore": more,
             "nextBeforeSeq": messages[0]["seq"] if more else None}
 
 

@@ -326,6 +326,8 @@ export interface components {
             generation?: number | null;
             /** Leaseid */
             leaseId?: string | null;
+            /** Messageid */
+            messageId?: string | null;
             /** Runid */
             runId?: string | null;
             /**

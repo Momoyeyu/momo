@@ -411,10 +411,17 @@ def finish_turn(
         )
 
 
+def latest_local_run(run_id: str) -> bool:
+    """A late stop can still settle the same turn, never an older session."""
+    rows = db.query("""SELECT id, generation FROM runs
+        WHERE source='meeting' ORDER BY rowid DESC LIMIT 1""")
+    return bool(rows and rows[0]["id"] == run_id and rows[0]["generation"] == generation())
+
+
 def discard_unanswered_turn(gen: int, at: str) -> None:
     with db.tx() as c:
         run = _run(c, gen, at)
-        if run is None:
+        if run is None or run["status"] == "interrupted":
             return
         if not c.execute(
             "SELECT 1 FROM messages WHERE run_id=? AND role='assistant'", (run["id"],)

@@ -62,7 +62,6 @@ interface Turn extends TurnRequest, DisplayedTurn {
   finished: boolean;
 }
 
-const INTERRUPT_DEBOUNCE_MS = 300;
 const PRESENTATION_RETRY_MS = 350;
 
 function toError(reason: unknown) {
@@ -98,18 +97,41 @@ export class ChatEngine {
   private readonly recordings = new SpokenLines();
   private readonly replay = new HistoryReplay(this.player, this.recordings);
   private listeningPose?: ReturnType<typeof setTimeout>;
+  // A transcript can still be waiting for the previous display receipt.
+  // Speech onset supersedes only pending local dictation, never typed input or phone follow-ups.
+  private speechRevision = 0;
+  private utterance?: {revision: number; lease?: string};
   private readonly microphone = new Microphone({
     speechStarted: () => {
-      if (this.phase !== "idle") this.interrupt();
+      if (this.phase !== "idle" && !this.usingPhone()) {
+        // Barge-in stops only the current local answer, not committed inputs
+        // waiting behind the phone. Keep draining even if VAD yields no text.
+        this.interruptCurrent();
+        this.advanceFollowUps();
+      } else {
+        this.speechRevision++;
+        void this.stopReplay();
+      }
+      this.utterance = {revision: this.speechRevision, lease: meetingIdentity()?.leaseId};
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
       clearTimeout(this.listeningPose);
       withStage(stage => stage.setScene("listening", true));
       this.listeningPose = setTimeout(() => this.finishListeningPose(), 2200);
     },
-    transcript: text => this.sendText(text),
+    transcript: text => {
+      // A delayed decoder callback belongs to the utterance at onset. A stop,
+      // new meeting or typed correction must not revive the old instruction.
+      const utterance = this.utterance;
+      if (!utterance || utterance.revision !== this.speechRevision ||
+          utterance.lease !== meetingIdentity()?.leaseId) return;
+      this.submit(text, [], undefined, utterance.revision);
+    },
     statusChanged: () => {
-      if (!this.listening) this.finishListeningPose();
+      if (!this.listening) {
+        this.speechRevision++;
+        this.finishListeningPose();
+      }
       this.emitStatus();
     },
     error: reason => this.events.onError(toError(reason)),
@@ -118,7 +140,6 @@ export class ChatEngine {
   private phase: Phase = "idle";
   private reported: ChatStatus = "idle";
   private turn: Turn | null = null;
-  private lastInterruptAt = 0;
   private sendQueue: Promise<void> = Promise.resolve();
   // Follow-ups belong to the current meeting. The phone never owns a second
   // chat engine, and waiting here keeps the current caption and mic intact.
@@ -216,6 +237,7 @@ export class ChatEngine {
   stopReplay() { return this.replay.stop(); }
 
   loadHistory(messages: StoredMessage[]) {
+    this.speechRevision++;
     this.recordings.clear();
     this.clearFollowUps();
     withStage(stage => stage.cancelPerformance());
@@ -227,6 +249,10 @@ export class ChatEngine {
   }
 
   sendText(text: string, images: ImageRef[] = [], imageResult?: ImageResult) {
+    this.submit(text, images, imageResult);
+  }
+
+  private submit(text: string, images: ImageRef[], imageResult?: ImageResult, speechRevision?: number) {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
     this.finishListeningPose();
@@ -240,7 +266,8 @@ export class ChatEngine {
       this.advanceFollowUps();
       return;
     }
-    this.enqueue(input);
+    if (speechRevision === undefined) this.speechRevision++;
+    this.enqueue(input, speechRevision);
   }
 
   private usingPhone() {
@@ -297,15 +324,20 @@ export class ChatEngine {
     return !this.followUpLease && this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
   }
 
-  private enqueue(input: Input) {
+  private enqueue(input: Input, speechRevision?: number) {
     if (!this.canStart(input)) return;
     const session = this.session;
+    const lease = meetingIdentity()?.leaseId;
+    const current = () => session === this.session && this.canStart(input) &&
+      (speechRevision === undefined || (speechRevision === this.speechRevision &&
+        lease === meetingIdentity()?.leaseId && !this.paused));
     // Never submit a new request ahead of the previous turn's interrupt receipt.
     this.sendQueue = this.sendQueue.then(async () => {
-      if (session !== this.session || !this.canStart(input)) return;
+      if (!current()) return;
       await this.stopReplay();
+      if (!current()) return;
       if (this.turn) await this.interruptNow(true);
-      if (session === this.session && this.canStart(input)) this.begin(input);
+      if (current()) this.begin(input);
     }).catch(reason => {
       if (input.kind === "message") input.imageResult?.(false);
       this.events.onError(toError(reason));
@@ -523,6 +555,11 @@ export class ChatEngine {
 
   interrupt() {
     this.clearFollowUps();
+    this.interruptCurrent();
+  }
+
+  private interruptCurrent() {
+    this.speechRevision++;
     if (!this.turn) {
       hideActivity();
       void this.stopReplay();
@@ -530,9 +567,8 @@ export class ChatEngine {
       withStage(stage => stage.cancelPerformance());
       return;
     }
-    const now = Date.now();
-    if (now - this.lastInterruptAt < INTERRUPT_DEBOUNCE_MS) return;
-    this.lastInterruptAt = now;
+    // interruptNow detaches this turn synchronously. A duplicate onset has
+    // no turn to stop, but even an immediate follow-up gets its own stop.
     const done = this.interruptNow(true);
     this.sendQueue = this.sendQueue.then(() => done);
   }
@@ -593,6 +629,9 @@ export class ChatEngine {
     await turn.receipts.record(turn, true);
     await turn.receipts.present(turn, "stopped").catch(() => {});
     if (turn.runId) return sendInterrupt(turn.userText, seen, turn.generation ?? undefined, turn.runId, turn.owner);
+    if (turn.owner && !turn.opening) {
+      return sendInterrupt(turn.userText, seen, turn.generation ?? undefined, undefined, turn.owner, turn.id);
+    }
     return turn.generation == null ? sendInterrupt(turn.userText, seen) : sendInterrupt(turn.userText, seen, turn.generation);
   }
 

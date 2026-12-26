@@ -506,7 +506,9 @@ async def probe(cfg):
     for index,digit in enumerate(code):
         draw.text((25+50*index,12),digit,fill='black',font=font)
     out = io.BytesIO();image.save(out,'PNG')
-    payload = {'model':cfg['model'],'stream':False,'max_tokens':128,
+    # Local reasoning models include hidden tokens in the completion budget.
+    # Leave room for the six visible digits without a second billable request.
+    payload = {'model':cfg['model'],'stream':False,'max_tokens':1024,
                'messages':[{'role':'user','content':[{'type':'text','text':'Read the six digits in this image. Reply only with those digits.'},
                {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()}}]}]}
     try:
@@ -515,7 +517,13 @@ async def probe(cfg):
             response = await client.post(cfg['url'].rstrip('/')+'/v1/chat/completions',json=payload,
                        headers={'Authorization':'Bearer '+cfg['key']} if cfg.get('key') else {})
         if response.status_code != 200: return {'ok':False,'detail':f'HTTP {response.status_code}'}
-        content = response.json()['choices'][0]['message']['content']
+        result = response.json()
+        if not isinstance(result, dict) or result.get('error') is not None:
+            return {'ok':False,'detail':'invalid response'}
+        choice = result['choices'][0]
+        if not isinstance(choice, dict) or choice.get('finish_reason', 'stop') != 'stop':
+            return {'ok':False,'detail':'not verified'}
+        content = choice['message']['content']
         if not isinstance(content,str) or content.strip() != code:
             return {'ok':False,'detail':'not verified'}
         schema()
