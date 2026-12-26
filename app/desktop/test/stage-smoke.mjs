@@ -176,8 +176,16 @@ async function seed(base) {
   const policy = await access.json();
   assert.equal(policy.available, process.platform === "darwin");
   if (policy.available) {
-    await page.$("aria/暂不开启").click();
-    await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
+    const access = page.$(".desktop-permission-modal");
+    await access.waitForDisplayed({ timeout: 30000 });
+    const lang = (await page.$("html").getAttribute("lang"))?.split("-")[0];
+    const skip = { zh: "暂不开启", en: "Not now", ja: "今は許可しない" }[lang];
+    assert.ok(skip, "Unexpected language on first launch: " + lang);
+    await access.$("aria/" + skip).click();
+    await access.waitForExist({ reverse: true });
+    const saved = await request(page, "/api/computer/access");
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).granted, false);
   } else {
     await page.$(".intro-guide[data-ready=true]").waitForDisplayed();
     await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
