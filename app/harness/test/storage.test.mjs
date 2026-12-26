@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtempSync, rmSync, renameSync} from "node:fs";
+import {mkdtempSync, rmSync, symlinkSync, unlinkSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
@@ -10,18 +10,23 @@ import {ActiveCompaction} from "../src/compaction.ts";
 
 const scope = {runId:"first",audience:"owner",generation:5,configId:"fake-provider"};
 function setup(t) {
-  const dir = mkdtempSync(join(tmpdir(),"momo-pi-session-"));
-  t.after(()=>rmSync(dir,{force:true,recursive:true}));
-  const filename = join(dir,"momo.db");
+  const directory = mkdtempSync(join(tmpdir(), "momo-pi-session-"));
+  const filename = join(directory, "momo.db");
+  const stores = [];
   const db = new DatabaseSync(filename);
+  // Windows keeps the database and its WAL locked until every handle closes.
+  t.after(() => {
+    for (const store of stores) store.close();
+    db.close();
+    rmSync(directory, {recursive: true, force: true});
+  });
   db.exec("CREATE TABLE sessions(id TEXT PRIMARY KEY,generation INTEGER); INSERT INTO sessions VALUES('live',5)");
-  t.after(()=>db.close());
-  const open = (values=scope) => {
-    const store = new SqliteSessionStore(filename,values);
-    t.after(()=>store.close());
+  const open = (values = scope, path = filename) => {
+    const store = new SqliteSessionStore(path, values);
+    stores.push(store);
     return new SqliteSessionManager(store);
   };
-  return {db,open,filename};
+  return {db, open, directory};
 }
 const call = (id) => ({role:"assistant",content:[{type:"toolCall",id,name:"read",arguments:{}}]});
 const result = (id, size) => ({role:"toolResult",toolCallId:id,toolName:"read",content:[{type:"text",text:"a".repeat(size)}]});
@@ -44,15 +49,34 @@ test("Pi tree, current leaf and paired tool output survive restart; a new run st
 });
 
 test("replaced files, generation changes and overlapping session writers fail closed",t=>{
-  const {open,db,filename}=setup(t);
+  const {open, db, directory} = setup(t);
   const m=open(), concurrent=open();
   m.appendMessage({role:"user",content:"world"});
   assert.throws(()=>concurrent.appendMessage({role:"user",content:"stale"}), /concurrently/);
   db.exec("UPDATE sessions SET generation=6");
   assert.throws(()=>m.getEntries(), /generation/);
-  const fresh = open({...scope,generation:6,runId:"fresh"});
-  renameSync(filename,filename+".old");
-  assert.throws(()=>fresh.getEntries());
+
+  // Switch the path while SQLite holds the original file open, including on Windows.
+  const alias = join(directory, "current");
+  const original = mkdtempSync(join(directory, "original-"));
+  const replacement = mkdtempSync(join(directory, "replacement-"));
+  const session = {...scope, generation: 6, runId: "fresh"};
+  symlinkSync(original, alias, "junction");
+  const fresh = open(session, join(alias, "momo.db"));
+  fresh.appendMessage({role: "user", content: "before"});
+  assert.equal(fresh.getEntries().length, 1);
+  // Open the second database by its own path so the WALs cannot alias.
+  const next = open(session, join(replacement, "momo.db"));
+  unlinkSync(alias);
+  symlinkSync(replacement, alias, "junction");
+  try {
+    assert.throws(() => fresh.getEntries(), /storage was replaced/);
+    assert.throws(() => fresh.appendMessage({role: "user", content: "stale"}), /storage was replaced/);
+    assert.equal(next.getEntries().length, 0);
+  } finally {
+    unlinkSync(alias);
+    symlinkSync(original, alias, "junction");
+  }
 });
 
 test("a failed batch cannot publish half a prompt or advance the in-memory leaf", t => {
