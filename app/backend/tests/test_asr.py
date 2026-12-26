@@ -393,3 +393,100 @@ def test_cancelled_while_opening_eventually_disposes_local_model(monkeypatch):
         assert await asyncio.to_thread(closed.wait,1)
 
     asyncio.run(exercise())
+
+
+def test_transport_cancellation_during_shutdown_still_releases_the_microphone(monkeypatch):
+    import asyncio
+    import threading
+
+    from app.api.asr import asr_stream
+    from app.services import dictation
+    from app.services.microphone_stream import TranscriptDelivery
+
+    closed = threading.Event()
+
+    class Session(_StubSession):
+        def close(self):
+            closed.set()
+
+    class Socket:
+        async def accept(self):
+            pass
+
+        async def send_json(self, event):
+            assert event["type"] == "ready"
+
+        async def receive(self):
+            return {"type": "websocket.disconnect"}
+
+        async def close(self):
+            pass
+
+    async def exercise():
+        stopping = asyncio.Event()
+        original = TranscriptDelivery.close
+
+        async def close(delivery):
+            await original(delivery)
+            stopping.set()
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(TranscriptDelivery, "close", close)
+        monkeypatch.setattr(dictation, "enabled", lambda: False)
+        monkeypatch.setattr(asr, "AsrSession", Session)
+        handler = asyncio.create_task(asr_stream(Socket()))
+        async with asyncio.timeout(3):
+            await stopping.wait()
+            handler.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await handler
+        assert await asyncio.to_thread(closed.wait, 1)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("op", ["feed", "flush"])
+def test_close_deallocates_the_detector_after_its_last_native_call(stub_models, monkeypatch, op):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    entered, resume, closing = (threading.Event() for _ in range(3))
+
+    class InUse:
+        def accept_waveform(self, chunk):
+            entered.set()
+            assert resume.wait(3)
+
+        def is_speech_detected(self):
+            return False
+
+        def empty(self):
+            return True
+
+        def flush(self):
+            entered.set()
+            assert resume.wait(3)
+
+    monkeypatch.setattr(asr, "_vad", lambda **kwargs: InUse())
+    session = asr.AsrSession("zh", microphone=True)
+
+    if op == "flush":
+        # Force a partial frame through the native detector during flush.
+        assert session.feed(bytes(500)) == []
+
+    def stop():
+        closing.set()
+        session.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        work = pool.submit(session.feed, bytes(1024)) if op == "feed" else pool.submit(session.flush)
+        try:
+            assert entered.wait(1)
+            shutdown = pool.submit(stop)
+            assert closing.wait(1)
+        finally:
+            resume.set()
+        assert work.result(timeout=2) == []
+        shutdown.result(timeout=2)
+    assert session._vad is None and session._early is None
+    assert asr._active_sessions == 0

@@ -77,10 +77,13 @@ async def asr_stream(ws: WebSocket) -> None:
     except asr.AsrError:
         await ws.send_json({"type": "error", "message": "内置语音识别不可用，请检查模型资源"})
     finally:
-        await delivery.close()
+        # Submit cleanup before the first await. The host can cancel this
+        # handler a second time while a disconnected socket is shutting down.
         warm.cancel()
+        release = asyncio.get_running_loop().run_in_executor(None, session.close)
+        await delivery.close()
         await asyncio.gather(warm, return_exceptions=True)
-        await asyncio.to_thread(session.close)
+        await asyncio.shield(release)
         try:
             await ws.close()
         except (RuntimeError, WebSocketDisconnect):

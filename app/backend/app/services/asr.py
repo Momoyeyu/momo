@@ -231,6 +231,9 @@ class AsrSession:
         except ImportError as error:
             raise AsrError("内置语音运行库不可用，请修复安装") from error
         global _active_sessions
+        # A cancelled coroutine can leave one native VAD call in an executor.
+        # Never release its detector mid-call. Decoding has its own lifetime.
+        self._detector_lock = threading.Lock()
         self._closed = True
         self._lang = _LANG.get(lang, "auto")
         self._speaking = False
@@ -264,7 +267,7 @@ class AsrSession:
     def close(self) -> None:
         """Release VAD and, after the final session, the shared recognizer."""
         global _active_sessions
-        with _session_lock:
+        with self._detector_lock, _session_lock:
             if self._closed:
                 return
             self._closed = True
@@ -312,6 +315,10 @@ class AsrSession:
 
     def feed(self, pcm: bytes) -> list[dict[str, str] | SpeechSegment]:
         """喂一帧 s16le 16k mono，返回本帧产生的零到多个事件。"""
+        with self._detector_lock:
+            return self._feed(pcm)
+
+    def _feed(self, pcm: bytes) -> list[dict[str, str] | SpeechSegment]:
         if self._closed:
             raise AsrError("语音会话已关闭")
         if not pcm:
@@ -327,7 +334,11 @@ class AsrSession:
         return self._consume(samples)
 
     def flush(self) -> list[dict[str, str] | SpeechSegment]:
-        """收尾：把 VAD 里没吐完的尾段强制吐出来（用户松手/断连时调用）。"""
+        """在用户松手时交付尚未结束的语段。取消录音直接调用 close。"""
+        with self._detector_lock:
+            return self._flush()
+
+    def _flush(self) -> list[dict[str, str] | SpeechSegment]:
         if self._closed:
             return []
         events: list[dict[str, str] | SpeechSegment] = []
