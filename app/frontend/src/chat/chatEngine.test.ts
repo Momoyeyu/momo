@@ -321,6 +321,36 @@ describe("麦克风开关语义", () => {
     }
   });
 
+  it("uses one terminal interrupt even while an earlier display ACK is in flight", async () => {
+    const owner = {clientId: "owner", leaseId: "lease"};
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    let release!: () => void;
+    vi.mocked(acknowledgeDisplay).mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+    chatMock.mockImplementation(async function* (_text, signal) {
+      yield {t:"sentence", no:0, text:"已经勾选。下一步", cues:[], at:"", runId:"running", generation:4, presentationToken:"token"};
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      eng.sendText("帮我勾选");
+      await tick();
+      const turn = internals(eng).turn!;
+      turn.clock.stop();
+      turn.disp.reveal = 2;
+      internals(eng).displayTick(turn);
+      turn.clock.stop();
+      expect(acknowledgeDisplay).toHaveBeenCalledOnce();
+      eng.interrupt();
+      await tick();
+      expect(interruptMock).toHaveBeenCalledWith("帮我勾选", eng.history.at(-1)?.text, 4, "running", owner);
+      expect(acknowledgePresentation).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await tick();
+      eng.dispose();
+    }
+  });
+
   it("clears interrupted playback once, before sending the corrected words", async () => {
     const stop = vi.spyOn(TtsPlayer.prototype, "stop");
     chatMock.mockImplementation(async function* (_text, signal) {

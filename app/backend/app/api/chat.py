@@ -367,7 +367,7 @@ def interrupt(req: InterruptIn) -> Response:
         if runtime.active:
             return runtime.active != run_id
         if runtime.presentation:
-            return runtime.presentation["runId"] != run_id
+            return runtime.presentation["runId"] != run_id or runtime.presentation.get("kind") == "replay"
         # A request can finish before its HTTP stop receipt arrives.
         return runtime.started and not checkpoint.latest_local_run(run_id)
 
@@ -380,17 +380,11 @@ def interrupt(req: InterruptIn) -> Response:
         # A native stop can yield to a new run. Never settle that new owner.
         if stale():
             return acknowledged(checkpoint.generation())
-        if runtime.presentation and (run_id is None or runtime.presentation["runId"] == run_id):
-            runtime.presentation = None
-            runtime.interrupt_hold = False
-        for token, item in list(runtime.paused_presentations.items()):
-            if run_id is None or item["runId"] == run_id:
-                runtime.paused_presentations.pop(token)
         # Settle history before another run can enter under the old generation.
-        try:
-            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
-        finally:
-            runtime.condition.notify_all()
+        generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
+        runtime.retire_interrupted_reply(run_id)
+    if req.assistant:
+        memory.schedule_index()
     return acknowledged(generation)
 
 

@@ -228,7 +228,8 @@ def test_interrupt_before_first_sentence(pi_window, boundary, order):
 
 
 @pytest.mark.parametrize("released", [False, True])
-def test_interrupt_after_generation_during_presentation(pi_window, local, monkeypatch, released):
+@pytest.mark.parametrize("paused", [False, True])
+def test_interrupt_after_generation_during_presentation(pi_window, local, monkeypatch, released, paused):
     """Once the stream ends, the remaining interruption belongs to the displayed reply."""
     from app.api import meeting
 
@@ -253,11 +254,14 @@ def test_interrupt_after_generation_during_presentation(pi_window, local, monkey
     assert events[-1]["t"] == "done" and runtime.active is None
     final = events[-1]
     visible = "Already checked"
-    meeting.presentation(meeting.PresentationAckIn(**OWNER, runId=final["runId"], token=final["presentationToken"],
-                                                  generation=final["generation"], outcome="stopped", text=visible))
+    if paused:
+        meeting.presentation(meeting.PresentationAckIn(**OWNER, runId=final["runId"], token=final["presentationToken"],
+                                                      generation=final["generation"], outcome="stopped", text=visible))
     response = chat.interrupt(chat.InterruptIn(**OWNER, runId=final["runId"], generation=final["generation"],
                                                user=REQUEST, assistant=visible))
     assert int(response.headers["x-momo-generation"]) == final["generation"] + 1
+    assert runtime.presentation is None and not runtime.paused_presentations
+    assert not runtime.interrupt_hold
     pi_window.decide = lambda step, previous: _command("history_read") if step == 0 else "Read."
     start = len(pi_window.requests)
     assert asyncio.run(_answer(FOLLOW_UP)) == ["Read."]
@@ -267,6 +271,48 @@ def test_interrupt_after_generation_during_presentation(pi_window, local, monkey
     assert pi_window.actions == ["set_checked"]
     assert lookup[1]["lastDesktopInput"]["outcome"] == "verified"
     assert lookup[1]["messages"][-1]["text"] == visible
+
+
+@pytest.mark.parametrize("text", [REQUEST, ""])
+def test_interrupt_settles_display_before_releasing_the_phone(local, monkeypatch, text):
+    """Empty player text can accompany an image or a screen reaction."""
+    runtime, control, _, _, calls = local
+    monkeypatch.setattr(chat, "runtime", runtime)
+    runtime.schema()
+    runtime.owner.update(OWNER)
+    generation = checkpoint.generation()
+    row = runtime.enqueue("meeting", OWNER["clientId"], "image", text)
+    rid = row["run_id"]
+    runtime.prepare_local(OWNER["clientId"], OWNER["leaseId"])
+    with runtime.run(rid, client=OWNER["clientId"], lease=OWNER["leaseId"]):
+        checkpoint.begin_turn(text, generation, "at", run_id=rid)
+        checkpoint.append_sentence("Seen. Unseen.", generation, "at")
+        checkpoint.finish_turn(generation, "at")
+        token = runtime.present(rid, generation)
+        control.desktop_run = rid
+
+    # Use a waiting virtual message. No external messages or network.
+    monkeypatch.setattr("app.services.intro.restricted", lambda: False)
+    waiting = runtime.enqueue("virtual", "fixture", "later", "Hello")
+    assert waiting["status"] == "held_interrupt"
+    releases = []
+    original = runtime._release_held
+
+    def release():
+        releases.append((checkpoint.generation(), runtime.presentation, control.target))
+        original()
+
+    monkeypatch.setattr(runtime, "_release_held", release)
+    req = chat.InterruptIn(**OWNER, runId=rid, generation=generation, user=text, assistant="Seen.")
+    for _ in range(2):  # A repeated stop must only acknowledge the original effect.
+        result = chat.interrupt(req)
+        assert int(result.headers["x-momo-generation"]) == generation + 1
+    assert calls.count("native.stop") == 1
+    assert releases == [(generation + 1, None, None)]
+    assert not runtime.interrupt_hold and token not in runtime.paused_presentations
+    assert db.query("SELECT status FROM inbox WHERE id=?", (waiting["id"],))[0]["status"] == "queued"
+    assert db.query("SELECT status FROM runs WHERE id=?", (rid,))[0]["status"] == "interrupted"
+    assert checkpoint.live_messages()[-1]["text"] == "Seen."
 
 
 def test_stop_owns_only_the_latest_local_presentation(local):

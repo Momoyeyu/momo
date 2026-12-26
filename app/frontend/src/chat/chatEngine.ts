@@ -628,6 +628,12 @@ export class ChatEngine {
 
   private async persistInterrupt(turn: Turn) {
     const seen = seenText(turn);
+    if (turn.runId && turn.owner && turn.generation != null) {
+      // The terminal receipt carries the exact prefix and retires presentation
+      // together. Suspending first would admit phone work between these steps.
+      turn.receipts.retire();
+      return sendInterrupt(turn.userText, seen, turn.generation, turn.runId, turn.owner);
+    }
     await turn.receipts.record(turn, true);
     await turn.receipts.present(turn, "stopped").catch(() => {});
     if (turn.runId) return sendInterrupt(turn.userText, seen, turn.generation ?? undefined, turn.runId, turn.owner);

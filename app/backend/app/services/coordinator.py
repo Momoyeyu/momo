@@ -836,6 +836,17 @@ class Coordinator:
             return self.presentation if self.presentation and self.presentation.get("token") == token else None
         return self.presentation
 
+    def retire_interrupted_reply(self, run_id):
+        """Called under the attention lock after the final visible prefix is committed."""
+        if self.presentation and (run_id is None or self.presentation["runId"] == run_id):
+            self.presentation = None
+            self.interrupt_hold = False
+            self._release_held()
+        for token, item in list(self.paused_presentations.items()):
+            if run_id is None or item["runId"] == run_id:
+                self.paused_presentations.pop(token)
+        self.condition.notify_all()
+
     def complete_presentation(self, client, lease, run_id, token, generation, outcome="completed"):
         self.require_meeting(client, lease)
         with self.condition:

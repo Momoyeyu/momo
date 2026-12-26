@@ -69,6 +69,27 @@ it("retries the latest prefix at most once per failure and permits a later expli
   expect(ack.mock.calls.at(-1)).toEqual(["run", 7, "你🌙好", turn.owner]);
 });
 
+it("does not retry, report or pause a retired reply after a late display rejection", async () => {
+  const turn = makeTurn();
+  const queue = new DisplayReceipts(error);
+  let reject!: (reason: unknown) => void;
+  ack.mockReturnValueOnce(new Promise<void>((_, fail) => { reject = fail; }));
+  const failed = vi.fn();
+  turn.disp.reveal = 1;
+  const prior = queue.record(turn);
+  queue.suspend(turn, failed);
+  queue.retire();
+  reject(new Error("Stale generation"));
+  await vi.advanceTimersByTimeAsync(300);
+  await prior;
+  await queue.record(turn, true);
+  await queue.present(turn, "resume");
+  expect(ack).toHaveBeenCalledOnce();
+  expect(present).not.toHaveBeenCalled();
+  expect(failed).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
 it("reserves each received capability and resumes only the latest after its stop lands", async () => {
   const turn = makeTurn();
   const queue = new DisplayReceipts(error);

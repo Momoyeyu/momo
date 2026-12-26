@@ -403,7 +403,9 @@ def interrupt(user, seen, generation=None, run_id=None):
     with db._lock:
         if generation is not None and generation != checkpoint.generation():
             return checkpoint.generation()
-        if user:
+        # A player can submit only an image, or interrupt a screen reaction.
+        # Scripted greetings have their own identity and legacy empty request.
+        if user or (run_id and not run_id.startswith("opening:")):
             interrupt_player(user, seen, run_id=run_id)
         else:
             interrupt_opening(seen)

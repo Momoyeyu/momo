@@ -23,6 +23,7 @@ export class DisplayReceipts {
   private latest?: Prefix;
   private sent?: Prefix;
   private sending = false;
+  private retired = false;
   private lastUpdate = -Infinity;
   private flushed = Promise.resolve();
   private stops = Promise.resolve();
@@ -30,8 +31,14 @@ export class DisplayReceipts {
 
   constructor(private readonly error: (reason: unknown) => void) {}
 
+  /** An interrupt supersedes pending prefixes. A late 409 is expected. */
+  retire() {
+    this.retired = true;
+    this.latest = undefined;
+  }
+
   record(turn: ReceiptSource, force = false) {
-    if (!turn.runId || turn.generation == null) return this.flushed;
+    if (this.retired || !turn.runId || turn.generation == null) return this.flushed;
     const now = Date.now();
     if (!force && now - this.lastUpdate < 100) return this.flushed;
     this.lastUpdate = now;
@@ -58,6 +65,7 @@ export class DisplayReceipts {
           this.sent = receipt;
           retries = 0;
         } catch (reason) {
+          if (this.retired) return;
           if (retries++ === 0) {
             await new Promise(resolve => setTimeout(resolve, 100));
             continue;
@@ -76,14 +84,14 @@ export class DisplayReceipts {
   /** An incoming sentence may replace the token while the previous stop is queued. */
   suspend(turn: ReceiptSource, failed: (reason:unknown) => void) {
     const {runId, presentationToken: token, generation, owner} = turn;
-    if (!runId || !token || generation == null || this.stoppedToken === token) return;
+    if (this.retired || !runId || !token || generation == null || this.stoppedToken === token) return;
     this.stoppedToken = token;
     const text = seenText(turn);
     this.stops = this.stops
       .then(() => this.record(turn, true))
-      .then(() => acknowledgePresentation(runId, token, generation, "stopped", text, owner))
+      .then(() => this.retired ? undefined : acknowledgePresentation(runId, token, generation, "stopped", text, owner))
       .catch(reason => {
-        if (this.stoppedToken === token) {
+        if (!this.retired && this.stoppedToken === token) {
           this.stoppedToken = undefined;
           failed(reason);
         }
@@ -93,7 +101,7 @@ export class DisplayReceipts {
   async present(turn: ReceiptSource, outcome: Outcome) {
     await this.stops;
     const {runId, presentationToken: token, generation, owner} = turn;
-    if (!runId || !token || generation == null) return;
+    if (this.retired || !runId || !token || generation == null) return;
     if (outcome === "stopped" && this.suspended) return;
     if (outcome === "resume" && !this.suspended) return;
     await acknowledgePresentation(runId, token, generation, outcome, seenText(turn), owner);
