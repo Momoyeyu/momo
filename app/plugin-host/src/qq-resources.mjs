@@ -34,7 +34,7 @@ function validatePins(pins) {
   requireValid(keysAre(pins.nativeABI, ABI_NAMES) && version(pins.nativeABI.electron) && version(pins.nativeABI.node) && integerPin(pins.nativeABI.modules) && integerPin(pins.nativeABI.napi));
   requireValid(keysAre(pins.qq, ['version', 'buildVersion']) && version(pins.qq.version) && integerPin(pins.qq.buildVersion));
 }
-function validateManifest(manifest) {
+export function validateResourceManifest(manifest) {
   requireValid(keysAre(manifest, ['schemaVersion', ...PIN_NAMES, 'roles', 'entries', 'dependencyClosure']) && manifest.schemaVersion === 1);
   validatePins(manifest);
   requireValid(keysAre(manifest.roles, ROLE_NAMES));
@@ -75,6 +75,9 @@ function validateManifest(manifest) {
   for (const path of manifest.dependencyClosure) {
     relativePath(path); requireValid(entries.has(path) && !closure.has(path)); closure.add(path);
   }
+  // A declared file or link cannot also be a parent directory, even when
+  // the child appears before that entry in the signed inventory.
+  for (const parent of parentDirectories(entries)) requireValid(!entries.has(parent));
   return entries;
 }
 const unchanged = (before, after) => ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs', 'mode', 'uid', 'nlink'].every(key => before[key] === after[key]);
@@ -88,13 +91,36 @@ function parentDirectories(entries) {
   for (const path of entries.keys()) for (let parent = posix.dirname(path); parent !== '.'; parent = posix.dirname(parent)) parents.add(parent);
   return parents;
 }
+// A single small queue keeps disks busy without holding a descriptor for
+// every file. Drain the in-flight calls before propagating the first error.
+export async function visitResources(items, visit, signal) {
+  let next = 0, failure;
+  async function worker() {
+    while (!failure && !signal?.aborted && next < items.length) {
+      const index = next++;
+      try { await visit(items[index], index); }
+      catch (error) { failure ??= error || invalid(); }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
+  if (failure) throw failure;
+  requireValid(!signal?.aborted);
+}
+
 async function inventory(root, entries, uid, signal) {
   const parents = parentDirectories(entries), files = new Map();
-  async function walk(directory, prefix = '') {
-    for (const name of await readdir(directory)) {
-      requireValid(!signal?.aborted);
-      const path = prefix ? `${prefix}/${name}` : name;
-      relativePath(path);
+  let level = ['.'];
+  while (level.length) {
+    const paths = [], directories = [];
+    await visitResources(level, async directory => {
+      for (const name of await readdir(join(root, directory))) {
+        const path = directory === '.' ? name : directory + '/' + name;
+        relativePath(path);
+        requireValid(entries.has(path) || parents.has(path));
+        paths.push(path);
+      }
+    }, signal);
+    await visitResources(paths, async path => {
       const absolute = join(root, path), stat = await lstat(absolute), entry = entries.get(path);
       requireValid(stat.uid === uid);
       if (stat.isSymbolicLink()) {
@@ -102,12 +128,17 @@ async function inventory(root, entries, uid, signal) {
         files.set(path, stat); // Never follow directory links while enumerating.
       } else {
         requireValid(owned(stat, uid));
-        if (stat.isDirectory()) { requireValid(parents.has(path) && !entry); await walk(absolute, path); }
-        else { requireValid(stat.isFile() && stat.nlink === 1 && entry && Object.hasOwn(entry, 'sha256')); files.set(path, stat); }
+        if (stat.isDirectory()) {
+          requireValid(parents.has(path) && !entry);
+          directories.push(path);
+        } else {
+          requireValid(stat.isFile() && stat.nlink === 1 && entry && Object.hasOwn(entry, 'sha256'));
+          files.set(path, stat);
+        }
       }
-    }
+    }, signal);
+    level = directories;
   }
-  await walk(root);
   requireValid(files.size === entries.size);
   return files;
 }
@@ -176,30 +207,23 @@ export async function qualifyQQResources({ root, manifest, signal } = {}) {
     // Snapshot trusted inputs before asynchronous IO so later caller mutation
     // cannot replace paths or hashes while qualification is in progress.
     manifest = structuredClone(manifest);
-    const entries = validateManifest(manifest);
+    const entries = validateResourceManifest(manifest);
     requireValid(typeof root === 'string' && root.length <= 4096 && isAbsolute(root) && normalize(root) === root && dirname(root) !== root && await realpath(root) === root);
     requireValid(typeof process.getuid === 'function');
     const uid = process.getuid(), initialRoot = await lstat(root);
     requireValid(initialRoot.isDirectory() && !initialRoot.isSymbolicLink() && initialRoot.uid === uid && (initialRoot.mode & 0o077) === 0);
     const files = await inventory(root, entries, uid, signal), links = await verifyLinks(root, entries, files, signal);
     const queue = [...entries.values()], verified = new Array(queue.length);
-    let next = 0, metadata, failed = false;
-    async function verifyNext() {
-      while (!failed && !signal?.aborted && next < queue.length) {
-        const index = next++, entry = queue[index];
-        if (links.has(entry.path)) {
-          verified[index] = links.get(entry.path);
-          continue;
-        }
-        const result = await verifyFile(root, entry, files.get(entry.path), uid, entry.path === manifest.roles.metadata, signal);
-        verified[index] = result.verified;
-        if (result.content) metadata = JSON.parse(result.content.toString('utf8'));
+    let metadata;
+    await visitResources(queue, async (entry, index) => {
+      if (links.has(entry.path)) {
+        verified[index] = links.get(entry.path);
+        return;
       }
-    }
-    // Keep only four files open and let every in-flight handle close before
-    // the caller can remove a rejected staging directory.
-    await Promise.all(Array.from({length: 4}, () => verifyNext().catch(() => { failed = true; })));
-    requireValid(!failed && !signal?.aborted);
+      const result = await verifyFile(root, entry, files.get(entry.path), uid, entry.path === manifest.roles.metadata, signal);
+      verified[index] = result.verified;
+      if (result.content) metadata = JSON.parse(result.content.toString('utf8'));
+    }, signal);
     requireValid(keysAre(metadata, PIN_NAMES)); validatePins(metadata);
     for (const key of ['resourceId', 'version', 'platform', 'architecture']) requireValid(metadata[key] === manifest[key]);
     for (const key of ABI_NAMES) requireValid(metadata.nativeABI[key] === manifest.nativeABI[key]);
