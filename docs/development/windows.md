@@ -21,6 +21,40 @@ $resources = (Resolve-Path '.\out\momo-win32-x64\resources').Path
 
 `smoke-frozen.py` 覆盖索引生命周期。排序、隐藏受众、撤销和编辑的断言分别在 `backend/tests/test_memory_recall.py` 和 `backend/tests/test_local_embedding.py` 中，不能由冻结包启动成功推断。
 
+## 音频与麦克风
+
+在和构建产物配套的源码目录 `app` 下运行，使用 Node 24 和项目锁定的依赖。先运行 `pnpm build:shell`。下列命令使用临时存档、合成测试句和静音输出，不访问物理麦克风，不更改玩家设置。
+
+```powershell
+$env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64\momo.exe').Path
+node desktop/test/audio-smoke.mjs
+```
+
+基础检查会通过应用协议解码全部 12 首配乐和 38 个音效，核对采样率、帧数与声道。随后用 22.05 和 32 kHz 信号驱动正式播放处理器，核对非静音输出、回放一致性和尾部静音。应用还会通过原生通道把静音帧交给内置 VAD，要求正常结束且没有误触。
+
+另备 0.35–10 秒、2 MB 以内的单句合成 WAV。下面的示例使用系统已安装的英语语音，生成的文件只在本次检查期间存在。没有英语语音时可直接传入授权的单句测试 WAV 和预期关键词。输入测试只能有一次起音、一个带序号的最终文本和一次结束事件。未提供 WAV 时报告 `SKIP`。
+
+```powershell
+Add-Type -AssemblyName System.Speech
+$wav = Join-Path ([IO.Path]::GetTempPath()) ("momo-audio-" + [guid]::NewGuid() + ".wav")
+$speaker = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try {
+    $english = $speaker.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1
+    if (-not $english) { throw 'Provide a synthetic WAV or install an English voice.' }
+    $speaker.SelectVoice($english.VoiceInfo.Name)
+    $speaker.SetOutputToWaveFile($wav)
+    $speaker.Speak('Please stop for a moment.')
+    $speaker.SetOutputToNull()
+    node desktop/test/audio-smoke.mjs $wav stop
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged speech check failed.' }
+} finally {
+    $speaker.Dispose()
+    if (Test-Path -LiteralPath $wav) { Remove-Item -LiteralPath $wav }
+}
+```
+
+在线语音合成另用 `pnpm test:voice <服务根地址> <密钥目录> <参考音.wav> <台词.txt>`。密钥目录只供本次验收使用，内含 `gpt-key` 和 `index-key` 两个纯文本文件。测试要求两个引擎已部署且空闲，地址使用 HTTPS 或本机回环 HTTP，不带 `/gpt` 或 `/index` 后缀。检查启动预热、试听、对话、回放、来回切换和退出释放。服务实际执行合成，对话模型由本地固定应答代替。请将硬件拾音、扬声器听感和真实网络验收分别记录。
+
 ## v0.3.0
 
 当前 Electron x64 包在 `ssh laptop` 的原生 Windows 环境构建；WSL 只用于传输与编排，不将 Linux Python/Node 混入发行包。发行形式是完整目录的 ZIP，解压后运行 `momo.exe`，没有安装器和自动卸载器。

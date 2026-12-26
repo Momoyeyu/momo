@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 
 export async function connectPackaged(executable, profile, args = []) {
@@ -67,7 +68,13 @@ export async function connectPackaged(executable, profile, args = []) {
 
 export function completeIntro(profile) {
   // Seed a completed intro in this disposable profile only; no production bypass endpoint.
-  execFileSync("python3", [
+  const python =
+    process.platform === "win32"
+      ? fileURLToPath(
+          new URL("../../backend/.venv/Scripts/python.exe", import.meta.url),
+        )
+      : "python3";
+  execFileSync(python, [
     "-c",
     `import sqlite3,json,sys
 c=sqlite3.connect(sys.argv[1])
