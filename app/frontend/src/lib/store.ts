@@ -40,7 +40,7 @@ function startupState(): PersistedState {
 
 let state = startupState();
 
-/** Only the loading screen uses the host locale until the profile arrives. */
+/** The loading screen and a first meeting without settings share one locale. */
 export function startupLanguage(locale: string): GeneralConfig["lang"] {
   if (cachedLanguage === "zh" || cachedLanguage === "en" || cachedLanguage === "ja") {
     return cachedLanguage;
@@ -96,7 +96,14 @@ function extraFields(raw: Partial<PersistedState>): Record<string, unknown> {
 function accept(snapshot: StateSnapshot) {
   revision = snapshot.revision;
   if (revision === null) passthrough = extraFields(snapshot.state);
-  project(normalize(snapshot.state));
+  const profile = normalize(snapshot.state);
+  // An empty read has no preferred language. Keep the loading locale as the
+  // baseline, so opening the permission prompt doesn't create a profile edit.
+  // A pending choice must still be diffed against the real storage defaults.
+  if (!snapshot.state.settings && !importingLegacy && !pending.lang) {
+    profile.settings.general.lang = startupLanguage(navigator.language);
+  }
+  project(profile);
   needsRefresh = false;
 }
 
