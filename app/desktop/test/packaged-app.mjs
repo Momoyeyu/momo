@@ -9,16 +9,21 @@ import { remote } from "webdriverio";
 
 // Only the test target contains the loopback driver. The normal desktop
 // binary neither ships the driver nor interprets TAURI_WEBDRIVER_PORT.
-export async function connectPackaged(executable, profile, { macLanguage } = {}) {
+export async function connectPackaged(
+  executable,
+  profile,
+  { macLanguage } = {},
+) {
   const reservation = createServer();
   reservation.listen(0, "127.0.0.1");
   await once(reservation, "listening");
   const { port } = reservation.address();
   await new Promise((resolve) => reservation.close(resolve));
   // Locale tests override just this process. Other suites use the host language.
-  const args = process.platform === "darwin" && macLanguage
-    ? ["-AppleLanguages", `(${macLanguage})`]
-    : [];
+  const args =
+    process.platform === "darwin" && macLanguage
+      ? ["-AppleLanguages", `(${macLanguage})`]
+      : [];
   const child = spawn(executable, args, {
     env: {
       ...process.env,
