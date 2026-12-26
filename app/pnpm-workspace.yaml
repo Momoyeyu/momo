@@ -1,3 +1,9 @@
 packages:
   - .
+# Native tests connect to the in-process Tauri WebDriver. Neither external
+# driver nor its postinstall download is used on any desktop platform.
+dangerouslyAllowAllBuilds: false
+allowBuilds:
+  edgedriver: false
+  geckodriver: false
 nodeLinker: hoisted
