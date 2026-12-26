@@ -9,6 +9,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { connectPackaged, completeIntro } from "./packaged-app.mjs";
 import { request } from "./runtime-probe.mjs";
+import { observeEcho } from "./voice-loopback.mjs";
+
+const echoOrder = process.env.MOMO_TEST_VOICE_LOOPBACK;
+if (echoOrder && !["before", "during"].includes(echoOrder))
+  throw Error("Set MOMO_TEST_VOICE_LOOPBACK to before or during");
 
 const [base, keyDirectory, reference, transcript] = process.argv.slice(2);
 const executable = process.env.MOMO_E2E_APP;
@@ -140,7 +145,8 @@ async function seed() {
     sfxVolume: 20,
     voiceMuted: false,
     voiceVolume: 65,
-    voiceInput: false,
+    microphoneEnabled: false,
+    asrCorrection: false,
     textSpeed: 100,
     phonePresentation: "closed",
   });
@@ -232,10 +238,19 @@ async function play(engine, scene, action) {
   });
   await action();
   await page.waitForFunction(
-    () => window.voiceClip.end && window.voiceClip.windows >= 5,
+    () =>
+      window.echoProbe?.starts ||
+      (window.voiceClip.end && window.voiceClip.windows >= 5),
     null,
     { timeout: scene === "preview" ? 130000 : 25000 },
   );
+  if (echoOrder) {
+    assert.equal(
+      await page.evaluate(() => window.echoProbe.starts),
+      0,
+      "Playback interrupted itself",
+    );
+  }
   // A network gap can drain a packet before the stream ends. The app
   // releases its presentation only after both synthesis and playback finish.
   if (scene === "chat")
@@ -306,7 +321,7 @@ async function audition(engine, switchFrom) {
     .click();
   await expect(page.locator(".input-row input")).toBeVisible();
 }
-async function chat(engine) {
+async function chat(engine, checkEcho) {
   await expect(
     page.locator(".app-stage.tx-active, .page-wrap.is-leaving"),
   ).toHaveCount(0);
@@ -315,12 +330,15 @@ async function chat(engine) {
   await input.fill("雨还在下吗？");
   await expect(input).toHaveValue("雨还在下吗？");
   await expect(button("发送")).toBeEnabled();
-  const original = await play(engine, "chat", async () => {
-    await button("发送").click();
-    await expect(page.locator(".chat-page")).toContainText(line, {
-      timeout: 15000,
+  const send = (afterClick) =>
+    play(engine, "chat", async () => {
+      await button("发送").click();
+      await afterClick?.();
+      await expect(page.locator(".chat-page")).toContainText(line, {
+        timeout: 15000,
+      });
     });
-  });
+  const original = checkEcho ? await checkEcho(engine, send) : await send();
   await button("记录").click();
   const last = page
     .locator(".bl-item.assistant")
@@ -352,14 +370,15 @@ try {
   const startTime = mark();
   await start();
   await page.evaluate(monitor);
+  const checkEcho = await observeEcho(page, echoOrder);
   const titleMs = mark() - startTime;
   await verifyLease("gpt", true);
   console.log(JSON.stringify({ titleMs, readyMs: mark() - startTime }));
   await enter();
   await audition("gpt");
-  await chat("gpt");
+  await chat("gpt", checkEcho);
   await audition("index", "gpt");
-  await chat("index");
+  await chat("index", checkEcho);
   await audition("gpt", "index");
   const closing = mark();
   await stop();
@@ -372,6 +391,7 @@ try {
     console.log(
       await page.evaluate(() => ({
         clip: window.voiceClip,
+        echo: window.echoProbe,
         subtitle: document.querySelector(".subtitle")?.textContent?.length,
         control: document.querySelector(".input-row input")?.value?.length,
       })),

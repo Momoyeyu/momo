@@ -74,7 +74,7 @@ $env:MOMO_E2E_APP = (Resolve-Path '.\out\momo-win32-x64\momo.exe').Path
 node desktop/test/audio-smoke.mjs
 ```
 
-基础检查会通过应用协议解码全部 12 首配乐和 38 个音效，核对采样率、帧数与声道。随后用 22.05 和 32 kHz 信号驱动正式播放处理器，核对非静音输出、回放一致性和尾部静音。应用还会通过原生通道把静音帧交给内置 VAD，要求正常结束且没有误触。
+基础检查会通过应用协议解码全部 12 首配乐和 38 个音效，核对采样率、帧数与声道。随后用 22.05 和 32 kHz 信号驱动正式播放处理器，核对非静音输出、回放一致性和尾部静音。应用还会通过原生通道分别输入静音和只含两个孤立量化点的 PCM，要求两次都只有 `ready` 与 `finalized`。
 
 另备 0.35–10 秒、2 MB 以内的单句合成 WAV。下面的示例使用系统已安装的英语语音，生成的文件只在本次检查期间存在。没有英语语音时可直接传入授权的单句测试 WAV 和预期关键词。输入测试只能有一次起音、一个带序号的最终文本和一次结束事件。未提供 WAV 时报告 `SKIP`。
 
@@ -99,9 +99,18 @@ try {
 
 在线语音合成另用 `pnpm test:voice <服务根地址> <密钥目录> <参考音.wav> <台词.txt>`。密钥目录只供本次验收使用，内含 `gpt-key` 和 `index-key` 两个纯文本文件。测试要求两个引擎已部署且空闲，地址使用 HTTPS 或本机回环 HTTP，不带 `/gpt` 或 `/index` 后缀。检查启动预热、试听、对话、回放、来回切换和退出释放。服务实际执行合成，对话模型由本地固定应答代替。请将硬件拾音、扬声器听感和真实网络验收分别记录。
 
+要复测播放时开麦，在执行同一条 `pnpm test:voice` 命令前设置环境变量 `MOMO_TEST_VOICE_LOOPBACK`。PowerShell 示例为 `$env:MOMO_TEST_VOICE_LOOPBACK = 'during'`。两轮都使用真实合成、静音输出和数字回送，麦克风输入仅来自当前游戏的语音。
+
+| 值 | 开麦时机 | 回送延迟与增益 |
+| --- | --- | --- |
+| `before` | 先开麦，再发送 | 64 ms，0.70 |
+| `during` | 首个有声窗口至少 380 ms 后开麦 | 128 ms，0.58 |
+
+用每个引擎播放时，模拟麦克风每轮都应收到至少 11 个有声采集包。语音播完后继续采集超过 1 秒，起音与转写次数都应为零。静音回送会判失败。用 `Remove-Item Env:MOMO_TEST_VOICE_LOOPBACK` 恢复不开麦的检查。混入玩家轻声改口与取消的复验见[浏览器回送](voice-input.md#浏览器回送)。
+
 ## v0.3.0
 
-当前 Electron x64 包在 `ssh laptop` 的原生 Windows 环境构建；WSL 只用于传输与编排，不将 Linux Python/Node 混入发行包。发行形式是完整目录的 ZIP，解压后运行 `momo.exe`，没有安装器和自动卸载器。
+Electron x64 包由原生 Windows 环境构建。使用 WSL 时只用它传输文件或启动任务，避免将 Linux 版 Python 或 Node 混入发行包。解压完整的 ZIP 后运行 `momo.exe`，无需安装器。
 
 - 使用 Windows Python 冻结后端，`prepare-windows.py` 检查本地依赖并补齐 VC runtime。离线复用旧构建时只允许 `--audited-runtime` 从带清单的旧产物中取 SHA-256 验证通过的 VC DLL 与许可证，不复用旧业务后端。
 - `prepare-plugin-runtime.py` 根据平台准备固定校验值的 Node 24.11.0，支持 `--node-archive`；Windows 使用 `npm.cmd`，不编译 macOS Swift helper。
