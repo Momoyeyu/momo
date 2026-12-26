@@ -1195,7 +1195,7 @@ if writingControl {
         state.token==token,state.enabled,let frame=axBounds(item) else {fail("STALE_OBSERVATION")}
   checkInput()
   let activity=InputSample.current()
-  // This branch runs synchronously in the command's main-thread entry.
+  // The same short-lived observation must still be valid as the guide opens.
   let shown=MainActor.assumeIsolated { indicateControl(frame,stillCurrent:{
    guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
          activity.permits(InputSample.current()), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),

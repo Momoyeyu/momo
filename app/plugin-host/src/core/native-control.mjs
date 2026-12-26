@@ -256,9 +256,10 @@ export class NativeControl {
     input.output=join(root,'frame.png');
     check();
    }
-   // Only an already admitted pixel read may use the capture timeout.
-   // Actions, status checks, and preparation keep the original permit deadline.
-   if(reading && root)verify=this.beginCapture(permit);
+   // A guide posts no input. Its original deadline still bounds on-screen
+   // time in Swift. Accept the acknowledgement while the same grant is live,
+   // even if the panel took a moment to close. No input inherits this grace.
+   if((reading && root)||command.action==='point')verify=this.beginCapture(permit);
    const at=Date.now();
    const {signature,geometry,inputProof,...response}=await this.invoke(input);
    check();
