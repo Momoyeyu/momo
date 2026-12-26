@@ -103,7 +103,7 @@ it("does not open a native microphone after stop while the runtime is still conn
   const observed = await Promise.race([
     opening.catch(reason => reason), new Promise(resolve => setTimeout(resolve, 0)),
   ]);
-  open({transport:"message-port", instanceId:"test"});
+  open({transport:"tauri-channel", instanceId:"test"});
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(postRuntime).not.toHaveBeenCalled();
   expect(observed).toMatchObject({name:"AbortError"});

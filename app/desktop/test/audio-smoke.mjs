@@ -1,11 +1,10 @@
 // Run from a checkout against a packaged app using an isolated profile.
 // Optional speech input is supplied as a synthetic WAV, never from a device.
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { connectPackaged } from "./packaged-app.mjs";
+import { closePackaged, connectPackaged } from "./packaged-app.mjs";
 
 const executable = process.env.MOMO_E2E_APP;
 if (!executable) throw Error("Set MOMO_E2E_APP to the packaged executable");
@@ -101,7 +100,7 @@ async function playAt(rate) {
 
 async function recognize({ wav, residue = false }) {
   const bridge = window.momoDesktop;
-  if ((await bridge.getRuntime()).transport !== "message-port")
+  if ((await bridge.getRuntime()).transport !== "tauri-channel")
     throw Error("Not a packaged app");
   const id = 1_500_000_001 + (residue ? 1 : wav ? 2 : 0);
   let samples = new Float32Array(residue ? 155 * 512 : 16000);
@@ -161,14 +160,9 @@ async function recognize({ wav, residue = false }) {
 const profile = await mkdtemp(path.join(tmpdir(), "momo 音频 "));
 let instance, page;
 try {
-  instance = await connectPackaged(executable, profile, ["--mute-audio"]);
-  page = instance.browser
-    .contexts()
-    .flatMap((c) => c.pages())
-    .find((p) => p.url().startsWith("momo://app/"));
-  assert.ok(page);
-  await page.waitForSelector(".title-screen", { timeout: 90000 });
-  const assets = await page.evaluate(renderAssets);
+  instance = await connectPackaged(executable, profile);
+  page = instance.page;
+  const assets = await page.execute(renderAssets);
   assert.ok(
     assets.music >= 12 && assets.effects >= 38,
     "Incomplete audio manifest",
@@ -177,22 +171,22 @@ try {
   for (const rate of [22050, 32000])
     console.log(
       "PASS worklet PCM and replay",
-      await page.evaluate(playAt, rate),
+      await page.execute(playAt, rate),
     );
-  const silence = await page.evaluate(recognize, {});
+  const silence = await page.execute(recognize, {});
   assert.deepEqual(
     silence.map((e) => e.type),
     ["ready", "finalized"],
   );
   console.log("PASS silent microphone, no false onset");
-  const residue = await page.evaluate(recognize, { residue: true });
+  const residue = await page.execute(recognize, { residue: true });
   assert.deepEqual(
     residue.map((e) => e.type),
     ["ready", "finalized"],
   );
   console.log("PASS isolated PCM residue, no onset or transcript");
   if (voice) {
-    const events = await page.evaluate(recognize, {
+    const events = await page.execute(recognize, {
       wav: voice.toString("base64"),
     });
     assert.deepEqual(
@@ -210,21 +204,9 @@ try {
   } else
     console.log("SKIP spoken input, supply a synthetic WAV to test decoding");
 } finally {
-  if (instance) {
-    const { child, browser } = instance;
-    try {
-      if (child.exitCode === null && !child.signalCode) {
-        const exited = once(child, "exit", {
-          signal: AbortSignal.timeout(25000),
-        });
-        if (page && !page.isClosed())
-          void page.evaluate(() => window.momoDesktop.quit()).catch(() => {});
-        await exited;
-      }
-    } finally {
-      if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
-      await browser.close().catch(() => {});
-    }
+  try {
+    await closePackaged(instance);
+  } finally {
+    await rm(profile, { recursive: true, force: true });
   }
-  await rm(profile, { force: true, recursive: true, maxRetries: 5 });
 }

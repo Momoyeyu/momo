@@ -323,7 +323,7 @@ it("the real transport cancels a stalled exchange once and ignores its late repl
   let reply!: (frame: ReplyFrame) => void;
   vi.stubGlobal("window", {
     momoDesktop: {
-      getRuntime: async () => ({ transport: "message-port", instanceId: "test" }),
+      getRuntime: async () => ({ transport: "tauri-channel", instanceId: "test" }),
       postRuntime: (frame: RequestFrame) => frames.push(frame),
       onRuntimeReply(fn: typeof reply) {
         reply = fn;

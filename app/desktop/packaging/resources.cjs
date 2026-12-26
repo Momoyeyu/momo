@@ -46,6 +46,7 @@ exports.copyModels = copyModels;
 const resourceNames = [
   "backend",
   "models",
+  "node",
   "plugin-host",
   "harness",
   "helpers",

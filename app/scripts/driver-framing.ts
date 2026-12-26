@@ -33,9 +33,11 @@ export class FrameDecoder {
   private offset = 0;
   private headerLength = 0;
 
-  constructor(
-    private readonly deliver: (header: unknown, body: Uint8Array) => void,
-  ) {}
+  private readonly deliver: (header: unknown, body: Uint8Array) => void;
+
+  constructor(deliver: (header: unknown, body: Uint8Array) => void) {
+    this.deliver = deliver;
+  }
 
   push(block: Buffer) {
     let start = 0;

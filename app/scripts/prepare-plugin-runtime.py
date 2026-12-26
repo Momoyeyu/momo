@@ -63,8 +63,7 @@ def build_native_control(source: Path, output: Path, arch: str):
 def main():
     resources = ROOT / 'resources'
     resources.mkdir(exist_ok=True)
-    # The desktop worker entrypoints run in their owning Electron utility
-    # processes. Node and npm are only needed on the build machine.
+    # The Rust supervisor starts these endpoints with the pinned Node runtime.
     npm = shutil.which('npm.cmd' if sys.platform == 'win32' else 'npm') or 'npm'
     harness = ROOT / 'harness'
     subprocess.run([npm, 'ci', '--ignore-scripts'], cwd=harness, check=True)
@@ -75,13 +74,15 @@ def main():
     helpers = resources / 'helpers'
     helpers.mkdir(exist_ok=True)
     if sys.platform != 'darwin':
-        print('Prepared Pi and plugin host for Electron')
+        print('Prepared Pi and plugin host for the desktop runtime')
         return
     arch = platform.machine().lower()
     if arch not in ('arm64', 'x86_64'):
         raise SystemExit('Unsupported macOS architecture')
     build_native_control(host / 'resources/native-control/main.swift', helpers / 'momo-native-control', arch)
-    print('Prepared Pi, plugin host and native helper for Electron')
+    print('Prepared Pi, plugin host and native helper for the desktop runtime')
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    subprocess.run([sys.executable, str(ROOT / 'scripts/prepare-node.py'), *sys.argv[1:]], check=True)
+    main()

@@ -1,10 +1,7 @@
-import { createRequire } from "node:module";
-const { address } = createRequire(import.meta.url)(
-  "../../.desktop/contracts/commands.js",
-);
+import { address } from "../../contracts/commands.ts";
 let sequence = 1_000_000_000;
 
-/** Drives only the public preload API of the shipped app. No privileged window or development preload. */
+/** Drives only the public desktop API in an isolated native WebView. */
 export async function request(page, route, init = {}) {
   const target =
     typeof route === "string" ? address(init.method ?? "GET", route) : route;
@@ -23,7 +20,7 @@ export async function request(page, route, init = {}) {
     init.body == null
       ? null
       : Buffer.from(await encoded.arrayBuffer()).toString("base64");
-  const value = await page.evaluate(
+  const value = await page.execute(
     async ({ packet, bytes }) => {
       const bridge = window.momoDesktop;
       await bridge.getRuntime();
@@ -84,7 +81,7 @@ export async function request(page, route, init = {}) {
 }
 
 export async function observeReplies(page) {
-  await page.evaluate(() => {
+  await page.execute(() => {
     const pending = new Map();
     const visits = (window.nativeVisits = []);
     const replies = (window.nativeReplies = []);

@@ -116,7 +116,7 @@ export async function readMusic(ctx: BaseAudioContext, response: Response, signa
   const length = Number(response.headers?.get('content-length'));
   // Fast-start is only for the installed game and local development. Do not
   // assume a remote web download can finish inside the first half-second.
-  const local = /^(?:momo:\/\/app\/|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/)/.test(response.url);
+  const local = /^(?:momo:\/\/app\/|tauri:\/\/localhost\/|https?:\/\/(?:tauri\.localhost|localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/)/.test(response.url);
   if (!local || !response.body || ctx.sampleRate !== rate || !Number.isSafeInteger(length) ||
       length < 65536 || length > 32 * 1024 * 1024 || response.headers.has('content-encoding')) {
     const bytes = await response.arrayBuffer();

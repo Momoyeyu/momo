@@ -75,12 +75,12 @@ export async function observeEcho(page, order) {
   if (!order) return;
   const early = order === "before";
   const line = early ? { delay: 64, gain: 0.7 } : { delay: 128, gain: 0.58 };
-  await page.evaluate(installEchoLine, line);
-  const read = () => page.evaluate(() => window.echoProbe);
-  const mic = page.locator(".input-row .mic-btn");
+  await page.execute(installEchoLine, line);
+  const read = () => page.execute(() => window.echoProbe);
+  const mic = page.$(".input-row .mic-btn");
   return async (engine, send) => {
     const prior = await read();
-    await expect(mic).not.toHaveClass(/mic-on/);
+    await expect.poll(() => mic.getAttribute("class")).not.toMatch(/mic-on/);
     const open = async () => {
       await mic.click();
       await expect
@@ -90,16 +90,16 @@ export async function observeEcho(page, order) {
     if (early) await open();
     const result = await send(async () => {
       if (early) return;
-      await page.waitForFunction(
-        () => {
-          const clip = window.voiceClip;
-          return (
-            clip.first &&
-            !clip.end &&
-            performance.now() - clip.start - clip.first >= 380
-          );
-        },
-        null,
+      await page.waitUntil(
+        () =>
+          page.execute(() => {
+            const clip = window.voiceClip;
+            return (
+              clip.first &&
+              !clip.end &&
+              performance.now() - clip.start - clip.first >= 380
+            );
+          }),
         { timeout: 25000 },
       );
       await open();
@@ -110,7 +110,7 @@ export async function observeEcho(page, order) {
       .poll(async () => (await read()).frames)
       .toBeGreaterThan(end.frames + 65);
     await mic.click();
-    await expect(mic).not.toHaveClass(/mic-on/);
+    await expect.poll(() => mic.getAttribute("class")).not.toMatch(/mic-on/);
     await expect.poll(async () => (await read()).closed).toBe(prior.closed + 1);
     const after = await read();
     const voiced = after.voiced - prior.voiced;

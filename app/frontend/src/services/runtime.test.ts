@@ -110,7 +110,7 @@ it("cancels one waiting caller immediately while sharing the native handshake wi
     new Promise((resolve) => setTimeout(resolve, 0)),
   ]);
   expect(postRuntime).not.toHaveBeenCalled();
-  open({ transport: "message-port", instanceId: "test" });
+  open({ transport: "tauri-channel", instanceId: "test" });
   expect((await second).status).toBe(204);
   expect(observed).toBe(timeout);
   expect(getRuntime).toHaveBeenCalledOnce();
@@ -124,7 +124,7 @@ it("cancels one waiting caller immediately while sharing the native handshake wi
 it("forgets the resolved native transport when its document channel disconnects", async () => {
   let reply!: (frame: ReplyFrame) => void;
   const getRuntime = vi.fn(async () => ({
-    transport: "message-port",
+    transport: "tauri-channel",
     instanceId: "test",
   }));
   vi.stubGlobal("window", {

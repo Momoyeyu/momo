@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { resourcePaths } from "../main/resources.ts";
+import resources from "../packaging/resources.cjs";
 
 const {
   copyModels,
@@ -20,7 +20,7 @@ const {
   normalizeResourceLinks,
   resourceNames,
   writeMacPrivacyStrings,
-} = require("../../../desktop/packaging/resources.cjs");
+} = resources;
 
 test("macOS microphone permission follows the system language before launch", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "momo-privacy-"));
@@ -50,37 +50,15 @@ test("macOS microphone permission follows the system language before launch", as
   }
 });
 
-test("the packaged runtime needs a licensed MCP bundle but no extra Node installation", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "momo-host-"));
-  const backend =
-    process.platform === "win32"
-      ? "backend/momo-backend.exe"
-      : "backend/momo-backend";
-  const required = [
-    backend,
-    "plugin-host/src/index.mjs",
-    "plugin-host/src/core/mcp/sdk.mjs",
-    "plugin-host/licenses/mcp.txt",
-    "harness/cli.mjs",
-    "helpers/momo-native-control",
-    "models/resource-manifest.json",
-  ];
-  try {
-    for (const name of required) {
-      const file = path.join(root, name);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, name);
-    }
-    assert.equal(resourceNames.includes("node"), false);
-    assert.deepEqual(resourcePaths(root), {
-      backend: path.join(root, backend),
-      models: path.join(root, "models"),
-    });
-    await rm(path.join(root, "plugin-host/src/core/mcp/sdk.mjs"));
-    assert.throws(() => resourcePaths(root), /incomplete/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test("the bundle lists the licensed worker directories explicitly", () => {
+  assert.deepEqual([...resourceNames].sort(), [
+    "backend",
+    "harness",
+    "helpers",
+    "models",
+    "node",
+    "plugin-host",
+  ]);
 });
 
 test("packaged libraries remain readable after the build inputs are removed", async () => {

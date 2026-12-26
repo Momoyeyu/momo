@@ -4,79 +4,59 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { address, command } from "../contracts/commands.ts";
-import { start } from "../core/runtime.ts";
+import { FrameDecoder, sendFrame } from "./driver-framing.ts";
 import { NativeTransport } from "../frontend/src/services/nativeTransport.ts";
 
 const [root, dataDir, mode] = process.argv.slice(2);
-const { bindPluginPort } = await import(
-  pathToFileURL(join(root, "plugin-host/src/core/utility.mjs")).href
-);
-function asMainPort(port) {
-  return {
-    on(event, handler) {
-      port.addEventListener(event, handler);
-    },
-    once(event, handler) {
-      port.addEventListener(event, handler, { once: true });
-    },
-    start() {
-      port.start();
-    },
-    close() {
-      port.close();
-    },
-    postMessage(frame) {
-      port.postMessage(frame);
-    },
-  };
-}
-
-const plugins = new MessageChannel();
-const stopPlugin = bindPluginPort(asMainPort(plugins.port1));
-const renderer = new MessageChannel();
+const bridge =
+  process.env.MOMO_TEST_BRIDGE ??
+  fileURLToPath(
+    new URL(
+      "../target/debug/examples/bridge" +
+        (process.platform === "win32" ? ".exe" : ""),
+      import.meta.url,
+    ),
+  );
 const signal = AbortSignal.timeout(150_000);
 const { promise: expired, reject } = Promise.withResolvers();
 signal.addEventListener("abort", () => reject(signal.reason));
-const core = await start(
-  {
-    type: "init",
-    root,
-    dataDir,
-    resourcesDir: join(root, "models"),
-    command: join(
-      root,
-      "backend",
-      process.platform === "win32" ? "momo-backend.exe" : "momo-backend",
-    ),
-  },
-  asMainPort(plugins.port2),
-  {
-    postMessage(frame) {
-      if (frame.type === "failed") reject(Error("Runtime failed"));
-    },
-  },
-  signal,
-);
+const child = spawn(bridge, [root, dataDir], {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+const exited = once(child, "exit");
+let closing = false;
+const { promise: readiness, resolve: ready } = Promise.withResolvers();
+let receive;
+const decoder = new FrameDecoder((header, body) => {
+  if (header.type === "ready") ready(header);
+  else if (header.type !== "event") receive?.({ ...header, body });
+});
+child.stdout.on("data", (block) => decoder.push(block));
+child.stdin.on("error", reject);
+exited.then(() => {
+  if (!closing) reject(Error("Bridge stopped early"));
+}, reject);
 
 function attach() {
-  core.connect(asMainPort(renderer.port1));
-  const port = renderer.port2;
-  port.start();
   return new NativeTransport(
     {
-      postRuntime: (frame) => port.postMessage(frame),
+      postRuntime({ body, ...header }) {
+        sendFrame(child.stdin, header, body);
+      },
       onRuntimeReply(fn) {
-        const listener = ({ data }) => {
-          if (data.type !== "event") fn(data);
+        receive = fn;
+        return () => {
+          receive = undefined;
         };
-        port.addEventListener("message", listener);
-        return () => port.removeEventListener("message", listener);
       },
     },
-    () => reject(Error("Renderer disconnected")),
+    () => {
+      if (!closing) reject(Error("Renderer disconnected"));
+    },
   );
 }
 
@@ -278,16 +258,15 @@ async function verify() {
 }
 
 try {
+  const core = await Promise.race([readiness, expired]);
   await Promise.race([verify(), expired]);
   const inputClosed = once(process.stdin, "end");
   process.stdin.resume();
   console.log(JSON.stringify({ pid: core.pid, verified: true }));
   await Promise.race([inputClosed, expired]);
 } finally {
-  renderer.port2.close();
-  try {
-    await core.close();
-  } finally {
-    await stopPlugin();
-  }
+  closing = true;
+  child.stdin.end();
+  const [code] = await exited;
+  assert.equal(code, 0, "desktop runtime shutdown");
 }

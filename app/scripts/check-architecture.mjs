@@ -8,10 +8,11 @@ import inventory from "../desktop/packaging/runtime-files.cjs";
 
 const { runtimeFiles, code, declaration } = inventory;
 const app = fileURLToPath(new URL("../", import.meta.url));
-const extra = ["frontend/src", "harness/src", "plugin-host/src"];
-const shared = "desktop/contracts.ts";
-const unprivileged = (file) =>
-  /^(frontend|contracts)\//.test(file) || file === shared;
+const unprivileged = (file) => /^(frontend|contracts)\//.test(file);
+const nativeAdapters = new Set([
+  "frontend/src/services/tauriBridge.ts",
+  "frontend/src/services/permissionGuide.ts",
+]);
 const privileged = (name) =>
   isBuiltin(name) ||
   /^(node:|(?:electron|@electron\/remote)(?:$|\/))/.test(name);
@@ -104,26 +105,10 @@ function moduleResolver(root, files, report) {
 }
 
 function checkBoundary(file, target, report) {
-  const [location, domain] = file.split("/");
-  const [other, area, entry, nested] = target.split("/");
-  if (location !== other && other !== "contracts") {
+  const [location] = file.split("/");
+  const [other] = target.split("/");
+  if (location !== other && other !== "contracts")
     report(file + " crosses a process boundary into " + target);
-  } else if (
-    location === "desktop" &&
-    other === "desktop" &&
-    area !== domain &&
-    target !== shared
-  ) {
-    report(file + " crosses a desktop boundary into " + target);
-  } else if (
-    location === "core" &&
-    other === "core" &&
-    domain !== area &&
-    entry &&
-    (nested || !/^index(?:\.d)?\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry))
-  ) {
-    report(file + " bypasses the domain API of " + target);
-  }
 }
 
 function scan(ast, inspect, opaque) {
@@ -204,7 +189,7 @@ function checkCycles(graph, report) {
 }
 
 export function checkArchitecture(root = app) {
-  const files = runtimeFiles(root, extra);
+  const files = runtimeFiles(root);
   const errors = new Set();
   const report = (message) => errors.add(message);
   const resolveTarget = moduleResolver(root, files, report);
@@ -224,6 +209,10 @@ export function checkArchitecture(root = app) {
         .replace(/(?!^)[?#].*$/, "")
         .replaceAll("\\", "/")
         .replace(/^\/@id\//, "");
+      if (name.startsWith("@tauri-apps/") && !nativeAdapters.has(file)) {
+        report(file + " bypasses the desktop bridge with " + source);
+        return;
+      }
       if (unprivileged(file) && privileged(name)) {
         report(file + " reaches privileged package " + source);
         return;
@@ -256,7 +245,7 @@ export function checkArchitecture(root = app) {
     };
     scan(ast, inspect, () => {
       // Only composition code loads external entrypoints selected at runtime.
-      if (unprivileged(file) || /^core\/[^/]+\//.test(file))
+      if (unprivileged(file))
         report(file + " uses a nonliteral module specifier");
     });
   }

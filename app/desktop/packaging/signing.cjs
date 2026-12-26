@@ -3,15 +3,7 @@ const LOCAL_IDENTITY = "momo Local Development";
 
 function signingOptions(identity = LOCAL_IDENTITY) {
   if (!identity.trim()) throw new Error("A signing identity is required");
-  return {
-    identity,
-    identityValidation: identity !== "-",
-    gatekeeperAssess: false,
-    preEmbedProvisioningProfile: false,
-    preAutoEntitlements: false,
-    ignore: (file) => file.includes("/Contents/Resources/"),
-    optionsForFile: () => ({ hardenedRuntime: false, timestamp: "none" }),
-  };
+  return { identity };
 }
 
 function assertStableRequirement(requirement) {
@@ -51,13 +43,7 @@ function validatedSigningOptions(identity = LOCAL_IDENTITY) {
     ["find-identity", "-v", "-p", "codesigning"],
     { encoding: "utf8" },
   );
-  // osx-sign's generic-policy lookup rejects a code-signing-only trust policy.
-  // Validate under the correct OS policy here, then supply its exact fingerprint.
-  return {
-    ...options,
-    identity: resolveCodeSigningIdentity(listing, identity),
-    identityValidation: false,
-  };
+  return { identity: resolveCodeSigningIdentity(listing, identity) };
 }
 
 module.exports = {

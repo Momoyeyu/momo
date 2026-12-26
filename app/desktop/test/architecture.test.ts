@@ -9,32 +9,20 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { pathToFileURL } from "node:url";
-
-const {
-  packageIgnore,
-} = require("../../../desktop/packaging/runtime-files.cjs");
-const gate = pathToFileURL(
-  path.resolve(__dirname, "../../../scripts/check-architecture.mjs"),
-).href;
+import { checkArchitecture } from "../../scripts/check-architecture.mjs";
+import inventory from "../packaging/runtime-files.cjs";
 
 function project(t: TestContext, files: Record<string, string>) {
   const root = mkdtempSync(path.join(tmpdir(), "momo-boundary-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of [
-    "desktop/main",
-    "desktop/preload",
-    "core",
     "contracts",
     "frontend/src",
     "harness/src",
     "plugin-host/src",
   ])
     mkdirSync(path.join(root, name), { recursive: true });
-  for (const [name, content] of Object.entries({
-    "desktop/contracts.ts": "",
-    ...files,
-  })) {
+  for (const [name, content] of Object.entries(files)) {
     const file = path.join(root, name);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, content);
@@ -43,7 +31,6 @@ function project(t: TestContext, files: Record<string, string>) {
 }
 
 async function check(root: string): Promise<string> {
-  const { checkArchitecture } = await import(gate);
   return checkArchitecture(root).errors.join("\n");
 }
 
@@ -85,70 +72,52 @@ test("renderer and shared contracts reject Node, Electron, and hidden module loa
   assert.match(errors, /privileged alias @node\/os/);
 });
 
-test("paths, JS extension substitutions and private directory indexes preserve process and domain boundaries", async (t) => {
+test("frontend code only reaches Tauri through explicit adapters", async (t) => {
   const root = project(t, {
     "frontend/tsconfig.json": JSON.stringify({
-      compilerOptions: { paths: { "@priv/*": ["../core/*"] } },
+      compilerOptions: { paths: { "@priv/*": ["../harness/src/*"] } },
     }),
-    "frontend/src/view.ts": 'import type { Key } from "@priv/state/key.js";',
-    "core/state/key.ts": "export type Key = string;",
-    "core/state/private/index.ts": "export const secret = 1;",
-    "core/state/index.ts": 'export { secret } from "./private/index.js";',
-    "core/entry.ts":
-      'import "./state/index.js"; import("./state/private/index.js?raw");',
-    "core/output/index.ts": 'export * from "../state/key.js";',
-    "core/output/late.ts": 'const load = () => import("../state/" + name);',
-    "desktop/main/app.ts": "",
-    "desktop/preload/start.ts": 'module.require("../main/app.js");',
+    "frontend/src/view.ts":
+      'import type {Key} from "@priv/state/key.js"; import {invoke} from "@tauri-apps/api/core";',
+    "frontend/src/services/tauriBridge.ts":
+      'import {invoke} from "@tauri-apps/api/core";',
+    "harness/src/state/key.ts": "export type Key = string;",
+    "contracts/data.ts": 'import {listen} from "@tauri-apps/api/event"',
   });
   const errors = await check(root);
   assert.match(
     errors,
-    /view\.ts crosses a process boundary into core\/state\/key\.ts/,
+    /view\.ts crosses a process boundary into harness\/src\/state\/key\.ts/,
   );
-  assert.match(
-    errors,
-    /core\/entry\.ts bypasses the domain API of core\/state\/private\/index\.ts/,
-  );
-  assert.match(
-    errors,
-    /core\/output\/index\.ts bypasses the domain API of core\/state\/key\.ts/,
-  );
-  assert.match(
-    errors,
-    /core\/output\/late\.ts uses a nonliteral module specifier/,
-  );
-  assert.match(
-    errors,
-    /crosses a desktop boundary into desktop\/main\/app\.ts/,
-  );
-  assert.doesNotMatch(errors, /bypasses the domain API of core\/state\/index/);
+  assert.match(errors, /view\.ts bypasses the desktop bridge/);
+  assert.match(errors, /data\.ts bypasses the desktop bridge/);
+  assert.doesNotMatch(errors, /tauriBridge\.ts bypasses/);
 });
 
 test("runtime cycles include literal dynamic imports, CommonJS aliases and re-exports", async (t) => {
   const errors = await check(
     project(t, {
-      "core/links/a.cts": 'export * from "./b.js";',
-      "core/links/b.ts": 'const load = () => import("./c.mjs");',
-      "core/links/c.mts": 'import a = require("./a.cjs");',
-      "core/shadow/one.js": 'import "./two";',
-      "core/shadow/two.d.ts": "export interface Document {}",
-      "core/shadow/two.js": 'import "./one.js";',
+      "frontend/src/links/a.cts": 'export * from "./b.js";',
+      "frontend/src/links/b.ts": 'const load = () => import("./c.mjs");',
+      "frontend/src/links/c.mts": 'import a = require("./a.cjs");',
+      "frontend/src/shadow/one.js": 'import "./two";',
+      "frontend/src/shadow/two.d.ts": "export interface Document {}",
+      "frontend/src/shadow/two.js": 'import "./one.js";',
     }),
   );
   assert.match(errors, /Runtime cycle:/);
   for (const name of ["a.cts", "b.ts", "c.mts"])
-    assert.ok(errors.includes("core/links/" + name), errors);
-  assert.match(errors, /core\/shadow\/two\.js/);
+    assert.ok(errors.includes("frontend/src/links/" + name), errors);
+  assert.match(errors, /frontend\/src\/shadow\/two\.js/);
 });
 
 test("type-only edges and external vendor sources do not invent runtime cycles", async (t) => {
   const errors = await check(
     project(t, {
-      "core/entry.ts": 'import "./links";',
-      "core/links/index.ts":
+      "frontend/src/entry.ts": 'import "./links";',
+      "frontend/src/links/index.ts":
         'import {type T} from "./shape.js"; export type {T}; export {type Y} from "./shape.js";',
-      "core/links/shape.ts":
+      "frontend/src/links/shape.ts":
         'import "./index.js"; export type T = string; export type Y = number;',
       "frontend/src/index.ts": 'import "react"; import "./style.css";',
       "frontend/src/style.css": "body {}",
@@ -162,77 +131,44 @@ test("type-only edges and external vendor sources do not invent runtime cycles",
   assert.equal(errors, "");
 });
 
-test("the installer accepts only desktop outputs backed by production source", (t) => {
-  const root = project(t, {
-    "core/entry.ts": "",
-    "core/state/index.ts": "",
-    "core/state/test/fixture.ts": "",
-    "core/state/config.test.ts": "",
-    "contracts/commands.ts": "",
-    "contracts/response.d.ts": "",
-    "desktop/main/index.ts": "",
-    "desktop/preload/index.ts": "",
-  });
-  const skip = packageIgnore(root);
+test("renderer excludes source maps, fixtures, legacy models and web-only mixes", () => {
   for (const name of [
-    "",
-    "/package.json",
-    "/.desktop",
-    "/.desktop/core/state",
-    "/.desktop/core/entry.js",
-    "/.desktop/core/state/index.js",
-    "/.desktop/contracts/commands.js",
-    "/.desktop/desktop/contracts.js",
-    "/.desktop/desktop/main/index.js",
-    "/.desktop/desktop/preload/index.js",
-    "/frontend/dist/assets/app.js",
-    "/frontend/dist/audio/title.flac",
-    "/desktop/assets/icon.png",
-    "/desktop/permission-guide/index.html",
-  ])
-    assert.equal(skip(name), false, name);
+    "index.html",
+    "assets/app.js",
+    "audio/title.flac",
+    "permission-guide.html",
+  ]) {
+    assert.ok(inventory.includeRendererAsset(name), name);
+  }
   for (const name of [
-    "/.desktop/core/removed.js",
-    "/.desktop/core/entry.js.map",
-    "/.desktop/core/state/config.test.js",
-    "/.desktop/core/state/test/fixture.js",
-    "/.desktop/contracts/response.js",
-    "/.desktop/main/index.js",
-    "/.desktop/desktop/main/old.js",
-    "/desktop/main/index.ts",
-    "/migration/web-source.json",
-    "/frontend/dist/live2d",
-    "/frontend/dist/live2d/live2dcubismcore.min.js",
-    "/frontend/dist/audio/demo.wav",
-    "/frontend/dist/audio/listen.html",
-    "/frontend/dist/audio/demo-ost.mp3",
-  ])
-    assert.equal(skip(name), true, name);
+    "live2d",
+    "live2d/core.js",
+    "assets/main.js.map",
+    "test/sample.js",
+    "audio/listen.html",
+    "audio/demo-ost.mp3",
+    "audio/demo.wav",
+  ]) {
+    assert.ok(!inventory.includeRendererAsset(name), name);
+  }
 });
 
-test("the compiled main, both preloads and the application utility retain their full local dependency graph", () => {
-  const root = path.resolve(__dirname, "../../..");
-  const skip = packageIgnore(root);
-  const manifest = JSON.parse(
-    readFileSync(path.join(root, "package.json"), "utf8"),
+test("desktop grants only event subscription to the main local window", () => {
+  const config = JSON.parse(
+    readFileSync(
+      new URL("../../src-tauri/tauri.conf.json", import.meta.url),
+      "utf8",
+    ),
   );
-  const entries = new Set<string>([
-    manifest.main,
-    ".desktop/desktop/preload/index.js",
-    ".desktop/desktop/preload/permission-guide.js",
-    ".desktop/core/entry.js",
+  assert.equal(config.identifier, "dev.momo.electron");
+  const { csp, capabilities } = config.app.security;
+  assert.doesNotMatch(csp, /127\.0\.0\.1|https?:\/\/\*|unsafe-eval/);
+  assert.match(csp, /frame-src 'none'/);
+  assert.equal(capabilities.length, 1);
+  assert.deepEqual(capabilities[0].windows, ["main"]);
+  assert.equal(capabilities[0].remote, undefined);
+  assert.deepEqual(capabilities[0].permissions, [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
   ]);
-  for (const name of entries) {
-    const file = path.resolve(root, name);
-    assert.equal(skip("/" + name), false, name);
-    for (const [, dependency] of readFileSync(file, "utf8").matchAll(
-      /\b(?:require|import)\(["'](\.[^"']+)["']\)/g,
-    )) {
-      const resolved = require.resolve(
-        path.resolve(path.dirname(file), dependency),
-      );
-      entries.add(path.relative(root, resolved).split(path.sep).join("/"));
-    }
-  }
-  assert.ok(entries.has(".desktop/contracts/commands.js"));
 });

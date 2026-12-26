@@ -23,7 +23,10 @@ root = args.resources.resolve()
 assert (root / 'backend/_internal/resources/soul.md').read_text(encoding='utf-8').strip(), 'Bundled fixed soul is missing'
 assert not (root / 'models/live2d').exists(), 'Retired renderer included in installation'
 print('PASS bundled fixed soul and model resources')
-assert not (root / "node").exists(), "A second Node runtime was packaged"
+assert (root / "node" / ("node.exe" if sys.platform == "win32" else "bin/node")).is_file(), "Missing Node runtime"
+assert (root / "node/LICENSE").is_file(), "Missing Node license"
+subprocess.run(["cargo", "build", "--locked", "-p", "momo-runtime", "--example", "bridge"],
+               cwd=Path(__file__).resolve().parents[1], check=True)
 with tempfile.TemporaryDirectory(prefix="momo frozen 中文 ") as data:
     driver = Path(__file__).resolve().with_name("frozen-core.mjs")
     process = subprocess.Popen(["node", "--experimental-transform-types", str(driver), str(root), data],

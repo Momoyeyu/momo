@@ -6,34 +6,37 @@
   "license": "MIT",
   "private": true,
   "version": "0.4.0",
-  "main": ".desktop/desktop/main/index.js",
   "packageManager": "pnpm@12.6.0",
   "scripts": {
-    "dev": "pnpm build:shell && electron-forge start",
-    "build:shell": "tsc -p desktop/tsconfig.json",
-    "typecheck": "tsc -p desktop/tsconfig.json --noEmit",
+    "dev": "node scripts/stage-ui.mjs && cargo run --locked -p momo-desktop --features custom-protocol",
+    "build:shell": "node scripts/stage-ui.mjs && cargo build --locked -p momo-desktop --features custom-protocol",
+    "typecheck": "cargo check --workspace --locked --features custom-protocol",
     "check:architecture": "node scripts/check-architecture.mjs",
-    "test:shell": "pnpm build:shell && node --test .desktop/desktop/test/*.test.js .desktop/core/test/*.test.js",
+    "test:shell": "node --test desktop/test/*.test.ts && node scripts/stage-ui.mjs && cargo test --locked --workspace --features custom-protocol",
     "build:backend": "node scripts/python.mjs freeze-backend.py",
     "prepare:models": "node scripts/python.mjs prepare-models.py",
-    "build": "pnpm build:shell && electron-forge make",
+    "prepare:runtime": "node scripts/python.mjs prepare-plugin-runtime.py",
+    "build": "node scripts/package-desktop.mjs",
     "build:macos": "pnpm build",
+    "build:tests": "node scripts/package-desktop.mjs --native-e2e",
     "test:native": "node desktop/test/native-smoke.mjs",
     "test:stage": "node desktop/test/stage-smoke.mjs",
     "test:voice": "node desktop/test/voice-smoke.mjs",
-    "format": "prettier --write desktop core contracts forge.config.cjs",
-    "format:check": "prettier --check desktop core contracts forge.config.cjs"
+    "test:audio": "node desktop/test/audio-smoke.mjs",
+    "format": "cargo fmt --all && prettier --write desktop/packaging desktop/test contracts/*.ts scripts/stage-ui.mjs scripts/package-desktop.mjs scripts/frozen-core.mjs scripts/check-architecture.mjs src-tauri/tauri.conf.json",
+    "format:check": "cargo fmt --all --check && prettier --check desktop/packaging desktop/test contracts/*.ts scripts/stage-ui.mjs scripts/package-desktop.mjs scripts/frozen-core.mjs scripts/check-architecture.mjs src-tauri/tauri.conf.json"
   },
   "devDependencies": {
-    "@electron-forge/cli": "8.0.1",
-    "@electron-forge/maker-dmg": "8.0.1",
-    "@electron-forge/maker-zip": "8.0.1",
-    "@electron-forge/plugin-fuses": "8.0.1",
-    "@electron/fuses": "2.1.2",
     "@playwright/test": "1.64.1",
+    "@tauri-apps/cli": "2.13.1",
     "@types/node": "26.6.5",
-    "electron": "45.2.3",
+    "expect-webdriverio": "8.1.0",
     "prettier": "3.6.2",
-    "typescript": "6.0.2"
+    "typescript": "6.0.2",
+    "webdriverio": "10.2.0"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
   }
 }

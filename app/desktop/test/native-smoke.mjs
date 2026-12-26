@@ -1,7 +1,12 @@
 import { request, observeReplies } from "./runtime-probe.mjs";
 import { createServer } from "node:http";
-import { connectPackaged, completeIntro } from "./packaged-app.mjs";
-import { expect } from "@playwright/test";
+import {
+  closePackaged,
+  connectPackaged,
+  completeIntro,
+} from "./packaged-app.mjs";
+import { expect } from "expect-webdriverio";
+import { expect as check } from "@playwright/test";
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +33,7 @@ for (const [id, version] of Object.entries(candidateVersions)) {
   );
 }
 const testedMods = {};
-const profile = await mkdtemp(path.join(tmpdir(), "momo-electron-smoke-"));
+const profile = await mkdtemp(path.join(tmpdir(), "momo-native-smoke-"));
 const evidence = path.resolve("target/native-smoke");
 await mkdir(evidence, { recursive: true });
 const provider = createServer(async (req, res) => {
@@ -57,10 +62,11 @@ const provider = createServer(async (req, res) => {
   }
 });
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
-let child, browser, page, runtime;
+let child, instance, page, runtime;
 const timings = [];
 const performanceSamples = [];
 async function sampleProcesses(scene) {
+  if (process.platform === "win32") return;
   const samples = [];
   for (let count = 0; count < 3; count++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -86,30 +92,19 @@ async function sampleProcesses(scene) {
 
 async function launch() {
   const started = performance.now();
-  ({ child, browser } = await connectPackaged(executable, profile));
-  const downloads = await browser.newBrowserCDPSession();
-  await downloads.send("Browser.setDownloadBehavior", {
-    behavior: "allow",
-    downloadPath: profile,
-  });
-  await downloads.detach();
-  await expect
-    .poll(
-      () => browser.contexts().flatMap((context) => context.pages()).length,
-      { timeout: 10000 },
-    )
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0];
-  page.setDefaultTimeout(15000);
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname.startsWith("/api/"))
-      throw Error("Unexpected desktop HTTP call");
-  });
-  page.on("pageerror", (error) => console.error("Renderer:", error.message));
-  await expect(page.locator(".title-screen")).toBeVisible({ timeout: 60000 });
+  instance = await connectPackaged(executable, profile);
+  ({ child, page } = instance);
+  assert.equal(
+    await page.execute(() =>
+      performance
+        .getEntriesByType("resource")
+        .some((entry) => new URL(entry.name).pathname.startsWith("/api/")),
+    ),
+    false,
+  );
   timings.push({ titleReadyMs: Math.round(performance.now() - started) });
-  runtime = await page.evaluate(() => window.momoDesktop.getRuntime());
-  assert.equal(await page.evaluate(() => typeof window.require), "undefined");
+  runtime = await page.execute(() => window.momoDesktop.getRuntime());
+  assert.equal(await page.execute(() => typeof window.require), "undefined");
   return runtime;
 }
 async function api(route, init = {}) {
@@ -117,45 +112,63 @@ async function api(route, init = {}) {
 }
 async function quit(fromTitle = false) {
   if (!child) return;
-  const process = child;
-  const workers = execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
-    encoding: "utf8",
-  })
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/, 2).map(Number));
-  const owned = new Set([process.pid]);
-  for (let pass = 0; pass < 5; pass++)
-    for (const [pid, parent] of workers) if (owned.has(parent)) owned.add(pid);
-  assert.ok(owned.size >= 4, "missing utility processes");
-  // Main stops the application utility (12 s), then the plugin host (6.5 s).
-  // Require a clean exit and check the original children independently.
-  const startedAt = performance.now();
-  const exit = new Promise((resolve) => process.once("exit", resolve));
-  if (fromTitle) {
-    const button = page.locator('.title-menu [data-intro="quit"]');
-    await expect(button).toHaveAccessibleName("退出");
-    await expect(button).toBeEnabled();
-    // The native window can disappear before Playwright receives the click reply.
-    await Promise.race([button.click(), exit]);
-  } else if (page && !page.isClosed()) await page.close();
-  let timer;
-  try {
-    const code = await Promise.race([
-      exit,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error("Native quit timed out")), 20000);
-      }),
-    ]);
-    assert.equal(code, 0, "Application exited abnormally");
-  } finally {
-    clearTimeout(timer);
+  const owned = new Set([child.pid]);
+  if (process.platform !== "win32") {
+    const workers = execFileSync("ps", ["-axo", "pid=,ppid="], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/).map(Number));
+    for (let pass = 0; pass < 5; pass++) {
+      for (const [pid, parent] of workers)
+        if (owned.has(parent)) owned.add(pid);
+    }
+    assert.ok(owned.size >= 2, "missing application service");
   }
+  const startedAt = performance.now();
+  const button = page.$('.title-menu [data-intro="quit"]');
+  if (fromTitle) {
+    // A restored profile must ask again for desktop access. Keep the test
+    // local by declining any prompt before interacting with the title.
+    const reminder = page.$(".desktop-permission-modal");
+    if (await reminder.isDisplayed()) {
+      await reminder.$("aria/暂不开启").click();
+      await reminder.waitForExist({ reverse: true });
+    }
+    await page.waitUntil(() =>
+      page.execute(() => {
+        const element = document.querySelector(
+          '.title-menu [data-intro="quit"]',
+        );
+        if (
+          !element ||
+          element.closest("[inert]") ||
+          document.querySelector(".tx-active,.page-wrap.is-leaving")
+        )
+          return false;
+        const rect = element.getBoundingClientRect();
+        return element.contains(
+          document.elementFromPoint(
+            rect.left + rect.width / 2,
+            rect.top + rect.height / 2,
+          ),
+        );
+      }),
+    );
+    await expect(button).toBeEnabled();
+    assert.equal(await button.$(".mi-label").getText(), "退出");
+    assert.equal(
+      await button.$(".mi-hint").getAttribute("aria-hidden"),
+      "true",
+    );
+  }
+  await closePackaged(instance, fromTitle ? () => button.click() : undefined);
   const quitMs = Math.round(performance.now() - startedAt);
   timings.push({ quitMs });
   console.log("PASS clean exit", quitMs, "ms");
-  await browser?.close();
-  child = undefined;
-  await expect
+  child = instance = undefined;
+  await check
     .poll(
       () =>
         [...owned].filter((pid) => {
@@ -172,7 +185,7 @@ async function quit(fromTitle = false) {
 }
 
 async function verifyPackagedAudio(page) {
-  const decoded = await page.evaluate(async () => {
+  const decoded = await page.execute(async () => {
     const manifest = await (await fetch("/audio/manifest.json")).json();
     const clips = [
       ...Object.values(manifest.music),
@@ -202,7 +215,7 @@ try {
   await launch();
   assert.equal((await api("/api/health")).status, 200);
   await verifyPackagedAudio(page);
-  assert.equal(runtime.transport, "message-port");
+  assert.equal(runtime.transport, "tauri-channel");
   assert.ok(runtime.instanceId);
   assert.ok(!("baseUrl" in runtime) && !("token" in runtime));
   await assert.rejects(
@@ -218,35 +231,34 @@ try {
   assert.deepEqual((await mods.json()).mods, []);
   const intro = await (await api("/api/intro")).json();
   assert.equal(intro.phase, "setup");
-  const access = page.getByRole("dialog", { name: "桌面访问", exact: true });
-  // The saved choice is read while the title paints. The decision dialog
-  // can take focus only after the curtain releases the game controls.
-  await expect(page.locator("#startup")).toHaveCount(0, { timeout: 30000 });
+  const access = page.$(".desktop-permission-modal");
   const initialAccess = await api("/api/computer/access");
   assert.equal(initialAccess.status, 200);
   const initialPolicy = await initialAccess.json();
-  assert.equal(initialPolicy.available, true);
-  assert.equal(initialPolicy.granted, null);
-  await expect(access).toBeVisible({ timeout: 30000 });
-  const passiveStatus = await api("/api/computer/access/system");
-  if (passiveStatus.ok) {
-    const { screenPermission, inputPermission } = await passiveStatus.json();
-    console.log("Native permission status", {
-      screenPermission,
-      inputPermission,
-    });
+  assert.equal(initialPolicy.available, process.platform === "darwin");
+  if (initialPolicy.available) {
+    assert.equal(initialPolicy.granted, null);
+    await access.waitForDisplayed({ timeout: 30000 });
+    const passiveStatus = await api("/api/computer/access/system");
+    if (passiveStatus.ok) {
+      const { screenPermission, inputPermission } = await passiveStatus.json();
+      console.log("Native permission status", {
+        screenPermission,
+        inputPermission,
+      });
+    }
+    await access.$("aria/暂不开启").click();
+    await access.waitForExist({ reverse: true });
+    assert.equal(
+      (await (await api("/api/computer/access")).json()).granted,
+      false,
+    );
   }
-  await access.getByRole("button", { name: "暂不开启", exact: true }).click();
-  await expect(access).toHaveCount(0);
-  assert.equal(
-    (await (await api("/api/computer/access")).json()).granted,
-    false,
-  );
-  await expect(page.locator('.intro-guide[data-ready="true"]')).toBeVisible();
-  await page.screenshot({ path: path.join(evidence, "fresh-intro.png") });
+  await expect(page.$('.intro-guide[data-ready="true"]')).toBeDisplayed();
+  await page.saveScreenshot(path.join(evidence, "fresh-intro.png"));
   await sampleProcesses("title");
-  await expect(page.locator('.title-menu [data-intro="quit"]')).toBeEnabled();
-  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+  await expect(page.$('.title-menu [data-intro="quit"]')).toBeEnabled();
+  await expect(page.$(".portrait-canvas")).toHaveAttribute(
     "data-avatar",
     "momo-k1",
   );
@@ -265,7 +277,7 @@ try {
     0,
   );
   assert.equal(
-    (await page.evaluate(() => window.momoDesktop.getRuntime())).instanceId,
+    (await page.execute(() => window.momoDesktop.getRuntime())).instanceId,
     runtime.instanceId,
   );
   const state = await (await api("/api/state")).json();
@@ -379,298 +391,300 @@ try {
   await quit();
   completeIntro(profile);
   await launch();
-  await expect(page.locator(".title-menu .menu-item")).toHaveCount(3);
-  await page.evaluate(() => document.fonts.ready);
-  await page.locator(".title-menu").evaluate(async (node) => {
+  await expect(page.$$(".title-menu .menu-item")).toBeElementsArrayOfSize(3);
+  await page.execute(async () => {
+    await document.fonts.ready;
     await Promise.allSettled(
-      node
+      document
+        .querySelector(".title-menu")
         .getAnimations({ subtree: true })
         .filter((anim) => anim.effect.getTiming().iterations !== Infinity)
         .map((anim) => anim.finished),
     );
   });
-  await page.screenshot({ path: path.join(evidence, "title.png") });
+  await page.saveScreenshot(path.join(evidence, "title.png"));
+  await page.$("[data-intro=boot]").click();
   await page
-    .locator(".menu-item")
-    .filter({ hasText: /启动|Boot/ })
-    .click();
-  await expect(page.locator(".chat-page, .chat-screen")).toBeVisible({
-    timeout: 30000,
-  });
-  await expect(page.locator("canvas").first()).toBeVisible();
-  await expect(page.locator(".chat-page")).not.toHaveAttribute("inert", "", {
-    timeout: 30000,
-  });
-  const firstMeeting = await page.evaluate(() =>
+    .$(".chat-page:not([inert]) .input-row input")
+    .waitForDisplayed({ timeout: 30000 });
+  await page.$(".portrait-canvas").waitForDisplayed();
+  const firstMeeting = await page.execute(() =>
     sessionStorage.getItem("momo.meeting-owner.v1"),
   );
   assert.ok(JSON.parse(firstMeeting ?? "null")?.leaseId);
-  // A skipped permission guide must still allow the same conversation in a pet window.
-  assert.equal(
-    (await (await api("/api/computer/access")).json()).granted,
-    false,
-  );
-  const enterDesktop = () =>
-    page.getByRole("button", { name: "进入桌面", exact: true }).click();
-  const companion = () =>
-    page.getByRole("button", { name: "仅陪伴", exact: true }).click();
-  await observeReplies(page);
-  const lastVisit = () => page.evaluate(() => window.nativeVisits.at(-1));
-  await enterDesktop();
-  await companion();
-  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  await expect.poll(async () => (await lastVisit())?.observation).toBe(false);
-  await page.getByRole("button", { name: "返回对话", exact: true }).click();
-  await enterDesktop();
-  const screenCheck = await api("/api/computer/access/system");
-  assert.equal(screenCheck.status, 200);
-  const screenStatus = await screenCheck.json();
-  assert.equal(typeof screenStatus.screenPermission, "boolean");
-  await page.getByRole("button", { name: "本次允许", exact: true }).click();
-  // The helper has up to 12 seconds to answer a screen precheck. Wait for
-  // its outcome before checking the native mode and the visit receipt.
-  const observation = page.getByRole("dialog", {
-    name: "允许 momo 查看屏幕？",
-    exact: true,
-  });
-  await expect(observation).toHaveCount(0, { timeout: 15000 });
-  if (!screenStatus.screenPermission) {
-    const rows = page.locator(".desktop-permission-row");
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("屏幕录制");
-    await companion();
-  }
-  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  await expect.poll(lastVisit).toMatchObject({
-    mode: "pet",
-    observation: screenStatus.screenPermission,
-  });
-  assert.equal(
-    (await (await api("/api/computer/access")).json()).granted,
-    false,
-  );
-  await page.getByRole("button", { name: "返回对话", exact: true }).click();
-  await expect(page.locator("html")).not.toHaveClass(/desktop-pet/);
-  assert.equal(
-    await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
-    firstMeeting,
-  );
-  assert.equal(
-    (
-      await api("/api/computer/access/consent", {
-        method: "PUT",
-        body: JSON.stringify({ granted: true }),
-      })
-    ).status,
-    200,
-  );
-  async function enterGrantedPet() {
+  if (initialPolicy.available) {
+    // A skipped permission guide must still allow the same conversation in a pet window.
+    assert.equal(
+      (await (await api("/api/computer/access")).json()).granted,
+      false,
+    );
+    const enterDesktop = () => page.$("aria/进入桌面").click();
+    const companion = () => page.$("aria/仅陪伴").click();
+    await observeReplies(page);
+    const lastVisit = () => page.execute(() => window.nativeVisits.at(-1));
     await enterDesktop();
-    // The same session already measured screen access. A second probe here
-    // would race the application's own check and double the helper load.
-    if (!screenStatus.screenPermission) await companion();
-    await expect(page.locator("html")).toHaveClass(/desktop-pet/, {
-      timeout: 15000,
+    await companion();
+    await expect(page.$("html")).toHaveAttribute(
+      "class",
+      expect.stringMatching(/desktop-pet/),
+    );
+    await check.poll(async () => (await lastVisit())?.observation).toBe(false);
+    await page.$("aria/返回对话").click();
+    await enterDesktop();
+    const screenCheck = await api("/api/computer/access/system");
+    assert.equal(screenCheck.status, 200);
+    const screenStatus = await screenCheck.json();
+    assert.equal(typeof screenStatus.screenPermission, "boolean");
+    await page.$("aria/本次允许").click();
+    // The helper has up to 12 seconds to answer a screen precheck. Wait for
+    // its outcome before checking the native mode and the visit receipt.
+    await page
+      .$('.confirm-box[aria-label="允许 momo 查看屏幕？"]')
+      .waitForExist({ reverse: true, timeout: 15000 });
+    if (!screenStatus.screenPermission) {
+      const rows = page.$(".desktop-permission-row");
+      assert.equal(await page.$$(".desktop-permission-row").length, 1);
+      assert.match(await rows.getText(), /屏幕录制/);
+      await companion();
+    }
+    await expect(page.$("html")).toHaveAttribute(
+      "class",
+      expect.stringMatching(/desktop-pet/),
+    );
+    await check.poll(lastVisit).toMatchObject({
+      mode: "pet",
+      observation: screenStatus.screenPermission,
     });
-  }
-  const reminder = page.getByRole("dialog", { name: "桌面访问", exact: true });
-  await page.addLocatorHandler(reminder, async () => {
-    await reminder
-      .locator("footer")
-      .getByRole("button", { name: /^(关闭|暂不开启)$/ })
-      .click();
-  });
-  await page.reload();
-  await observeReplies(page);
-  await expect(page.locator("canvas").first()).toBeVisible();
-  const meetingBeforePet = await page.evaluate(() =>
-    sessionStorage.getItem("momo.meeting-owner.v1"),
-  );
-  assert.ok(JSON.parse(meetingBeforePet ?? "null")?.leaseId);
-  const canvasBeforePet = await page.locator("canvas").first().elementHandle();
-  assert.ok(canvasBeforePet);
-  // Electron does not expose Chrome's Browser.getWindowForTarget CDP command.
-  const windowBounds = () =>
-    page.evaluate(() => ({
-      x: screenX,
-      y: screenY,
-      width: outerWidth,
-      height: outerHeight,
-    }));
-  const originalWindow = await windowBounds();
-  const proactive = page.getByRole("button", { name: "主动回应", exact: true });
-  await expect(proactive).toBeVisible();
-  await expect(proactive).toHaveAttribute("aria-pressed", "false");
-  const proactiveShape = await proactive.locator("svg").innerHTML();
-  await enterGrantedPet();
-  await expect
-    .poll(() => page.evaluate(() => window.momoDesktop.getWindowState()))
-    .toMatchObject({ mode: "pet", clickThrough: false });
-  await expect(page.locator("html")).toHaveClass(/desktop-pet/);
-  await expect(proactive).toBeVisible();
-  assert.equal(await proactive.locator("svg").innerHTML(), proactiveShape);
-  await expect(page.locator(".chat-page")).toHaveClass(/pet-dialog-collapsed/);
-  await expect(page.locator(".dialog-drawer")).toBeHidden();
-  // Pet entry authorizes observation for the visit and does not bind a control target.
-  await expect.poll(lastVisit).toMatchObject({
-    mode: "pet",
-    observation: screenStatus.screenPermission,
-  });
-  const desktopStatus = await (await api("/api/computer/status")).json();
-  assert.equal(desktopStatus.executionAvailable, false);
-  assert.equal(desktopStatus.observationAvailable, false);
-  await expect(
-    page.getByRole("button", { name: "展开对话框", exact: true }),
-  ).toBeVisible();
-  await page.screenshot({
-    path: path.join(evidence, "desktop-pet-folded.png"),
-    omitBackground: true,
-  });
-  await page.getByRole("button", { name: "展开对话框", exact: true }).click();
-  await expect(page.locator(".chat-page")).not.toHaveClass(
-    /pet-dialog-collapsed/,
-  );
-  const checkPetLayout = async () =>
-    page.evaluate(() => {
-      const box = document
-        .querySelector(".dialog-box")
-        ?.getBoundingClientRect();
-      const transparent = [
-        document.documentElement,
-        document.body,
-        document.querySelector("#root"),
-        document.querySelector(".app-stage"),
-      ].every(
-        (element) =>
-          element &&
-          getComputedStyle(element).backgroundColor === "rgba(0, 0, 0, 0)",
+    assert.equal(
+      (await (await api("/api/computer/access")).json()).granted,
+      false,
+    );
+    await page.$("aria/返回对话").click();
+    await expect(page.$("html")).not.toHaveAttribute(
+      "class",
+      expect.stringMatching(/desktop-pet/),
+    );
+    assert.equal(
+      await page.execute(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+      firstMeeting,
+    );
+    assert.equal(
+      (
+        await api("/api/computer/access/consent", {
+          method: "PUT",
+          body: JSON.stringify({ granted: true }),
+        })
+      ).status,
+      200,
+    );
+    async function enterGrantedPet() {
+      await enterDesktop();
+      // The same session already measured screen access. A second probe here
+      // would race the application's own check and double the helper load.
+      if (!screenStatus.screenPermission) await companion();
+      await expect(page.$("html")).toHaveAttribute(
+        "class",
+        expect.stringMatching(/desktop-pet/),
+        { wait: 15000 },
       );
-      return {
-        transparent,
-        fits:
-          !!box &&
-          box.width > 0 &&
-          box.height > 0 &&
-          box.left >= 0 &&
-          box.top >= 0 &&
-          box.right <= innerWidth + 1 &&
-          box.bottom <= innerHeight + 1,
-      };
+    }
+    async function reloadMeeting() {
+      await page.refresh();
+      await page.$(".chat-page:not([inert])").waitForDisplayed();
+      await observeReplies(page);
+      const reminder = page.$(".desktop-permission-modal footer button");
+      if (await reminder.isDisplayed()) await reminder.click();
+    }
+    await reloadMeeting();
+    await page.$(".portrait-canvas").waitForDisplayed();
+    const meetingBeforePet = await page.execute(() =>
+      sessionStorage.getItem("momo.meeting-owner.v1"),
+    );
+    assert.ok(JSON.parse(meetingBeforePet ?? "null")?.leaseId);
+    await page.execute(() => {
+      window.originalCanvas = document.querySelector(".portrait-canvas");
     });
-  await expect.poll(checkPetLayout).toEqual({ transparent: true, fits: true });
-  assert.equal(
-    await canvasBeforePet.evaluate(
-      (canvas) =>
-        canvas.isConnected && canvas === document.querySelector("canvas"),
-    ),
-    true,
-  );
-  assert.equal(
-    await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
-    meetingBeforePet,
-  );
-  assert.equal(
-    (await (await api("/api/computer/native/status")).json()).active,
-    false,
-  );
-  await page.screenshot({
-    path: path.join(evidence, "desktop-pet.png"),
-    omitBackground: true,
-  });
-  await page.getByRole("button", { name: "返回对话", exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.momoDesktop.getWindowState()))
-    .toMatchObject({ mode: "chat", clickThrough: false });
-  await expect.poll(windowBounds).toEqual(originalWindow);
-  assert.equal(
-    await canvasBeforePet.evaluate(
-      (canvas) =>
-        canvas.isConnected && canvas === document.querySelector("canvas"),
-    ),
-    true,
-  );
-  assert.equal(
-    await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
-    meetingBeforePet,
-  );
-  await canvasBeforePet.dispose();
-  // Preferences survive real native mode transitions and renderer reload.
-  await enterGrantedPet();
-  await expect(page.locator(".dialog-drawer")).toBeVisible();
-  await page.getByRole("button", { name: "半身", exact: true }).click();
-  await page.getByRole("button", { name: "返回对话", exact: true }).click();
-  await expect
-    .poll(async () => {
-      const snapshot = await (await api("/api/state")).json();
-      return snapshot.settings.general.petCloseUp;
-    })
-    .toBe(true);
-  await page.reload();
-  await observeReplies(page);
-  await expect(
-    page.getByRole("button", { name: "进入桌面", exact: true }),
-  ).toBeVisible();
-  await enterGrantedPet();
-  await expect(
-    page
-      .locator(".desktop-pet-controls")
-      .getByRole("button", { name: "全身", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".dialog-drawer")).toBeVisible();
-  await page.screenshot({
-    path: path.join(evidence, "desktop-preferences-restored.png"),
-    omitBackground: true,
-  });
-  await page.getByRole("button", { name: "返回对话", exact: true }).click();
-  await page.locator(".input-row input").fill("native smoke");
-  await expect(page.locator(".input-row input")).toHaveValue("native smoke");
-  await expect(
-    page.getByRole("button", { name: "发送", exact: true }),
-  ).toBeEnabled();
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.nativeReplies.length), {
+    const sameCanvas = () =>
+      page.execute(
+        () =>
+          window.originalCanvas.isConnected &&
+          window.originalCanvas === document.querySelector(".portrait-canvas"),
+      );
+    const windowBounds = () =>
+      page.execute(() => ({
+        x: screenX,
+        y: screenY,
+        width: outerWidth,
+        height: outerHeight,
+      }));
+    const originalWindow = await windowBounds();
+    const proactive = page.$("aria/主动回应");
+    await expect(proactive).toBeDisplayed();
+    await expect(proactive).toHaveAttribute("aria-pressed", "false");
+    const proactiveShape = await proactive
+      .$("svg")
+      .getHTML({ includeSelectorTag: false });
+    await enterGrantedPet();
+    await check
+      .poll(() => page.execute(() => window.momoDesktop.getWindowState()))
+      .toMatchObject({ mode: "pet", clickThrough: false });
+    await expect(page.$("html")).toHaveAttribute(
+      "class",
+      expect.stringMatching(/desktop-pet/),
+    );
+    await expect(proactive).toBeDisplayed();
+    assert.equal(
+      await proactive.$("svg").getHTML({ includeSelectorTag: false }),
+      proactiveShape,
+    );
+    await expect(page.$(".chat-page")).toHaveAttribute(
+      "class",
+      expect.stringMatching(/pet-dialog-collapsed/),
+    );
+    await expect(page.$(".dialog-drawer")).not.toBeDisplayed();
+    // Pet entry authorizes observation for the visit and does not bind a control target.
+    await check.poll(lastVisit).toMatchObject({
+      mode: "pet",
+      observation: screenStatus.screenPermission,
+    });
+    const desktopStatus = await (await api("/api/computer/status")).json();
+    assert.equal(desktopStatus.executionAvailable, false);
+    assert.equal(desktopStatus.observationAvailable, false);
+    await expect(page.$("aria/展开对话框")).toBeDisplayed();
+    await page.saveScreenshot(path.join(evidence, "desktop-pet-folded.png"));
+    await page.$("aria/展开对话框").click();
+    await expect(page.$(".chat-page")).not.toHaveAttribute(
+      "class",
+      expect.stringMatching(/pet-dialog-collapsed/),
+    );
+    const checkPetLayout = async () =>
+      page.execute(() => {
+        const box = document
+          .querySelector(".dialog-box")
+          ?.getBoundingClientRect();
+        const transparent = [
+          document.documentElement,
+          document.body,
+          document.querySelector("#root"),
+          document.querySelector(".app-stage"),
+        ].every(
+          (element) =>
+            element &&
+            getComputedStyle(element).backgroundColor === "rgba(0, 0, 0, 0)",
+        );
+        return {
+          transparent,
+          fits:
+            !!box &&
+            box.width > 0 &&
+            box.height > 0 &&
+            box.left >= 0 &&
+            box.top >= 0 &&
+            box.right <= innerWidth + 1 &&
+            box.bottom <= innerHeight + 1,
+        };
+      });
+    await check.poll(checkPetLayout).toEqual({ transparent: true, fits: true });
+    assert.equal(await sameCanvas(), true);
+    assert.equal(
+      await page.execute(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+      meetingBeforePet,
+    );
+    assert.equal(
+      (await (await api("/api/computer/native/status")).json()).active,
+      false,
+    );
+    await page.saveScreenshot(path.join(evidence, "desktop-pet.png"));
+    await page.$("aria/返回对话").click();
+    await check
+      .poll(() => page.execute(() => window.momoDesktop.getWindowState()))
+      .toMatchObject({ mode: "chat", clickThrough: false });
+    await check.poll(windowBounds).toEqual(originalWindow);
+    assert.equal(await sameCanvas(), true);
+    assert.equal(
+      await page.execute(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+      meetingBeforePet,
+    );
+    await page.execute(() => {
+      delete window.originalCanvas;
+    });
+    // Preferences survive real native mode transitions and renderer reload.
+    await enterGrantedPet();
+    await expect(page.$(".dialog-drawer")).toBeDisplayed();
+    await page.$("aria/半身").click();
+    await page.$("aria/返回对话").click();
+    await check
+      .poll(async () => {
+        const snapshot = await (await api("/api/state")).json();
+        return snapshot.settings.general.petCloseUp;
+      })
+      .toBe(true);
+    await reloadMeeting();
+    await expect(page.$("aria/进入桌面")).toBeDisplayed();
+    await enterGrantedPet();
+    await expect(
+      page.$(".desktop-pet-controls").$("aria/全身"),
+    ).toBeDisplayed();
+    await expect(page.$(".dialog-drawer")).toBeDisplayed();
+    await page.saveScreenshot(
+      path.join(evidence, "desktop-preferences-restored.png"),
+    );
+    await page.$("aria/返回对话").click();
+  } else {
+    await observeReplies(page);
+  }
+  await page.$(".input-row input").setValue("native smoke");
+  await expect(page.$(".input-row input")).toHaveValue("native smoke");
+  await expect(page.$("aria/发送")).toBeEnabled();
+  await page.$("aria/发送").click();
+  await check
+    .poll(() => page.execute(() => window.nativeReplies.length), {
       timeout: 30000,
     })
     .toBeGreaterThan(0);
-  await expect(page.locator(".chat-page")).toContainText("桌面测试回复", {
-    timeout: 30000,
-  });
-  await page.screenshot({ path: path.join(evidence, "chat.png") });
+  await expect(page.$(".chat-page")).toHaveText(
+    expect.stringContaining("桌面测试回复"),
+    { wait: 30000 },
+  );
+  await page.saveScreenshot(path.join(evidence, "chat.png"));
   await sampleProcesses("chat-portrait");
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  await expect(page.locator(".settings-page")).toBeVisible();
-  await expect(page.locator(".app-stage")).not.toHaveClass(/tx-active/);
+  await page.$("aria/设置").click();
+  await expect(page.$(".settings-page")).toBeDisplayed();
+  await expect(page.$(".app-stage")).not.toHaveAttribute(
+    "class",
+    expect.stringMatching(/tx-active/),
+  );
+  assert.equal(
+    await page.execute(
+      () => !!document.querySelector(".settings-page").closest("[inert]"),
+    ),
+    false,
+  );
+  await page.saveScreenshot(path.join(evidence, "settings.png"));
+  await page.$('[aria-controls="config-customize"]').click();
   await expect(
-    page
-      .locator(".settings-page")
-      .locator("xpath=ancestor::*[contains(@class, 'page-wrap')]"),
-  ).not.toHaveAttribute("inert", "");
-  await page.screenshot({ path: path.join(evidence, "settings.png") });
-  await page.locator('[aria-controls="config-customize"]').click();
-  await expect(
-    page.locator('.config-index [aria-controls="config-customize"]'),
+    page.$('.config-index [aria-controls="config-customize"]'),
   ).toHaveAttribute("aria-current", "location");
-  await expect(page.locator(".portrait-picker button")).toHaveCount(2);
-  await expect(page.locator(".portrait-picker input")).toHaveCount(0);
-  await page.locator('[data-appearance="momo-k2"]').click();
-  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+  await expect(page.$$(".portrait-picker button")).toBeElementsArrayOfSize(2);
+  assert.equal(await page.$$(".portrait-picker input").length, 0);
+  await page.$('[data-appearance="momo-k2"]').click();
+  await expect(page.$(".portrait-canvas")).toHaveAttribute(
     "data-avatar",
     "momo-k2",
   );
-  await expect
+  await check
     .poll(async () => (await (await api("/api/state")).json()).avatarId)
     .toBe("momo-k2");
-  await page.mouse.move(5, 5);
-  await page.evaluate(() =>
+
+  await page.execute(() =>
     Promise.all(
       [...document.querySelectorAll(".portrait-picker img")].map((image) =>
         image.decode(),
       ),
     ),
   );
-  await page.screenshot({ path: path.join(evidence, "costumes.png") });
-  await page.evaluate(async () => {
+  await page.saveScreenshot(path.join(evidence, "costumes.png"));
+  await page.execute(async () => {
     await new Promise((resolve, reject) => {
       const request = indexedDB.open("momo-web", 1);
       request.onupgradeneeded = () =>
@@ -697,7 +711,7 @@ try {
       body: JSON.stringify({ content: "native backup smoke" }),
     })
   ).json();
-  await page.evaluate(() => {
+  await page.execute(() => {
     const create = URL.createObjectURL,
       click = HTMLAnchorElement.prototype.click;
     URL.createObjectURL = function (blob) {
@@ -713,31 +727,23 @@ try {
       return click.call(this);
     };
   });
-  await page
-    .locator(".config-index")
-    .getByRole("button", { name: "数据", exact: true })
-    .click();
-  const backupRow = page.locator("#config-data .opt-row").filter({
-    has: page.getByText("备份", { exact: true }),
-  });
-  await backupRow
-    .getByRole("button", { name: "导出备份", exact: true })
-    .click();
-  await expect
-    .poll(() => page.evaluate(() => Boolean(window.smokeExport)))
+  await page.$('[aria-controls="config-data"]').click();
+  await page.$('#config-data [aria-label="导出备份"]').click();
+  await check
+    .poll(() => page.execute(() => Boolean(window.smokeExport)))
     .toBe(true);
-  const bytes = await page.evaluate(async () =>
+  const bytes = await page.execute(async () =>
     Array.from(new Uint8Array(await window.smokeExport.arrayBuffer())),
   );
   const backup = path.join(profile, "backup.zip");
   await writeFile(backup, Buffer.from(bytes));
-  execFileSync("python3", [
+  execFileSync(process.platform === "win32" ? "python" : "python3", [
     "-c",
     "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.read('avatars/portable-smoke.zip')==b'synthetic-avatar-bytes'; assert z.read('momo.db').startswith(b'SQLite format 3')",
     backup,
   ]);
   await api("/api/memories/" + savedMemory.id, { method: "DELETE" });
-  await page.evaluate(
+  await page.execute(
     async () =>
       new Promise((resolve, reject) => {
         const request = indexedDB.open("momo-web", 1);
@@ -753,37 +759,42 @@ try {
         };
       }),
   );
-  await expect(page.locator("dialog.data-transfer-busy")).toBeHidden();
-  const chooser = page.waitForEvent("filechooser");
-  await backupRow
-    .getByRole("button", { name: "导入备份", exact: true })
-    .click();
-  await (await chooser).setFiles(backup);
-  const restoreDialog = page.getByRole("dialog", {
-    name: "恢复备份",
-    exact: true,
+  await expect(page.$("dialog.data-transfer-busy")).not.toBeDisplayed();
+  // WebKit's native picker is OS-owned. Exercise the real change handler with
+  // the bytes just exported, without taking over the user's file chooser.
+  await page.execute(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(
+      new File([window.smokeExport], "backup.zip", { type: "application/zip" }),
+    );
+    const input = document.querySelector(
+      '#config-data input[type=file][accept=".zip"]',
+    );
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  const reloaded = page.waitForEvent("load", { timeout: 45000 });
-  await restoreDialog
-    .getByRole("button", { name: "恢复备份", exact: true })
-    .click();
-  try {
-    await reloaded;
-  } catch (error) {
-    await page.screenshot({ path: path.join(evidence, "import-failure.png") });
-    console.error("Backup import UI:", await page.locator("body").innerText());
-    throw error;
-  }
-  await expect
+  await page.$("button=恢复备份").click();
+  await page.waitUntil(
+    () =>
+      page.execute(
+        () =>
+          !window.smokeExport &&
+          !!window.momoDesktop &&
+          !document.querySelector("#startup") &&
+          !!document.querySelector(".settings-page"),
+      ),
+    { timeout: 45000 },
+  );
+  await check
     .poll(async () =>
       (await (await api("/api/memories")).json()).some(
         (row) => row.id === savedMemory.id,
       ),
     )
     .toBe(true);
-  await expect
+  await check
     .poll(() =>
-      page.evaluate(
+      page.execute(
         async () =>
           new Promise((resolve, reject) => {
             const request = indexedDB.open("momo-web", 1);
@@ -801,22 +812,21 @@ try {
       ),
     )
     .toBe("synthetic-avatar-bytes");
-  const back = page
-    .locator(".settings-page")
-    .getByRole("button", { name: "返回", exact: true });
+  const back = page.$(".settings-page").$("aria/返回");
   // Import retires the previous owner. Back must not open a revoked chat.
   assert.equal(
-    await page.evaluate(() => sessionStorage.getItem("momo.meeting-owner.v1")),
+    await page.execute(() => sessionStorage.getItem("momo.meeting-owner.v1")),
     null,
   );
   await back.click();
-  await expect(page.locator(".title-screen")).toBeVisible({ timeout: 30000 });
-  await expect(page.locator(".meeting-gate")).toHaveCount(0);
-  await expect(page.locator(".portrait-canvas")).toHaveAttribute(
+  await expect(page.$(".title-screen")).toBeDisplayed({ timeout: 30000 });
+  assert.equal(await page.$$(".meeting-gate").length, 0);
+  await expect(page.$(".portrait-canvas")).toHaveAttribute(
     "data-avatar",
     "momo-k2",
   );
   await quit(true);
+  console.log("PASS migrated memory and IndexedDB attachment round trip");
   await writeFile(
     path.join(evidence, "result.json"),
     JSON.stringify(
@@ -842,6 +852,12 @@ try {
     ),
   );
   console.log("PASS packaged native smoke");
+} catch (error) {
+  if (page && child?.exitCode === null)
+    await page
+      .saveScreenshot(path.join(evidence, "diagnostic.png"))
+      .catch(() => {});
+  throw error;
 } finally {
   if (child) {
     const owned = child;
@@ -854,7 +870,7 @@ try {
       }, 8000).unref();
     });
   }
-  await browser?.close().catch(() => {});
+
   provider.closeAllConnections();
   await new Promise((resolve) => provider.close(resolve));
   await rm(profile, { recursive: true, force: true });

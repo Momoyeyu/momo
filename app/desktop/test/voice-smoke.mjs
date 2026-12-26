@@ -1,13 +1,18 @@
 // Opt-in real-service check. Only the language model is a synthetic loopback fixture.
 // Use dedicated, idle services. Never include key material in a command or a report.
-import { expect } from "@playwright/test";
+import { expect as check } from "@playwright/test";
+import { expect } from "expect-webdriverio";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { connectPackaged, completeIntro } from "./packaged-app.mjs";
+import {
+  closePackaged,
+  connectPackaged,
+  completeIntro,
+} from "./packaged-app.mjs";
 import { request } from "./runtime-probe.mjs";
 import { observeEcho } from "./voice-loopback.mjs";
 
@@ -48,7 +53,7 @@ async function health(engine) {
   return { sessions: value.sessions, resident: value.resident };
 }
 async function verifyLease(engine, active, timeout = 130_000) {
-  await expect
+  await check
     .poll(() => health(engine), { timeout, intervals: [250, 500, 1000] })
     .toEqual({ sessions: active ? 1 : 0, resident: active });
 }
@@ -86,37 +91,16 @@ const profile = await mkdtemp(path.join(tmpdir(), "momo-voice-"));
 let instance, page;
 const api = (route, init) => request(page, route, init);
 const state = async () => (await api("/api/state")).json();
-const button = (name) => page.getByRole("button", { name, exact: true });
+const button = (name) => page.$("aria/" + name);
 const mark = () => Math.round(performance.now());
 async function start() {
-  instance = await connectPackaged(executable, profile, ["--mute-audio"]);
-  page = instance.browser
-    .contexts()
-    .flatMap((c) => c.pages())
-    .find((p) => p.url().startsWith("momo://app/"));
-  page.setDefaultTimeout(20000);
-  await expect(page.locator(".title-screen")).toBeVisible({ timeout: 135000 });
-  await expect(page.locator("#startup")).toHaveCount(0, { timeout: 65000 });
+  instance = await connectPackaged(executable, profile);
+  page = instance.page;
 }
 async function stop() {
-  if (!instance) return;
-  const { child, browser } = instance;
-  try {
-    if (child.exitCode === null && !child.signalCode) {
-      const exit = once(child, "exit", { signal: AbortSignal.timeout(20000) });
-      if (page && !page.isClosed()) {
-        const quit = page
-          .evaluate(() => window.momoDesktop.quit())
-          .catch(() => {});
-        await Promise.race([quit, exit]);
-      }
-      await exit;
-    }
-  } finally {
-    if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
-    await browser.close().catch(() => {});
-    page = instance = undefined;
-  }
+  const previous = instance;
+  instance = page = undefined;
+  await closePackaged(previous);
 }
 async function seed() {
   console.log("Preparing disposable profile");
@@ -124,9 +108,8 @@ async function seed() {
   const policy = await api("/api/computer/access");
   assert.ok(policy.ok);
   if ((await policy.json()).available) {
-    const guide = page.getByRole("dialog", { name: "桌面访问" });
-    await guide.getByRole("button", { name: "暂不开启", exact: true }).click();
-    await expect(guide).toHaveCount(0);
+    await button("暂不开启").click();
+    await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
   }
   const form = new FormData();
   form.append(
@@ -219,7 +202,7 @@ function monitor() {
 }
 async function play(engine, scene, action) {
   console.log("Listening", engine, scene);
-  await page.evaluate(() => {
+  await page.execute(() => {
     document.addEventListener(
       "click",
       () => {
@@ -237,16 +220,19 @@ async function play(engine, scene, action) {
     };
   });
   await action();
-  await page.waitForFunction(
+  await page.waitUntil(
     () =>
-      window.echoProbe?.starts ||
-      (window.voiceClip.end && window.voiceClip.windows >= 5),
-    null,
+      page.execute(() =>
+        Boolean(
+          window.echoProbe?.starts ||
+            (window.voiceClip.end && window.voiceClip.windows >= 5),
+        ),
+      ),
     { timeout: scene === "preview" ? 130000 : 25000 },
   );
   if (echoOrder) {
     assert.equal(
-      await page.evaluate(() => window.echoProbe.starts),
+      await page.execute(() => window.echoProbe.starts),
       0,
       "Playback interrupted itself",
     );
@@ -254,18 +240,18 @@ async function play(engine, scene, action) {
   // A network gap can drain a packet before the stream ends. The app
   // releases its presentation only after both synthesis and playback finish.
   if (scene === "chat")
-    await expect(button("发送")).toBeVisible({ timeout: 30000 });
+    await button("发送").waitForDisplayed({ timeout: 30000 });
   if (scene === "preview")
-    await expect(page.locator('[data-intro="tts"] .probe-btn')).toHaveAttribute(
+    await expect(page.$('[data-intro="tts"] .probe-btn')).toHaveAttribute(
       "data-probe-state",
       "passed",
-      { timeout: 30000 },
+      { wait: 30000 },
     );
   if (scene === "replay")
-    await expect(page.locator('.bl-replay[aria-busy="true"]')).toHaveCount(0, {
-      timeout: 30000,
-    });
-  const clip = await page.evaluate(() => window.voiceClip);
+    await page
+      .$('.bl-replay[aria-busy="true"]')
+      .waitForExist({ timeout: 30000, reverse: true });
+  const clip = await page.execute(() => window.voiceClip);
   const { rate, windows, peakRms, first, end } = clip;
   assert.ok(clip.frames > 0);
   assert.equal(clip.sourceRate, engines[engine].rate);
@@ -288,71 +274,72 @@ async function play(engine, scene, action) {
   return clip;
 }
 async function enter() {
-  await page.locator(".menu-item").filter({ hasText: "启动" }).click();
-  await expect(page.locator(".chat-page")).toBeVisible({ timeout: 30000 });
-  await expect(page.locator(".chat-page")).not.toHaveAttribute("inert", "", {
-    timeout: 30000,
-  });
+  await page.$('[data-intro="boot"]').click();
+  await page.$(".chat-page:not([inert])").waitForDisplayed({ timeout: 30000 });
 }
 async function audition(engine, switchFrom) {
   await button("设置").click();
-  await page.locator("[data-intro=tab-models]").click();
+  await page.$("[data-intro=tab-models]").click();
   await button("配置语音").click();
-  const card = page.locator('[data-intro="tts"]');
-  const control = card.getByRole("button", { name: /合成引擎/ });
+  const card = page.$('[data-intro="tts"]');
+  const control = card.$('button[aria-haspopup="listbox"]');
   if (switchFrom) {
     await control.click();
-    await page.getByRole("option", { name: engines[engine].label }).click();
-    await expect
+    await page.$("aria/" + engines[engine].label).click();
+    await check
       .poll(async () => (await state()).settings.tts.engine)
       .toBe(engines[engine].id);
   }
-  await play(engine, "preview", () => card.locator(".probe-btn").click());
-  await expect(card.locator(".probe-btn")).toHaveAttribute(
+  await play(engine, "preview", () => card.$(".probe-btn").click());
+  await expect(card.$(".probe-btn")).toHaveAttribute(
     "data-probe-state",
     "passed",
   );
   if (switchFrom) await verifyLease(switchFrom, false, 20000);
   await verifyLease(engine, true);
-  await page.keyboard.press("Escape");
-  await page
-    .locator(".settings-page")
-    .getByRole("button", { name: "返回", exact: true })
-    .click();
-  await expect(page.locator(".input-row input")).toBeVisible();
+  await page.keys("Escape");
+  await page.$(".settings-page").$('[data-intro="settings-back"]').click();
+  await expect(page.$(".input-row input")).toBeDisplayed();
 }
 async function chat(engine, checkEcho) {
-  await expect(
-    page.locator(".app-stage.tx-active, .page-wrap.is-leaving"),
-  ).toHaveCount(0);
-  await expect(page.locator(".chat-page")).not.toHaveAttribute("inert", "");
-  const input = page.locator(".input-row input");
-  await input.fill("雨还在下吗？");
+  await page.waitUntil(
+    async () =>
+      (await page.$$(".app-stage.tx-active, .page-wrap.is-leaving").length) ===
+      0,
+  );
+  await expect(page.$(".chat-page")).not.toHaveAttribute("inert", "");
+  const input = page.$(".input-row input");
+  await input.setValue("雨还在下吗？");
   await expect(input).toHaveValue("雨还在下吗？");
   await expect(button("发送")).toBeEnabled();
   const send = (afterClick) =>
     play(engine, "chat", async () => {
       await button("发送").click();
       await afterClick?.();
-      await expect(page.locator(".chat-page")).toContainText(line, {
-        timeout: 15000,
-      });
+      await expect(page.$(".chat-page")).toHaveText(
+        expect.stringContaining(line),
+        {
+          wait: 15000,
+        },
+      );
     });
   const original = checkEcho ? await checkEcho(engine, send) : await send();
   await button("记录").click();
-  const last = page
-    .locator(".bl-item.assistant")
-    .filter({ hasText: line })
-    .last();
-  await expect(last).toBeVisible();
-  await expect(
-    page.locator(".app-stage.tx-active, .page-wrap.is-leaving"),
-  ).toHaveCount(0);
-  await expect(last.locator(".bl-replay")).toBeEnabled();
-  const replay = await play(engine, "replay", () =>
-    last.locator(".bl-replay").click(),
+  const messages = await page.$$(".bl-item.assistant");
+  const last = messages.at(-1);
+  assert.ok(last);
+  assert.ok((await last.getText()).includes(line));
+  await expect(last).toBeDisplayed();
+  await page.waitUntil(
+    async () =>
+      (await page.$$(".app-stage.tx-active, .page-wrap.is-leaving").length) ===
+      0,
   );
-  await expect(last.locator(".bl-replay")).toBeEnabled();
+  await expect(last.$(".bl-replay")).toBeEnabled();
+  const replay = await play(engine, "replay", () =>
+    last.$(".bl-replay").click(),
+  );
+  await expect(last.$(".bl-replay")).toBeEnabled();
   assert.equal(replay.frames, original.frames);
   assert.equal(replay.checksum, original.checksum);
   assert.ok(
@@ -369,7 +356,7 @@ try {
   console.log("Starting configured profile");
   const startTime = mark();
   await start();
-  await page.evaluate(monitor);
+  await page.execute(monitor);
   const checkEcho = await observeEcho(page, echoOrder);
   const titleMs = mark() - startTime;
   await verifyLease("gpt", true);
@@ -387,9 +374,9 @@ try {
   console.log(JSON.stringify({ releaseMs: mark() - closing }));
   console.log("PASS packaged GPU speech");
 } catch (error) {
-  if (page && !page.isClosed()) {
+  if (page && instance?.child.exitCode === null) {
     console.log(
-      await page.evaluate(() => ({
+      await page.execute(() => ({
         clip: window.voiceClip,
         echo: window.echoProbe,
         subtitle: document.querySelector(".subtitle")?.textContent?.length,

@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@momoyeyu/momo-ui": "https://momoyeyu.github.io/momo-ui/packages/momo-ui-0.4.0.tgz",
+    "@tauri-apps/api": "2.13.0",
     "html-to-image": "1.11.13",
     "jszip": "^3.10.2",
     "react": "^19.2.0",

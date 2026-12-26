@@ -1,3 +1,4 @@
+import "./services/tauriBridge";
 import { desktop, runtime } from "./services/runtime";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";

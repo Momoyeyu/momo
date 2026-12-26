@@ -1,13 +1,17 @@
 // Start a real packaged player. Both endpoints are synthetic and loopback-only.
 // The Pi loop, SQLite, process bridge, MCP client, portraits and receipts are real.
-import { expect } from "@playwright/test";
+import { expect } from "expect-webdriverio";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { completeIntro, connectPackaged } from "./packaged-app.mjs";
+import {
+  closePackaged,
+  completeIntro,
+  connectPackaged,
+} from "./packaged-app.mjs";
 import { request } from "./runtime-probe.mjs";
 
 const executable = process.env.MOMO_E2E_APP;
@@ -157,33 +161,13 @@ const service = createServer(async (req, res) => {
 const profile = await mkdtemp(path.join(tmpdir(), "momo-stage-"));
 let instance;
 async function open() {
-  instance = await connectPackaged(executable, profile, ["--mute-audio"]);
-  const page = instance.browser
-    .contexts()
-    .flatMap((context) => context.pages())
-    .find((p) => p.url().startsWith("momo://app/"));
-  page.setDefaultTimeout(20000);
-  await expect(page.locator(".title-screen")).toBeVisible({ timeout: 60000 });
-  await expect(page.locator("#startup")).toHaveCount(0, { timeout: 60000 });
-  return page;
+  instance = await connectPackaged(executable, profile);
+  return instance.page;
 }
 async function close() {
-  if (!instance) return;
-  const { child, browser } = instance;
+  const previous = instance;
   instance = undefined;
-  try {
-    if (child.exitCode !== null || child.signalCode) return;
-    const exit = once(child, "exit", { signal: AbortSignal.timeout(20000) });
-    const page = browser.contexts().flatMap((context) => context.pages())[0];
-    await Promise.race([
-      exit,
-      page.evaluate(() => window.momoDesktop.quit()).catch(() => {}),
-    ]);
-    await exit;
-  } finally {
-    if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
-    await browser.close().catch(() => {});
-  }
+  await closePackaged(previous);
 }
 async function seed(base) {
   const page = await open();
@@ -192,11 +176,11 @@ async function seed(base) {
   const policy = await access.json();
   assert.equal(policy.available, process.platform === "darwin");
   if (policy.available) {
-    await page.getByRole("button", { name: "暂不开启", exact: true }).click();
-    await expect(page.locator(".desktop-permission-modal")).toHaveCount(0);
+    await page.$("aria/暂不开启").click();
+    await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
   } else {
-    await expect(page.locator(".intro-guide[data-ready=true]")).toBeVisible();
-    await expect(page.locator(".desktop-permission-modal")).toHaveCount(0);
+    await page.$(".intro-guide[data-ready=true]").waitForDisplayed();
+    await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
   }
   const state = await (await request(page, "/api/state")).json();
   state.settings ??= {};
@@ -243,13 +227,18 @@ async function seed(base) {
 }
 
 async function boot(page) {
-  await page.locator("[data-intro=boot]").click();
-  await page.locator(".chat-page:not([inert]) .input-row input").waitFor();
+  await page.$("[data-intro=boot]").click();
+  await page.$(".chat-page:not([inert]) .input-row input").waitForDisplayed();
 }
-const marks = async (page) =>
-  page
-    .locator("[data-flag]")
-    .evaluateAll((nodes) => nodes.map((el) => el.dataset.flag));
+
+const marks = (page) =>
+  page.execute(() =>
+    Array.from(
+      document.querySelectorAll("[data-flag]"),
+      (el) => el.dataset.flag,
+    ),
+  );
+
 async function verify() {
   const page = await open();
   const seedNote = await request(page, "/api/memories", {
@@ -258,17 +247,16 @@ async function verify() {
   });
   assert.equal(seedNote.status, 201);
   await boot(page);
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  const actor = page.locator(".portrait-canvas");
+  const actor = page.$(".portrait-canvas");
   await expect(actor).toHaveAttribute("data-avatar", "momo-k1");
-  const initial = await actor.elementHandle();
-  const sameSession = await page.evaluateHandle(() => {
-    const lease = sessionStorage.getItem("momo.meeting-owner.v1");
-    return () =>
-      !!lease && lease === sessionStorage.getItem("momo.meeting-owner.v1");
-  });
-  const plates = await actor.evaluateHandle((canvas) => {
+  await page.execute(() => {
+    const canvas = document.querySelector(".portrait-canvas");
     const seen = [];
+    window.stageProbe = {
+      canvas,
+      seen,
+      lease: sessionStorage.getItem("momo.meeting-owner.v1"),
+    };
     const observer = new MutationObserver(() => {
       if (canvas.dataset.plate !== seen.at(-1)) seen.push(canvas.dataset.plate);
       if (seen.includes("happy") && seen.at(-1) === "ear")
@@ -278,39 +266,30 @@ async function verify() {
       attributes: true,
       attributeFilter: ["data-plate"],
     });
-    return seen;
   });
   const expected = [];
   assert.deepEqual(await marks(page), expected);
-  const input = page.locator(".input-row input");
   for (const trip of trips) {
-    await input.fill(trip.ask);
-    await input.press("Enter");
+    const input = page.$(".input-row input");
+    await input.setValue(trip.ask);
+    await expect(input).toHaveValue(trip.ask);
+    await page.$("aria/发送").click();
     if (trip.mark) expected.push(trip.mark);
-    await expect
-      .poll(
-        async () => {
-          if (failure) throw failure;
-          return page.locator(".subtitle").textContent();
-        },
-        { timeout: 30000 },
-      )
-      .toBe(trip.reply.replace(/<\|ACT \w+\|>/g, ""));
-    await expect
-      .poll(
-        async () => {
-          if (failure) throw failure;
-          return marks(page);
-        },
-        { timeout: 30000 },
-      )
-      .toEqual(expected);
-    await expect(
-      page.getByRole("button", { name: "发送", exact: true }),
-    ).toBeVisible();
+    const reply = trip.reply.replace(/<\|ACT \w+\|>/g, "");
+    await page.waitUntil(
+      async () => failure || (await page.$(".subtitle").getText()) === reply,
+      { timeout: 30000, timeoutMsg: "missing subtitle for " + trip.tool },
+    );
+    assert.ifError(failure);
+    await page.waitUntil(
+      async () =>
+        JSON.stringify(await marks(page)) === JSON.stringify(expected),
+      { timeout: 30000 },
+    );
+    await page.$("aria/发送").waitForDisplayed();
     if (trip.tool === "memory_search") {
       assert.deepEqual(await marks(page), []);
-      const seen = await plates.jsonValue();
+      const seen = await page.execute(() => window.stageProbe.seen);
       assert.ok(
         seen.includes("happy") && seen.indexOf("ear") > seen.indexOf("happy"),
         "Missing turn at full subtitle speed",
@@ -319,42 +298,55 @@ async function verify() {
     console.log("PASS", trip.tool, trip.mark ?? "read only");
   }
   assert.equal(lookups, 1);
-  await expect(actor).toHaveAttribute("data-avatar", "momo-k2");
-  await page.locator("[data-intro=chat-settings]").click();
-  await page.locator("[data-intro=settings-back]").click();
-  await input.waitFor();
-  assert.ok(
-    await initial.evaluate(
-      (node) =>
-        node.isConnected && node === document.querySelector(".portrait-canvas"),
-    ),
+  await expect(page.$(".portrait-canvas")).toHaveAttribute(
+    "data-avatar",
+    "momo-k2",
   );
-  await page.getByRole("button", { name: "记录", exact: true }).click();
-  const log = page.locator(".backlog-page");
-  await expect(log).toContainText(trips.at(-1).reply);
-  await expect(log).not.toContainText(
+  await page.$("[data-intro=chat-settings]").click();
+  await page.$("[data-intro=settings-back]").click();
+  await page.$(".input-row input").waitForDisplayed();
+  assert.ok(
+    await page.execute(() => {
+      const { canvas } = window.stageProbe;
+      return (
+        canvas.isConnected &&
+        canvas === document.querySelector(".portrait-canvas")
+      );
+    }),
+  );
+  await page.$("aria/记录").click();
+  const log = page.$(".backlog-page");
+  await expect(log).toHaveText(expect.stringContaining(trips.at(-1).reply));
+  assert.doesNotMatch(
+    await log.getText(),
     /test-only boat|Harbor_departures|memory_search|settings_update|<\|ACT/,
   );
-  await page
-    .locator(".backlog-page")
-    .getByRole("button", { name: "返回对话", exact: true })
-    .click();
-  await input.waitFor();
-  assert.ok(await sameSession.evaluate((check) => check()));
+  await log.$("aria/返回对话").click();
+  await page.$(".input-row input").waitForDisplayed();
+  assert.ok(
+    await page.execute(
+      () =>
+        !!window.stageProbe.lease &&
+        window.stageProbe.lease ===
+          sessionStorage.getItem("momo.meeting-owner.v1"),
+    ),
+  );
   await close();
 
   const next = await open();
   await boot(next);
-  await expect.poll(() => marks(next)).toEqual(expected);
-  await expect(next.locator(".room-prints [data-fresh=true]")).toHaveCount(0);
-  await expect(next.locator(".portrait-canvas")).toHaveAttribute(
+  await next.waitUntil(
+    async () => JSON.stringify(await marks(next)) === JSON.stringify(expected),
+  );
+  assert.equal(await next.$$(".room-prints [data-fresh=true]").length, 0);
+  await expect(next.$(".portrait-canvas")).toHaveAttribute(
     "data-avatar",
     "momo-k2",
   );
-  await next.locator(".phone-toggle").click();
-  await next.locator('[data-app="notebook"]').click();
-  await expect(next.locator(".shared-moments li")).toHaveCount(3);
-  await expect(next.locator(".portrait-canvas")).toHaveAttribute(
+  await next.$(".phone-toggle").click();
+  await next.$('[data-app="notebook"]').click();
+  await expect(next.$$(".shared-moments li")).toBeElementsArrayOfSize(3);
+  await expect(next.$(".portrait-canvas")).toHaveAttribute(
     "data-plate",
     "notes",
   );

@@ -3,7 +3,7 @@ import type { PhoneChange } from "./phone";
 import type { SettingsChanged } from "./settings";
 
 export interface RuntimeInfo {
-  transport: "message-port";
+  transport: "tauri-channel";
   instanceId: string;
 }
 

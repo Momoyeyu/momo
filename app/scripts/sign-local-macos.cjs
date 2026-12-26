@@ -47,7 +47,6 @@ async function main() {
   const options = validatedSigningOptions(process.env.CSC_NAME);
   if (options.identity === "-")
     throw new Error("Ad-hoc candidates cannot be installed");
-  const { sign } = await import("@electron/osx-sign");
   // The OS-facing helper also keeps its identity across rebuilds.
   for (const name of ["native-control", "permission-settings-frame"]) {
     const helper = path.join(app, "Contents/Resources/helpers/momo-" + name);
@@ -62,7 +61,7 @@ async function main() {
         helper,
       ]);
   }
-  await sign({ app, ...options });
+  run(["--force", "--sign", options.identity, "--timestamp=none", app]);
   run(["--verify", "--deep", "--strict", app]);
   const next = requirement(app);
   assertStableRequirement(next);

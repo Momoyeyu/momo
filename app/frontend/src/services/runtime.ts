@@ -25,7 +25,7 @@ async function resolveDesktopRuntime(): Promise<Runtime> {
   if ("transport" in value) {
     const bridge = window.momoDesktop!;
     if (
-      value.transport !== "message-port" ||
+      value.transport !== "tauri-channel" ||
       !value.instanceId ||
       !bridge.postRuntime ||
       !bridge.onRuntimeReply
@@ -46,7 +46,7 @@ async function resolveDesktopRuntime(): Promise<Runtime> {
   }
   if (
     !import.meta.env.DEV ||
-    (typeof location !== "undefined" && location.protocol === "momo:")
+    (typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost"))
   )
     throw Error("Invalid desktop runtime");
   const url = new URL(value.baseUrl);

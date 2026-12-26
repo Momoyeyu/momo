@@ -24,6 +24,9 @@ const strip = (name: string) => (path: string) =>
 
 export default defineConfig({
   plugins: [react()],
+  build: env("MOMO_DESKTOP_BUILD") ? {
+    rolldownOptions: { input: ["index.html", "permission-guide.html"] },
+  } : undefined,
   server: {
     // The isolated test launcher must not restart an active scenario on a source edit.
     hmr: env("MOMO_E2E_BASE_URL") ? false : undefined,
