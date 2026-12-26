@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
 </p>
 
-The desktop preview has a single scrolling Settings page in English, Chinese and Japanese. Use Settings → Customize → Mods to install QQ or the optional Minecraft Fabric integration, or install local music, backgrounds, and [portrait mods](docs/development/portraits.md). Desktop and browser permissions are under App access. These changes will ship in a new desktop release. [Official mods](https://github.com/Momoyeyu/momo-plugin/releases)
+The main branch contains the **Rust + Tauri desktop preview (0.4.0)**. The public release is **v0.3.2**. To keep your old avatar attachments, [export a full ZIP](docs/usage/en/data.md) in the old app before upgrading.
 
 ## Her name was in the code. Your story is still unwritten.
 
@@ -38,9 +38,9 @@ Tell her about your day, leave her a corner of your desktop or tackle a small ta
 
 <sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release has different artwork. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
 
-## What you can do together today
+## What you can do together in the preview
 
-| Experience | Available now |
+| Experience | How it works |
 | --- | --- |
 | **A first hello** | An opening greeting, a question about your name, and your own conversations from there. |
 | **Text or microphone** | Type or speak. Speech recognition is built in. |
@@ -50,7 +50,9 @@ Tell her about your day, leave her a corner of your desktop or tackle a small ta
 | **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
 | **Play Minecraft together** | On macOS, select your running Minecraft Java window from the gamepad in chat and ask “What’s ahead?” No mod is required. Sharing starts in view-only mode. You can also allow brief steps, jumps and turns. |
 
-[Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), eight original instrumentals in their full album arrangements.
+In the preview, open **Settings → Customize → Mods** to install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases), or add local music, backgrounds and [portrait mods](docs/development/portraits.md). Manage desktop and browser permissions in **Settings → App access**.
+
+[Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), twelve original instrumentals in their full album arrangements.
 
 More natural long-term companionship, with shared experiences making a finer difference to your conversations, is a direction we are still working on. Release notes describe what you can experience now.
 
@@ -58,7 +60,7 @@ More natural long-term companionship, with shared experiences making a finer dif
 
 **[Download momo v0.3.2 for macOS](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-Desktop builds were tested on Apple Silicon macOS, Windows 11 x64, and Linux Mint 22.3 x64. macOS requires version 14 or later and uses a local development signature without Apple notarization. The Linux build was tested with glibc 2.39. See the release notes for setup and checksums, or the [development guide](docs/development/migration.md) for source builds.
+The v0.3.2 release was tested on Apple Silicon macOS, Windows 11 x64, and Linux Mint 22.3 x64. macOS requires version 14 or later and uses a local development signature without Apple notarization. The Linux build was tested with glibc 2.39. See the release notes for setup and checksums, or the [development guide](docs/development/migration.md) for source builds.
 
 In the desktop preview, your first meeting goes like this.
 

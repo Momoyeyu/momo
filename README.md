@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="项目代码：MIT 许可"></a>
 </p>
 
-桌面开发版的设置可以整页滚动，支持中文、英语和日语。在「设置 → 定制 → 模组库」按需安装 QQ 或 Minecraft 的 Fabric 增强模组，也可以安装本地音乐、背景和[立绘模组](docs/development/portraits.md)。桌面和浏览器权限位于「操作」。这些改动随新版桌面发行包交付。 [官方模组](https://github.com/Momoyeyu/momo-plugin/releases)
+主干是尚未发布的 **Rust + Tauri 桌面开发版 0.4.0**。当前公开版为 **v0.3.2**。要保留旧形象附件，换版前请在旧版[导出完整 ZIP](docs/usage/data.md)。
 
 ## 她的名字早就写好了，你们的事还没有。
 
@@ -38,9 +38,9 @@
 
 <sub>画面录自开发版，使用 K1 和示例对白。公开版 v0.3.2 的画面有所不同。 [素材来源与说明](site/docs/public/media/asset-notice.txt)。</sub>
 
-## 现在，可以怎样相处
+## 在开发版里，可以怎样相处
 
-| 体验 | 已有的内容 |
+| 体验 | 在哪里找到 |
 | --- | --- |
 | **初次见面** | 主动打招呼、询问称呼，之后继续自己的对话。 |
 | **文字或麦克风** | 打字或直接说话。内置语音识别，可选[多语言轻纠错](docs/usage/tts.md#麦克风轻纠错)。 |
@@ -50,6 +50,8 @@
 | **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
 | **一起玩 Minecraft** | 在 macOS 的聊天工具栏点手柄，选中正在玩的 Minecraft Java 窗口，就能问 momo「前面有什么？」。无需装模组，默认只看。还可以单独允许她走几步、跳跃或转头。 |
 
+在开发版的「设置 → 定制 → 模组库」里，可以安装 [QQ 和 Minecraft 的 Fabric 增强模组](https://github.com/Momoyeyu/momo-plugin/releases)，也可以导入音乐、背景和[立绘模组](docs/development/portraits.md)。「设置 → 操作」管理桌面和浏览器权限。
+
 [在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录十二首完整的原创器乐曲。
 
 让长期相处更自然、让共同经历带来更细腻的回应，是接下来继续打磨的方向。当前可体验的能力以版本说明为准。
@@ -58,7 +60,7 @@
 
 **[下载 macOS 版 momo v0.3.2](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-桌面包已在 Apple Silicon Mac、Windows 11 x64 和 Linux Mint 22.3 x64 上验证。Mac 需 macOS 14+，本地开发签名未经 Apple 公证。Linux 包在 glibc 2.39 环境验证。安装和校验见版本说明，从源码运行请读[开发指南](docs/development/migration.md)。
+公开版 v0.3.2 已在 Apple Silicon Mac、Windows 11 x64 和 Linux Mint 22.3 x64 上验证。Mac 需 macOS 14+，本地开发签名未经 Apple 公证。Linux 包在 glibc 2.39 环境验证。安装和校验见版本说明，从源码运行请读[开发指南](docs/development/migration.md)。
 
 在桌面开发版里，第一次见面会经过这几步。
 

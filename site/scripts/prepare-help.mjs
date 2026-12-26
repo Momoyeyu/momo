@@ -8,7 +8,7 @@ import { helpLinks } from '../docs/.vitepress/theme/product-content.mjs'
 const anchors = {
   start: ['初次见面', '开始聊天', '换个样子-接着聊', '留下一件事', '让她使用工具'],
   voice: ['让-momo-开口说话', 'microphone', '连接语音服务', '部署语音引擎', '网页管理', 'cli'],
-  data: ['备份与迁移', 'contents', 'transfer', 'limits'],
+  data: ['备份与迁移', 'contents', 'upgrade', 'transfer', 'limits'],
   minecraft: ['和-momo-一起玩-minecraft', '从看一眼开始', '让她试着动一下', '想连续游玩', '兼容范围'],
 }
 const guides = Object.entries(helpLinks).map(([key, path]) => {
