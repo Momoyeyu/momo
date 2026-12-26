@@ -782,13 +782,13 @@ func geometryKey(_ bounds:CGRect)->String {
  guard let key=liveGeometry(bounds) else {fail("TARGET_HIDDEN")}
  return key
 }
-func focusedWindow(_ w:[String:Any], _ r:CGRect)->(AXUIElement?,String) {
+func focusedWindow(_ w:[String:Any], _ r:CGRect, timeout:Float = 0.045)->(AXUIElement?,String) {
   let app=AXUIElementCreateApplication(pid_t(pid));var focused:CFTypeRef?
-  _ = AXUIElementSetMessagingTimeout(app,0.045)
+  _ = AXUIElementSetMessagingTimeout(app,timeout)
   guard AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute as CFString,&focused) == .success,let focused else { return (nil,"FOCUSED_WINDOW_UNAVAILABLE") }
   guard CFGetTypeID(focused)==AXUIElementGetTypeID() else {return (nil,"FOCUSED_WINDOW_UNAVAILABLE")}
   let window=focused as! AXUIElement;var position:CFTypeRef?;var size:CFTypeRef?
-  _ = AXUIElementSetMessagingTimeout(window,0.045)
+  _ = AXUIElementSetMessagingTimeout(window,timeout)
   guard AXUIElementCopyAttributeValue(window,kAXPositionAttribute as CFString,&position) == .success,AXUIElementCopyAttributeValue(window,kAXSizeAttribute as CFString,&size) == .success,let position,let size else { return (nil,"FOCUSED_WINDOW_UNAVAILABLE") }
   var point=CGPoint.zero;var dimensions=CGSize.zero
   guard CFGetTypeID(position)==AXValueGetTypeID(), CFGetTypeID(size)==AXValueGetTypeID(),
@@ -871,7 +871,7 @@ if input["waitForGame"] != nil {
 // authorize a later action, under the same checks as any other observation.
 let initial=target(false)
 
-func desktopProof() -> DesktopProof? {
+func desktopProof(in verifiedWindow: AXUIElement? = nil) -> DesktopProof? {
  guard !gamePurpose, AXIsProcessTrusted(), let row=selectedWindow(id,pid),
        let app=NSRunningApplication(processIdentifier:pid_t(pid)),let bundle=app.bundleIdentifier,
        let name=row[kCGWindowOwnerName as String] as? String,
@@ -880,7 +880,9 @@ func desktopProof() -> DesktopProof? {
  let sample=InputSample.current()
  let visibleTitle=row[kCGWindowName as String] as? String ?? ""
  let context=ControlState.identity([String(id),String(pid),bundle,visibleTitle,app.isActive ? "front" : "background"])
- let focus=app.isActive ? focusedWindow(row,initial).0.flatMap{DesktopProof.keyboardTarget(pid_t(pid),window:$0)} : nil
+ let needsField=verifiedWindow != nil || input["action"] as? String=="observe" && !readingControl
+ let focus=app.isActive && needsField ? (verifiedWindow ?? focusedWindow(row,initial).0)
+  .flatMap{DesktopProof.keyboardTarget(pid_t(pid),window:$0)} : nil
  return DesktopProof(activity:sample,context:context,focus:focus)
 }
 
@@ -1179,13 +1181,18 @@ guard openInputChannel, input["inputLease"] as? Bool == true,
       let expires=input["expiresAt"] as? Double else {fail("STALE_OBSERVATION")}
 let inputLease=GameLease()
 let keyboard=action=="type" || action=="key"
-func checkInput() {
+func checkInput(in verifiedWindow: AXUIElement? = nil) {
  guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
- guard CGPreflightScreenCaptureAccess(),let proof=desktopProof() else {fail("STALE_OBSERVATION")}
+ guard CGPreflightScreenCaptureAccess(),let proof=desktopProof(in:verifiedWindow) else {fail("STALE_OBSERVATION")}
  if let error=proof.failure(inputProof,keyboard:keyboard) {fail(error)}
- guard inputLease.open() else {fail("REVOKED")}
+ guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
+ // A foreground change or a real keystroke during an AX call cancels the dispatch.
+ if action != "focus", NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(pid) {
+  fail("TARGET_NOT_FOREGROUND")
+ }
+ guard proof.activity.permits(InputSample.current()) else {fail("USER_TAKEOVER")}
 }
-checkInput()
+if !keyboard {checkInput()}
 if writingControl {
  guard let token=input["controlToken"] as? String else {fail("ACTION_DENIED")}
  let controls=namedControls()
@@ -1269,6 +1276,15 @@ if action=="focus" {
  output(["ok":true]);exit(0)
 }
 func check() { let now=target(true);if now != initial { fail("TARGET_MOVED") } }
+func checkKeyboard() {
+ guard target(false)==initial, let row=selectedWindow(id,pid), rect(row)==initial,
+       NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid) else {fail("TARGET_NOT_FOREGROUND")}
+ // A field can be busy applying a text chunk. Wait for the read only.
+ // Never retry a post or tolerate a different field.
+ let (window,reason)=focusedWindow(row,initial,timeout:0.18)
+ guard let window else {fail(reason)}
+ checkInput(in:window)
+}
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
 func checkVisible(_ point:CGPoint) {
  check()
@@ -1343,8 +1359,7 @@ if action=="click" || action=="scroll" {
 else if action=="type" {
  guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}
  let complete=typeChunks(chunks,permitted:{
-  check()
-  checkInput()
+  checkKeyboard()
   return inputLease.open()
  },post:{postText($0,to:pid_t(pid))},pause:{usleep(12_000)})
  if !complete {fail("EVENT_FAILED")}
@@ -1353,8 +1368,7 @@ else if action=="key" {
  guard let key=input["key"] as? String else {fail("INVALID_TEXT")}
  let keys:[String:CGKeyCode]=["enter":36,"tab":48,"escape":53,"backspace":51,"delete":117,"left":123,"right":124,"up":126,"down":125,"home":115,"end":119,"pageUp":116,"pageDown":121,"address":37,"back":33,"forward":30,"reload":15]
  guard let code=keys[key] else {fail("INVALID_TEXT")}
- check()
- checkInput()
+ checkKeyboard()
  for pressed in [true,false] {
   guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:pressed) else {fail("EVENT_FAILED")}
   if ["address","back","forward","reload"].contains(key) {event.flags = .maskCommand}
