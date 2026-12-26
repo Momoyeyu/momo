@@ -22,6 +22,7 @@
     "build:tests": "node scripts/package-desktop.mjs --native-e2e",
     "test:native": "node desktop/test/native-smoke.mjs",
     "test:stage": "node desktop/test/stage-smoke.mjs",
+    "test:cua": "node desktop/test/cua-smoke.mjs",
     "test:voice": "node desktop/test/voice-smoke.mjs",
     "test:audio": "node desktop/test/audio-smoke.mjs",
     "format": "cargo fmt --all && prettier --write desktop/packaging desktop/test contracts/*.ts scripts/stage-ui.mjs scripts/package-desktop.mjs scripts/frozen-core.mjs scripts/check-architecture.mjs src-tauri/tauri.conf.json",
