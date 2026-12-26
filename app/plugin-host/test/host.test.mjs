@@ -245,9 +245,15 @@ test('a stale tool binding cannot execute against a replacement account configur
 });
 
 test('a dispatched MCP timeout blocks new execution until its outcome is reconciled', async t => {
-  const { req, permit, host } = await setup(t);
-  const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 1000 };
-  await req('plugins.configure', { plugins: [config] });
+  // Limit only the deliberately stalled call. Starting the SDK and the
+  // successful call after reconciliation use the application's normal budgets.
+  const { req, permit, host } = await setup(t, { heartbeatMs: 12000 });
+  const config = {
+    id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))],
+    connectTimeoutMs: 8000, timeoutMs: 30000,
+  };
+  await req('plugins.configure', { plugins: [{ ...config, timeoutMs: 30 }] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
   await assert.rejects(req('plugins.callTool', { name: 'echo__slow', permit: original }), { code: 'MCP_CALL' });
