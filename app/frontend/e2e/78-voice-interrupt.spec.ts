@@ -142,9 +142,11 @@ test("a spoken correction stops the old turn before its first sentence and waits
 
   const inputs: { messageId: string; text: string }[] = [];
   const interrupts: string[] = [];
+  const order: string[] = [];
   const sent = Promise.withResolvers<void>();
   const receipt = Promise.withResolvers<void>();
   await page.route("**/api/chat", async (route) => {
+    order.push("send");
     inputs.push(route.request().postDataJSON());
     if (inputs.length === 1) await sent.promise;
     await route
@@ -155,11 +157,15 @@ test("a spoken correction stops the old turn before its first sentence and waits
       .catch(() => {});
   });
   await page.route("**/api/chat/interrupt", async (route) => {
+    order.push("stop");
     interrupts.push(route.request().postDataJSON().messageId);
     await page.evaluate(() => {
       (window as any).voiceMarks.stopRequested = performance.now();
     });
-    await receipt.promise;
+    // Only the deterministic socket deliberately holds the receipt. A cold
+    // decode can outlast the real interrupt transport's eight-second timeout.
+    if (!audio) await receipt.promise;
+    order.push("ack");
     await route.fulfill({ status: 204 });
   });
   try {
@@ -183,10 +189,11 @@ test("a spoken correction stops the old turn before its first sentence and waits
     await expect
       .poll(async () => !!(await marks()).transcript, { timeout: 25_000 })
       .toBe(true);
-    expect(inputs).toHaveLength(1);
+    if (!audio) expect(inputs).toHaveLength(1);
     await expect(mic).toHaveClass(/mic-on/);
     receipt.resolve();
     await expect.poll(() => inputs.length).toBe(2);
+    expect(order).toEqual(["send", "stop", "ack", "send"]);
     expect(inputs[1].messageId).not.toBe(inputs[0].messageId);
     expect(inputs[1].text).toContain("不要");
     if (!audio) expect(inputs[1].text).toBe(correction);
@@ -217,11 +224,6 @@ test("a spoken correction stops the old turn before its first sentence and waits
     );
     await mic.click();
   } finally {
-    if (audio && !interrupts.length)
-      console.log(
-        "startup timing",
-        await page.evaluate(() => (window as any).voiceMarks),
-      );
     sent.resolve();
     receipt.resolve();
   }
