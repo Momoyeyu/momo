@@ -247,6 +247,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
           .toBeGreaterThan(before + 45);
         expect(turns).toEqual(["检查这个页面"]);
         expect((await status()).transcriptCount).toBeUndefined();
+        expect((await status()).clearCount).toBe(1);
       } else {
         await expect.poll(() => turns.length, { timeout: 46000 }).toBe(2);
         const s = await status();
@@ -254,6 +255,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
         expect(s.speech_startedCount).toBe(1);
         expect(s.clear).toBeGreaterThanOrEqual(s.speech_started);
         expect(s.clear).toBeLessThan(s.transcript);
+        expect(s.clearCount).toBe(1);
         expect(stops).toEqual(["检查这个页面"]);
         expect(turns[1]).toContain("不要点击");
         expect(s.transcriptCount).toBe(1);

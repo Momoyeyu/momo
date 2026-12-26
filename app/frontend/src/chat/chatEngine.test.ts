@@ -321,6 +321,31 @@ describe("麦克风开关语义", () => {
     }
   });
 
+  it("clears interrupted playback once, before sending the corrected words", async () => {
+    const stop = vi.spyOn(TtsPlayer.prototype, "stop");
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      eng.sendText("点击");
+      await tick();
+      stop.mockClear();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      input.onSpeechStarted?.();
+      expect(stop).toHaveBeenCalledTimes(1);
+      input.onTranscript?.("先不要点击");
+      await tick(8);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["点击", "先不要点击"]);
+      expect(interruptMock).toHaveBeenCalledTimes(1);
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      eng.dispose();
+      stop.mockRestore();
+    }
+  });
+
   it("cancels each live turn once, even when two voice interruptions share a timestamp", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
     chatMock.mockImplementation(async function* (_text, signal) {

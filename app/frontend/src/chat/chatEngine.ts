@@ -350,7 +350,9 @@ export class ChatEngine {
       this.events.onError(new ServiceError("llm", "unconfigured"));
       return;
     }
-    this.player.stop();
+    // A spoken correction already stopped the previous output at onset.
+    // Only clear audio still in flight, never reset an idle worklet on submit.
+    if (this.player.playing) this.player.stop();
     const user = input.kind === "message" ? input : null;
     const screenGeneration = input.kind === "screen" ? input.generation
       : input.kind === "game" ? {game: input.generation} : undefined;
