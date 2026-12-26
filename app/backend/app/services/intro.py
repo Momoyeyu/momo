@@ -31,9 +31,62 @@ def fingerprint(config):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _name_note(c, progress):
+    """The guide can only point at an item the owner's notebook can show."""
+    return c.execute(
+        "SELECT pinned FROM visible_memories WHERE id=? AND audience='owner'",
+        (progress.get("memoryId"),),
+    ).fetchone()
+
+
+def _resume_name(c, progress):
+    """Repair the specific lost receipt left by older builds, never a deleted note."""
+    target = progress.get("memoryId")
+    meeting = first_meeting.read(c) or {}
+    if (
+        target
+        and meeting.get("stage") == "completed"
+        and meeting.get("memoryId") == target
+        and c.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('intro_runs','run_audiences')"
+        ).fetchone()[0] == 2
+    ):
+        # Only the guide sets display_text on the player's own submitted message.
+        # Neither a generated reply nor any other failed input is a receipt.
+        c.execute(
+            """UPDATE messages SET visible=1, status='shown'
+               WHERE session_id='live' AND source='meeting' AND role='user'
+                 AND visible=0 AND display_text=text
+                 AND run_id IN (SELECT i.run_id FROM intro_runs i
+                                JOIN run_audiences a ON a.run_id=i.run_id WHERE a.audience='owner')
+                 AND event_id IN (SELECT s.event_id FROM memory_sources s
+                                  JOIN memories m ON m.id=s.memory_id
+                                  LEFT JOIN memory_audiences a ON m.id=a.memory_id
+                                  WHERE m.id=? AND coalesce(a.audience,'owner')='owner')
+                 AND NOT EXISTS (SELECT 1 FROM suppressed_sources s WHERE s.event_id=messages.event_id)""",
+            (target,),
+        )
+        if _name_note(c, progress):
+            return
+
+    # A removal or an incomplete backup must not recreate a personal fact.
+    # Keep the verified setup, and let the player supply a new nickname.
+    progress.pop("memoryId", None)
+    progress.update(phase="naming", nameMissing=True)
+    _save(c, progress)
+    first_meeting.save(
+        c,
+        {"version": 1, "stage": "asking", "generation": first_meeting.generation(c), "openingStopped": True},
+    )
+
+
 def initialize():
     with db._lock:
-        if _read(db.conn()) is not None:
+        current = _read(db.conn())
+        if current is not None:
+            if current["phase"] == "memory" and not _name_note(db.conn(), current):
+                with db.tx() as c:
+                    _resume_name(c, current)
             return
         with db.tx() as c:
             meeting, _ = first_meeting.load(c)
@@ -142,6 +195,15 @@ def verify(config):
 def name_saved(c, memory_id):
     value = _read(c)
     if value is not None and value["phase"] != "completed":
+        # This is a receipt for the player's own submission. The assistant
+        # greeting is separate and becomes visible only on its own display ACK.
+        c.execute(
+            """UPDATE messages SET visible=1,display_text=text,status='shown'
+               WHERE session_id='live' AND source='meeting' AND role='user'
+                 AND event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=?)""",
+            (memory_id,),
+        )
+        value.pop("nameMissing", None)
         value.update(phase="memory", memoryId=memory_id)
         _save(c, value)
 
@@ -195,7 +257,7 @@ def confirm_memory():
         value = _read(c)
         if not value or value["phase"] != "memory":
             raise ValueError("Memory step is not active")
-        row = c.execute("SELECT pinned FROM memories WHERE id=?", (value.get("memoryId"),)).fetchone()
+        row = _name_note(c, value)
         if not row or not row["pinned"]:
             raise ValueError("Pin the name memory first")
         value["phase"] = "return_title"

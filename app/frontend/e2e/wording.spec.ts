@@ -1,12 +1,108 @@
-import {test, expect} from './fixtures';
+import {test, expect, type Page, type APIRequestContext} from './fixtures';
+import {bootChat} from './helpers';
 import {IsolatedMeeting} from './helpers/meeting';
+import {mockEnabledMod} from './mod-fixtures';
 import {zh} from '../src/i18n/zh';
 import {en} from '../src/i18n/en';
 import {ja} from '../src/i18n/ja';
 
 const dictionaries = {zh, en, ja};
 
+async function localizedTitle(page: Page, request: APIRequestContext, lang: string, mod: 'Minecraft' | 'QQ') {
+  const state = await (await request.get('/api/state')).json();
+  Object.assign(state.settings.general, {lang, chatLang:'auto'});
+  await page.route('**/api/state', route => route.fulfill({json:state}));
+  await page.route('**/api/intro', route => route.fulfill({json:{phase:'completed',configurationValid:true}}));
+  await mockEnabledMod(page,mod);
+  await page.goto('/#/title');
+  await expect(page.locator('#startup')).toHaveCount(0,{timeout:30_000});
+}
+
 for (const [lang, words] of Object.entries(dictionaries)) {
+  test(`notebook dates stay on one line in ${lang}`, async ({page,request})=>{
+    const state = await (await request.get('/api/state')).json();
+    Object.assign(state.settings.general, {lang,phonePresentation:'closed',phoneTimeZone:'Asia/Tokyo'});
+    await page.route('**/api/state', route=>route.fulfill({json:state}));
+    await page.route('**/api/intro', route=>route.fulfill({json:{phase:'completed',configurationValid:true}}));
+    const notes = Array.from({length:12},(_,i)=>({
+      id:String(i),content:'Sora',pinned:false,createdAt:new Date(Date.UTC(2026,i,27,18)).toISOString(),
+    }));
+    await page.route('**/api/memories',route=>route.fulfill({json:notes}));
+    await bootChat(page);
+    await page.locator('.phone-toggle').click();
+    await page.locator('.phone-app[data-app=notebook]').click();
+    const dates = page.locator('.phone-notes > h3');
+    await expect(dates).toHaveCount(12);
+    await expect(dates.nth(1)).toHaveText(lang==='en'?'Nov 28, 2026':'2026年11月28日');
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of [640,960,1280]){
+      await page.setViewportSize({width,height:width*9/16});
+      const broken = await dates.evaluateAll(nodes=>nodes.filter(node=>{
+        const range=document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length!==1 || node.scrollWidth>node.clientWidth+1;
+      }).map(node=>node.textContent));
+      expect(broken).toEqual([]);
+    }
+  });
+
+  test(`localized title buttons and an uncut world picker in ${lang}`, async ({page,request}) => {
+    await page.route('**/api/minecraft/sessions', route => route.fulfill({json:{sessions:[]}}));
+    await localizedTitle(page, request, lang, 'Minecraft');
+    const menu=page.locator('.title-menu');
+    await expect(menu.locator('[data-intro=boot]')).toHaveAccessibleName(words.title.start);
+    await expect(menu.locator('[data-intro=settings]')).toHaveAccessibleName(words.title.config);
+    await expect(menu.locator('.mi-hint')).toHaveText(['boot','config']);
+    await menu.getByRole('button',{name:words.title.config,exact:true}).click();
+    await page.getByRole('button',{name:words.modManager.manageLibrary,exact:true}).click();
+    await page.getByRole('button',{name:words.modManager.configureName.replace('{name}','Minecraft'),exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:words.minecraft.title,exact:true});
+    const label=dialog.locator('.sel-face > span:first-child');
+    await expect(label).toHaveText(words.minecraft.selectSession);
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of [640,960,1280]) {
+      await page.setViewportSize({width,height:width*9/16});
+      await expect(label).toBeVisible();
+      expect(await label.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test(`QQ number hints fit the input itself in ${lang}`,async ({page,request})=>{
+    await localizedTitle(page,request,lang,'QQ');
+    await page.locator('[data-intro=settings]').click();
+    await page.getByRole('button',{name:words.modManager.manageLibrary,exact:true}).click();
+    await page.getByRole('button',{name:words.modManager.configureName.replace('{name}','QQ'),exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:words.social.modalTitle.replace('{provider}','QQ'),exact:true});
+    await dialog.locator('#social-tab-permissions').click();
+    await dialog.getByRole('button',{name:words.social.more,exact:true}).click();
+    const fields=dialog.locator('.social-contact-add input');
+    await expect(fields).toHaveCount(3);
+    for(const [label,hint] of [
+      [words.social.allowlistIds,words.social.contactPlaceholder],
+      [words.social.groupIds,words.social.groupPlaceholder],
+      [words.social.proactiveRecipients,words.social.contactPlaceholder],
+    ]){
+      await expect(dialog.getByRole('textbox',{name:label,exact:true})).toHaveAttribute('placeholder',hint);
+    }
+    for(const width of [640,960,1280]){
+      await page.setViewportSize({width,height:width*9/16});
+      const overflow=await fields.evaluateAll(async inputs=>{
+        await document.fonts.ready;
+        const ctx=document.createElement('canvas').getContext('2d')!;
+        return inputs.map(input=>{
+          const style=getComputedStyle(input);
+          const hint=getComputedStyle(input,'::placeholder');
+          const label=input.getAttribute('placeholder')!;
+          ctx.font=hint.font;
+          ctx.letterSpacing=hint.letterSpacing==='normal'?'0px':hint.letterSpacing;
+          const available=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+          return {label,available,needed:ctx.measureText(label).width};
+        }).filter(({label,available,needed})=>!label||needed>available+0.5);
+      });
+      expect.soft(overflow,`${lang} at ${width}px`).toEqual([]);
+    }
+  });
+
   test(`compact labels and failed reference clips stay in ${lang}`, async ({page,request}) => {
     const state = await (await request.get('/api/state')).json();
     Object.assign(state.settings.general, {lang, chatLang:'auto', voiceInput:false});

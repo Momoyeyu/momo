@@ -15,6 +15,7 @@ export default function DesktopSettings() {
   const [system, setSystem] = useState<SystemAccess | 'error'>();
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [policyFailed, setPolicyFailed] = useState(false);
 
   useEffect(() => {
     if (!native) return;
@@ -23,12 +24,24 @@ export default function DesktopSettings() {
       controller?.abort();
       controller = new AbortController();
       const {signal} = controller;
-      void readDesktopAccess(signal)
-        .then(value => {if (!signal.aborted) setPolicy(value);})
-        .catch(() => {if (!signal.aborted) setFailed(true);});
-      void readSystemAccess(signal)
-        .then(value => {if (!signal.aborted) setSystem(value);})
-        .catch(() => {if (!signal.aborted) setSystem('error');});
+      void readDesktopAccess(signal).then(value => {
+        if (signal.aborted) return;
+        setPolicyFailed(false);
+        setPolicy(value);
+        if (!value.available) {
+          setSystem(undefined);
+          return;
+        }
+        // Only the desktop capability can offer system-level access.
+        void readSystemAccess(signal)
+          .then(status => {if (!signal.aborted) setSystem(status);})
+          .catch(() => {if (!signal.aborted) setSystem('error');});
+      }).catch(() => {
+        if (signal.aborted) return;
+        setPolicy(undefined);
+        setSystem(undefined);
+        setPolicyFailed(true);
+      });
     };
     refresh();
     window.addEventListener('focus', refresh);
@@ -54,8 +67,10 @@ export default function DesktopSettings() {
   const desktop = t('desktopAccess.title');
   const browser = t('desktopAccess.browserAccess');
   const disabled = !native || !policy?.available || saving;
+  const unavailable = native && policy?.available === false;
+  const showSystem = native && policy?.available;
   return <div className="desktop-config">
-    <div className={native ? 'config-split config-split-stack' : undefined}>
+    <div className={showSystem ? 'config-split config-split-stack' : undefined}>
       <div className="desktop-config-column" role="group" aria-label={t('desktopAccess.accessGroup')}>
         <FieldRow label={desktop} hint={t(native ? 'desktopAccess.description' : 'config.nativeOnly')}>
           <Switch title={desktop} on={policy?.granted === true} disabled={disabled} onChange={on => void changeAccess('computer', on)}/>
@@ -64,7 +79,7 @@ export default function DesktopSettings() {
           <Switch title={browser} on={policy?.browserGranted === true} disabled={disabled} onChange={on => void changeAccess('browser', on)}/>
         </FieldRow>
       </div>
-      {native && <div className="desktop-config-column" role="group" aria-label={t('desktopAccess.system')}>
+      {showSystem && <div className="desktop-config-column" role="group" aria-label={t('desktopAccess.system')}>
         {(['screen', 'input'] as const).map(kind => <FieldRow key={kind} label={t('desktopAccess.' + kind)}>
           {!system || system === 'error'
             ? <span className="config-value" role="status">{t(system === 'error' ? 'config.unavailable' : 'config.loading')}</span>
@@ -75,6 +90,7 @@ export default function DesktopSettings() {
         </FieldRow>)}
       </div>}
     </div>
-    {failed && <p role="alert">{t('permissions.error')}</p>}
+    {unavailable && <p className="config-value" role="status">{t('activities.platformUnsupported')}</p>}
+    {(failed || policyFailed) && <p role="alert">{t('permissions.error')}</p>}
   </div>;
 }

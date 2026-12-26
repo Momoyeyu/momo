@@ -16,6 +16,7 @@ type Profile = {
   pristine?: boolean;
   tts?: boolean;
   delayedReply?: boolean;
+  greetingFailure?: boolean;
   waitForHeartbeat?: boolean;
   searchQuery?: string;
   writeNote?: string;

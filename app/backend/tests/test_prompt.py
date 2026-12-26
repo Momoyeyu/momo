@@ -100,6 +100,15 @@ def test_no_memory_section_when_pins_empty():
     assert "## Your initial memories" not in p
 
 
+def test_reading_notes_is_quiet_in_full_and_compact_dialogue():
+    state = _state("en")
+    for compact in (False, True):
+        message = prompt.build_system_prompt(state, compact_performance=compact)
+        assert "Check memories and chat history silently" in message
+        assert "first say in one sentence" in message
+        assert "before calling a tool" not in message
+
+
 # ---------------- 语言控制只剩语言行 ----------------
 
 

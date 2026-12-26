@@ -1,6 +1,7 @@
 import {test,expect} from './fixtures';
 import type {Page} from './fixtures';
 import { IsolatedMeeting } from './helpers/meeting';
+import { openIntroModel } from './helpers/intro';
 
 let meeting: IsolatedMeeting;
 test.beforeEach(() => { meeting = new IsolatedMeeting(); });
@@ -28,9 +29,7 @@ async function setup(page:Page,options={}){
  expect(await page.locator('.intro-guide').evaluate(el=>getComputedStyle(el).backgroundColor)).toMatch(/rgba\([^)]*, 0\.76\)/);
 
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();
- await page.locator('[data-intro=tab-models]').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- const model=page.locator('[data-intro=llm]');
+ const model=await openIntroModel(page);
  await model.locator('input').nth(0).fill('https://preview.test');
  await model.locator('input').nth(2).fill('test');
  await model.getByRole('button',{name:'测试',exact:true}).click();
@@ -124,11 +123,10 @@ test('failed model validation cannot advance or Boot; retry saves the same setti
  expect(forbidden.status).toBe(409);
  await page.locator('[data-intro=settings]').click();
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();
- await page.locator('[data-intro=tab-models]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- const model=page.locator('[data-intro=llm]');
+ const model=await openIntroModel(page);
  await model.locator('input').nth(0).fill('https://preview.test');await model.locator('input').nth(2).fill('wrong');
  await page.route('**/api/intro/verify',route=>route.fulfill({status:409,json:{detail:'invalid model'}}));
- await model.locator('.probe-btn').click();await expect(page.locator('.intro-guide [role=alert]')).toBeVisible();
+ await model.locator('.probe-btn').click();await expect(page.locator('.intro-guide [role=alert]')).toContainText('工具调用');
  expect(JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('setup');
  await expect(model.locator('input').nth(2)).toHaveValue('wrong');
  await page.unroute('**/api/intro/verify');await meeting.attach(page,{configured:false,intro:true});
@@ -143,8 +141,7 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
  await page.locator('[data-intro=settings]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
  await page.locator('[data-intro=language] button').first().click();await page.getByRole('option',{name:'日本語',exact:true}).click();
  await expect(page.locator('.intro-guide')).toContainText('言語');
- await page.locator('.intro-guide button').click();await page.locator('[data-intro=tab-models]').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
+ await page.locator('.intro-guide button').click();await openIntroModel(page);
  await expect.poll(()=>page.locator('.config-scroll').evaluate(el=>el.scrollLeft)).toBe(0);
  await expect(page.locator('[data-intro=llm] input').first()).toBeInViewport();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true');
@@ -158,6 +155,176 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
  await page.screenshot({path:info.outputPath('intro-small-model.png')});
 });
 
+
+test('a failed greeting still leaves the confirmed name reachable after reload', async ({page},info) => {
+  // This covers two launches and four separate window sizes. Keep the
+  // deadlines for each actual step independent of the total scenario.
+  test.setTimeout(120_000);
+  await page.setViewportSize({width:800,height:450});
+  await setup(page, {greetingFailure:true});
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  const input=page.locator('.input-row input');
+  const nickname='小星'.repeat(20);
+  await input.fill('叫我'+nickname);
+  const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
+  await input.press('Enter');
+  expect((await reply).status()).toBe(200);
+  await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('memory');
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toContainText('没有收到回复');
+  await expect(guide).toContainText('称呼已保存');
+  await expect(page.locator('.subtitle')).not.toContainText('怎么称呼你');
+  await expect(page.locator('.chat-error')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('greeting-without-reply.png')});
+  const notes = async () => JSON.parse((await meeting.call('/api/memories')).body);
+  const saved = await notes();
+  expect(saved).toMatchObject([{content:expect.stringContaining(nickname),pinned:false}]);
+  for(let i=0;i<6;i++) {
+    const result=await meeting.call('/api/memories','POST',{content:'Other note '+i});
+    expect(result.status).toBe(201);
+  }
+  await page.reload();
+  await page.locator('[data-intro=settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  const pin=page.locator('[data-intro=name-pin]');
+  await expect(pin).toBeInViewport();
+  const visibleNote=page.locator('[data-intro-memory=name] .list-content');
+  await expect(visibleNote).toContainText(nickname);
+  await expect(pin).toHaveAccessibleDescription(saved[0].content);
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  await page.evaluate(()=>document.fonts.ready);
+  for(const width of [640,800,960,1280]){
+    await page.setViewportSize({width,height:width*9/16});
+    await expect(visibleNote).toBeInViewport({ratio:1});
+    await expect(pin).toBeInViewport({ratio:1});
+    await expect.poll(async()=>{
+      const overlay=await guide.boundingBox();
+      const text=await visibleNote.boundingBox();
+      return overlay!.y+overlay!.height <= text!.y;
+    }).toBe(true);
+    await page.screenshot({path:info.outputPath('nickname-'+width+'.png')});
+    expect(await visibleNote.evaluate(el=>Math.max(el.scrollHeight-el.clientHeight,el.scrollWidth-el.clientWidth))).toBeLessThanOrEqual(1);
+  }
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed','true');
+  await guide.getByRole('button',{name:'继续',exact:true}).click();
+  await page.locator('[data-intro=settings-back]').click();
+  await expect(guide).toHaveAttribute('data-step','celebration');
+  await guide.getByRole('button',{name:'好的'}).click();
+  await expect(guide).toHaveCount(0);
+  expect((await notes()).filter((item:{pinned:boolean})=>item.pinned)).toEqual([{...saved[0],pinned:true}]);
+});
+
+test('an expired first meeting leaves Reconnect operable and resumes the nickname question',async ({page},info)=>{
+  const question='我该怎么称呼你呀？';
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText(question);
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  let sends=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/chat') sends++;});
+  await page.route('**/api/meeting/heartbeat',async route=>{
+    const released=await meeting.call('/api/meeting/leave','POST',route.request().postDataJSON());
+    expect(released.status).toBe(200);
+    await route.fulfill({status:409,json:{detail:'Activation lease expired or belongs to another window'}});
+  },{times:1});
+  const reconnect=page.locator('.meeting-gate button').first();
+  await expect(reconnect).toHaveText('重新连接');
+  await page.screenshot({path:info.outputPath('nickname-reconnect.png')});
+  await expect(guide).toHaveCount(0);
+  await expect(reconnect).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.meeting-gate')).toHaveCount(0);
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(page.locator('.subtitle')).toHaveText(question);
+  expect(sends).toBe(0);
+  const field=page.locator('.input-row input');
+  await field.fill('叫我小星');
+  await field.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  expect(sends).toBe(1);
+});
+
+test('a failed name check still asks for a name and never claims it was saved',async ({page})=>{
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  const field=page.locator('.input-row input');
+  await field.fill('模拟失败');
+  await field.press('Enter');
+  await expect(page.locator('.chat-error')).toBeVisible();
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  expect(JSON.parse((await meeting.call('/api/memories')).body)).toEqual([]);
+  await field.fill('叫我小星');
+  await field.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toContainText('称呼记好了');
+  await expect(page.locator('.subtitle')).toHaveText('你好呀，小星。');
+  await expect(page.locator('.chat-error')).toHaveCount(0);
+});
+
+test('a removed name returns to the question without repeating setup or restoring the old note', async ({page}) => {
+  await setup(page,{greetingFailure:true});
+  const guide=page.locator('.intro-guide');
+  const input=page.locator('.input-row input');
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await input.fill('叫我小雨');
+  await input.press('Enter');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  await page.locator('[data-intro=chat-settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  const notes=async()=>JSON.parse((await meeting.call('/api/memories')).body);
+  const [first]=await notes();
+  expect(first.content).toContain('小雨');
+  expect((await meeting.call('/api/memories/'+first.id, 'DELETE')).status).toBe(204);
+  await expect(guide).toHaveAttribute('data-step','settings-back');
+  await expect(guide).toContainText('称呼没保留下来');
+  await page.locator('[data-intro=settings-back]').click();
+  await expect(guide).toHaveAttribute('data-step','name-input');
+  await expect(guide).toContainText('再告诉');
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await input.fill('叫我小星');
+  const accepted=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
+  await input.press('Enter');
+  expect((await accepted).status()).toBe(200);
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  const fresh=await notes();
+  expect(fresh).toMatchObject([{content:expect.stringContaining('小星'),pinned:false}]);
+  expect(fresh[0].id).not.toBe(first.id);
+});
+
+test('the guide keeps Reload operable while the name cannot be read', async ({page}) => {
+  await setup(page);
+  await page.locator('[data-intro=boot]').click();
+  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  await page.locator('.input-row input').fill('叫我小星');
+  await page.locator('.input-row input').press('Enter');
+  const guide=page.locator('.intro-guide');
+  await expect(guide).toHaveAttribute('data-step','chat-settings');
+  let offline = true;
+  await page.route('**/api/memories', route=>offline
+    ? route.fulfill({status:503,json:{detail:'unavailable'}}) : route.fallback());
+  await page.locator('[data-intro=chat-settings]').click();
+  await page.locator('[data-intro=tab-data]').click();
+  await expect(guide).toHaveAttribute('data-step','name-reload');
+  await expect(guide).toContainText('重新加载');
+  const retry=page.locator('[data-intro=name-reload]');
+  await retry.click();
+  offline=false;
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  await page.locator('[data-intro=name-pin]').click();
+  await expect(guide.getByRole('button',{name:'继续',exact:true})).toBeEnabled();
+});
 
 test('refresh after naming resumes memory pinning and celebration requires confirmation',async({page})=>{
  await setup(page);await page.locator('[data-intro=boot]').click();
@@ -191,22 +358,33 @@ test('optional TTS can be configured and continued, or skipped after failure',as
 
 test('real configured model completes settings health and durable first-name memory',async({page})=>{
  test.skip(process.env.MOMO_REAL_ONBOARDING_E2E!=='1','opt-in real provider');test.setTimeout(240000);
+ // Only the actual provider may take longer than the normal UI budget.
+ const providerStep=async(path:'/api/intro/verify'|'/api/chat',trigger:()=>Promise<void>)=>{
+  const [response]=await Promise.all([
+   page.waitForResponse(r=>new URL(r.url()).pathname===path && r.request().method()==='POST',{timeout:90_000}),
+   trigger(),
+  ]);
+  expect(response.ok()).toBe(true);
+ };
  await meeting.attach(page,{real:true,intro:true});await openTitle(page);
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings');
  await page.locator('[data-intro=settings]').click();await page.locator('.intro-guide button').click();
- await page.locator('[data-intro=tab-models]').click();await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','llm');
- await page.locator('[data-intro=llm] .probe-btn').click();
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tts',{timeout:90000});
+ const model=await openIntroModel(page);
+ await providerStep('/api/intro/verify',()=>model.locator('.probe-btn').click());
+ await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tts');
  await page.locator('.intro-guide').getByRole('button',{name:'暂时跳过'}).click();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','settings-back');
- await page.locator('[data-intro=settings-back]').click();await page.locator('[data-intro=boot]').click();
+ await page.locator('[data-intro=settings-back]').click();
+ await providerStep('/api/intro/verify',()=>page.locator('[data-intro=boot]').click());
  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
- await page.locator('.input-row input').fill('先聊聊天吧，我还没想好昵称。');await page.locator('.input-row input').press('Enter');
- await expect.poll(async()=>JSON.parse((await meeting.call('/api/onboarding')).body).stage,{timeout:90000}).toBe('clarifying');
- await expect(page.locator('.input-row input')).toBeEnabled({timeout:90000});
- await page.locator('.input-row input').fill('叫我小星就好。');await page.locator('.input-row input').press('Enter');
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','chat-settings',{timeout:90000});
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true',{timeout:90000});
+ const field=page.locator('.input-row input');
+ await field.fill('先聊聊天吧，我还没想好昵称。');
+ await providerStep('/api/chat',()=>field.press('Enter'));
+ await expect.poll(async()=>JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('clarifying');
+ await expect(field).toBeEnabled();
+ await field.fill('叫我小星就好。');
+ await providerStep('/api/chat',()=>field.press('Enter'));
+ await expect(page.locator('.intro-guide[data-step=chat-settings]')).toHaveAttribute('data-ready','true');
  await page.locator('[data-intro=chat-settings]').click();
  await page.locator('[data-intro=tab-data]').click();await page.locator('[data-intro=name-pin]').click();
  await page.locator('.intro-guide').getByRole('button',{name:'继续',exact:true}).click();await page.locator('[data-intro=settings-back]').click();

@@ -82,7 +82,7 @@ export default function Title({active}: {active:boolean}) {
               </svg>}
             </span>
             <span className="mi-label">{t(action === "boot" && starting ? "title.starting" : label)}</span>
-            <span className="mi-hint" lang="en" aria-hidden={action === "quit" || undefined}>{hint}</span>
+            <span className="mi-hint" lang="en" aria-hidden="true">{hint}</span>
           </Button>;
         })}
       </nav>

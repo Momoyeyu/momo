@@ -6,8 +6,10 @@ const { packageIgnore } = require("./desktop/packaging/runtime-files.cjs");
 const { validatedSigningOptions } = require("./desktop/packaging/signing.cjs");
 const {
   copyModels,
+  microphoneUsage,
   normalizeResourceLinks,
   resourceNames,
+  writeMacPrivacyStrings,
 } = require("./desktop/packaging/resources.cjs");
 const { FusesPlugin } = require("@electron-forge/plugin-fuses");
 const { FuseV1Options, FuseVersion } = require("@electron/fuses");
@@ -49,6 +51,7 @@ module.exports = {
           resources,
         );
         if (platform === "darwin") {
+          await writeMacPrivacyStrings(resources);
           await run("/usr/bin/clang", [
             "-arch",
             arch === "x64" ? "x86_64" : arch,
@@ -77,8 +80,7 @@ module.exports = {
       },
     ],
     extendInfo: {
-      NSMicrophoneUsageDescription:
-        "momo uses your microphone when you start voice input.",
+      NSMicrophoneUsageDescription: microphoneUsage,
       LSMinimumSystemVersion: "14.0",
     },
     ignore: packageIgnore(__dirname),

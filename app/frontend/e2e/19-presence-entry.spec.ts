@@ -52,7 +52,7 @@ test('Boot shows pending feedback in place and restores all desktop actions afte
   await expect(boot).toBeEnabled();
   const bounds=await layout();
   await boot.click();
-  await expect(boot).toHaveAccessibleName('启动中… boot');
+  await expect(boot).toHaveAccessibleName('启动中…');
   await expect(boot).toHaveAttribute('aria-busy','true');
   await expect(page.locator('.title-boot-status')).toHaveText('正在启动 momo…');
   await expect(settings).toBeDisabled();
@@ -61,7 +61,7 @@ test('Boot shows pending feedback in place and restores all desktop actions afte
   expect(await layout()).toEqual(bounds);
   await expect.poll(()=>typeof rejectBoot).toBe('function');
   rejectBoot!();
-  await expect(boot).toHaveAccessibleName('启动 boot');
+  await expect(boot).toHaveAccessibleName('启动');
   await expect(boot).toBeEnabled();
   await expect(settings).toBeEnabled();
   await expect(quit).toBeEnabled();
@@ -209,7 +209,7 @@ test('approved silhouette turns into visible ASCII, then releases real chat; set
     };
     requestAnimationFrame(sample);
   });
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   const ink = page.locator('.chat-entry-canvas');
   await expect(ink).toBeVisible();
   await expect(ink).toHaveAttribute('width',/^\d+$/); // Assigned after real image decode and atlas preparation.
@@ -223,8 +223,23 @@ test('approved silhouette turns into visible ASCII, then releases real chat; set
   await expect(ink).toHaveCount(0);
   await expect(page.locator('.page-wrap.is-booting')).toHaveCount(0);
   await expect(page.locator('.input-row input')).toBeVisible();
+  // This animation can finish while Playwright is recording the click trace.
+  // Observe the actual start on the incoming settings layer, then its release.
+  await page.evaluate(() => {
+    const stage = document.querySelector<HTMLElement>('.app-stage')!;
+    const started = (event: AnimationEvent) => {
+      const layer = event.target;
+      if (event.animationName !== 'page-bloom' || !(layer instanceof HTMLElement) ||
+          !layer.matches('.page-wrap.is-front') || !layer.querySelector('.settings-page')) return;
+      if (layer.getBoundingClientRect().width > 0 && getComputedStyle(layer).visibility === 'visible') {
+        stage.dataset.settingsAnimation = event.animationName;
+        stage.removeEventListener('animationstart', started);
+      }
+    };
+    stage.addEventListener('animationstart', started);
+  });
   await page.getByRole('button',{name:'设置',exact:true}).click();
-  await expect(page.locator('.page-wrap.is-front')).toBeVisible();
+  await expect(page.locator('.app-stage')).toHaveAttribute('data-settings-animation','page-bloom');
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.settings-page')).toBeVisible();
   await expect(page.locator('.page-wrap.is-front')).toHaveCount(0);
@@ -234,7 +249,7 @@ test('approved silhouette turns into visible ASCII, then releases real chat; set
 for (const destination of ['设置', '记录']) {
   test(`returning from ${destination} uses RoPE without replaying the title entry`, async ({page}) => {
     await fixture(page);
-    await page.getByRole('button',{name:'启动 boot'}).click();
+    await page.getByRole('button',{name:'启动',exact:true}).click();
     await expect(page.locator('.chat-entry-canvas')).toBeVisible();
     await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
     await page.getByRole('button',{name:destination,exact:true}).click();
@@ -281,7 +296,7 @@ test('browser history cannot replay Boot or activate a released meeting', async 
     });
   });
   await fixture(page);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect(page.locator('.input-row input')).toBeEditable();
   await expect(page.locator('body')).toHaveAttribute('data-boot-entries','1');
   await page.getByRole('button',{name:'设置',exact:true}).click();
@@ -302,7 +317,7 @@ test('browser history cannot replay Boot or activate a released meeting', async 
 
 test('Settings opened from browser history returns to Title after the meeting ends', async ({page}) => {
   await fixture(page);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect(page.locator('.input-row input')).toBeEditable();
   await page.getByRole('button',{name:'设置',exact:true}).click();
   const back = page.locator('[data-intro=settings-back]');
@@ -333,7 +348,7 @@ async function bootIntoAscii(page: Page, interrupt = false) {
     observer.observe(document.body, {childList:true,subtree:true});
     return state;
   }, interrupt);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect.poll(() => seen.jsonValue().then(state => state.visible)).toBe(true);
   await seen.dispose();
 }
@@ -348,7 +363,7 @@ test('an abandoned Boot releases a late meeting lease without opening Chat', asy
     await route.fulfill({json:{leaseId:'abandoned-boot',epoch:1,expiresIn:60}});
   },{times:1});
 
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await requested.promise;
   await page.evaluate(() => {location.hash='/settings';});
   const back = page.locator('[data-intro=settings-back]');
@@ -387,13 +402,13 @@ test('rapid navigation cancels ASCII; only a new title-to-chat entry replays it'
 test('missing decorative art and reduced motion never hold the dialogue behind a transition', async ({page}) => {
   await page.route('**/brand/momo-presence-v2.webp', route => route.abort());
   await fixture(page);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.input-row input')).toBeVisible();
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.evaluate(() => {location.hash='/title';});
   await expect(page.locator('.title-screen')).toBeVisible();
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect(page.locator('.chat-entry-canvas')).toHaveCount(0);
   await expect(page.locator('.input-row input')).toBeVisible();
 });

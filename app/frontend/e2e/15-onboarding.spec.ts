@@ -38,7 +38,7 @@ test('first launch speaks first, remembers the name, and does not repeat after r
   expect(legacyReset.status).toBe(410);
   await page.goto('/');
   await expect(page).not.toHaveURL(/#\/chat$/);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await expect(page.locator('.subtitle')).toHaveText('你现在想聊什么？');
 });
 

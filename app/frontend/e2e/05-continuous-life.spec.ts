@@ -20,13 +20,13 @@ test('title meets the same momo without save slots or a new-session request',asy
   const {forbidden}=await continuousLife(page);
   await page.goto('/#/title');
   await expect(page.locator('.title-menu .mi-label')).toHaveText(['启动','设置']);
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await waitForChatReady(page);
   await expect(page.locator('.subtitle')).toHaveText('moment-250');
   await expect(page.getByRole('button',{name:/^(存档|读档)$/})).toHaveCount(0);
   await page.getByRole('button',{name:'返回标题',exact:true}).click();
   await expect(page.locator('.title-screen')).toBeVisible();
-  await page.getByRole('button',{name:'启动 boot'}).click();
+  await page.getByRole('button',{name:'启动',exact:true}).click();
   await waitForChatReady(page);
   await expect(page.locator('.subtitle')).toHaveText('moment-250');
   expect(forbidden).toEqual([]);
@@ -115,7 +115,7 @@ test('fresh meetings synchronize remote history while keeping the local caption 
   await page.getByRole('button',{name:'返回标题',exact:true}).click();
   await expect(page.locator('.title-screen')).toBeVisible();
   rows.push({...rows.at(-1)!,eventId:'other-entry',seq:251,runId:'other-run',source:'virtual',text:'从另一个入口延续的问候。'});
-  await page.getByRole('button',{name:'启动 boot'}).click();await waitForChatReady(page);
+  await page.getByRole('button',{name:'启动',exact:true}).click();await waitForChatReady(page);
   await expect(page.locator('.subtitle')).toHaveText('moment-250');
   expect(reads).toBe(initialReads+1);
   await page.getByRole('button',{name:'记录',exact:true}).click();await settle(page);
