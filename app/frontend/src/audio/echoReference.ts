@@ -117,8 +117,108 @@ function subtract(frame: Float32Array, ref: Float32Array, offset: number, gain: 
   for (let i = 0; i < frame.length; i++) frame[i] -= gain * ref[offset + i];
 }
 
+// A 48 kHz output can arrive one or two hardware samples off the
+// microphone clock. A single 16 kHz tap then gets the polarity of a
+// fricative wrong. Solve a small regularized least-squares problem around
+// the tracked delay. The fit never sees any text or the recognition result.
+const TAPS = 7;
+const HALF = (TAPS-1) / 2;
+class FractionalPath {
+  private matrix = new Float64Array(TAPS * (TAPS+1));
+  private h = new Float64Array(TAPS);
+  private residual = new Float32Array(512);
+  private consecutive = 0;
+  private stable = false;
+  private offset?: number;
+  private lastDelay = 0;
+
+  estimate(frame: Float32Array, ref: Float32Array, center: number, path: EchoPath, power: number) {
+    const gain = path.gain;
+    if (this.offset !== path.delay) {
+      if (this.offset === undefined || Math.abs(this.offset-path.delay)>1) this.clear();
+      this.offset = path.delay;
+    }
+    if (frame.length > this.residual.length || center < HALF || center+frame.length+HALF > ref.length) return;
+    const a = this.matrix, stride = TAPS + 1;
+    a.fill(0);
+    const start = center - HALF;
+    for (let n=0; n<frame.length; n++) {
+      for (let j=0; j<TAPS; j++) {
+        const row = j * stride;
+        const x = ref[start+n+j];
+        for (let k=0; k<=j; k++) a[row+k] += x * ref[start+n+k];
+        a[row+TAPS] += x * frame[n];
+      }
+    }
+    const energy = a[HALF * stride + HALF];
+    if (energy < power * .05 || energy * gain * gain < power * .18) return;
+    const ridge = energy * .001;
+    for (let j=0; j<TAPS; j++) {
+      for (let k=0; k<j; k++) a[k*stride+j] = a[j*stride+k];
+      a[j*stride+j] += ridge;
+    }
+    a[HALF*stride+TAPS] += ridge * gain;
+    // The diagonal makes the Gram matrix positive definite even in silence.
+    for (let j=0; j<TAPS; j++) {
+      const row = j * stride;
+      for (let k=j+1; k<TAPS; k++) {
+        const multiplier = a[k*stride+j] / a[row+j];
+        for (let m=j+1; m<=TAPS; m++) a[k*stride+m] -= multiplier * a[row+m];
+      }
+    }
+    let sum = 0, norm = 0;
+    for (let j=TAPS-1; j>=0; j--) {
+      const row = j * stride;
+      let value = a[row+TAPS];
+      for (let k=j+1; k<TAPS; k++) value -= a[row+k] * this.h[k];
+      const h = this.h[j] = value / a[row+j];
+      sum += h;
+      norm += h*h;
+    }
+    if (sum/gain < .55 || sum/gain > 1.55 || norm > gain*gain*2.8) return;
+    let error = 0;
+    for (let n=0; n<frame.length; n++) {
+      let y=frame[n];
+      for (let k=0; k<TAPS; k++) y-=this.h[k]*ref[start+n+k];
+      this.residual[n]=y;
+      error += y*y;
+    }
+    if (!Number.isFinite(error) || error >= .48 * power) return;
+    // First establish that a local interpolation explains the signal.
+    // Reflected speech needs the longer-path logic below.
+    const lag = this.h.reduce((acc,v,i)=>acc + v*(i-HALF), 0) / sum;
+    const precise = error < .0004 * power && Math.abs(lag) > .14 && Math.abs(lag) < .72;
+    if (precise && Math.abs(sum/gain-1)<.10) {
+      this.consecutive = Math.abs(this.lastDelay-lag) < .12 ? this.consecutive + 1 : 1;
+      this.lastDelay = lag;
+      if (this.consecutive >= 3) this.stable = true;
+    } else this.consecutive = 0;
+    if (!this.stable) return;
+    // The near-end floor is low enough to keep a quiet interjection.
+    // A fricative with little low-frequency energy is otherwise easy to
+    // mistake for a new speaker even if the voice path is unchanged.
+    if (error < power * .003 || error < .000014 * frame.length ||
+        (error < power * .075 && error < .00015 * frame.length)) {
+      frame.fill(0);
+    } else {
+      frame.set(this.residual.subarray(0,frame.length));
+    }
+    return true;
+  }
+
+  clear() {
+    this.stable = false;
+    this.consecutive = 0;
+    this.offset = undefined;
+    this.h.fill(0);
+    this.matrix.fill(0);
+    this.residual.fill(0);
+  }
+}
+
 export class EchoReference {
   private samples = new Float32Array(WINDOW);
+  private fractional = new FractionalPath();
   private used = 0;
   private source?: MessagePort;
   private rate = 0;
@@ -142,6 +242,7 @@ export class EchoReference {
 
   private reset() {
     this.samples.fill(0);
+    this.fractional.clear();
     this.used = 0;
     this.written = this.captured = 0;
     this.aligned = undefined;
@@ -156,6 +257,9 @@ export class EchoReference {
       this.reset();
       this.source = source;
       this.rate = rate;
+      // Capture may already be in the middle of a VAD packet when a
+      // speaker starts. Locate the leading edge, not a later similar vowel.
+      this.used = 512;
     }
     this.last = now;
     this.resampler ??= new Resampler(rate);
@@ -179,7 +283,10 @@ export class EchoReference {
       this.reset();
       return;
     }
-    if (this.aligned && ++this.aligned.age > 20) this.aligned = undefined;
+    if (this.aligned && ++this.aligned.age > 20) {
+      this.aligned = undefined;
+      this.fractional.clear();
+    }
     const predicted = this.aligned && base - this.aligned.delay;
     const sourceFrame = frame;
     // Reference and capture use different render quanta. At a packet edge
@@ -203,6 +310,11 @@ export class EchoReference {
     const {at, gain, explained, detail} = match;
     if (!Number.isFinite(gain) || Math.abs(gain) > 2.5) return;
 
+    if (locked && this.aligned && this.aligned.count >= 3 && center+frame.length+HALF <= this.used &&
+        this.fractional.estimate(frame,this.samples,center,this.aligned,power)) {
+      this.aligned.age=0;
+      return;
+    }
     // Never smooth across a polarity change. The resulting gain could
     // cross zero and turn a reflected syllable into a false interruption.
     const prev = locked && this.aligned && gain * this.aligned.gain > 0 ? this.aligned : undefined;

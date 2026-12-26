@@ -1,4 +1,5 @@
 import {afterEach, expect, it, vi} from "vitest";
+import {S16leFramer, s16leToFloat32} from "./pcm";
 import {EchoReference, observeOutput, playedVoice} from "./echoReference";
 
 afterEach(() => vi.restoreAllMocks());
@@ -151,4 +152,43 @@ it("drops reference samples on a source change and on stop", () => {
   const also = b.slice();
   mic.reduce(also);
   expect(also).toEqual(b);
+});
+
+
+it.each([1, 2])("retains a quiet interruption at a delay of %i hardware samples past the 16 kHz grid", delta => {
+  // A 48 kHz device and a 16 kHz recognizer cannot align these boundaries
+  // with an integer delay. Repeated high consonants can even invert polarity.
+  const echo = new EchoReference();
+  const length = 45 * 512;
+  const hardware = 48000;
+  const lag = 4000*3 + delta;
+  const at = (n: number) => {
+    const t = n/hardware;
+    const phrase = .3*Math.sin(2*Math.PI*382*t)+.16*Math.sin(2*Math.PI*1791*t);
+    const hiss = .14*Math.sin(2*Math.PI*5820*t)+.06*Math.sin(2*Math.PI*6840*t);
+    return n<0 ? 0 : (t % .32 > .21 ? hiss : phrase);
+  };
+  const render = Float32Array.from({length:length*3},(_,n)=>at(n));
+  const input = render.map((_,n)=>.58*at(n-lag));
+  const player = sound(input.length,123).map((x,i)=>i>24 * 512 * 3 && i<38*512*3 ? x*.28 : 0);
+  const raw = input.map((x,i)=>x+player[i]);
+  const framed = new S16leFramer(hardware);
+  const baseline = new S16leFramer(hardware);
+  let next = 0, first = 0, error = 0, energy = 0;
+  for (let i=0; i<raw.length; i+=1536) {
+    while (next+576<=i+1536) {
+      echo.append(render.subarray(next,next+576),hardware);
+      next += 576;
+    }
+    const got = s16leToFloat32(framed.push(raw.subarray(i,i+1536))[0]);
+    const wanted = s16leToFloat32(baseline.push(player.subarray(i,i+1536))[0]);
+    echo.reduce(got);
+    if (i>=14*1536 && i<24*1536) first += power(got);
+    if (i>=25*1536 && i<37*1536) {
+      energy += power(wanted);
+      error += power(got.map((v,k)=>v-wanted[k]));
+    }
+  }
+  expect(first).toBeLessThan(.005);
+  expect(error).toBeLessThan(energy * .4);
 });
