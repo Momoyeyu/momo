@@ -60,6 +60,7 @@ def chat_completion(
     *,
     skip_reasoning: bool = False,
     timeout: float | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ChatMessage:
     """POST {url}/v1/chat/completions → choices[0].message（形状见 models.ChatMessage）。
 
@@ -92,6 +93,7 @@ def chat_completion(
          "maxTokens": payload["max_tokens"]},
         payload, timeout if timeout is not None else TIMEOUT,
         return_reasoning=reasoning_out is not None,
+        cancelled=cancelled,
     )
     if reasoning_out is not None:
         reasoning_out.update(reply.get("reasoning", {}))

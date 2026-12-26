@@ -52,10 +52,10 @@ class _Mailbox:
             self._closed = True
             self._condition.notify()
 
-    def get(self):
+    def get(self, timeout=.1):
         with self._condition:
             if not self._items and not self._closed:
-                self._condition.wait(.1)
+                self._condition.wait(timeout)
             if self._items:
                 frame, size = self._items.popleft()
                 self._bytes -= size
@@ -320,7 +320,7 @@ def session(params):
         yield run
 
 
-def complete(config, payload, timeout, *, return_reasoning=False):
+def complete(config, payload, timeout, *, return_reasoning=False, cancelled=None):
     """One provider request, no agent run, persistent entries or tool executor."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise LlmError('llm timeout')
@@ -329,12 +329,16 @@ def complete(config, payload, timeout, *, return_reasoning=False):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise LlmError('llm timeout')
+        if cancelled and cancelled():
+            raise LlmError('llm cancelled')
         run.send('complete', id=run.id, params={
             'config':config, 'payload':payload, 'timeoutMs':remaining * 1000,
             'returnReasoning':return_reasoning,
         })
         while time.monotonic() < deadline:
-            frame = run.dest.get()
+            if cancelled and cancelled():
+                raise LlmError('llm cancelled')
+            frame = run.dest.get(.02) if cancelled else run.dest.get()
             if frame is _EOF:
                 raise HarnessDisconnected('Pi harness disconnected')
             if frame is None:
