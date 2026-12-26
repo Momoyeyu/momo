@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {WindowReader} from './window-reader.mjs';
+import {controlEvidence, controlReceipt, desktopCommand} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -8,7 +10,7 @@ export const CAPTURE_TIMEOUT_MS = 12_000;
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
-const views = new Set(['window','overview','status','changes','region','locate']);
+const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
   text.trim().length > 0 && Array.from(text.trim()).length <= 64;
@@ -45,13 +47,18 @@ export class NativeControl {
   this.version=0;
   this.observed=0;
   this.binding=null;
-  this.busy=false;
+  this.busyBinding=null;
  }
  async invoke(input) {
   if (this.execute) return this.execute(input);
   const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;
   if (!binary) throw new Error('NATIVE_RESOURCE_NOT_PREPARED');
+  if(input.action==='observe' && this.reuseReads && !input.purpose) {
+   if(!this.reader || this.reader.closed) this.reader=new WindowReader(binary,{timeoutMs:CAPTURE_TIMEOUT_MS});
+   return this.reader.read(input);
+  }
   const pulse=input.action==='game';
+  const leased=pulse||input.inputLease===true;
   const payload=JSON.stringify(input);
   return new Promise((resolve,reject)=>{
    const child=execFile(binary,[],{timeout:pulse ? 4700 : CAPTURE_TIMEOUT_MS,maxBuffer:1024*1024},(error,stdout)=>{
@@ -64,10 +71,10 @@ export class NativeControl {
     else resolve(result);
    });
    this.children.add(child);
-   // A one-line game request keeps stdin open for the lifetime of the pulse.
-   // Closing the owner pipe interrupts movement, even if the host exits.
+   // A one-line request keeps stdin open while the helper can deliver
+   // input. Closing the pipe interrupts it even if the host exits.
    child.stdin.on('error',()=>{}); // An early helper exit is reported by the callback.
-   if(pulse){
+   if(leased){
     this.pulses.add(child);
     child.stdin.write(payload+'\n');
    }else child.stdin.end(payload);
@@ -107,7 +114,7 @@ export class NativeControl {
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
-  const {targets,observationProtocol,locateProtocol,gameInputProtocol}=await this.targets(params);
+  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -120,9 +127,13 @@ export class NativeControl {
   } else if (target.gameInstance!==undefined) throw new Error('INVALID_SCOPE');
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
+  this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
+  this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
+  this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
+  this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
-  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0};
+  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1})};
  }
  async observe(permit,bindingId,options={}) {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
@@ -133,8 +144,8 @@ export class NativeControl {
        || !this.binding.permissions.includes('interact')) throw new Error('ACTION_DENIED');
    return this.run({action:'observe',view,waitForGame:true},permit,bindingId);
   }
-  if(view==='locate') {
-   if(!this.canLocate||!validLabel(options.query))throw new Error('ACTION_DENIED');
+  if(view==='locate'||view==='control') {
+   if(!(view==='control'?this.canControl:this.canLocate)||!validLabel(options.query))throw new Error('ACTION_DENIED');
    return this.run({action:'observe',view,query:options.query.trim()},permit,bindingId);
   }
   // Never relay arbitrary model fields (including an output path or a baseline).
@@ -144,10 +155,14 @@ export class NativeControl {
  async action(command,permit,version,bindingId) {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else if(!['click','type','scroll','key','focus'].includes(command?.action)||command.purpose!==undefined||command.gameInstance!==undefined)
-    throw new Error('ACTION_DENIED');
-  if(version!==this.version||Date.now()-this.observed>15000) throw new Error('STALE_OBSERVATION');
+  else command=desktopCommand(command,this.controlRef,this.canPoint);
+  if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
+    throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
+ }
+ forgetControl() {
+  clearTimeout(this.controlExpiry);
+  this.controlRef=null;
  }
  forgetBaseline() {
   clearTimeout(this.baselineExpiry);
@@ -161,9 +176,9 @@ export class NativeControl {
    verify();
   };
   check();
-  if(!binding||this.busy||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
+  if(!binding||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
   if(command.action!=='observe'&&this.locateMiss)throw new Error('STALE_OBSERVATION');
-  this.busy=true;
+  this.busyBinding=binding;
   let root,baseTime;
   try {
    const reading=command.action==='observe';
@@ -180,9 +195,16 @@ export class NativeControl {
     if(!reading)this.imageVersion=null;
    }
    const {view,base,region}=command;
+   const namedRead=reading&&view==='control';
+   const namedWrite=!reading&&['press','set_checked','point'].includes(command.action);
+   // A failed replacement read also retires the previous input reference.
+   if (reading) {
+    this.observed=0;
+    this.forgetControl();
+   }
    // The scoped helper verifies ID, PID, bundle, path and bounds itself before
    // and after a read. A second process listing every window is unnecessary.
-   const direct=reading&&this.windowProtocol;
+   const direct=(reading||namedWrite||this.guardInput)&&this.windowProtocol;
    let target=binding;
    if(!direct) {
     const {targets}=await this.targets(binding);
@@ -194,13 +216,33 @@ export class NativeControl {
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
    if(game&&reading&&view==='overview'&&command.waitForGame===true)input.waitForGame=true;
-   if(!direct||view==='region')input.expectedBounds=target.bounds;
+   if(!direct||!reading||view==='region')input.expectedBounds=target.bounds;
    if(reading&&view==='locate')input.query=command.query;
+   if(this.guardInput) {
+    if(reading)input.guardInput=true;
+    else {
+     if(!this.inputProof)throw Error('STALE_OBSERVATION');
+     if(this.inputProof.ready!==true)throw Error('USER_TAKEOVER');
+     input.inputProof=this.inputProof;
+     if (command.action==='click'||command.action==='scroll') {
+      if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
+      input.pointerProof=this.baseline.signature;
+     }
+     input.inputLease=true;
+     input.expiresAt=Math.min(permit.expiresAt,this.observed+15000);
+    }
+   }
    if(!reading) {
     if(!sameBounds(target.bounds,binding.bounds))throw new Error('TARGET_MOVED');
     if(['click','scroll'].includes(command.action)&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
-    if(Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
+    if(this.inputSpent||Date.now()<this.observed||Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
     input.expectedGeometry=this.geometry;
+    // Consume before calling the helper. A timeout may already have delivered input.
+    this.inputSpent=true;
+    this.inputProof=null;
+    this.forgetControl();
+   } else if(namedRead) {
+    input.query=command.query;
    } else if(view==='status') {
     input.readFocus=binding.permissions.includes('interact');
    } else {
@@ -209,6 +251,7 @@ export class NativeControl {
      if(view==='changes'||view==='region') {
       input.previous=previous.signature;
       baseTime=previous.at;
+      if(!game&&view==='changes'&&this.inputSpent&&this.guardInput)input.waitForChange=true;
      }
     }
     if(view==='region') {
@@ -219,20 +262,22 @@ export class NativeControl {
     input.output=join(root,'frame.png');
     check();
    }
-   // Only an already admitted pixel read may use the capture timeout.
-   // Actions, status checks, and preparation keep the original permit deadline.
-   if(reading && root)verify=this.beginCapture(permit);
+   // A guide posts no input. Its original deadline still bounds on-screen
+   // time in Swift. Accept the acknowledgement while the same grant is live,
+   // even if the panel took a moment to close. No input inherits this grace.
+   if((reading && root)||command.action==='point')verify=this.beginCapture(permit);
    const at=Date.now();
-   const {signature,geometry,...response}=await this.invoke(input);
+   const {signature,geometry,inputProof,...response}=await this.invoke(input);
    check();
-   const result=reading&&view==='locate'?locateResult(response):response;
-   const missed=reading&&view==='locate'&&result.match!=='unique';
+   const named=namedRead?controlEvidence(response, command.query):null;
+   const result=named?named.evidence:reading&&view==='locate'?locateResult(response):response;
+   const missed=named?!named.reference:reading&&view==='locate'&&result.match!=='unique';
    if(reading) {
     if(!validBounds(result.bounds))throw new Error('TARGET_HIDDEN');
     if((input.expectedBounds||(view==='changes'&&result.baselineReset!==true))&&!sameBounds(target.bounds,result.bounds))throw new Error('TARGET_MOVED');
     if(direct&&!geometry)throw new Error('CAPTURE_FAILED');
    }
-   if(reading&&!signature&&!missed&&view!=='status'&&(direct||!['window','overview'].includes(view)))throw new Error('CAPTURE_FAILED');
+   if(reading&&!namedRead&&!signature&&!missed&&view!=='status'&&(direct||!['window','overview'].includes(view)))throw new Error('CAPTURE_FAILED');
    if(reading&&view==='region'&&!result.sourceRect)throw new Error('CAPTURE_FAILED');
    const unchanged=reading&&view==='changes'&&input.previous&&result.changed===false;
    if(root&&!unchanged&&!missed) {
@@ -260,18 +305,26 @@ export class NativeControl {
    this.observed=at;
    binding.bounds=reading?result.bounds:target.bounds;
    if(reading) {
+    this.inputSpent=false;
+    this.inputProof=this.guardInput?inputProof:null;
+    if(named?.reference){
+     this.controlRef=named.reference;
+     this.controlExpiry=setTimeout(()=>this.forgetControl(),Math.max(0,15000-(Date.now()-at)));
+     this.controlExpiry.unref();
+    }
     this.imageVersion=hasPixels?this.version:null;
     this.gameReady=game && this.imageVersion!==null && !!result.data && canSteer(view,result);
     this.locateMiss=missed;
     this.geometry=geometry;
     this.forgetBaseline();
-    if(signature&&!missed) {
+    if(signature&&(hasPixels||unchanged)) {
      // Keep only tile hashes for the latest authorized window, never a PNG.
      this.baseline={version:this.version,at,bounds:result.bounds,signature};
      this.baselineExpiry=setTimeout(()=>this.forgetBaseline(),Math.max(0,15000-(Date.now()-at)));
      this.baselineExpiry.unref();
     }
    }
+   if(namedWrite)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
     return {executed:true,version:this.version};
@@ -279,30 +332,37 @@ export class NativeControl {
    return {...result,version:this.version,observedAt:at,windowId:target.windowId,ownerPid:target.ownerPid};
   } finally {
    try { if(root)await rm(root,{recursive:true,force:true}); }
-   finally { this.busy=false; }
+   finally { if(this.busyBinding===binding)this.busyBinding=null; }
   }
  }
  async stop() {
   this.generation++;
   this.forgetBaseline();
   this.geometry=null;
-  this.canLocate=this.locateMiss=this.gameReady=false;
+  this.forgetControl();
+  this.canLocate=this.canControl=this.canPoint=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=false;
+  this.inputProof=null;
+  this.busyBinding=null;
   this.imageVersion=null;
   this.binding=null;
   this.observed=0;
-  await Promise.all([...this.children].map(child=>new Promise((resolve,reject)=>{
+  this.reuseReads=false;
+  const closing=this.reader?.close();
+  this.reader=null;
+  const stopping=[...this.children].map(child=>new Promise((resolve,reject)=>{
    if(child.exitCode!==null||child.signalCode!==null){resolve();return;}
    const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
    child.once('exit',()=>{clearTimeout(timer);resolve();});
-   // Ordinary helpers are readers or tap-only operations. Movement helpers
-   // release held keys on EOF and must be allowed to run their cleanup.
+   // Finish an in-flight key/mouse pair before exiting. Remaining queued
+   // text and game movement are cancelled when the helper sees EOF.
    if(this.pulses.has(child))child.stdin.end();
    else child.kill('SIGKILL');
-  })));
+  }));
+  await Promise.all([closing,...stopping]);
   return {stopped:true};
  }
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.
-const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED']);
+const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
 export function nativeErrorCode(error) { return SAFE_NATIVE_CODES.has(error?.message) ? error.message : 'NATIVE_UNAVAILABLE'; }

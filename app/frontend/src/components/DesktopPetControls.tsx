@@ -10,8 +10,8 @@ import Icon from '../ui/Icon';
 import MinecraftPetActivity from '../features/minecraft/MinecraftPetActivity';
 import ProactiveResponseToggle from './ProactiveResponseToggle';
 
-type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void};
-export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic}:Props){
+type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void};
+export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt}:Props){
  const t=useT(),state=useDesktopWindow(),enabled=useActivities();
  const gameGeneration=useMinecraftControlGeneration(),playing=enabled.minecraft&&gameGeneration!==null;
  const sharingWindow=useGameWindowActive();
@@ -58,6 +58,11 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
     <Button className={`tb tip${state.clickThrough?' is-active':''}`} aria-pressed={state.clickThrough} aria-label={t('desktop.clickThrough')} data-tip={t('desktop.clickThrough')} data-tip-detail={t('desktop.clickThroughHint')} disabled={busy} onClick={()=>void run(()=>setDesktopClickThrough(!state.clickThrough))}><Icon name="pointer"/></Button>
     <Button className="tb tip" aria-label={t('desktop.return')} data-tip={t('desktop.return')} disabled={busy} onClick={()=>void run(()=>setDesktopMode('chat'))}><Icon name="home"/></Button>
    </div>
+   {collapsed && onInterrupt && (
+    <Button className="pet-interrupt" data-pet-interactive aria-label={t('chat.stop')} onClick={onInterrupt}>
+     <Icon name="stop" size={14}/><span>{t('chat.stop')}</span>
+    </Button>
+   )}
    {error&&<span role="alert">{t('desktop.error')}</span>}
   </div>,host)}
  </>;

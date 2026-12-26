@@ -135,6 +135,15 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
     return dict(row) | {"acceptedNew": True}
 
 
+def local_run(client_id: str, message_id: str) -> str | None:
+    """Map one admitted chat request to its run. Never consult a QQ row."""
+    rows = db.query(
+        "SELECT run_id FROM inbox WHERE source='meeting' AND account_id=? AND external_id=?",
+        (client_id, message_id),
+    )
+    return rows[0]['run_id'] if rows else None
+
+
 def queue_observed_if_room(inbox_id: str, text: str) -> bool:
     """Return False at capacity. An already retired observation is left untouched."""
     with db.tx() as conn:

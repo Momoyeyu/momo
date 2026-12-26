@@ -218,7 +218,8 @@ def test_desktop_cancel_before_or_after_first_pcm_releases_upstream_once(voice, 
         exchange = Exchange(Pipe(), {"type":"request", "id":42, "method":"POST", "path":"/api/tts/speech",
                                      "content-type":"application/json"}, b'{"input":"test","lang":"en"}')
         producer = asyncio.create_task(exchange.run(routes()))
-        await asyncio.wait_for(waiting.wait(), 1)
+        # Keep the one-second cancellation deadline independent of startup.
+        await asyncio.wait_for(waiting.wait(), 5)
         exchange.receive_frame({"type":"cancel"}, b"")
         await asyncio.wait_for(producer, 1)
         assert len(voice.speech) == 1
@@ -268,13 +269,30 @@ def test_lease_warms_only_an_idle_cold_worker_then_releases(voice, monkeypatch, 
         monkeypatch.setattr(tts_sessions, "_CHECK_SECONDS", .01)
         target = tts_sessions.Target("desktop","gpt-sovits",BASE,"Bearer gpt-key")
         manager = tts_sessions.VoiceSessions(lambda: target)
-        async with manager.running(transport=httpx.MockTransport(voice.respond)):
-            async with asyncio.timeout(1):
-                while not any(method == "PUT" for method, *_ in voice.calls):
-                    await asyncio.sleep(.002)
-            if prime:
-                assert await play("zh") == PCM
-            await asyncio.sleep(.085)
+        ready, renewed, settled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        warm = tts_sessions._Lease._warm_if_idle
+
+        async def finished(lease, client, selected):
+            await warm(lease, client, selected)
+            settled.set()
+
+        async def handle(request):
+            result = await voice.respond(request)
+            if request.method == "PUT":
+                if ready.is_set():
+                    renewed.set()
+                ready.set()
+            return result
+
+        monkeypatch.setattr(tts_sessions._Lease, "_warm_if_idle", finished)
+        async with manager.running(transport=httpx.MockTransport(handle)):
+            async with asyncio.timeout(5):
+                await ready.wait()
+                if prime:
+                    assert await play("zh") == PCM
+                await renewed.wait()
+                if not resident:
+                    await settled.wait()
         calls = [(method,path) for method,path,_ in voice.calls]
         paths = [p for m,p in calls if m == "PUT"]
         assert len(paths) >= 2 and len(set(paths)) == 1
@@ -292,17 +310,20 @@ def test_speech_waits_for_existing_worker_start_and_renewal_does_not_block(voice
         monkeypatch.setattr(tts_sessions, "_CHECK_SECONDS", .005)
         started = asyncio.Event()
         release = asyncio.Event()
+        renewed = asyncio.Event()
         async def delayed(request):
             if request.url.path.endswith("/warmup"):
                 started.set()
                 await release.wait()
+            if request.method == "PUT" and started.is_set():
+                renewed.set()
             return await voice.respond(request)
         target = tts_sessions.Target("desktop","gpt-sovits",BASE,"Bearer gpt-key")
         manager = tts_sessions.VoiceSessions(lambda: target)
         async with manager.running(transport=httpx.MockTransport(delayed)):
             await asyncio.wait_for(started.wait(), 1)
             speech = asyncio.create_task(play())
-            await asyncio.sleep(.06)
+            await asyncio.wait_for(renewed.wait(), 2)
             assert len([x for x in voice.calls if x[0] == "PUT"]) >= 2
             assert not voice.speech
             release.set()

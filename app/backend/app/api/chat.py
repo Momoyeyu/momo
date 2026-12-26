@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import json
+from threading import Event
 import uuid
 from typing import Iterator
 
@@ -15,7 +16,8 @@ from ..services.dialogue_input import DialogueInput
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
-from anyio import CancelScope
+from starlette.requests import ClientDisconnect
+from anyio import CancelScope, create_task_group
 from pydantic import BaseModel, Field, ConfigDict
 
 from ..services import memory, turn, onboarding, vision, stage_activity
@@ -34,13 +36,70 @@ async def _closing_stream(iterator):
             await run_in_threadpool(iterator.close)
 
 
+def _stop_desktop(run_id: str) -> None:
+    from ..services.native_control import native_control
+
+    with runtime.condition:
+        # A stream can be cancelled while waiting behind a phone turn.
+        # Wake that ticket now, without revoking the current speaker.
+        if run_id in runtime.queue:
+            runtime.condition.notify_all()
+    try:
+        native_control.interrupt_desktop(run_id)
+    except Exception:
+        # The controller revokes its grant before waiting for the host and
+        # records an uncertain stop. Cancelling Pi must still succeed.
+        pass
+
+
 class ChatStreamingResponse(StreamingResponse):
+    """Cancel this exact run on transport loss, even inside the first tool.
+
+    A generator blocked in next() cannot see close() until the tool returns.
+    Listen while it runs, including on transports that only detect a lost
+    client on the next write. The separate interrupt receipt owns history.
+    """
+
+    def __init__(self, iterator, run_id: str, disconnected: Event):
+        super().__init__(_closing_stream(iterator), media_type="text/event-stream")
+        self.run_id = run_id
+        self.disconnected = disconnected
+
+    async def _disconnect(self):
+        if self.disconnected.is_set():
+            return
+        self.disconnected.set()
+        with CancelScope(shield=True):
+            await run_in_threadpool(_stop_desktop, self.run_id)
+
     async def __call__(self, scope, receive, send):
         try:
-            await super().__call__(scope, receive, send)
+            if not runtime.started:
+                # No owner or native executor. Preserve the standalone ASGI
+                # transport's disconnect and send-error behavior.
+                return await super().__call__(scope, receive, send)
+            send_failed = False
+            async with create_task_group() as tasks:
+                async def watch():
+                    await self.listen_for_disconnect(receive)
+                    await self._disconnect()
+                    tasks.cancel_scope.cancel()
+
+                tasks.start_soon(watch)
+                try:
+                    await self.stream_response(send)
+                except OSError:
+                    send_failed = True
+                    await self._disconnect()
+                finally:
+                    tasks.cancel_scope.cancel()
+            if send_failed:
+                raise ClientDisconnect()
         finally:
             with CancelScope(shield=True):
                 await self.body_iterator.aclose()
+        if self.background is not None:
+            await self.background()
 
 
 router = APIRouter()
@@ -77,6 +136,7 @@ class InterruptIn(BaseModel):
     user: str = ""
     assistant: str = ""
     runId: str | None = None
+    messageId: str | None = Field(default=None, min_length=1, max_length=128)
     clientId: str | None = None
     leaseId: str | None = None
 
@@ -150,6 +210,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
         runtime.inbox_status(inbox["id"], "held_interrupt")
         raise HTTPException(409, str(error)) from error
 
+    disconnected = Event()
+
     def stream() -> Iterator[str]:
         pin_search = memory.PinSearch() if observation is None else None
         proof = stage_activity.Proof() if req.stageActivity and req.presentation else None
@@ -159,8 +221,18 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
         generation = None
         generated = False
         validate_event = None
+
+        def still_connected(*, refresh=False):
+            if disconnected.is_set():
+                raise CoordinationError("Conversation stream closed")
+            if validate_event is not None:
+                validate_event(refresh=refresh)
+
         try:
-            with runtime.run(inbox["run_id"], client=req.clientId, lease=req.leaseId):
+            with runtime.run(inbox["run_id"], client=req.clientId, lease=req.leaseId,
+                             cancelled=disconnected.is_set):
+                if disconnected.is_set():
+                    return
                 runtime.inbox_status(inbox["id"], "processing")
                 observed = None
                 if observation is not None:
@@ -181,7 +253,7 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         first_meeting=req.firstMeeting,
                         run_id=inbox["run_id"],
                         observation=observed,
-                        validate_event=validate_event,
+                        validate_event=still_connected,
                         stage_proof=proof,
                     )
                 )
@@ -196,6 +268,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         break
                     finally:
                         current_run.reset(token)
+                    if disconnected.is_set():
+                        return
                     if observation is not None:
                         token=current_run.set(inbox["run_id"])
                         try:
@@ -217,6 +291,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                         if presentation_token:
                             ev = {**ev, "presentationToken": presentation_token}
                     yield _sse(ev)
+                if disconnected.is_set():
+                    return
                 # A cancelled inner turn can return without one last sentence.
                 # Retire its already streamed presentation rather than letting
                 # the player finish queued speech under an invalid game claim.
@@ -232,6 +308,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                             item["stageProof"] = proof
                 generated = True
         except Exception as e:  # 兜底：agent 未捕获的异常也走 error 事件
+            if disconnected.is_set():
+                return
             errored = True
             if observation is not None and observation.get('kind')=='minecraft' and getattr(e,'code',None)=='MINECRAFT_DECISION_REVOKED':
                 yield _sse({'t':'done','suppressed':True})
@@ -239,17 +317,19 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
         finally:
             if iterator is not None:
                 iterator.close()
-            runtime.inbox_status(inbox["id"], "failed" if errored else "generated")
+            status = "interrupted" if disconnected.is_set() else "failed" if errored else "generated"
+            runtime.inbox_status(inbox["id"], status)
             if errored or not generated:
                 with runtime.condition:
                     if runtime.presentation and runtime.presentation["runId"] == inbox["run_id"]:
                         runtime.presentation = None
-                    runtime.interrupt_hold = False
+                    if runtime.active in (None, inbox["run_id"]) and not runtime.presentation:
+                        runtime.interrupt_hold = False
                     runtime.condition.notify_all()
         if not errored:
             yield _sse({"t": "done", "runId": inbox["run_id"], "generation": generation, **({"presentationToken": presentation_token} if presentation_token else {})})
 
-    return ChatStreamingResponse(_closing_stream(stream()), media_type="text/event-stream")
+    return ChatStreamingResponse(stream(), inbox["run_id"], disconnected)
 
 
 @router.post("/api/chat/interrupt", status_code=204)
@@ -263,19 +343,55 @@ def interrupt(req: InterruptIn) -> Response:
         runtime.require_meeting(req.clientId, req.leaseId)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
+    from ..services import checkpoint, delivery_ledger
+
+    # A tool can execute before the first sentence has supplied a run ID.
+    # Resolve the player's existing request ID, never the most recent turn.
+    def acknowledged(generation):
+        return Response(status_code=204, headers={"X-Momo-Generation": str(generation)})
+
+    run_id = req.runId
+    if req.messageId and runtime.started:
+        matched = delivery_ledger.local_run(req.clientId, req.messageId) if req.clientId else None
+        if not matched or (run_id and run_id != matched):
+            return acknowledged(checkpoint.generation())
+        run_id = matched
+
+    def stale():
+        if req.generation is not None and req.generation != checkpoint.generation():
+            return True
+        if not run_id:
+            return False  # Opening and legacy requests have no message identity.
+        if runtime.started and runtime.active_meeting_id() != req.leaseId:
+            return True
+        if runtime.active:
+            return runtime.active != run_id
+        if runtime.presentation:
+            return runtime.presentation["runId"] != run_id
+        # A request can finish before its HTTP stop receipt arrives.
+        return runtime.started and not checkpoint.latest_local_run(run_id)
+
+    if run_id and runtime.owns_local_run(run_id):
+        with runtime.condition:
+            if stale():
+                return acknowledged(checkpoint.generation())
+        _stop_desktop(run_id)
     with runtime.condition:
-        if runtime.presentation and (req.runId is None or runtime.presentation["runId"] == req.runId):
+        # A native stop can yield to a new run. Never settle that new owner.
+        if stale():
+            return acknowledged(checkpoint.generation())
+        if runtime.presentation and (run_id is None or runtime.presentation["runId"] == run_id):
             runtime.presentation = None
             runtime.interrupt_hold = False
-            runtime.condition.notify_all()
         for token, item in list(runtime.paused_presentations.items()):
-            if req.runId is None or item["runId"] == req.runId:
+            if run_id is None or item["runId"] == run_id:
                 runtime.paused_presentations.pop(token)
-        runtime.condition.notify_all()
-    generation = onboarding.interrupt(
-        req.user, req.assistant, req.generation, run_id=req.runId
-    )
-    return Response(status_code=204, headers={"X-Momo-Generation": str(generation)})
+        # Settle history before another run can enter under the old generation.
+        try:
+            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
+        finally:
+            runtime.condition.notify_all()
+    return acknowledged(generation)
 
 
 @router.get("/api/chat/voice/{clip_id}")

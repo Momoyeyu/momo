@@ -39,3 +39,5 @@ In local chat, try “Turn on the music and your voice” or “Switch the menus
 To show momo your Minecraft world, select the gamepad in chat and [share a game window](game-observation.md). You can do this without a mod.
 
 Manage desktop and browser permissions under **App access**. On macOS, move momo to your desktop from the chat toolbar. Choose **Keep me company** to chat without sharing the screen. **Allow this time** also requires Screen Recording permission and an image-capable model. momo can take screenshots on demand and send them to your selected model. Controlling an app requires separate permission. Returning to chat ends this visit’s screen access.
+
+With app control enabled, try “Show me where Show Grid is, without clicking” or “Turn on Show Grid.” If the app exposes one matching control, momo can briefly highlight it or check whether it is already on. If several windows or controls match, she can ask you to choose. Speak up or use the stop button next to momo to take over. Stopping does not undo a previous action.

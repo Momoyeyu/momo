@@ -43,7 +43,10 @@ def prepare_host(package, destination, npm):
 def build_native_control(source: Path, output: Path, arch: str):
     """Retry only SDK/compiler mismatches when Command Line Tools has a different default."""
     sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
-    args = ['-target', f'{arch}-apple-macos14.0', str(source), '-o', str(output)]
+    sources = [source, *(source.with_name(name) for name in (
+        'WindowControls.swift', 'DesktopInput.swift', 'WindowCapture.swift', 'ControlGuide.swift', 'WindowRequest.swift',
+    ))]
+    args = ['-O', '-whole-module-optimization', '-target', f'{arch}-apple-macos14.0', *map(str, sources), '-o', str(output)]
     build = subprocess.run(['swiftc', '-sdk', sdk, *args], stderr=subprocess.PIPE, text=True)
     if build.returncode and 'this SDK is not supported by the compiler' in build.stderr:
         # /usr/bin/python3 can inherit a newer SDKROOT than its own toolchain.
@@ -77,7 +80,7 @@ def main():
     arch = platform.machine().lower()
     if arch not in ('arm64', 'x86_64'):
         raise SystemExit('Unsupported macOS architecture')
-    build_native_control(host / 'resources/native-control/control.swift', helpers / 'momo-native-control', arch)
+    build_native_control(host / 'resources/native-control/main.swift', helpers / 'momo-native-control', arch)
     print('Prepared Pi, plugin host and native helper for Electron')
 
 

@@ -280,13 +280,15 @@ def _window_call(ident, name='computer_observe', **args):
     return {'id':ident, 'type':'function', 'function':{'name':name, 'arguments':json.dumps(args)}}
 
 
-def _window_turn(monkeypatch, script, *, notes=None):
+def _window_turn(monkeypatch, script, *, notes=None, catalogs=None):
     """Keep Pi, tool declarations, projection and the domain executor in the loop."""
     from app.services import llm, turn
     requests = []
 
     def provider(_cfg, messages, **kwargs):
         results = {row['tool_call_id']:json.loads(row['content']) for row in messages if row['role']=='tool'}
+        if catalogs is not None:
+            catalogs.append({tool['function']['name'] for tool in kwargs['tools']})
         if notes is not None:
             notes.append([row['content'] for row in messages if row.get('role')=='user'
                           and str(row.get('content')).startswith('Window observation.')])
@@ -943,3 +945,958 @@ def test_pi_reused_call_id_cannot_associate_status_with_an_old_image(window, mon
     assert results["call_0"]["superseded"] and not results["call_0"]["pixelsFollow"]
     current, = (row for ident, row in results.items() if ident != "call_0")
     assert current["view"] == "status" and current["version"] > old["version"]
+
+
+@pytest.mark.parametrize('after', ['status', 'changes'])
+def test_pi_input_can_return_fresh_evidence_in_one_model_step(window, monkeypatch, after):
+    window.delta = {'x': 128, 'y': 256, 'width': 384, 'height': 256}
+
+    def script(results):
+        if 'overview' not in results:
+            return [_window_call('overview', view='overview')]
+        if 'act' not in results:
+            return [_window_call('act', 'computer_action', version=results['overview']['version'],
+                                 action='click', x=200, y=100, after=after)]
+        if 'second' not in results:
+            return [_window_call('second', 'computer_action', version=results['act']['version'],
+                                 **(dict(action='key', key='tab') if after == 'status'
+                                    else dict(action='click', x=64, y=32)))]
+
+    requests = _window_turn(monkeypatch, script)
+    assert len(requests) == 4  # two actions plus the initial request and final response
+    results, images = requests[2]
+    assert results['overview']['superseded']
+    receipt = results['act']
+    assert receipt['executed'] is True and receipt['verified'] is False
+    assert receipt['view'] == after and receipt['version'] == 3
+    assert window.calls[1] == {'action': 'click', 'x': 400, 'y': 200}
+    if after == 'status':
+        assert not images and receipt['focus']['checked']
+        assert window.calls[-1] == {'action': 'key', 'key': 'tab'}
+    else:
+        assert receipt['baseVersion'] == 1 and images == [(384, 256)]
+        assert window.calls[2] == {'action': 'observe', 'view': 'changes', 'base': 1}
+        assert window.calls[-1] == {'action': 'click', 'x': 96, 'y': 144}
+
+
+def test_pi_input_readback_cannot_authorize_a_guessed_version_in_the_same_batch(window, monkeypatch):
+    def script(results):
+        if 'read' not in results:
+            return [_window_call('read', view='overview')]
+        if 'act' not in results:
+            return [_window_call('act', 'computer_action', version=1, action='key', key='tab', after='status'),
+                    _window_call('premature', 'computer_action', version=3, action='key', key='enter', after='status')]
+
+    results, images = _window_turn(monkeypatch, script)[-1]
+    assert not images and results['act']['executed']
+    assert results['premature']['code'] == 'STALE_OBSERVATION'
+    assert [c['action'] for c in window.calls] == ['observe', 'key', 'observe']
+
+
+@pytest.mark.parametrize('failure', ['transport', 'corrupt', 'revoke'])
+def test_input_readback_failure_never_replays_an_effect_or_publishes_a_version(window, local, failure):
+    host = local[0].host
+    window.read(view='overview')
+    window.project()
+    original = host.request
+
+    def request(method, params=None):
+        result = original(method, params)
+        if method == 'native.observe':
+            if failure == 'transport':
+                raise RuntimeError('/private/path')
+            if failure == 'revoke':
+                window.native.stop()
+            return {**result, 'changed': True, 'data': 'corrupt!'}
+        return result
+
+    host.request = request
+    receipt = window.act(1, action='click', x=8, y=8, after='changes')
+    assert receipt['executed'] and not receipt['verified'] and receipt['readback'] == 'unavailable'
+    assert 'version' not in receipt and 'private' not in str(receipt)
+    assert not computer_tools.observation_budget()
+    assert not window.native.observation
+    assert not window.act(1, action='click', x=8, y=8).get('executed')
+    assert sum(isinstance(cmd, dict) and cmd['action'] == 'click' for cmd in window.calls) == 1
+
+
+def test_input_readback_is_bounded_reserved_before_input_and_preserves_effect_receipt(window):
+    def budget(view):
+        return computer_tools.capture_budget(_window_call('act', 'computer_action', action='key',
+                                                         key='enter', version=1, after=view))
+    assert not budget('status')
+    assert budget('changes')[0]['content'][1]['vision_tokens'] == 3072
+    for after in ('region', 'window', '', None, [], 'screen'):
+        assert window.act(1, action='key', key='enter', after=after)['code'] == 'INVALID_OBSERVATION'
+    window.native.window_views = False
+    assert window.act(1, action='key', key='enter', after='status')['code'] == 'INVALID_OBSERVATION'
+    assert not window.calls
+
+
+def test_pi_later_observation_retires_readback_pixels_but_not_effect(window, monkeypatch):
+    window.delta = {'x': 30, 'y': 40, 'width': 240, 'height': 110}
+
+    def script(results):
+        if 'read' not in results:
+            return [_window_call('read', view='overview')]
+        if 'act' not in results:
+            return [_window_call('act', 'computer_action', version=1, action='key', key='tab', after='changes'),
+                    _window_call('new', view='status')]
+
+    results, images = _window_turn(monkeypatch, script)[-1]
+    assert not images and results['new']['view'] == 'status'
+    assert results['act']['superseded'] and results['act']['executed']
+    assert results['act']['verified'] is False and results['act']['pixelsFollow'] is False
+
+
+@pytest.fixture
+def named_window(window, local):
+    window.native.can_control = True
+    window.override = {'match': 'unique', 'enabled': True, 'role': 'AXCheckBox', 'checked': False,
+                       'query': 'PRIVATE', 'title': 'PRIVATE', 'controlToken': 'PRIVATE', 'data': 'PRIVATE'}
+    host = local[0].host
+    original = host.request
+    window.reply = {'executed': True, 'verified': True, 'checked': True, 'title': 'PRIVATE'}
+
+    def respond(method, params=None):
+        result = original(method, params)
+        if method == 'native.action':
+            return dict(window.reply)
+        return result
+
+    host.request = respond
+    return window
+
+
+def test_pi_control_round_trip_no_pixels_or_second_lookup(named_window, monkeypatch):
+    def script(results):
+        if 'lookup' not in results:
+            return [_window_call('lookup', view='control', query='  显示网格  ')]
+        if 'set' not in results:
+            return [_window_call('set', 'computer_action', action='set_checked', checked=True,
+                                 version=results['lookup']['version'])]
+
+    requests = _window_turn(monkeypatch, script)
+    assert len(requests) == 3 and all(not images for _, images in requests)
+    assert 'PRIVATE' not in str(requests)
+    assert requests[-1][0]['lookup'] == {'view': 'control', 'match': 'unique', 'version': 1,
+                                         'enabled': True, 'role': 'AXCheckBox', 'checked': False,
+                                         'pixelsFollow': False}
+    assert requests[-1][0]['set'] == {'executed': True, 'verified': True, 'checked': True}
+    assert named_window.calls == [{'action': 'observe', 'view': 'control', 'query': '显示网格'},
+                                  {'action': 'set_checked', 'checked': True}]
+    assert not computer_tools.capture_budget(_window_call('a', view='control', query='显示网格'))
+
+
+def test_control_protocol_not_exposed_on_legacy_read_only_or_nonlocal_runs(window):
+    def props():
+        return {t['function']['name']: t['function']['parameters']['properties']
+                for t in computer_tools.declarations()}
+
+    for protocol, grant in [(False, ['observe', 'interact']), (True, ['observe'])]:
+        window.native.can_control = protocol
+        window.native.grant['capabilities'] = grant
+        assert 'control' not in props()['computer_observe']['view']['enum']
+        assert 'set_checked' not in str(props())
+        assert window.read(view='control', query='Save')['code'] == 'INVALID_OBSERVATION'
+    assert not window.calls
+    assert not computer_tools.declarations('qq')
+    assert not computer_tools.declarations('virtual')
+
+
+@pytest.mark.parametrize('override', [
+    {'match': 'ambiguous'}, {'match': 'missing'}, {'match': 'unavailable'}, {'enabled': False},
+    {'match': 'maybe'}, {'role': 'AXTextArea'}, {'checked': 1}, {'enabled': 'yes'}, {'version': True},
+])
+def test_absent_or_invalid_control_never_becomes_an_input_reference(named_window, override):
+    named_window.override.update(override)
+    result = named_window.read(view='control', query='Save')
+    assert 'version' not in result and not result.get('pixelsFollow') and 'PRIVATE' not in str(result)
+    named_window.native.publish_status(1)
+    assert not named_window.act(1, action='set_checked', checked=True).get('executed')
+    assert not named_window.act(1, action='key', key='enter').get('executed')
+    assert len(named_window.calls) == 1
+
+
+def test_pi_only_an_observed_control_authorizes_its_own_action(named_window, monkeypatch):
+    named_window.override.update(role='AXButton')
+    def script(results):
+        if 'lookup' not in results:
+            return [_window_call('lookup', view='control', query='Search'),
+                    _window_call('guess', 'computer_action', action='press', version=1)]
+        if 'press' not in results:
+            return [_window_call('press', 'computer_action', action='press', version=1)]
+        if 'replay' not in results:
+            return [_window_call('replay', 'computer_action', action='press', version=1)]
+    results, images = _window_turn(monkeypatch, script)[-1]
+    assert not images and 'PRIVATE' not in str(results)
+    assert results['guess']['code'] == results['replay']['code'] == 'STALE_OBSERVATION'
+    assert results['press'] == {'executed': True, 'verified': False}
+    assert [cmd['action'] for cmd in named_window.calls] == ['observe', 'press']
+
+
+@pytest.mark.parametrize('action', [
+    {'action': 'press'}, {'action': 'key', 'key': 'enter'}, {'action': 'focus'},
+    {'action': 'set_checked', 'checked': 1}, {'action': 'set_checked', 'checked': False, 'after': 'changes'},
+    {'action': 'set_checked', 'checked': False, 'query': 'another'},
+    {'action': 'set_checked', 'checked': False, 'controlToken': 'forged'},
+    {'action': 'type', 'text': 'test'}, {'action': 'click', 'x': 1, 'y': 2},
+])
+def test_control_action_cannot_be_reinterpreted(named_window, action):
+    named_window.read(view='control', query='Save')
+    named_window.native.publish_status(1)
+    assert not named_window.act(1, **action).get('executed')
+    assert len(named_window.calls) == 1
+
+
+@pytest.mark.parametrize('reply, expected', [
+    ({'executed': True, 'verified': True, 'checked': False}, False),
+    ({'executed': True, 'verified': True, 'checked': 1}, False),
+    ({'executed': True, 'verified': True}, False),
+    ({'executed': False, 'verified': True, 'checked': True}, True),
+])
+def test_control_requires_a_real_readback_and_allows_already_set(named_window, reply, expected):
+    named_window.read(view='control', query='Show grid')
+    named_window.native.publish_status(1)
+    named_window.reply = reply
+    receipt = named_window.act(1, action='set_checked', checked=True)
+    assert receipt['verified'] is expected
+    assert receipt['executed'] is reply['executed']
+    assert len(named_window.calls) == 2
+
+
+@pytest.mark.parametrize('code', ['USER_TAKEOVER', 'FOCUS_CHANGED'])
+def test_operator_handoff_retires_the_whole_turn_and_does_not_rebind(window, local, code):
+    from app.core.plugin_host import HostError
+    host = local[0].host
+    original = host.request
+    def handoff(method, params=None):
+        result = original(method, params)
+        if method == 'native.action':
+            raise HostError(code)
+        return result
+
+    host.request = handoff
+    window.read(view='status')
+    window.native.publish_status(1)
+    receipt = window.act(1, action='key', key='enter')
+    assert receipt['code'] == code and 'not retry' in receipt['error']
+    assert not window.native.target and window.native.handed_back()
+    assert window.calls[-1] == 'native.stop'
+    before = list(window.calls)
+    assert not {d['function']['name'] for d in computer_tools.declarations()} & {
+        'screen_observe', 'computer_targets', 'computer_request', 'computer_action', 'computer_observe'}
+    assert not json.loads(computer_tools.execute('computer_request', {
+        'windowId': 1, 'ownerPid': 12, 'permissions': ['observe', 'interact']})).get('active')
+    assert window.calls == before and not window.native.handed_back('next-run')
+
+
+def test_interrupt_before_first_sentence_stops_exactly_one_inflight_input(window, local, monkeypatch):
+    from app.api import chat
+    from app.services import delivery_ledger
+    from app.core import db
+    runtime, native = local[:2]
+    monkeypatch.setattr(chat, 'runtime', runtime)
+    monkeypatch.setattr(chat.onboarding, 'interrupt', lambda *a, **kw: checkpoint.generation())
+    runtime.schema()
+    row = runtime.enqueue('meeting', 'owner', 'message-a', 'fill field')
+    with db.tx() as conn:
+        conn.execute("UPDATE inbox SET run_id=? WHERE id=?", ('window-run', row['id']))
+    assert delivery_ledger.local_run('owner', 'message-a') == 'window-run'
+    assert not delivery_ledger.local_run('another-owner', 'message-a')
+    sent, release = threading.Event(), threading.Event()
+    original = runtime.host.request
+    outcomes = []
+
+    def recording(method, params=None):
+        result = original(method, params)
+        if method == 'native.action':
+            sent.set()
+            assert release.wait(4), 'interrupt waited behind the operation lock'
+        if method == 'native.stop':
+            release.set()
+        return result
+
+    runtime.host.request = recording
+    window.read(view='status')
+    native.publish_status(1)
+
+    def run():
+        token = current_run.set('window-run')
+        try:
+            outcomes.append(window.act(1, action='type', text='fixture', after='status'))
+        finally:
+            current_run.reset(token)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    try:
+        assert sent.wait(2)
+        request = dict(user='fill field', clientId='owner', leaseId='lease',
+                       messageId='message-a', generation=checkpoint.generation())
+        for mismatch in [dict(messageId='message-b'), dict(runId='older'), dict(generation=request['generation']+1)]:
+            assert chat.interrupt(chat.InterruptIn(**{**request, **mismatch})).status_code == 204
+            assert not release.is_set() and native.target
+        assert chat.interrupt(chat.InterruptIn(**request)).status_code == 204
+        assert release.is_set()
+    finally:
+        release.set()
+        worker.join(2)
+    assert not worker.is_alive() and not native.status()['active']
+    assert outcomes[0]['ok'] is False
+    assert window.calls == [{'action': 'observe', 'view': 'status'}, {'action': 'type', 'text': 'fixture'}, 'native.stop']
+
+
+def test_pi_ambiguous_control_pauses_even_already_batched_window_calls(named_window, monkeypatch):
+    named_window.override['match'] = 'ambiguous'
+    catalogs = []
+
+    def script(results):
+        if 'lookup' not in results:
+            return [_window_call('lookup', view='control', query='Save'),
+                    _window_call('more', view='overview')]
+
+    results, images = _window_turn(monkeypatch, script, catalogs=catalogs)[-1]
+    assert 'Ask the player' in results['lookup']['notice']
+    assert results['more']['code'] == 'TOOL_UNAVAILABLE'
+    assert not images and len(named_window.calls) == 1
+    assert 'computer_action' in catalogs[0]
+    assert not {'computer_action', 'computer_observe', 'screen_observe', 'computer_request'} & catalogs[-1]
+    assert not catalogs[-1]  # ask the player before doing anything else
+
+
+def test_pi_uncertain_checkbox_uses_final_local_readback_without_retry(named_window, monkeypatch):
+    named_window.reply = {'executed': True, 'verified': False, 'checked': False}
+    catalogs = []
+
+    def script(results):
+        if 'read' not in results:
+            return [_window_call('read', view='control', query='Grid')]
+        if 'change' not in results:
+            return [_window_call('change', 'computer_action', version=1, action='set_checked', checked=True),
+                    _window_call('retry', 'computer_action', version=3, action='set_checked', checked=True)]
+
+    results, _ = _window_turn(monkeypatch, script, catalogs=catalogs)[-1]
+    assert results['retry']['code'] == 'TOOL_UNAVAILABLE'
+    assert results['change']['checked'] is False and not results['change']['verified']
+    assert [r['action'] for r in named_window.calls] == ['observe', 'set_checked']
+    assert not catalogs[-1]
+
+
+def test_without_model_vision_only_local_control_queries_and_scoped_operations_survive(local, monkeypatch):
+    from app.services import vision
+    runtime, native, _, permissions, _ = local
+    native.stop()
+    original = runtime.host.request
+    trace = []
+    def endpoint(method, params=None):
+        if method == 'native.start':
+            return {'bindingId': 'local', 'observationProtocol': 1, 'controlProtocol': 1, 'locateProtocol': 1}
+        if method in ('native.observe', 'native.action'):
+            trace.append(params['command'])
+            if method == 'native.observe':
+                return {'view': 'control', 'match': 'unique', 'role': 'AXCheckBox',
+                        'enabled': True, 'checked': False, 'version': 8}
+            return {'executed': True, 'verified': True, 'checked': True}
+        return original(method, params)
+    def unavailable(*args):
+        raise vision.VisionError('vision.disabled')
+    monkeypatch.setattr(vision, 'require_enabled', unavailable)
+    runtime.host.request = endpoint
+    native.start(1, 12, ['observe','interact'], 'owner', 'lease')
+    runtime.prepare_local('owner', 'lease')
+    with runtime.run('window-text', client='owner', lease='lease'):
+        token = current_run.set('window-text')
+        try:
+            props = {t['function']['name']: t['function']['parameters']['properties']
+                     for t in computer_tools.declarations()}
+            assert props['computer_observe']['view']['enum'] == ['status','control']
+            assert props['computer_action']['action']['enum'] == ['focus','press','set_checked']
+            assert 'after' not in props['computer_action'] and 'screen_observe' not in props
+            for view in ('overview', 'window', 'locate', 'changes', 'region'):
+                with pytest.raises(vision.VisionError):
+                    native.execute({'action': 'observe', 'view': view})
+            with pytest.raises(vision.VisionError):
+                native.execute({'action': 'key', 'key': 'tab'}, 8)
+            assert not trace
+            read = json.loads(computer_tools.execute('computer_observe', {'view': 'control','query': 'Show grid'}))
+            assert read['version'] == 8 and not read['pixelsFollow']
+            native.publish_status(8)
+            for after in ('changes', 'status'):
+                assert not json.loads(computer_tools.execute('computer_action', {
+                    'action':'press', 'version':8, 'after':after})).get('executed')
+            result = json.loads(computer_tools.execute('computer_action', {
+                'action':'set_checked', 'checked':True, 'version':8}))
+            assert result == {'executed':True, 'verified':True, 'checked':True}
+            assert trace == [{'action':'observe','view':'control','query':'Show grid'},
+                             {'action':'set_checked','checked':True}]
+            permissions.consent(False)
+            with pytest.raises(ValueError):
+                native.execute({'action':'observe','view':'control','query':'Grid'}, for_projection=True)
+        finally:
+            current_run.reset(token)
+    native.stop()
+    assert not native.text_only
+
+
+def test_window_list_for_model_excludes_helper_state_and_filesystem_paths(window, local):
+    host = local[0].host
+    original = host.request
+    def inventory(method, params=None):
+        result = original(method, params)
+        if method == 'native.targets':
+            result.update(secret='PRIVATE')
+            result['targets'][0].update(path='/PRIVATE.app', title='Title\n  line', controlToken='PRIVATE')
+        return result
+    host.request = inventory
+    reply = json.loads(computer_tools.execute('computer_targets', {'plugin':'computer'}))
+    assert 'PRIVATE' not in str(reply)
+    assert reply['targets'] == [{'windowId':1, 'ownerPid':12, 'name':'Test', 'title':'Title line'}]
+
+
+def test_visit_change_cancels_inflight_desktop_without_a_new_activation(window, local, monkeypatch):
+    runtime, native, camera, _, _ = local
+    monkeypatch.setattr(app_permissions, 'native_desktop', lambda: True)
+    called, stopped = threading.Event(), threading.Event()
+    original = runtime.host.request
+    def host(method, params=None):
+        result = original(method, params)
+        if method == 'native.action':
+            called.set()
+            assert stopped.wait(2)
+        if method == 'native.stop':
+            stopped.set()
+        return result
+    runtime.host.request = host
+    window.read(view='status')
+    native.publish_status(1)
+    outcomes = []
+    def write():
+        token = current_run.set('window-run')
+        try:
+            outcomes.append(window.act(1, action='type', text='test', after='changes'))
+        finally:
+            current_run.reset(token)
+    thread = threading.Thread(target=write)
+    thread.start()
+    try:
+        assert called.wait(2)
+        assert not camera.set_presence('owner','lease','pet',5,False)['observation']
+        assert stopped.is_set()
+        assert not camera.set_presence('owner','lease','pet',3,True)['observation']
+    finally:
+        stopped.set()
+        thread.join(2)
+    assert outcomes and outcomes[0]['ok'] is False
+    assert not native.target and not computer_tools.declarations()
+    assert window.calls[-1] == 'native.stop'
+
+
+def test_point_indicates_without_effect_and_blocks_same_batch_press(named_window, monkeypatch):
+    named_window.native.can_point = True
+    named_window.override['role'] = 'AXButton'
+    named_window.reply = {'indicated': True, 'executed': False}
+
+    def script(results):
+        if 'read' not in results:
+            return [_window_call('read', view='control', query='Grid')]
+        if 'point' not in results:
+            version = results['read']['version']
+            return [_window_call('point', 'computer_action', action='point', version=version),
+                    _window_call('press', 'computer_action', action='press', version=version)]
+
+    requests = _window_turn(monkeypatch, script)
+    results = requests[-1][0]
+    assert results['point'] == {'indicated': True, 'executed': False, 'verified': False}
+    assert results['press']['code'] == 'TOOL_UNAVAILABLE'
+    assert all(not images for _, images in requests)
+    assert named_window.calls == [{'action': 'observe', 'view': 'control', 'query': 'Grid'},
+                                  {'action': 'point'}]
+
+
+def test_point_rejected_when_can_point_not_negotiated(named_window):
+    version = named_window.read(view='control', query='Save')['version']
+    named_window.native.publish_status(version)
+    assert named_window.act(version, action='point')['code'] == 'INVALID_OBSERVATION'
+    assert named_window.calls == [{'action': 'observe', 'view': 'control', 'query': 'Save'}]
+
+
+@pytest.mark.parametrize('extra', [
+    {'x': 1}, {'y': 2}, {'x': 1, 'y': 2}, {'query': 'Save'},
+    {'after': 'status'}, {'after': 'changes'},
+])
+def test_point_rejects_mixed_fields(named_window, extra):
+    named_window.native.can_point = True
+    version = named_window.read(view='control', query='Save')['version']
+    named_window.native.publish_status(version)
+    assert named_window.act(version, action='point', **extra)['code'] == 'INVALID_OBSERVATION'
+    assert named_window.calls == [{'action': 'observe', 'view': 'control', 'query': 'Save'}]
+
+@pytest.mark.parametrize("protocol", ["2.3", "2.4"])
+def test_stream_disconnect_stops_native_input_without_waiting_for_caption_or_http_interrupt(
+        local, monkeypatch, protocol):
+    """A cancel over the Electron pipe must be enough, even before sentence one."""
+    import asyncio
+    from app.api import chat
+    from app.services import delivery_ledger
+
+    runtime, native, _, _, calls = local
+    monkeypatch.setattr(chat, "runtime", runtime)
+    runtime.schema()
+    sent = threading.Event()
+    released = threading.Event()
+    outcomes = []
+    original = runtime.host.request
+
+    def host(method, params=None):
+        result = original(method, params)
+        if method == "native.action":
+            sent.set()
+            released.wait(3)
+        if method == "native.stop":
+            released.set()
+        return result
+
+    def run(*args, validate_event, **kwargs):
+        native.execute({"action": "observe"})
+        try:
+            native.execute({"action": "type", "text": "synthetic"}, 1)
+        except ValueError:
+            outcomes.append("revoked")
+        if chat.turn._event_revoked(validate_event):
+            outcomes.append("stopped")
+            return
+        outcomes.append("continued")
+        yield {"t": "sentence", "generation": checkpoint.generation(), "text": "late"}
+
+    runtime.host.request = host
+    monkeypatch.setattr(chat.turn, "run_turn", run)
+    before = checkpoint.generation()
+    response = chat.chat(chat.ChatIn(text="write", messageId="test-stream", clientId="owner", leaseId="lease"))
+    admitted = delivery_ledger.local_run("owner", "test-stream")
+    packets = []
+
+    async def exercise():
+        async def send(packet):
+            packets.append(packet)
+
+        async def receive():
+            assert await asyncio.to_thread(sent.wait, 2)
+            return {"type": "http.disconnect"}
+
+        await response({"type": "http", "asgi": {"spec_version": protocol}}, receive, send)
+
+    asyncio.run(exercise())
+    assert outcomes == ["revoked", "stopped"]
+    assert calls.count("native.action") == calls.count("native.stop") == 1
+    assert not any(packet.get("body") for packet in packets)
+    assert delivery_ledger.incoming_for_run(admitted)["status"] == "interrupted"
+    assert runtime.active is None and not runtime.interrupt_hold and not runtime.presentation
+    assert checkpoint.generation() == before  # Only the separate display receipt mutates history.
+
+
+def test_failed_guide_never_confirms_or_allows_a_demonstration_click():
+    from app.services.window_input import TurnGuard
+    guard = TurnGuard()
+    guard.record("computer_action", {"action": "point"}, {"ok": False, "code": "STALE_OBSERVATION"})
+    assert not guard.allows("computer_action")
+    assert "could not be confirmed" in guard.finish
+    assert "guide was shown" not in guard.finish
+
+@pytest.mark.parametrize("reason", ["FOCUSED_WINDOW_UNAVAILABLE", "REVOKED", "INVALID_PERMIT"])
+def test_interrupted_typing_cannot_restart_from_a_new_version_in_the_same_turn(window, local, monkeypatch, reason):
+    from app.core.plugin_host import HostError
+    host = local[0].host
+    original = host.request
+    dispatched = []
+
+    def limited(method, params=None):
+        if method == "native.action":
+            dispatched.append(params["command"]["action"])
+            raise HostError(reason)
+        return original(method, params)
+
+    def script(results):
+        if "read" not in results:
+            return [_window_call("read", view="status")]
+        if "type" not in results:
+            return [_window_call("type", "computer_action", action="type",
+                                 text="hello, こんにちは", version=results["read"]["version"]),
+                    _window_call("again", view="status")]
+
+    host.request = limited
+    catalogs = []
+    results = _window_turn(monkeypatch, script, catalogs=catalogs)[-1][0]
+    assert dispatched == ["type"]
+    assert results["type"]["code"] == reason
+    assert results["again"]["code"] == "TOOL_UNAVAILABLE"
+    assert not catalogs[-1]
+
+@pytest.mark.parametrize("selection", [{"application": "Test"}, {"windowId": 1, "ownerPid": 12}])
+def test_pi_can_bind_and_locate_a_control_before_the_first_action(window, local, monkeypatch, selection):
+    runtime, native = local[:2]
+    native.stop()
+    window.calls.clear()
+    original = runtime.host.request
+    window.override = {"match": "unique", "enabled": True, "role": "AXCheckBox", "checked": False,
+                       "private": "SECRET", "controlToken": "SECRET", "data": "SECRET"}
+
+    def host(method, params=None):
+        result = original(method, params)
+        if method == "native.start":
+            result.update(observationProtocol=1, controlProtocol=1)
+        if method == "native.action":
+            return {"executed": True, "checked": True, "verified": True}
+        return result
+
+    runtime.host.request = host
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", **selection, permissions=["observe", "interact"],
+                                 control="  显示网格 ")]
+        if "set" not in results:
+            assert results["find"]["role"] == "AXCheckBox"
+            assert results["find"]["checked"] is False
+            return [_window_call("set", "computer_action", version=results["find"]["version"],
+                                 action="set_checked", checked=True)]
+
+    requests = _window_turn(monkeypatch, script)
+    assert len(requests) == 3 and requests[-1][0]["set"]["verified"] is True
+    assert all(not images for _, images in requests)
+    assert "SECRET" not in str(requests) and "/Applications" not in str(requests)
+    assert window.calls == ["native.targets", "native.start", {"action": "observe", "view": "control", "query": "显示网格"},
+                            {"action": "set_checked", "checked": True}]
+
+
+@pytest.mark.parametrize("extra", [
+    {"application": "Test", "ownerPid": 12},
+    {"application": "Test", "windowId": 1},
+    {"application": "Test", "action": "press"},
+    {"application": "Test", "control": ""},
+    {"application": "Test", "control": "A\nB"},
+    {"application": "Test", "control": "Show grid", "permissions": ["observe"]},
+    {"application": "Test", "control": True},
+    {"application": "Test", "permissions": ["interact"]},
+    {"application": "Test", "plugin": "not-a-plugin"},
+    {"application": "  "}, {"application": True}, {"application": "x"*129},
+    {"windowId": 1}, {"windowId": 1, "ownerPid": False},
+])
+def test_invalid_combined_window_request_has_no_effect(window, extra):
+    window.native.stop()
+    window.calls.clear()
+    result = json.loads(computer_tools.execute("computer_request", {"permissions": ["observe","interact"], **extra}))
+    assert result.get("ok") is False
+    assert not window.calls and not window.native.target
+
+
+@pytest.mark.parametrize("name, count, outcome", [("Test", 2, "ambiguous"), ("Test", 0, "missing"),
+                                                   ("Te", 1, "missing"), ("SECRET", 1, "missing")])
+def test_named_window_requires_exact_unique_allowed_application(window, local, monkeypatch, name, count, outcome):
+    window.native.stop()
+    window.calls.clear()
+    host = local[0].host
+    original = host.request
+
+    def duplicates(method, params=None):
+        result = original(method, params)
+        if method == "native.targets":
+            result["targets"] = [dict(result["targets"][0], windowId=1+i, title="SECRET") for i in range(count)]
+        return result
+
+    host.request = duplicates
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", application=name, permissions=["observe","interact"],
+                                 control="Apply")]
+
+    requests = _window_turn(monkeypatch, script)
+    result = requests[-1][0]["find"]
+    assert result["match"] == outcome and result["active"] is False
+    assert "SECRET" not in str(result) and "version" not in result
+    assert not window.native.target and window.calls == ["native.targets"]
+
+
+def test_combined_lookup_never_allows_a_same_batch_click(named_window, monkeypatch):
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", windowId=1, ownerPid=12,
+                                 permissions=["observe", "interact"], control="显示网格"),
+                    _window_call("blind", "computer_action", action="set_checked", checked=True, version=2)]
+
+    requests = _window_turn(monkeypatch, script)
+    assert requests[-1][0]["blind"]["code"] in ("STALE_OBSERVATION", "TOOL_UNAVAILABLE")
+    assert not any(isinstance(row, dict) and row.get("action") == "set_checked" for row in named_window.calls)
+
+@pytest.mark.parametrize("block", ["application", "scope", "visit", "interact"])
+def test_direct_window_search_respects_each_access_boundary(window, local, block, monkeypatch):
+    runtime, native, desktop, permissions, _ = local
+    native.stop()
+    window.calls.clear()
+    args = {"application": "Test", "permissions": ["observe", "interact"], "control": "Apply"}
+    if block == "application":
+        permissions.block("test.app", "Test", True)
+    if block == "scope":
+        args["plugin"] = "browser"
+    if block == "visit":
+        monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+        desktop.visit = computer.DesktopVisit("lease", runtime.epoch, 1, "pet", False)
+    if block == "interact":
+        original = runtime.host.request
+
+        def missing_input(method, params=None):
+            return {**original(method, params), "inputPermission": False}
+
+        runtime.host.request = missing_input
+    reply = json.loads(computer_tools.execute("computer_request", args))
+    assert not reply.get("active") and not native.target
+    assert "Test" not in str(reply)
+    assert window.calls in ([], ["native.targets"])
+
+
+def test_compound_ambiguous_read_cannot_be_used_to_trigger_a_second_lookup(named_window, monkeypatch):
+    named_window.override["match"] = "ambiguous"
+
+    def script(results):
+        if "find" not in results:
+            return [_window_call("find", "computer_request", windowId=1, ownerPid=12,
+                                 permissions=["observe", "interact"], control="Save"),
+                    _window_call("unexpected", view="window")]
+
+    requests = _window_turn(monkeypatch, script)
+    result = requests[-1][0]
+    assert result["find"]["match"] == "ambiguous"
+    assert result["unexpected"]["code"] == "TOOL_UNAVAILABLE"
+    assert all(not images for _, images in requests)
+
+def test_cancelled_desktop_stream_behind_qq_releases_only_its_ticket(local, monkeypatch):
+    import asyncio
+    from app.api import chat
+    from app.services import delivery_ledger
+
+    runtime, native = local[:2]
+    monkeypatch.setattr(chat, "runtime", runtime)
+    monkeypatch.setattr(chat.turn, "run_turn", lambda *a, **kw: pytest.fail("Queued turn ran after stop"))
+    runtime.schema()
+
+    async def exercise():
+        response = chat.chat(chat.ChatIn(text="next", messageId="waiting", clientId="owner", leaseId="lease"))
+        run = delivery_ledger.local_run("owner", "waiting")
+
+        async def receive():
+            while run not in runtime.queue:
+                await asyncio.sleep(0.005)
+            return {"type": "http.disconnect"}
+
+        async def send(packet):
+            assert not packet.get("body")
+
+        await asyncio.wait_for(response({"type":"http", "asgi":{"spec_version":"2.3"}}, receive, send), 3)
+        assert delivery_ledger.incoming_for_run(run)["status"] == "interrupted"
+        assert runtime.active == "phone-turn" and not runtime.queue and native.target
+        assert not runtime.interrupt_hold
+
+    with runtime.run("phone-turn", source="qq"):
+        asyncio.run(exercise())
+    assert runtime.agenda.head is None
+
+
+def test_active_chat_propagates_write_failure_without_leaking_presentation(local, monkeypatch):
+    import asyncio
+    from app.api import chat
+    from starlette.requests import ClientDisconnect
+
+    runtime = local[0]
+    monkeypatch.setattr(chat, "runtime", runtime)
+    runtime.schema()
+    def text(*args, **kwargs):
+        yield {"t": "sentence", "generation": checkpoint.generation(), "text": "partial"}
+
+    monkeypatch.setattr(chat.turn, "run_turn", text)
+
+    async def exercise():
+        response = chat.chat(chat.ChatIn(text="hello", messageId="send", clientId="owner", leaseId="lease"))
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def send(packet):
+            if packet["type"] == "http.response.body":
+                assert packet["body"] and runtime.active and runtime.presentation
+                raise OSError("fixture disconnect")
+
+        with pytest.raises(ClientDisconnect):
+            await response({"type":"http", "asgi":{"spec_version":"2.4"}}, receive, send)
+        assert not runtime.active and not runtime.presentation and not runtime.queue
+
+    asyncio.run(exercise())
+
+@pytest.mark.parametrize('scenario', [
+    'typing', 'checkbox', 'already', 'uncertain', 'changed-lease', 'revoked', 'visit',
+    'expired', 'rebound', 'later-turn', 'forgotten', 'release', 'other-owner', 'failed-stop',
+])
+def test_interrupted_input_receipt_is_private_and_only_in_next_recent_local_lookup(local, monkeypatch, scenario):
+    from app.core import db
+    from app.services import coordinator, dialogue_history
+
+    runtime, native, screen, permissions, calls = local
+    monkeypatch.setattr(coordinator, 'runtime', runtime)
+    runtime.schema()
+    request = runtime.host.request
+
+    def host_request(method, params=None):
+        result = request(method, params)
+        if method == 'native.stop' and scenario == 'failed-stop':
+            raise RuntimeError('stop unavailable')
+        if method == 'native.observe' and params['command'].get('view') == 'control':
+            return {'view': 'control', 'match': 'unique', 'version': 1, 'enabled': True,
+                    'role': 'AXCheckBox', 'checked': True, 'pixelsFollow': False}
+        if method == 'native.action' and params['command']['action'] == 'set_checked':
+            return {'checked': False, 'executed': scenario != 'already', 'verified': scenario != 'uncertain'}
+        return result
+
+    runtime.host.request = host_request
+    with runtime.run('first', client='owner', lease='lease'):
+        token = current_run.set('first')
+        try:
+            assert checkpoint.begin_turn('PRIVATE prompt', checkpoint.generation(), db.now_iso(), run_id='first')
+            if scenario in ('checkbox', 'already', 'uncertain'):
+                native.can_control = native.window_views = True
+                native.execute({'action':'observe', 'view':'control', 'query':'PRIVATE label'}, for_projection=True)
+                native.publish_status(1)
+                native.execute({'action':'set_checked', 'checked':False}, 1)
+            else:
+                native.execute({'action':'observe'})
+                native.execute({'action':'type', 'text':'PRIVATE draft'}, 1)
+            if scenario == 'failed-stop':
+                with pytest.raises(RuntimeError):
+                    native.interrupt_desktop('first')
+            else:
+                native.interrupt_desktop('first')
+            checkpoint.interrupt_turn('PRIVATE prompt', '', run_id='first')
+        finally:
+            current_run.reset(token)
+
+    if scenario == 'visit':
+        screen.visit = object()
+        native.end_visit(screen.visit)
+    if scenario == 'expired':
+        native.last_input.dispatched -= 46
+    if scenario == 'revoked':
+        permissions.consent(False)
+    if scenario == 'release':
+        native.stop()
+    if scenario == 'rebound':
+        native.start(1, 12, ['observe', 'interact'], 'owner', 'lease')
+    if scenario == 'changed-lease':
+        runtime.owner['leaseId'] = 'new'
+    if scenario == 'later-turn':
+        assert checkpoint.begin_turn('middle', checkpoint.generation(), db.now_iso(), run_id='middle')
+    if scenario == 'forgotten':
+        with db.tx() as conn:
+            conn.execute("DELETE FROM messages WHERE run_id='first'")
+    if scenario == 'other-owner':
+        with db.tx() as conn:
+            conn.execute("UPDATE run_audiences SET audience='external' WHERE run_id='first'")
+
+    with runtime.run('next', client='owner', lease=runtime.owner['leaseId']):
+        token = current_run.set('next')
+        try:
+            assert checkpoint.begin_turn('Wait, did you do it?', checkpoint.generation(), db.now_iso(), run_id='next')
+            before = list(calls)
+            page = dialogue_history.read({})
+            assert 'error' not in page
+            assert 'PRIVATE' not in str(page)
+            assert 'lastDesktopInput' not in dialogue_history.read({'query':'draft'})
+            assert 'lastDesktopInput' not in dialogue_history.read({'beforeSeq':2})
+            assert calls == before
+            if scenario in ('typing', 'checkbox', 'already', 'uncertain'):
+                receipt = page['lastDesktopInput']
+                assert receipt['action'] == ('type' if scenario == 'typing' else 'set_checked')
+                if scenario in ('checkbox', 'already'):
+                    assert receipt['outcome'] == 'verified' and receipt['checked'] is False
+                else:
+                    assert receipt['outcome'] == 'unconfirmed' and 'checked' not in receipt
+                assert set(receipt) <= {'action', 'outcome', 'checked', 'notice'}
+                assert not native.target and not native.observation
+            else:
+                assert 'lastDesktopInput' not in page
+        finally:
+            current_run.reset(token)
+
+
+@pytest.mark.parametrize('case', ['missing', 'different-row', 'old-presentation', 'wrong-client'])
+def test_unmatched_early_stop_cannot_retire_a_later_local_reply(local, monkeypatch, case):
+    from app.api import chat
+    from app.core import db
+    runtime = local[0]
+    runtime.schema()
+    monkeypatch.setattr(chat, 'runtime', runtime)
+    generation = checkpoint.generation()
+    owner = dict(clientId='owner', leaseId='lease')
+    old = runtime.enqueue('meeting', 'another' if case == 'wrong-client' else 'owner', 'old-id', 'same text')
+    if case == 'old-presentation':
+        assert checkpoint.begin_turn('same text', generation, 'old', run_id=old['run_id'])
+        checkpoint.finish_turn(generation, 'old')
+    newer = runtime.enqueue('meeting', 'owner', 'next-id', 'same text')
+    with runtime.run(newer['run_id'], client='owner', lease='lease'):
+        assert checkpoint.begin_turn('same text', generation, 'new', run_id=newer['run_id'])
+        assert checkpoint.append_sentence('new answer', generation, 'new')
+        token = runtime.present(newer['run_id'], generation)
+    before = db.query("SELECT id,status FROM runs ORDER BY rowid")
+    response = chat.interrupt(chat.InterruptIn(**owner, generation=generation, user='same text',
+        messageId='absent' if case == 'missing' else 'old-id',
+        runId=newer['run_id'] if case == 'different-row' else None))
+    assert runtime.presentation and runtime.presentation['token'] == token
+    assert int(response.headers['x-momo-generation']) == generation == checkpoint.generation()
+    assert db.query("SELECT id,status FROM runs ORDER BY rowid") == before
+
+
+@pytest.mark.parametrize('order', ['stop-first', 'stream-first', 'newer-finished'])
+def test_first_sentence_handoff_settles_only_its_own_run_across_http_cleanup(local, monkeypatch, order):
+    from app.api import chat
+    from app.core import db
+    from app.services import coordinator, dialogue_history
+
+    runtime, native, _, _, calls = local
+    monkeypatch.setattr(chat, 'runtime', runtime)
+    monkeypatch.setattr(coordinator, 'runtime', runtime)
+    runtime.schema()
+    row = runtime.enqueue('meeting', 'owner', 'early', 'write')
+    rid = row['run_id']
+    generation = checkpoint.generation()
+    request = chat.InterruptIn(clientId='owner', leaseId='lease', user='write',
+                               messageId='early', generation=generation)
+    with runtime.run(rid, client='owner', lease='lease'):
+        token = current_run.set(rid)
+        try:
+            assert checkpoint.begin_turn('write', generation, 'orig', run_id=rid)
+            native.execute({'action':'observe'})
+            native.execute({'action':'type','text':'hidden content'}, 1)
+            if order == 'stop-first':
+                chat.interrupt(request)
+            else:
+                chat._stop_desktop(rid)
+            checkpoint.discard_unanswered_turn(generation, 'orig')
+            checkpoint.finish_turn(generation, 'orig', 'interrupted' if order == 'stop-first' else 'failed')
+        finally:
+            current_run.reset(token)
+    assert calls.count('native.stop') == 1
+    if order == 'newer-finished':
+        assert checkpoint.begin_turn('other', generation, 'newer', run_id='other')
+        checkpoint.finish_turn(generation, 'newer')
+        assert int(chat.interrupt(request).headers['x-momo-generation']) == generation
+        return
+    # Both a late receipt and a duplicate receipt must be safe.
+    assert int(chat.interrupt(request).headers['x-momo-generation']) == generation + 1
+    assert db.query("SELECT status FROM runs WHERE id=?", (rid,))[0]['status'] == 'interrupted'
+    with runtime.run('next', client='owner', lease='lease'):
+        token = current_run.set('next')
+        try:
+            assert checkpoint.begin_turn('did it work?', generation + 1, 'later', run_id='next')
+            result = dialogue_history.read({})
+            assert result['lastDesktopInput']['outcome'] == 'unconfirmed'
+            assert not result['messages']
+        finally:
+            current_run.reset(token)

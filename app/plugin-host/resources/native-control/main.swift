@@ -84,15 +84,71 @@ func contextForChange(_ changed:CGRect,in full:CGRect)->CGRect {
  return local
 }
 
+let tileEdge = 128
+
+func bitmapFormat(_ image: CGImage) -> String {
+    "\(image.bitsPerPixel):\(image.bitmapInfo.rawValue):\(String(describing:image.colorSpace?.name))"
+}
+
+// Hash actual pixel bytes, never row padding. A crop uses the same absolute
+// grid as a full image but has no full-window change baseline.
+func tileDigest(_ bytes: UnsafePointer<UInt8>, stride: Int, bpp: Int, pixels: CGRect) -> String {
+    var digest = SHA256()
+    for row in Int(pixels.minY)..<Int(pixels.maxY) {
+        digest.update(bufferPointer: UnsafeRawBufferPointer(
+            start: bytes.advanced(by: row * stride + Int(pixels.minX) * bpp),
+            count: Int(pixels.width) * bpp))
+    }
+    return Data(digest.finalize()).base64EncodedString()
+}
+
+func pointerStillMatches(_ image: CGImage, proof: [String: Any],
+                         local: CGPoint, bounds: CGRect) -> Bool {
+    let w = image.width, h = image.height, stride = image.bytesPerRow, bpp = image.bitsPerPixel / 8
+    guard w > 0, h > 0, w <= 16384, h <= 16384, w*h <= 20_000_000,
+          proof["w"] as? Int == w, proof["h"] as? Int == h,
+          proof["format"] as? String == bitmapFormat(image),
+          (1...8).contains(bpp), bpp * 8 == image.bitsPerPixel, stride >= w*bpp,
+          bounds.width.isFinite, bounds.height.isFinite, bounds.width >= 2, bounds.height >= 2,
+          local.x >= 0, local.y >= 0, local.x < bounds.width, local.y < bounds.height,
+          let data = image.dataProvider?.data, CFDataGetLength(data) >= stride*h,
+          let bytes = CFDataGetBytePtr(data) else { return false }
+    let indexX = min(w-1, Int(local.x / bounds.width * CGFloat(w))) / tileEdge
+    let indexY = min(h-1, Int(local.y / bounds.height * CGFloat(h))) / tileEdge
+    let i = indexY * ((w + tileEdge - 1) / tileEdge) + indexX
+    let x = indexX * tileEdge, y = indexY * tileEdge
+    let full = CGRect(x: 0, y: 0, width: w, height: h)
+    var pixels = CGRect(x: x, y: y, width: tileEdge, height: tileEdge).intersection(full)
+    let expected: String
+    if let partial = proof["partial"] as? [String: String] {
+        guard let rect = proof["crop"] as? [String: Int],
+              let l = rect["x"], let t = rect["y"], let width = rect["width"], let height = rect["height"],
+              l >= 0, t >= 0, width > 0, height > 0, width <= w-l, height <= h-t,
+              let digest = partial[String(i)] else { return false }
+        let crop = CGRect(x: l, y: t, width: width, height: height)
+        guard crop.contains(CGPoint(x: local.x / bounds.width * CGFloat(w),
+                                   y: local.y / bounds.height * CGFloat(h))) else { return false }
+        pixels = pixels.intersection(crop)
+        expected = digest
+    } else {
+        guard let tiles = proof["tiles"] as? [String], i < tiles.count else { return false }
+        expected = tiles[i]
+    }
+    guard !pixels.isEmpty else { return false }
+    return withExtendedLifetime(data) {
+        tileDigest(bytes, stride: stride, bpp: bpp, pixels: pixels) == expected
+    }
+}
+
 // This code processes only an already authorized window. Hash source pixels
 // before resizing so that a one-pixel state change survives the comparison.
 func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[String:Any]?,
-                    region:[String:Int]?, windowLimit:Int=1536, query:String?=nil) -> ([String:Any], CGImage?) {
+                    region:[String:Int]?, windowLimit:Int=1536, query:String?=nil, guardPointer:Bool=false) -> ([String:Any], CGImage?) {
  let w=image.width, h=image.height, stride=image.bytesPerRow, bpp=image.bitsPerPixel/8
  guard w>0, h>0, w<=16384, h<=16384, w*h<=20_000_000, bpp>0, bpp<=8,
        bpp*8==image.bitsPerPixel, stride>=w*bpp else {fail("CAPTURE_FAILED")}
  let full=CGRect(x:0,y:0,width:w,height:h)
- let format="\(image.bitsPerPixel):\(image.bitmapInfo.rawValue):\(String(describing:image.colorSpace?.name))"
+ let format=bitmapFormat(image)
  let matching = previous?["geometry"] as? String == geometry && previous?["format"] as? String == format
              && previous?["w"] as? Int == w && previous?["h"] as? Int == h
  let old = matching ? previous?["tiles"] as? [String] : nil
@@ -115,21 +171,25 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
   rect=CGRect(x:x,y:y,width:width,height:height)
  }
  var tiles=[String](), changed=CGRect.null
- let tile=128
+ let tile=tileEdge
+ var partial=[String:String]()
+ let detail = view=="region" || view=="locate"
  // A detail read says nothing about changes outside the selected rectangle.
  // Keep its transform for nested crops, without promoting it to a full baseline.
- if view != "region" && view != "locate" {
+ if !detail || guardPointer {
   guard let data=image.dataProvider?.data, CFDataGetLength(data)>=stride*h,
         let bytes=CFDataGetBytePtr(data) else {fail("CAPTURE_FAILED")}
   withExtendedLifetime(data) {
    for y in Swift.stride(from:0,to:h,by:tile) {
     for x in Swift.stride(from:0,to:w,by:tile) {
      let width=min(tile,w-x), height=min(tile,h-y)
-     var digest=SHA256()
-     for row in y..<(y+height) {
-      digest.update(bufferPointer:UnsafeRawBufferPointer(start:bytes.advanced(by:row*stride+x*bpp),count:width*bpp))
+     let pixels=CGRect(x:x,y:y,width:width,height:height).intersection(rect)
+     guard !pixels.isEmpty else {continue}
+     let hash=tileDigest(bytes,stride:stride,bpp:bpp,pixels:pixels)
+     if detail {
+      partial[String(y/tile*((w+tile-1)/tile)+x/tile)]=hash
+      continue
      }
-     let hash=Data(digest.finalize()).base64EncodedString()
      if let old, tiles.count<old.count, old[tiles.count] != hash {
       changed=changed.union(CGRect(x:x,y:y,width:width,height:height))
      }
@@ -138,7 +198,11 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
    }
   }
  }
- let signature:[String:Any]=["w":w,"h":h,"format":format,"geometry":geometry,"tiles":tiles]
+ var signature:[String:Any]=["w":w,"h":h,"format":format,"geometry":geometry,"tiles":tiles]
+ if !partial.isEmpty {
+  signature["partial"]=partial
+  signature["crop"]=["x":Int(rect.minX),"y":Int(rect.minY),"width":Int(rect.width),"height":Int(rect.height)]
+ }
  var result:[String:Any]=["signature":signature,"sourceWidth":w,"sourceHeight":h,"view":view]
  if let labelRect {result["match"]="unique";result["labelRect"]=labelRect}
  if view=="changes" {
@@ -172,7 +236,7 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
 
 // Ordinary callers use EOF framing as before:
 // let raw=FileHandle.standardInput.readDataToEndOfFile()
-// Game actions use a single JSON line. Keep the pipe as a cancellation lease.
+// Bounded input commands keep stdin open as a cancellation lease.
 func readNativeRequest()->([String:Any],Bool) {
  var bytes=Data(), block=[UInt8](repeating:0,count:4096)
  while bytes.count<=1_048_576 {
@@ -182,7 +246,7 @@ func readNativeRequest()->([String:Any],Bool) {
   if count>0 {bytes.append(contentsOf:block.prefix(count))}
   if block.prefix(count).contains(10),let end=bytes.firstIndex(of:10),
      let row=(try? JSONSerialization.jsonObject(with:bytes.prefix(upTo:end))) as? [String:Any],
-     row["action"] as? String=="game" {
+     (row["action"] as? String=="game" || row["inputLease"] as? Bool == true) {
    return (row,end==bytes.count-1)
   }
   if count==0 {
@@ -571,14 +635,18 @@ final class GameWatchChannel {
  }
 }
 // MARK: - Native command
-let (input,openGameChannel)=readNativeRequest()
+if CommandLine.arguments.dropFirst().elementsEqual(["--window-reads"]) {
+    Task { @MainActor in await serveWindowReads() }
+    dispatchMain()
+}
+let (input,openInputChannel)=readNativeRequest()
 guard let action=input["action"] as? String else { fail("INVALID_INPUT") }
 let gamePurpose=input["purpose"] as? String=="minecraft"
 if input["purpose"] != nil && (!gamePurpose || !gameAllows(action:action,view:input["view"] as? String)) {fail("ACTION_DENIED")}
 if gamePurpose && input["view"] != nil && !(input["view"] is String) {fail("ACTION_DENIED")}
 if action=="game" && !gamePurpose {fail("ACTION_DENIED")}
 if action=="game" && GamePulse(input)==nil {fail("ACTION_DENIED")}
-if action=="game" && !openGameChannel {fail("GAME_INPUT_INTERRUPTED")}
+if action=="game" && !openInputChannel {fail("GAME_INPUT_INTERRUPTED")}
 if gamePurpose && action != "targets" && !CGPreflightScreenCaptureAccess() {fail("SCREEN_PERMISSION_REQUIRED")}
 if action=="game" && (!AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {fail("INPUT_PERMISSION_REQUIRED")}
 func windows()->[[String:Any]] { CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? [] }
@@ -651,7 +719,7 @@ if action=="targets" {
           "screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted() && CGPreflightPostEventAccess()])
   exit(0)
  }
- output(["observationProtocol":1,"locateProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
+ output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
 }
 // Read the composited display, with the same occlusion/layering the player sees.
 // Input authorization remains exclusively in the window-bound path below.
@@ -691,15 +759,6 @@ if action=="screen" {
  try p.run();p.waitUntilExit();if p.terminationStatus != 0 {fail("CAPTURE_FAILED")}
  output(["source":"Desktop","displayId":display]);exit(0)
 }
-let id=input["windowId"] as? Int ?? 0
-let pid=input["ownerPid"] as? Int ?? 0
-guard id>0,pid>0,pid_t(exactly:pid) != nil,UInt32(exactly:id) != nil else { fail("INVALID_TARGET") }
-let locating=action=="observe" && input["view"] as? String=="locate"
-let query=locating ? locateQuery(input["query"]) : nil
-if locating && query==nil {fail("ACTION_DENIED")}
-let permissionSurfaces:Set<String> = ["dev.momo.electron","com.apple.systempreferences","com.apple.securityagent"]
-// Preserve the no-shell and privileged-prompt boundaries for input.
-let protectedInputs = ["terminal","iterm","warp","1password","keychain","system settings","activity monitor","codex","deepseek harness"]
 func liveGeometry(_ bounds:CGRect)->String? {
  var displays=[CGDirectDisplayID](repeating:0,count:32), count:UInt32=0
  guard CGGetDisplaysWithRect(bounds,32,&displays,&count) == .success,count>0 else {return nil}
@@ -715,81 +774,12 @@ func geometryKey(_ bounds:CGRect)->String {
  guard let key=liveGeometry(bounds) else {fail("TARGET_HIDDEN")}
  return key
 }
-func focusedWindow(_ w:[String:Any], _ r:CGRect)->(AXUIElement?,String) {
-  let app=AXUIElementCreateApplication(pid_t(pid));var focused:CFTypeRef?
-  if gamePurpose {_ = AXUIElementSetMessagingTimeout(app,0.035)}
-  guard AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute as CFString,&focused) == .success,let focused else { return (nil,"FOCUSED_WINDOW_UNAVAILABLE") }
-  guard CFGetTypeID(focused)==AXUIElementGetTypeID() else {return (nil,"FOCUSED_WINDOW_UNAVAILABLE")}
-  let window=focused as! AXUIElement;var position:CFTypeRef?;var size:CFTypeRef?
-  if gamePurpose {_ = AXUIElementSetMessagingTimeout(window,0.035)}
-  guard AXUIElementCopyAttributeValue(window,kAXPositionAttribute as CFString,&position) == .success,AXUIElementCopyAttributeValue(window,kAXSizeAttribute as CFString,&size) == .success,let position,let size else { return (nil,"FOCUSED_WINDOW_UNAVAILABLE") }
-  var point=CGPoint.zero;var dimensions=CGSize.zero
-  guard CFGetTypeID(position)==AXValueGetTypeID(), CFGetTypeID(size)==AXValueGetTypeID(),
-        AXValueGetValue(position as! AXValue,.cgPoint,&point),AXValueGetValue(size as! AXValue,.cgSize,&dimensions),CGRect(origin:point,size:dimensions)==r else { return (nil,"TARGET_WINDOW_NOT_FOCUSED") }
-  // Normal browser windows often share bounds. Cross-check the focused AX
-  // title with the selected CG window, retaining fail-closed ambiguity checks.
-  let selectedTitle=w[kCGWindowName as String] as? String ?? ""
-  let axTitle=title(window)
-  guard matchesTitle(axTitle,selectedTitle),!gamePurpose || axTitle==selectedTitle else {return (nil,"TARGET_WINDOW_NOT_FOCUSED")}
-  let matches=windows().filter{($0[kCGWindowOwnerPID as String] as? Int)==pid && ($0[kCGWindowLayer as String] as? Int)==0 && rect($0)==r && matchesTitle(axTitle,$0[kCGWindowName as String] as? String ?? "")}
-  guard matches.count==1 && (matches[0][kCGWindowNumber as String] as? Int)==id else { return (nil,"AMBIGUOUS_FOCUSED_WINDOW") }
-  return (window,"")
-}
-func focusState(_ bounds:CGRect)->[String:Any] {
- guard input["readFocus"] as? Bool == true, AXIsProcessTrusted(),
-       let selected=selectedWindow(id,pid),
-       let bundle=NSRunningApplication(processIdentifier:pid_t(pid))?.bundleIdentifier?.lowercased(),
-       !permissionSurfaces.contains(bundle), let name=(selected[kCGWindowOwnerName as String] as? String)?.lowercased(),
-       !protectedInputs.contains(where:{name.contains($0)}) else {return [:]}
- guard let window=focusedWindow(selected,bounds).0 else {return [:]}
- let app=AXUIElementCreateApplication(pid_t(pid))
- var state:[String:Any]=["windowFocused":true]
- func attribute(_ item:AXUIElement,_ key:String)->CFTypeRef? {
-  var value:CFTypeRef?
-  guard AXUIElementCopyAttributeValue(item,key as CFString,&value) == .success else {return nil}
-  return value
- }
- // No subtree walk, labels, document contents, editable values or password fields.
- guard let item=attribute(app,kAXFocusedUIElementAttribute), CFGetTypeID(item)==AXUIElementGetTypeID() else {return state}
- let element=item as! AXUIElement
- var owner:pid_t=0
- guard AXUIElementGetPid(element,&owner) == .success, owner==pid_t(pid),
-       let parent=attribute(element,kAXWindowAttribute), CFEqual(parent,window),
-       let role=attribute(element,kAXRoleAttribute) as? String,
-       [kAXButtonRole,kAXCheckBoxRole,kAXRadioButtonRole,kAXPopUpButtonRole,kAXSliderRole].contains(role) else {return state}
- var focus:[String:Any]=["role":role]
- if let enabled=attribute(element,kAXEnabledAttribute) as? Bool {focus["enabled"]=enabled}
- if [kAXCheckBoxRole,kAXRadioButtonRole].contains(role),
-    let value=attribute(element,kAXValueAttribute) as? Int, value==0 || value==1 {focus["checked"]=value==1}
- guard let now=attribute(app,kAXFocusedUIElementAttribute), CFEqual(now,element),
-       let current=focusedWindow(selected,bounds).0, CFEqual(current,window),
-       NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid) else {return [:]}
- state["focus"]=focus
- return state
-}
-func target(_ requireFront:Bool)->CGRect {
- guard let w=selectedWindow(id,pid) else { fail("TARGET_GONE") }
- if gamePurpose {
-  guard let identity=gameBinding(w),input["bundleId"] as? String==identity.bundle,
-        input["path"] as? String==identity.path,input["gameInstance"] as? String==identity.instance else {fail("APP_IDENTITY_CHANGED")}
- } else if let bundle=input["bundleId"] as? String, let path=input["path"] as? String { guard let app=NSRunningApplication(processIdentifier:pid_t(pid)),app.bundleIdentifier==bundle,app.bundleURL?.resolvingSymlinksInPath().path==path else { fail("APP_IDENTITY_CHANGED") } }
- let bundle = NSRunningApplication(processIdentifier:pid_t(pid))?.bundleIdentifier?.lowercased() ?? ""
- let name = (w[kCGWindowOwnerName as String] as? String ?? "").lowercased()
- if (action != "observe" || locating) && (permissionSurfaces.contains(bundle) || protectedInputs.contains(where: { name.contains($0) })) {
-  fail("TARGET_DENIED")
- }
- if requireFront && (NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0) != pid_t(pid) { fail("TARGET_NOT_FOREGROUND") }
- let r=rect(w);if r.width<2 || r.height<2 { fail("TARGET_HIDDEN") }
- if input["expectedBounds"] != nil {
-  guard let b=input["expectedBounds"] as? [String:Double],
-        b["x"]==r.minX,b["y"]==r.minY,b["width"]==r.width,b["height"]==r.height else {fail("TARGET_MOVED")}
- }
- if !gamePurpose,let previous=input["expectedGeometry"] as? String,geometryKey(r) != previous {fail("TARGET_MOVED")}
- if requireFront {
-  let (window,reason)=focusedWindow(w,r)
-  if window==nil {fail(reason)}
- }
- return r
+let request = WindowRequest(input)
+let id = request.id, pid = request.pid
+let writingControl = request.writingControl
+func target(_ requireFront: Bool) -> CGRect { request.target(requireFront) }
+func focusedWindow(_ row: [String:Any], _ bounds: CGRect, timeout: Float = 0.045) -> (AXUIElement?, String) {
+    request.focusedWindow(row, bounds, timeout: timeout)
 }
 if input["waitForGame"] != nil {
  guard gamePurpose,action=="observe",input["view"] as? String=="overview",
@@ -803,74 +793,19 @@ if input["waitForGame"] != nil {
 // Obtain a fresh binding after the wait. Only the resulting overview may
 // authorize a later action, under the same checks as any other observation.
 let initial=target(false)
+
+func namedControls() -> WindowControls { request.namedControls(initial) }
+
 if action=="observe" {
- guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
- let view=input["view"] as? String ?? "window"
- let geometry=geometryKey(initial)
- let start=DispatchTime.now().uptimeNanoseconds
- let activity=gamePurpose ? gameActivity(initial,pid_t(pid)) : nil
- let initialGameTitle=gamePurpose ? selectedWindow(id,pid)?[kCGWindowName as String] as? String : nil
- var hud=false
- var result:[String:Any]=["bounds":["x":initial.minX,"y":initial.minY,"width":initial.width,"height":initial.height],"geometry":geometry]
- func finishObservation()->Never {
-  guard CGPreflightScreenCaptureAccess() else {fail("SCREEN_PERMISSION_REQUIRED")}
-  guard target(false)==initial,geometryKey(initial)==geometry else {fail("TARGET_MOVED")}
-  if let before=activity {
-   guard let instance=input["gameInstance"] as? String,
-         let title=selectedWindow(id,pid)?[kCGWindowName as String] as? String,title==initialGameTitle else {fail("TARGET_GONE")}
-   let after=gameActivity(initial,pid_t(pid))
-   let idle=before.idle && after.idle && before.counters==after.counters
-   let centered=before.centered && after.centered
-   result["appFrontmost"]=before.active && after.active
-   result["gameCursorCentered"]=centered
-   result["gameInputIdle"]=idle
-   result["gameHudVisible"]=hud
-   result["geometry"]=gameStamp(start,geometry,instance,title,after.counters,
-                                before.active && after.active && centered && idle && hud)
-  }
-  output(result)
-  exit(0)
- }
- if view=="status" {
-  let front=NSRunningApplication(processIdentifier:pid_t(pid))?.isActive==true
-  result["view"]=view
-  result["appFrontmost"]=front
-  if !gamePurpose && input["readFocus"] as? Bool == true {
-   if !AXIsProcessTrusted() {result["focusStatus"]="unavailable"}
-   else if !front {result["focusStatus"]="background"}
-   else {
-    result.merge(focusState(initial)){_,new in new}
-    result["focusStatus"]=result["focus"]==nil ? "unverified" : "observed"
-   }
-  }
-  finishObservation()
- }
- guard ["window","overview","changes","region","locate"].contains(view) else {fail("ACTION_DENIED")}
- let previous=input["previous"] as? [String:Any]
- if view=="region",previous?["geometry"] as? String != geometry {fail("STALE_OBSERVATION")}
- // Fixed system utility captures only the selected existing window; no whole-desktop fallback.
- guard let path=input["output"] as? String else { fail("OUTPUT_REQUIRED") }
- let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture");p.arguments=windowCaptureArguments(id,path)
- try p.run();p.waitUntilExit();if p.terminationStatus != 0 { fail("CAPTURE_FAILED") }
- guard target(false)==initial,geometryKey(initial)==geometry else {fail("TARGET_MOVED")}
- let url=URL(fileURLWithPath:path)
- guard let source=CGImageSourceCreateWithURL(url as CFURL,nil),
-       let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {fail("CAPTURE_FAILED")}
- if gamePurpose {hud=gameCrosshair(image,bounds:initial)}
- let (metadata,frame)=windowEvidence(image,view:view,geometry:geometry,previous:previous,
-                                     region:input["region"] as? [String:Int],windowLimit:input["maxEdge"] as? Int ?? 1536,
-                                     query:query)
- result.merge(metadata){_,new in new}
- if locating && frame==nil {
-  // A non-unique result may never leave a usable screenshot for the host.
-  do { try FileManager.default.removeItem(at:url) } catch {fail("CAPTURE_FAILED")}
- }
- if let frame, locating || frame.width != image.width || frame.height != image.height {
-  guard let bytes=NSBitmapImageRep(cgImage:frame).representation(using:.png,properties:[:]) else {fail("CAPTURE_FAILED")}
-  try bytes.write(to:url,options:.atomic)
- }
- finishObservation()
+    Task { @MainActor in
+        do {
+            output(try await request.observe(initial))
+            exit(0)
+        } catch { fail("CAPTURE_FAILED") }
+    }
+    dispatchMain()
 }
+
 // MARK: - Game execution
 // Use only process-addressed events from a private source. No cursor warp,
 // activation, session-wide input, accessibility action or arbitrary key.
@@ -1042,6 +977,90 @@ if action=="game",let pulse=GamePulse(input) {
  output(["executed":true]);exit(0)
 }
 guard AXIsProcessTrusted() else { fail("INPUT_PERMISSION_REQUIRED") }
+guard openInputChannel, input["inputLease"] as? Bool == true,
+      let inputProof=input["inputProof"] as? [String:Any],
+      let expires=input["expiresAt"] as? Double else {fail("STALE_OBSERVATION")}
+let inputLease=GameLease()
+let keyboard=action=="type" || action=="key"
+func checkInput(in verifiedWindow: AXUIElement? = nil) {
+ guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
+ guard CGPreflightScreenCaptureAccess(),let proof=request.desktopProof(initial,in:verifiedWindow) else {fail("STALE_OBSERVATION")}
+ if let error=proof.failure(inputProof,keyboard:keyboard) {fail(error)}
+ guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
+ // A foreground change or a real keystroke during an AX call cancels the dispatch.
+ if action != "focus", NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(pid) {
+  fail("TARGET_NOT_FOREGROUND")
+ }
+ guard proof.activity.permits(InputSample.current()) else {fail("USER_TAKEOVER")}
+}
+if !keyboard {checkInput()}
+if writingControl {
+ guard let token=input["controlToken"] as? String else {fail("ACTION_DENIED")}
+ let controls=namedControls()
+ if action=="point" {
+  guard input["checked"]==nil,input["x"]==nil,input["y"]==nil,
+        case .unique(let item,let state)=controls.resolve(available:{ inputLease.open() }),
+        state.token==token,state.enabled,let frame=axBounds(item) else {fail("STALE_OBSERVATION")}
+  checkInput()
+  let activity=InputSample.current()
+  // The same short-lived observation must still be valid as the guide opens.
+  let shown=MainActor.assumeIsolated { indicateControl(frame,stillCurrent:{
+   guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
+         activity.permits(InputSample.current()), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
+         NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid),
+         let row=selectedWindow(id,pid),rect(row)==initial,
+         let focused=focusedWindow(row,initial).0,CFEqual(focused,controls.window),
+         axBounds(item)==frame else {return false}
+   return controls.belongs(item)
+  }) }
+  guard shown else {fail("STALE_OBSERVATION")}
+  output(["indicated":true,"executed":false]);exit(0)
+ }
+ let operation:ControlOperation
+ if action=="press" {
+  guard input["checked"]==nil else {fail("ACTION_DENIED")}
+  operation = .press
+ } else {
+  guard let checked=input["checked"] as? NSNumber,CFGetTypeID(checked)==CFBooleanGetTypeID()
+  else {fail("ACTION_DENIED")}
+  operation = .setChecked(checked.boolValue)
+ }
+ var reference:AXUIElement?
+ var route:[Int]=[]
+ var deadline:UInt64=0
+ // Resolve again before dispatch. A same-title replacement or a sheet that
+ // appeared during inference must not redirect a delayed input.
+ func currentControl()->ControlState? {
+  guard inputLease.open() else {return nil}
+  if let reference {
+   // Feedback is a read. Never reissue AXPress when an application settles late.
+   return controls.readback(reference,path:route,available:{
+    inputLease.open() && DispatchTime.now().uptimeNanoseconds < deadline
+   })
+  }
+  guard case .unique(let item,let state)=controls.resolve(available:{inputLease.open()}),
+        inputLease.open() else {return nil}
+  reference=item
+  route=state.path
+  return state
+ }
+ let receipt=applyControl(operation,token:token,read:currentControl,press:{
+  guard let item=reference, CFEqual(controls.window,namedControls().window) else {return false}
+  // AppKit may run the press animation synchronously. A timeout can arrive
+  // even after the target has changed. Never issue a second AXPress.
+  _ = AXUIElementSetMessagingTimeout(item,0.6)
+  checkInput()
+  let outcome=AXUIElementPerformAction(item,kAXPressAction as CFString)
+  guard outcome == .success || outcome == .cannotComplete else {fail("EVENT_FAILED")}
+  if outcome == .cannotComplete && action=="press" {fail("EVENT_FAILED")}
+  deadline=DispatchTime.now().uptimeNanoseconds+500_000_000
+  return true
+ },keepWaiting:{
+  inputLease.open(25) && DispatchTime.now().uptimeNanoseconds<deadline
+ })
+ guard let receipt else {fail("STALE_OBSERVATION")}
+ output(receipt);exit(0)
+}
 if action=="focus" {
  guard let selected=windows().first(where:{($0[kCGWindowNumber as String] as? Int)==id && ($0[kCGWindowOwnerPID as String] as? Int)==pid}),let selectedTitle=selected[kCGWindowName as String] as? String else {fail("TARGET_GONE")}
  let app=AXUIElementCreateApplication(pid_t(pid));var value:CFTypeRef?
@@ -1054,12 +1073,22 @@ if action=="focus" {
   return AXValueGetValue(position as! AXValue,.cgPoint,&point) && AXValueGetValue(size as! AXValue,.cgSize,&dimensions) && CGRect(origin:point,size:dimensions)==initial && matchesTitle(title(window),selectedTitle)
  }
  guard matches.count==1 else {fail("AMBIGUOUS_FOCUSED_WINDOW")}
+ checkInput()
  guard let application=NSRunningApplication(processIdentifier:pid_t(pid)),application.activate() else {fail("TARGET_NOT_FOREGROUND")}
  guard AXUIElementPerformAction(matches[0],kAXRaiseAction as CFString) == .success else {fail("FOCUSED_WINDOW_UNAVAILABLE")}
  Thread.sleep(forTimeInterval:0.2);_=target(true)
  output(["ok":true]);exit(0)
 }
 func check() { let now=target(true);if now != initial { fail("TARGET_MOVED") } }
+func checkKeyboard() {
+ guard target(false)==initial, let row=selectedWindow(id,pid), rect(row)==initial,
+       NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid) else {fail("TARGET_NOT_FOREGROUND")}
+ // A field can be busy applying a text chunk. Wait for the read only.
+ // Never retry a post or tolerate a different field.
+ let (window,reason)=focusedWindow(row,initial,timeout:0.18)
+ guard let window else {fail(reason)}
+ checkInput(in:window)
+}
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
 func checkVisible(_ point:CGPoint) {
  check()
@@ -1074,19 +1103,81 @@ func checkVisible(_ point:CGPoint) {
  if CFEqual(hit,focused) {return}
  guard AXUIElementCopyAttributeValue(hit,kAXWindowAttribute as CFString,&hitWindow) == .success,let hitWindow,CFEqual(hitWindow,focused) else {fail("TARGET_WINDOW_NOT_FOCUSED")}
 }
-if action=="click" {let p=point();checkVisible(p);guard let down=CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:p,mouseButton:.left),let up=CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:p,mouseButton:.left) else { fail("EVENT_FAILED") };down.setIntegerValueField(.mouseEventClickState,value:1);up.setIntegerValueField(.mouseEventClickState,value:1);down.post(tap:.cghidEventTap);usleep(20000);up.post(tap:.cghidEventTap)}
-else if action=="type" { guard let text=input["text"] as? String,text.count<=500,!text.unicodeScalars.contains(where:{$0.value<32 || $0.value==127}) else { fail("INVALID_TEXT") };for character in text {check();let chars=Array(String(character).utf16);chars.withUnsafeBufferPointer{buffer in let down=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:true)!;let up=CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:false)!;down.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:buffer.baseAddress!);up.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:buffer.baseAddress!);down.postToPid(pid_t(pid));up.postToPid(pid_t(pid))};usleep(12000)}}
+func sendPointer(_ p: CGPoint, image: CGImage) -> Never {
+    let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
+    guard let proof = input["pointerProof"] as? [String: Any],
+          pointerStillMatches(image, proof: proof, local: local, bounds: initial) else {
+        fail("STALE_OBSERVATION")
+    }
+    guard let source = CGEventSource(stateID: .privateState) else { fail("EVENT_FAILED") }
+    source.localEventsSuppressionInterval = 0
+    if action == "click" {
+        guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)
+        else { fail("EVENT_FAILED") }
+        down.setIntegerValueField(.mouseEventClickState, value: 1)
+        up.setIntegerValueField(.mouseEventClickState, value: 1)
+        checkVisible(p)
+        checkInput()
+        down.post(tap: .cghidEventTap)
+        usleep(20_000)
+        up.post(tap: .cghidEventTap)
+    } else {
+        guard let delta = input["delta"] as? Int, (-768...768).contains(delta), delta != 0 else { fail("INVALID_SCROLL") }
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel,
+                                  wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0) else { fail("EVENT_FAILED") }
+        event.location = p
+        checkVisible(p)
+        checkInput()
+        event.post(tap: .cghidEventTap)
+    }
+    output(["executed": true])
+    exit(0)
+}
+
+if action=="click" || action=="scroll" {
+ let p=point()
+ check()
+ if #available(macOS 14.2, *), let bundle=input["bundleId"] as? String {
+  Task { @MainActor in
+   do {
+    let source=try await WindowCapture.open(id:id,pid:pid_t(pid),bundle:bundle,bounds:initial)
+    checkInput()
+    sendPointer(p,image:try await source.image())
+   } catch {fail("CAPTURE_FAILED")}
+  }
+  dispatchMain()
+ }
+ // Use the same capture method and scale as the original observation on 14.0/14.1.
+ let path=FileManager.default.temporaryDirectory.appendingPathComponent("momo-check-"+UUID().uuidString+".png")
+ let capture=Process()
+ capture.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture")
+ capture.arguments=windowCaptureArguments(id,path.path)
+ do {try capture.run();capture.waitUntilExit()} catch {fail("CAPTURE_FAILED")}
+ let png=try? Data(contentsOf:path)
+ do {try FileManager.default.removeItem(at:path)} catch {fail("CAPTURE_FAILED")}
+ guard capture.terminationStatus==0,let png,let source=CGImageSourceCreateWithData(png as CFData,nil),
+       let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {fail("CAPTURE_FAILED")}
+ sendPointer(p,image:image)
+}
+else if action=="type" {
+ guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}
+ let complete=typeChunks(chunks,permitted:{
+  checkKeyboard()
+  return inputLease.open()
+ },post:{postText($0,to:pid_t(pid))},pause:{usleep(12_000)})
+ if !complete {fail("EVENT_FAILED")}
+}
 else if action=="key" {
  guard let key=input["key"] as? String else {fail("INVALID_TEXT")}
  let keys:[String:CGKeyCode]=["enter":36,"tab":48,"escape":53,"backspace":51,"delete":117,"left":123,"right":124,"up":126,"down":125,"home":115,"end":119,"pageUp":116,"pageDown":121,"address":37,"back":33,"forward":30,"reload":15]
  guard let code=keys[key] else {fail("INVALID_TEXT")}
- check()
+ checkKeyboard()
  for pressed in [true,false] {
   guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:pressed) else {fail("EVENT_FAILED")}
   if ["address","back","forward","reload"].contains(key) {event.flags = .maskCommand}
   event.postToPid(pid_t(pid))
  }
 }
-else if action=="scroll" {let p=point();guard let delta=input["delta"] as? Int,abs(delta)<=768 else { fail("INVALID_SCROLL") };checkVisible(p);let event=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:Int32(delta),wheel2:0,wheel3:0)!;event.location=p;event.post(tap:.cghidEventTap)}
 else {fail("UNSUPPORTED_ACTION")}
 output(["executed":true])

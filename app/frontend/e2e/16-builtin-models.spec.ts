@@ -90,6 +90,19 @@ test('clicking the microphone twice during connection cancels pending activation
   await call('/api/onboarding/opening','POST');
   await page.route('**/api/onboarding',route=>route.fulfill({json:{stage:'completed',generation:0}}));
   await page.addInitScript(()=>{
+    // Capture and the ASR handshake start together. Keep this test off the
+    // hardware microphone, including a permission response after cancellation.
+    let allow!: (stream:MediaStream)=>void;
+    const permission = new Promise<MediaStream>(resolve=>{allow=resolve;});
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:()=>permission});
+    const probe={released:0, grant:()=>{
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      const track=stream.getAudioTracks()[0];
+      const stop=track.stop.bind(track);
+      track.stop=()=>{probe.released++;stop();};
+      allow(stream);
+    }};
+    Object.assign(window,{lateMic:probe});
     const Original=window.WebSocket;
     class PendingSocket {
       static OPEN=1;
@@ -113,6 +126,8 @@ test('clicking the microphone twice during connection cancels pending activation
   await mic.click();
   await expect(mic).not.toHaveClass(/mic-on/);
   await expect.poll(()=>page.evaluate(()=>(window as unknown as {asrClosed:boolean}).asrClosed)).toBe(true);
+  await page.evaluate(()=>(window as unknown as {lateMic:{grant:()=>void}}).lateMic.grant());
+  await expect.poll(()=>page.evaluate(()=>(window as unknown as {lateMic:{released:number}}).lateMic.released)).toBeGreaterThan(0);
   await expect(mic).not.toHaveClass(/mic-on/);
 });
 

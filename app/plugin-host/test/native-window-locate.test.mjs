@@ -9,7 +9,7 @@ test('local Vision finds only a unique whole line and returns bounded image coor
   skip:process.platform!=='darwin',
 },()=>{
   // Only compile the image processing functions. No screen reads, AX or TCC.
-  const code=readFileSync(new URL('../resources/native-control/control.swift',import.meta.url),'utf8');
+  const code=readFileSync(new URL('../resources/native-control/main.swift',import.meta.url),'utf8');
   const parts=code.split('let raw=FileHandle.standardInput.readDataToEndOfFile()');
   assert.equal(parts.length,2);
   const sdk=process.env.SDKROOT || join(execFileSync('xcode-select',['-p'],{encoding:'utf8'}).trim(),'SDKs','MacOSX.sdk');

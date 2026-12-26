@@ -209,6 +209,7 @@ def react(
     from .coordinator import runtime
     from .minecraft import minecraft
     from .native_control import native_control
+    from .window_input import TurnGuard
     from .prefix_budget import foreground_scope
 
     cfg = state["settings"]["llm"]
@@ -228,6 +229,7 @@ def react(
     # A release must not broaden the rest of this turn to the desktop. A new
     # binding belongs to the next player request, even if tool names overlap.
     game_generation = native_control.game_generation()
+    desktop = TurnGuard()
 
     def window_scope_changed():
         return game_generation != native_control.game_generation()
@@ -238,7 +240,7 @@ def react(
                                      local_settings=local_preferences and runtime.owns_local_run(rid))
         if window_scope_changed() or (game_generation is not None and not (direct_owner and player_text)):
             return [row for row in rows if row["function"]["name"] not in computer_tools.NAMES]
-        return rows
+        return [row for row in rows if desktop.allows(row["function"]["name"])]
 
     tools = declarations()
     targets = (minecraft.entity_targets(player_text if direct_owner else "")
@@ -368,8 +370,8 @@ def react(
             messages.append({"role":"system","content":"Your accepted gameplay task is now running locally. End this turn with a brief natural acknowledgement, without claiming completion. Do not poll or issue further actions; the body will report an outcome."})
         # Reserve the final bounded QQ step for a recipient-facing response.
         finish_qq = bool(qq_progress and qq_progress.active and prepared_count == round_limit - 1)
-        if finish_qq:
-            messages.append({"role": "system", "content": qq_output.FINAL_REPLY})
+        if finish_qq or desktop.finish:
+            messages.append({"role": "system", "content": desktop.finish or qq_output.FINAL_REPLY})
             domain_tools = []
         # The packaged sidecar offers only native read-only factories for this scope.
         # The host decides anew at every request and again immediately before reading.
@@ -377,7 +379,7 @@ def react(
         domain_names = {d["function"]["name"] for d in domain_tools}
         native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] in native_names - domain_names]
         admitted_session_reads.clear()
-        if not ack_only and not finish_qq and not observation_only and not intro.restricted():
+        if not ack_only and not finish_qq and not desktop.finish and not observation_only and not intro.restricted():
             admitted_session_reads.update(d["function"]["name"] for d in native_reads)
         live_tools = [] if ack_only else domain_tools + [d for d in native_reads if d["function"]["name"] in admitted_session_reads]
         while not runtime.reasoning_lock.acquire(timeout=.1):
@@ -442,15 +444,16 @@ def react(
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
         nonlocal round_limit
         name = call["function"]["name"]
-        if (ack_only or observation_only or released or game_yielded or presenter.interrupted or cancelled(refresh=True)
-                or (name in computer_tools.NAMES and window_scope_changed())
+        if (ack_only or observation_only or released or game_yielded or desktop.finish or presenter.interrupted or cancelled(refresh=True)
+                or (name in computer_tools.NAMES and (window_scope_changed() or not desktop.allows(name)))
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
-        if name in {"computer_observe","screen_observe"}:
+        binding_read = name == "computer_request" and "control" in args
+        if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")
             latest_window_read = call["id"]
-            latest_window_source = name
+            latest_window_source = "computer_observe" if binding_read else name
             computer_tools.discard_observation()
         if (name == "minecraft_action" and read_game_this_step
                 and args.get("action") in {"submit","play","follow","chat","resume"}):
@@ -508,6 +511,7 @@ def react(
             )
             stage_events.append(stage_activity.activity(kind, phase))
         if isinstance(content, dict):
+            desktop.record(name, args, content)
             if qq_progress and qq_progress.advanced(name, args, content):
                 round_limit += 1
             extras = []
@@ -516,6 +520,11 @@ def react(
                     released = True
                 if "accepted" in content and (content.get("task") or {}).get("state") in {"queued","running","paused"}:
                     game_yielded = True
+            elif name == "computer_action" and content.get("executed") is True and args.get("after"):
+                # Advance only after a successful dispatch, never on a guessed
+                # version rejected before input. The old pixels are now stale.
+                latest_window_read = call["id"]
+                latest_window_source = "computer_observe"
             elif name == "computer_release" and latest_window_source == "computer_observe":
                 # Both release and failed stop retire the old binding. Use the
                 # release id as the boundary without retiring an independent

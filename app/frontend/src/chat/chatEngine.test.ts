@@ -295,6 +295,115 @@ describe("interrupt → send 顺序", () => {
 });
 
 describe("麦克风开关语义", () => {
+  it("stops the pending desktop request at speech onset before a transcript or first sentence", async () => {
+    const owner = {clientId: "owner", leaseId: "lease"};
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      eng.sendText("勾选显示网格");
+      await tick();
+      const request = chatMock.mock.calls.at(-1)!;
+      expect(request[4]).toBeTruthy();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      input.onSpeechStarted?.();
+      expect(request[1]?.aborted).toBe(true);
+      await tick();
+      expect(interruptMock).toHaveBeenCalledTimes(1);
+      expect(interruptMock.mock.calls[0]?.slice(3)).toEqual([undefined, owner, request[4]]);
+      expect(internals(eng).turn).toBeNull();
+      expect(eng.status).toBe("listening");
+    } finally {
+      eng.dispose();
+    }
+  });
+
+  it("cancels each live turn once, even when two voice interruptions share a timestamp", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      for (const text of ["显示网格", "等等，先别点"]) {
+        eng.sendText(text);
+        await tick();
+        const [prompt, signal] = chatMock.mock.calls.at(-1)!;
+        expect(prompt).toBe(text);
+        expect(signal?.aborted).toBe(false);
+        input.onSpeechStarted?.();
+        input.onSpeechStarted?.();
+        expect(signal?.aborted).toBe(true);
+        await tick();
+      }
+      expect(interruptMock).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      eng.dispose();
+    }
+  });
+
+  it("drops a phrase transcript superseded by speechStarted before interrupt settles", async () => {
+    let release!: () => void;
+    const pendingInterrupt = new Promise<void>(resolve => { release = resolve; });
+    chatMock.mockImplementation(async function* (_text, signal) {
+      await untilAborted(signal);
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      eng.sendText("上一轮");
+      await tick();
+      interruptMock.mockImplementationOnce(() => pendingInterrupt);
+      input.onSpeechStarted?.();
+      await tick();
+      input.onTranscript?.("中间短语");
+      input.onSpeechStarted?.();
+      await tick();
+      release();
+      await tick(8);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["上一轮"]);
+      input.onTranscript?.("最终问题");
+      await tick(8);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["上一轮", "最终问题"]);
+    } finally {
+      eng.dispose();
+    }
+  });
+
+  it.each(["manual stop", "typed override", "new lease", "history restore"])(
+    "drops the pending recognition result after %s without losing the next utterance", async reason => {
+      const owner = {clientId: "owner", leaseId: "old"};
+      vi.mocked(meetingIdentity).mockReturnValue(owner);
+      chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+      const {eng} = makeEngine();
+      try {
+        await eng.startListening();
+        const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+        input.onSpeechStarted?.();
+        if (reason === "manual stop") eng.interrupt();
+        if (reason === "typed override") eng.sendText("不要点击");
+        if (reason === "new lease") vi.mocked(meetingIdentity).mockReturnValue({...owner, leaseId:"new"});
+        if (reason === "history restore") eng.loadHistory([]);
+        await tick(6);
+        input.onTranscript?.("旧请求");
+        await tick(6);
+        const expected = reason === "typed override" ? ["不要点击"] : [];
+        expect(chatMock.mock.calls.map(([text]) => text)).toEqual(expected);
+        input.onSpeechStarted?.();
+        input.onTranscript?.("只指给我看");
+        await tick(8);
+        expect(chatMock.mock.calls.map(([text]) => text)).toEqual([...expected,"只指给我看"]);
+      } finally { eng.dispose(); }
+    },
+  );
+
   it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
     vi.useFakeTimers();
     const {eng} = makeEngine();
@@ -948,6 +1057,61 @@ describe('QQ follow-ups', () => {
     expect(imageResult).toHaveBeenCalledExactlyOnceWith(false);
     expect(notify).toBeUndefined();
     eng.dispose();
+  });
+  it.each([true, false])("keeps queued drafts on local barge-in after QQ (transcribed %s)", async transcribed => {
+    let acknowledge!: () => void;
+    const pending = new Promise<void>(resolve => { acknowledge = resolve; });
+    const typed = vi.fn();
+    chatMock.mockImplementation(async function* (text, signal) {
+      if (text === "first") await untilAborted(signal);
+      yield {t: "done"};
+    });
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      eng.sendText("first");
+      eng.sendText("second", [], typed);
+      busy = false;
+      notify?.();
+      await tick(6);
+      interruptMock.mockImplementationOnce(() => pending);
+      input.onSpeechStarted?.();
+      if (transcribed) input.onTranscript?.("correction");
+      await tick(6);
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first"]);
+      expect(typed).not.toHaveBeenCalledWith(false);
+      acknowledge();
+      await vi.waitFor(() => expect(chatMock.mock.calls.map(([text]) => text))
+        .toEqual(transcribed ? ["first", "second", "correction"] : ["first", "second"]));
+      expect(interruptMock).toHaveBeenCalledTimes(1);
+      expect(notify).toBeUndefined();
+    } finally {
+      acknowledge();
+      eng.dispose();
+    }
+  });
+  it("keeps two voice transcripts in followUp FIFO without interrupting QQ",async()=>{
+    let finishFirst!:()=>void;
+    const firstGate = new Promise<void>(resolve=>{finishFirst=resolve;});
+    chatMock.mockImplementation(async function*(text){
+      if(text==='语音一')await firstGate;
+      yield {t:'done' as const};
+    });
+    const {eng}=makeEngine();
+    try {
+      await eng.startListening();
+      const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+      input.onSpeechStarted?.();input.onTranscript?.('语音一');
+      input.onSpeechStarted?.();input.onTranscript?.('语音二');
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      busy=false;notify?.();await tick();
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['语音一']);
+      finishFirst();await tick(9);
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(['语音一','语音二']);
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally { eng.dispose(); }
   });
 });
 

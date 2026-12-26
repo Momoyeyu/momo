@@ -117,3 +117,61 @@ test('a delayed capture result cannot outlive a stopped session even after regra
   assert.equal(host.nativeControl.imageVersion,null);
   assert.equal(host.nativeControl.baseline,null);
 });
+
+async function pointFixture(t) {
+  const {host, req, issue, state} = await captureFixture(t);
+  await req('native.stop');
+  let clock = host.now();
+  host.now = () => clock;
+  const bounds = {x: 0, y: 0, width: 200, height: 40}, calls = [];
+  host.nativeControl.execute = async input => {
+    if (input.action === 'targets') return {targets: [{windowId: 7, ownerPid: 11, path: '/fixture/app', bundleId: 'dev.fixture.app', bounds}],
+      observationProtocol: 1, controlProtocol: 1, inputProtocol: 1, pointProtocol: 1};
+    calls.push(input.action);
+    for (let left = state.delay; left > 0; left -= 1000) {
+      clock += Math.min(1000, left);
+      if (state.keepAlive) await req('heartbeat', {activityEpoch: 1});
+    }
+    if (state.beforeReturn) await state.beforeReturn();
+    if (input.view === 'control') return {view: 'control', match: 'unique', bounds, role: 'AXButton', enabled: true,
+      controlToken: 'a'.repeat(64), geometry: 'fixture', inputProof: {ready: true}};
+    return input.action === 'point' ? {indicated: true, executed: false} : {executed: true};
+  };
+  const {bindingId} = await req('native.start', {windowId: 7, ownerPid: 11, permissions: ['observe', 'interact'], permit: issue()});
+  const ticket = () => ({...issue(), expiresAt: clock + 4000});
+  const control = () => req('native.observe', {bindingId, permit: ticket(), command: {view: 'control', query: 'Run'}});
+  const send = (action, permit) => req('native.action', {bindingId, permit, version: host.nativeControl.version, command: {action}});
+  const discard = e => e.message === 'REVOKED' || ['PAUSED', 'STALE_PERMIT', 'INVALID_PERMIT'].includes(e.code);
+  return {req, issue, state, calls, control, send, ticket, discard};
+}
+
+test('point outlives its 4s permit within 12s but the old permit cannot redispatch', async t => {
+  const {issue, state, calls, control, send} = await pointFixture(t);
+  await control();
+  const permit = issue();
+  state.delay = 4050;
+  assert.deepEqual(await send('point', permit), {indicated: true, executed: false, verified: false});
+  state.delay = 0;
+  await control();
+  await assert.rejects(send('point', permit), {code: 'INVALID_PERMIT'});
+  assert.equal(calls.filter(a => a === 'point').length, 1);
+});
+
+for (const loss of ['deadline', 'stop', 'revoke', 'heartbeat']) {
+  test('a point receipt after 4s expiry is rejected on ' + loss, async t => {
+    const {req, state, control, send, ticket, discard} = await pointFixture(t);
+    await control();
+    state.delay = loss === 'deadline' ? 12050 : 6050;
+    if (loss === 'heartbeat') state.keepAlive = false;
+    if (loss === 'stop') state.beforeReturn = () => req('native.stop');
+    if (loss === 'revoke') state.beforeReturn = () => req('revoke', {activityEpoch: 2});
+    await assert.rejects(send('point', ticket()), discard);
+  });
+}
+
+test('ordinary press never uses the point completion grace', async t => {
+  const {state, control, send, ticket} = await pointFixture(t);
+  await control();
+  state.delay = 4050;
+  await assert.rejects(send('press', ticket()), {code: 'INVALID_PERMIT'});
+});

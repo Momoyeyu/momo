@@ -22,25 +22,33 @@ function child(t) {
   });
   t.after(() => { if (processHandle.exitCode === null) processHandle.kill('SIGKILL'); });
   const token = 'pipe-test-token-'.repeat(3);
-  const req = (method, params = {}) => new Promise((resolve, reject) => {
+  const req = (method, params = {}, timeoutMs = 7000) => new Promise((resolve, reject) => {
     const id = randomUUID();
-    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, 7000);
+    const timeout = setTimeout(() => { pending.delete(id); reject(new Error(`Timeout: ${method}`)); }, timeoutMs);
     pending.set(id, message => { clearTimeout(timeout); message.ok ? resolve(message.result) : reject(Object.assign(new Error(message.error.message), { code: message.error.code, validation: message.error.validation })); });
     processHandle.stdin.write(`${JSON.stringify({ v: 1, id, token, method, params })}\n`);
   });
   return { processHandle, messages, req, token, stderr: () => stderr };
 }
 
-test('stdio EOF cancels the owned MCP child and host exits', { timeout: 10000 }, async t => {
+test('stdio EOF cancels the owned MCP child and host exits', { timeout: 30000 }, async t => {
   const { processHandle, req, token, stderr } = child(t);
   const { hostInstance } = await req('hello', { coreInstance: 'parent', token });
   await req('heartbeat', { activityEpoch: 1 });
-  await req('plugins.configure', { plugins: [{ id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] }] });
+  // The real coordinator renews the lease while an MCP server starts.
+  const timer = setInterval(() => {
+    void req('heartbeat', {activityEpoch: 1}).catch(error => t.diagnostic(error.message));
+  }, 1000);
+  try {
+    await req('plugins.configure', { plugins: [{ id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))] }] }, 16000);
+  } finally {
+    clearInterval(timer);
+  }
   const { tools } = await req('plugins.listTools');
   assert.equal(tools.length, 2);
   const response = await req('plugins.callTool', { name: 'echo__echo', permit: { coreInstance: 'parent', hostInstance, activityEpoch: 1, runId: 'run', commandId: 'pid-check', expiresAt: Date.now() + 5000 } });
   const childPid = JSON.parse(response.result.content[0].text).pid;
-  const exit = once(processHandle, 'exit');
+  const exit = once(processHandle, 'exit', {signal: AbortSignal.timeout(5000)});
   processHandle.stdin.end();
   const [code] = await exit;
   assert.equal(code, 0);

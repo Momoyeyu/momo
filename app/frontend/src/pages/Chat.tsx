@@ -269,7 +269,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
 
       </DialogDrawer>
 
-      <DesktopPetControls closeUp={closeUp} onFrame={toggleFrame} collapsed={petCollapsed} onDialog={()=>updateGeneral({petDialogCollapsed:!petCollapsed})} micOn={micOn} onMic={toggleMic}/>
+      <DesktopPetControls closeUp={closeUp} onFrame={toggleFrame} collapsed={petCollapsed} onDialog={()=>updateGeneral({petDialogCollapsed:!petCollapsed})} micOn={micOn} onMic={toggleMic}
+        onInterrupt={interactive && busy && !phoneBusy && !introActive ? () => getChatEngine().interrupt() : undefined}/>
       {/* 固定右侧竖轨，与对话框及手机的显隐独立。 */}
       <div className="chat-toolbar">
         <div className="tb-side">

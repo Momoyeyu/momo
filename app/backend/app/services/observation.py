@@ -32,6 +32,21 @@ def require_local(runtime, *, allow_focus=False):
     return rid
 
 
+class CaptureGuard:
+    """Keep local checks cheap. Only cross the OS boundary to capture or publish."""
+
+    def __init__(self, local, system):
+        self.local = local
+        self.system = system
+
+    def __call__(self, *, publish=False):
+        self.local()
+        if publish:
+            self.system()
+            # The player can leave or change the blocklist during the OS probe.
+            self.local()
+
+
 def stage(rid, raw, validate):
     validate()
     data, w, h, _ = vision.normalize(raw, max_edge=_capture_edge.get())

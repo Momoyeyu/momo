@@ -38,7 +38,7 @@ function session(port, channel, coreInstance) {
 }
 
 test('the utility drains a previously retired MCP host and keeps primary credentials independent',
-  { timeout:10000 }, async t => {
+  { timeout:25000 }, async t => {
     const port = new Port();
     const stop = bindPluginPort(port);
     t.after(stop);
@@ -50,9 +50,18 @@ test('the utility drains a previously retired MCP host and keeps primary credent
     await trial.request('heartbeat', {activityEpoch:2});
     await assert.rejects(player.request('status', {}, trial.token), {code:'UNAUTHORIZED'});
     const fixture = fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url));
-    await trial.request('plugins.configure', {plugins:[{
-      type:'mcp', id:'echo', transport:'stdio', command:process.execPath, args:[fixture],
-    }]});
+    // Keep each independent scope live through SDK startup, as in the app.
+    const timer = setInterval(() => {
+      void player.request('heartbeat', {activityEpoch:1}).catch(error => t.diagnostic(error.message));
+      void trial.request('heartbeat', {activityEpoch:2}).catch(error => t.diagnostic(error.message));
+    }, 1000);
+    try {
+      await trial.request('plugins.configure', {plugins:[{
+        type:'mcp', id:'echo', transport:'stdio', command:process.execPath, args:[fixture],
+      }]});
+    } finally {
+      clearInterval(timer);
+    }
     await trial.request('plugins.listTools');
     const response = await trial.request('plugins.callTool', {name:'echo__echo', permit:{
       coreInstance:'trial', hostInstance:temporary.hostInstance, runId:'run', activityEpoch:2,
