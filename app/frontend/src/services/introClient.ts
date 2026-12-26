@@ -34,7 +34,7 @@ interface Snapshot {
   data: IntroState | null;
   readFailed: boolean;
   busy: boolean;
-  error: "model" | "voice" | "save" | "finish" | "connection" | null;
+  error: "model" | "voice" | "save" | "finish" | "connection" | "timeout" | "serviceBusy" | null;
 }
 let current: Snapshot = {
   data: null,
@@ -97,6 +97,15 @@ export async function refreshIntro() {
 export function introRestricted() {
   return current.data?.phase !== "completed";
 }
+
+function verificationError(error: unknown): NonNullable<Snapshot["error"]> {
+  const status = error instanceof Error && "status" in error ? error.status : undefined;
+  if (status === 409) return "model";
+  if (status === 408 || status === 504) return "timeout";
+  if (status === 429 || status === 503) return "serviceBusy";
+  return "connection";
+}
+
 async function action(step: Step) {
   if (current.busy) throw new Error("Introduction step already running");
   pendingRead?.abort();
@@ -135,11 +144,7 @@ async function action(step: Step) {
     // settings flush, disconnected window or missing reply is not.
     let failure: Snapshot["error"] = "save";
     if (path === "finish") failure = "finish";
-    if (path === "verify" && resume)
-      failure =
-        error instanceof Error && "status" in error && error.status === 409
-          ? "model"
-          : "connection";
+    if (path === "verify" && resume) failure = verificationError(error);
     emit({ error: failure });
     throw error;
   } finally {

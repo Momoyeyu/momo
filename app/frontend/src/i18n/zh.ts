@@ -139,6 +139,8 @@ export const zh = {
     saveError: "没能确认进度，请再试一次。",
     finishError: "初次见面还差最后一步。",
     modelError: "请检查连接设置，确认模型支持工具调用。",
+    modelTimeout: "模型响应超时。请稍后重试。",
+    modelBusy: "服务繁忙。请稍后重试。",
     tts: "想听她说话？填入服务地址，上传参考音频。也可以稍后设置。",
     skip: "暂时跳过",
     ttsError: "语音还没就绪。请检查设置，或暂时跳过。",

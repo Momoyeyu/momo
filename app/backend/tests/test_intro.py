@@ -44,6 +44,60 @@ def test_failed_and_stale_health_cannot_complete(monkeypatch):
     assert intro.status()['phase']=='setup'
 
 
+@pytest.mark.parametrize(("reason", "status"), [
+    ("llm timeout", 504),
+    ("http 408", 504),
+    ("http 504", 504),
+    ("llm unreachable", 502),
+    ("http 502", 502),
+    ("http 429", 429),
+    ("http 503", 503),
+    ("http 401", 409),
+    ("opaque failure containing test-private", 409),
+])
+def test_service_failure_reports_a_safe_cause_and_cannot_advance(monkeypatch, reason, status):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    intro.confirm_language("zh")
+    original = state.load()["settings"]["llm"]
+    candidate = {**original, "url": "https://example.test", "key": "test-private", "model": "tiny"}
+
+    def unavailable(*args, **kwargs):
+        raise llm.LlmError(reason)
+
+    monkeypatch.setattr(llm, "chat_completion", unavailable)
+    client = TestClient(app)
+    response = client.post("/api/intro/verify", json=candidate)
+    assert response.status_code == status
+    assert "test-private" not in response.text
+    assert state.load()["settings"]["llm"] == original
+    assert intro.status()["phase"] == "setup"
+    assert not intro.can_boot()
+
+    health(monkeypatch)
+    assert client.post("/api/intro/verify", json=candidate).json()["phase"] == "tts"
+
+
+def test_timeout_on_first_boot_cannot_bypass_the_connection_check(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    original = ready(monkeypatch)
+    def timeout(*args, **kwargs):
+        raise llm.LlmError("llm timeout")
+
+    monkeypatch.setattr(llm, "chat_completion", timeout)
+    client = TestClient(app)
+    assert client.post("/api/intro/verify", json=original).status_code == 504
+    assert not intro.can_boot()
+    assert intro.status()["phase"] == "await_boot"
+    assert state.section("llm")["key"] == original["key"]
+    health(monkeypatch)
+    assert client.post("/api/intro/verify", json=original).json()["configurationValid"]
+    assert intro.can_boot()
+
+
 def test_first_model_credentials_are_written_only_after_the_tool_handshake(monkeypatch):
     intro.confirm_language('zh')
     initial=state.load()['settings']['llm']

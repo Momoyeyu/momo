@@ -139,6 +139,8 @@ export const en: Dict = {
     saveError: "Could not verify the save. Try again.",
     finishError: "Could not finish setup.",
     modelError: "Check your connection settings and make sure the model supports tools.",
+    modelTimeout: "The model took too long to respond. Try again.",
+    modelBusy: "The service is busy. Try again shortly.",
     tts: "For voice, enter the service URL and upload a clip. You can skip this.",
     skip: "Skip for now",
     ttsError: "Voice is unavailable. Check your settings or skip this step.",

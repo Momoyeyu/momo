@@ -16,7 +16,7 @@ test.afterEach(async ({ page }) => {
   await meeting.close(page);
 });
 
-async function failOnce(page: Page, step: string, commit = false) {
+async function failOnce(page: Page, step: string, commit = false, status = 503) {
   let calls = 0;
   const pathname = "/api/intro/" + step;
   await page.route("**" + pathname, async (route) => {
@@ -26,17 +26,14 @@ async function failOnce(page: Page, step: string, commit = false) {
         (await meeting.call(pathname, "POST", route.request().postDataJSON()))
           .status,
       ).toBe(200);
-    await route.fulfill({ status: 503, json: { detail: "No reply" } });
+    await route.fulfill({ status, json: { detail: "No reply" } });
   });
   return () => calls;
 }
 for (const lang of ["zh", "en", "ja"] as const) {
   const copy = { zh, en, ja }[lang];
-  test(`saving language in ${lang} can recover without a tool error`, async ({
-    page,
-  }, info) => {
+  async function selectLanguage(page: Page) {
     await page.setViewportSize({ width: 640, height: 360 });
-    const guide = page.locator(".intro-guide");
     const picker = page.locator("[data-intro=language] .sel-face");
     if (lang !== "zh") {
       await picker.click();
@@ -44,6 +41,53 @@ for (const lang of ["zh", "en", "ja"] as const) {
         .getByRole("option", { name: copy.settings.langs[lang], exact: true })
         .click();
     }
+    return picker;
+  }
+
+  test(`service errors leave the model draft available in ${lang}`, async ({
+    page,
+  }, info) => {
+    await selectLanguage(page);
+    const guide = page.locator(".intro-guide");
+    await guide.getByRole("button", { name: copy.intro.continue, exact: true }).click();
+    const model = await openIntroModel(page);
+    const url = model.locator("input").first();
+    const name = model.locator("input").nth(2);
+    await url.fill("https://preview.test");
+    await name.fill("test");
+    const probe = model.getByRole("button", { name: copy.settings.test, exact: true });
+    const alert = guide.getByRole("alert");
+    for (const [status, message] of [
+      [504, copy.intro.modelTimeout],
+      [429, copy.intro.modelBusy],
+      [502, copy.config.unreachable],
+      [409, copy.intro.modelError],
+    ] as const) {
+      const requests = await failOnce(page, "verify", false, status);
+      const help = guide.getByRole("button", { name: copy.meeting.helpLabel });
+      await help.click();
+      await expect(help).toHaveAttribute("aria-expanded", "true");
+      await probe.click();
+      await expect(alert).toHaveText(message);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(url).toHaveValue("https://preview.test");
+      await expect(name).toHaveValue("test");
+      await expect(probe).toBeEnabled();
+      await probe.click({ trial: true });
+      expect(requests()).toBe(1);
+      await page.unroute("**/api/intro/verify");
+      if (status === 504) await page.screenshot({ path: info.outputPath("timeout-" + lang + ".png") });
+    }
+    await probe.click();
+    await expect(guide).toHaveAttribute("data-step", "tts");
+    await expect(alert).toHaveCount(0);
+  });
+
+  test(`saving language in ${lang} can recover without a tool error`, async ({
+    page,
+  }, info) => {
+    const picker = await selectLanguage(page);
+    const guide = page.locator(".intro-guide");
     const calls = await failOnce(page, "language");
     const confirm = guide.getByRole("button", {
       name: copy.intro.continue,
@@ -119,7 +163,7 @@ test("a disconnected first Boot reports the connection problem once", async ({
   const guide = page.locator(".intro-guide");
   await guide.getByRole("button", { name: zh.intro.skip }).click();
   await page.locator("[data-intro=settings-back]").click();
-  const calls = await failOnce(page, "verify");
+  const calls = await failOnce(page, "verify", false, 502);
   const boot = page.locator("[data-intro=boot]");
   await boot.click();
   await expect(guide.getByRole("alert")).toHaveText(zh.config.unreachable);

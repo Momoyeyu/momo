@@ -30,7 +30,11 @@ it("only attributes a rejected verification to the model", async () => {
   const { introSnapshot, verifyIntro } = await import("./introClient");
   for (const [status, error] of [
     [409, "model"],
-    [503, "connection"],
+    [503, "serviceBusy"],
+    [408, "timeout"],
+    [502, "connection"],
+    [504, "timeout"],
+    [429, "serviceBusy"],
   ] as const) {
     fetch.mockResolvedValueOnce(new Response(null, { status }));
     await expect(verifyIntro()).rejects.toMatchObject({ status });

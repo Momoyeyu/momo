@@ -15,6 +15,8 @@ type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;name
 const errorMessages = {
  model:'intro.modelError',
  connection:'config.unreachable',
+ timeout:'intro.modelTimeout',
+ serviceBusy:'intro.modelBusy',
  voice:'intro.ttsError',
  save:'intro.saveError',
  finish:'intro.finishError',
@@ -41,6 +43,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const [guideHeight,setGuideHeight]=useState(140);
  const [box,setBox]=useState<Box|null>(null);
  const [helpOpen,setHelpOpen]=useState(false);
+ useEffect(()=>{if(intro.busy)setHelpOpen(false);},[intro.busy]);
  const [models,setModels]=useState(false);
  const [dataTab,setDataTab]=useState(false);
  const [retryNote,setRetryNote]=useState(false);
