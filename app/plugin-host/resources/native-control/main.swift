@@ -1224,7 +1224,7 @@ if writingControl {
  func currentControl()->ControlState? {
   guard CFEqual(controls.window,namedControls().window),
         case .unique(let item,let state)=controls.resolve(available:{
-           deadline==0 || DispatchTime.now().uptimeNanoseconds < deadline
+           inputLease.open() && (deadline==0 || DispatchTime.now().uptimeNanoseconds < deadline)
         }) else {return nil}
   if let reference,!CFEqual(reference,item) {return nil}
   guard inputLease.open() else {return nil}
@@ -1233,9 +1233,14 @@ if writingControl {
  }
  let receipt=applyControl(operation,token:token,read:currentControl,press:{
   guard let item=reference, CFEqual(controls.window,namedControls().window) else {return false}
+  // AppKit may run the press animation synchronously. A timeout can arrive
+  // even after the target has changed. Never issue a second AXPress.
+  _ = AXUIElementSetMessagingTimeout(item,0.6)
   checkInput()
-  guard AXUIElementPerformAction(item,kAXPressAction as CFString) == .success else {fail("EVENT_FAILED")}
-  deadline=DispatchTime.now().uptimeNanoseconds+350_000_000
+  let outcome=AXUIElementPerformAction(item,kAXPressAction as CFString)
+  guard outcome == .success || outcome == .cannotComplete else {fail("EVENT_FAILED")}
+  if outcome == .cannotComplete && action=="press" {fail("EVENT_FAILED")}
+  deadline=DispatchTime.now().uptimeNanoseconds+500_000_000
   return true
  },keepWaiting:{
   guard DispatchTime.now().uptimeNanoseconds<deadline else {return false}
