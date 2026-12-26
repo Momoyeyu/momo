@@ -42,7 +42,8 @@ class LowPass {
 export class Resampler {
   private pos = 0;
   private tail = 0;
-  private readonly step: number;
+  private readonly source: number;
+  private readonly target: number;
   private readonly low?: LowPass;
   private readonly high?: LowPass;
 
@@ -50,29 +51,37 @@ export class Resampler {
     if (!(srcRate > 0 && dstRate > 0 && Number.isFinite(srcRate + dstRate))) {
       throw new Error("sample rates must be positive");
     }
-    this.step = srcRate / dstRate;
+    this.source = srcRate;
+    this.target = dstRate;
     if (dstRate === ASR_SAMPLE_RATE && srcRate > dstRate) {
       this.low = new LowPass(srcRate, 6700, .5411961);
       this.high = new LowPass(srcRate, 6700, 1.306563);
     }
   }
 
-  push(input: Float32Array): Float32Array {
-    if (!input.length || this.step === 1) return input;
-    const out = new Float32Array(Math.max(0, Math.ceil((input.length - 1 - this.pos) / this.step)) + 1);
+  // Echo matching can retain the filtered hardware clock. Tapping the
+  // existing filter avoids filtering twice or changing microphone samples.
+  push(input: Float32Array, filtered?: Float32Array): Float32Array {
+    const {source, target} = this;
+    if (!input.length || source === target) return input;
+    // Position in target-rate ticks stays integral, even at 44.1 or 22.05 kHz.
+    // Accumulating a floating ratio can duplicate a boundary sample.
+    const out = new Float32Array(Math.max(0, Math.ceil(((input.length - 1) * target - this.pos) / source)));
     let index = 0;
     // Interpolate as each filtered sample arrives. A negative position
     // straddles this block and the final sample of the previous one.
     let pos = this.pos, left = this.tail;
     for (let i = 0; i < input.length; i++) {
       const right = this.low && this.high ? this.high.tick(this.low.tick(input[i])) : input[i];
-      while (pos < i) {
-        out[index++] = left + (right - left) * (pos - i + 1);
-        pos += this.step;
+      if (filtered) filtered[i] = right;
+      while (pos < 0) {
+        out[index++] = left + (right - left) * (pos / target + 1);
+        pos += source;
       }
+      pos -= target;
       left = right;
     }
-    this.pos = pos - input.length;
+    this.pos = pos;
     this.tail = left;
     return out.subarray(0, index);
   }

@@ -2,8 +2,10 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {expect, it} from 'vitest';
 
-function worklet(rate = 24000) {
-  let Processor!: new () => {
+import {voiceInterpolation} from "./voiceInterpolation";
+
+function worklet(rate = 24000, source = rate) {
+  let Processor!: new (options: AudioWorkletNodeOptions) => {
     port: {onmessage: (event: {data: unknown}) => void};
     process: (_input: unknown, output: Float32Array[][]) => boolean;
   };
@@ -13,7 +15,7 @@ function worklet(rate = 24000) {
     registerProcessor: (_name: string, value: typeof Processor) => {Processor = value;},
     sampleRate: rate, Float32Array, Math,
   });
-  const processor = new Processor();
+  const processor = new Processor({processorOptions: voiceInterpolation(source, rate)});
   const send = (data: object) => processor.port.onmessage({data});
   let sequence = 0;
   return {
@@ -274,4 +276,55 @@ it.each([16000, 44100, 48000, 96000])('capture batches exact input at %i Hz and 
   for (let i = 0; i < input.length; i+=129) mic.process([[input.subarray(i, i + 129)]]);
   expect(messages.length).toBe(5);
   expect(Float32Array.from(messages.flatMap(xs => [...xs]))).toEqual(input);
+});
+
+it.each([[22050, 48000], [32000, 48000], [22050, 44100], [24000, 44100], [32000, 96000]])(
+  "renders %i Hz speech on a %i Hz mic clock without missing or repeated frames",
+  (source, target) => {
+    const pcm = tone(431, source, source);
+    const whole = worklet(target, source), fragmented = worklet(target, source);
+    whole.push(pcm);
+    let i = 0;
+    const render = new Float32Array(target);
+    for (let offset = 0; offset < pcm.length; offset += 123) {
+      fragmented.push(pcm.subarray(offset, offset + 123));
+      i++;
+    }
+    const expected = whole.render(target);
+    for (let at = 0; at < target; at += 128) {
+      render.set(fragmented.render(Math.min(128, target - at)), at);
+    }
+    expect(render.every((v, k) => v === expected[k])).toBe(true);
+    expect(fragmented.drains()).toEqual([{type: 'drain', sequence: i}]);
+    expect(peak(fragmented.render(512))).toBe(0);
+    fragmented.push(pcm);
+    expect(fragmented.render(target).every((v, k) => v === expected[k])).toBe(true);
+  }
+);
+
+it.each([22050, 32000])("preserves voice timbre and rejects imaging when upsampling %i Hz", source => {
+  const target = 48000;
+  const hz = 7800;
+  const stream = worklet(target, source);
+  const native = worklet(target);
+  stream.push(tone(hz, source, source));
+  native.push(tone(hz, target, target));
+  const actual = stream.render(target).subarray(4800,43200);
+  const ideal = native.render(target).subarray(4800,43200);
+  const relative = 20 * Math.log10(rms(actual) / rms(ideal));
+  expect(Math.abs(relative)).toBeLessThan(.03);
+  const error = actual.map((sample, i) => sample - ideal[i]);
+  expect(rms(error) / rms(ideal)).toBeLessThan(.002);
+});
+
+it("discards interpolation history when a voice is interrupted", () => {
+  const stream = worklet(48000, 22050);
+  const original = tone(1130, 1800, 22050);
+  stream.push(original);
+  stream.render(485);
+  stream.clear();
+  stream.render(256);
+  stream.push(new Float32Array(1000));
+  expect(peak(stream.render(2400))).toBe(0);
+  expect(stream.drains()).toEqual([{type:"drain", sequence:2}]);
 });

@@ -1,6 +1,7 @@
-import {observeOutput, playedVoice} from "./echoReference";
+import {captureRate, observeOutput, playedVoice} from "./echoReference";
 import {ambient} from "./ambient";
 import {s16leToFloat32} from "./pcm";
+import {voiceInterpolation} from "./voiceInterpolation";
 
 const MOUTH_ATTACK = .60;
 const MOUTH_RELEASE = .25;
@@ -14,8 +15,8 @@ interface WorkletOutMsg {
 }
 
 /** A mono PCM output shared by live speech, replay and voice audition.
- * Use the engine's rate throughout. Web Audio handles the final conversion
- * to the hardware clock, including on a 22.05 kHz IndexTTS response. */
+ * During duplex speech match the microphone clock. The worklet consumes
+ * the original PCM and reports only audio actually sent to the output. */
 export class TtsPlayer {
   onMouthOpen: ((value: number) => void) | null = null;
   onDrain: (() => void) | null = null;
@@ -34,6 +35,12 @@ export class TtsPlayer {
   private volume = 1;
   private paused = false;
   private rate = 24000;
+  private playbackRate = 24000;
+
+  private clock() {
+    const mic = captureRate();
+    return mic && mic > this.rate && Number.isSafeInteger(this.rate) ? mic : this.rate;
+  }
 
   setSampleRate(hz: number) {
     if (!hz || hz === this.rate) return;
@@ -60,14 +67,19 @@ export class TtsPlayer {
 
   /** A settings click can precede the first PCM by a cold model startup. */
   activate() {
-    const ctx = this.ctx ??= new AudioContext({sampleRate: this.rate});
+    if (!this.ctx) {
+      this.playbackRate = this.clock();
+      this.ctx = new AudioContext({sampleRate: this.playbackRate});
+    }
+    const ctx = this.ctx;
     if (ctx.state === "suspended") void ctx.resume().catch(() => {});
     return ctx;
   }
 
   push(pcm: Uint8Array) {
+    if (pcm.byteLength < 2) return;
+    if (this.ctx && !this._playing && this.clock() !== this.playbackRate) this.dispose();
     const samples = s16leToFloat32(pcm);
-    if (!samples.length) return;
     this._playing = true;
     if (this.node) {
       this.activate();
@@ -148,11 +160,15 @@ export class TtsPlayer {
     if (this.ctx !== ctx) return;
     if (ctx.state !== "running") throw new Error("Voice playback blocked");
 
-    const node = new AudioWorkletNode(ctx, "pcm-player");
+    // Build the coefficients outside the real-time thread. Rate changes
+    // happen between utterances, never in the middle of a queued sentence.
+    const node = new AudioWorkletNode(ctx, "pcm-player", {
+      processorOptions: voiceInterpolation(this.rate, this.playbackRate),
+    });
     node.port.onmessage = (ev: MessageEvent<WorkletOutMsg | {type:"reference"; samples:Float32Array; firstFrame:number}>) => {
       if (this.node !== node) return;
       if (ev.data.type === "reference") {
-        if (this.audible) playedVoice(node.port, ev.data.samples, this.rate, ev.data.firstFrame);
+        if (this.audible) playedVoice(node.port, ev.data.samples, this.playbackRate, ev.data.firstFrame);
       } else this.onWorkletMsg(ev.data);
     };
     node.onprocessorerror = () => {

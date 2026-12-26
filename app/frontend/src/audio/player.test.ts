@@ -38,6 +38,7 @@ class TestNode {
 function fixture() {
   const addModule=vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const rates:number[]=[];
+  const processors: Array<AudioWorkletNodeOptions | undefined> = [];
   const gain = {value:1,cancelAndHoldAtTime:vi.fn(),setValueAtTime:vi.fn(),linearRampToValueAtTime:vi.fn()};
   const nodes:TestNode[]=[];
   vi.stubGlobal('AudioContext', class {
@@ -50,14 +51,14 @@ function fixture() {
     createGain=()=>({gain,connect(){},disconnect(){}});
   });
   vi.stubGlobal('AudioWorkletNode',class extends TestNode {
-    constructor(){super();nodes.push(this);}
+    constructor(_: AudioContext, __: string, options?: AudioWorkletNodeOptions){super();nodes.push(this);processors.push(options);}
   });
   const player = new TtsPlayer();
   const unavailable=vi.fn(), drain=vi.fn(), mouth=vi.fn();
   player.onUnavailable=unavailable;
   player.onDrain=drain;
   player.onMouthOpen=mouth;
-  return {player,addModule,rates,nodes,unavailable,drain,mouth,gain};
+  return {player,addModule,rates,nodes,processors,unavailable,drain,mouth,gain};
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve,0));
@@ -236,6 +237,41 @@ it("routes only audible output to a live microphone and detaches on rate change"
     expect(node.frames.at(-1)?.type).toBe('clear');
   } finally {
     mic.stop();
+    player.dispose();
+  }
+});
+
+it.each([22050, 32000])("keeps the active utterance continuous when capture toggles at %i Hz", async rate => {
+  const {player, nodes, rates, processors} = fixture();
+  const input = new EchoReference();
+  const append = vi.spyOn(input, "append");
+  const samples = new Float32Array(576);
+  const packet = new Uint8Array(2048);
+  try {
+    player.setSampleRate(rate);
+    player.push(packet);
+    await flush();
+    input.start(48000);
+    player.push(packet);
+    expect(rates).toEqual([rate]);
+    expect(processors[0]?.processorOptions).toBeUndefined();
+    player.stop();
+    player.push(packet);
+    await flush();
+    expect(rates).toEqual([rate, 48000]);
+    expect(processors[1]?.processorOptions?.source).toBe(rate);
+    nodes[1].port.onmessage!({data:{type:"reference",samples,firstFrame:384}});
+    expect(append).toHaveBeenCalledWith(samples, 48000, nodes[1].port, 384);
+    input.stop();
+    player.push(packet);
+    expect(rates).toEqual([rate, 48000]);
+    nodes[1].port.onmessage!({data:{type:"drain",sequence:nodes[1].lastPush().sequence}});
+    player.push(packet);
+    await flush();
+    expect(rates).toEqual([rate, 48000, rate]);
+    expect(processors[2]?.processorOptions).toBeUndefined();
+  } finally {
+    input.stop();
     player.dispose();
   }
 });

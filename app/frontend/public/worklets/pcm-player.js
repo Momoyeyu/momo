@@ -1,5 +1,5 @@
 // One mono voice for live speech, history replay and settings audition.
-// All timing uses the synthesis rate, never the transport's packet boundaries.
+// All timing uses the output clock, never the transport packet boundaries.
 
 // Transposed direct form II. Coefficients are fixed for the life of the device.
 class Biquad {
@@ -122,9 +122,59 @@ class SpeechLevel {
   }
 }
 
+// Convert only when the open microphone uses a faster clock. Read ahead
+// from already queued PCM, including across packet boundaries. A mirrored
+// window makes each convolution contiguous, with no allocation in process().
+class VoiceInterpolator {
+  constructor({source, phases, taps, kernel}) {
+    this.source = source;
+    this.phases = phases;
+    this.taps = taps;
+    this.kernel = kernel;
+    this.history = new Float32Array(2 * taps);
+    this.reset();
+  }
+
+  reset() {
+    this.history.fill(0);
+    this.offset = 0;
+    this.pending = this.taps / 2 + 1;
+    this.position = 0;
+    this.remainder = 0;
+  }
+
+  add(length) {
+    const numerator = length * sampleRate + this.remainder;
+    const frames = Math.ceil(numerator / this.source);
+    this.remainder = numerator - frames * this.source;
+    return frames;
+  }
+
+  next(player) {
+    const {history, kernel, taps} = this;
+    while (this.pending > 0) {
+      const sample = player.head < player.queue.length ? player.readSample() : 0;
+      history[this.offset] = history[this.offset + taps] = sample;
+      if (++this.offset === taps) this.offset = 0;
+      this.pending--;
+    }
+    const row = Math.round(this.position * this.phases / sampleRate) * taps;
+    let value = 0;
+    for (let i = 0; i < taps; i++) value += history[this.offset + i] * kernel[row + i];
+    this.position += this.source;
+    if (this.position >= sampleRate) {
+      this.position -= sampleRate;
+      this.pending++;
+    }
+    return value;
+  }
+}
+
 class PcmPlayerProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
+    const config = options?.processorOptions;
+    this.interpolator = config?.kernel ? new VoiceInterpolator(config) : null;
     this.rumble = Biquad.highPass(48);
     this.clarity = Biquad.presence(2400, .85, 1.15);
     this.edge = Math.round(.003 * sampleRate);
@@ -144,7 +194,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
       if (data.type === "push" && data.samples?.length) {
         this.sequence = data.sequence;
         this.queue.push(data.samples);
-        this.buffered += data.samples.length;
+        this.buffered += this.interpolator?.add(data.samples.length) ?? data.samples.length;
       } else if (data.type === "pause" && this.paused !== data.paused) {
         this.paused = data.paused;
         if (this.paused) {
@@ -166,6 +216,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     this.head = this.offset = this.buffered = 0;
     this.waited = 0;
     this.started = false;
+    this.interpolator?.reset();
     this.rumble.reset();
     this.clarity.reset();
     this.peaks.reset();
@@ -202,6 +253,16 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     }
   }
 
+  readSample() {
+    const chunk = this.queue[this.head];
+    const value = chunk[this.offset++];
+    if (this.offset === chunk.length) {
+      this.queue[this.head++] = null;
+      this.offset = 0;
+    }
+    return value;
+  }
+
   process(_inputs, outputs) {
     const out = outputs[0][0];
     out.fill(0);
@@ -215,13 +276,9 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < frames; i++) {
       const ahead = Math.min(this.edge, this.buffered);
       while (this.peaks.count < ahead) {
-        const chunk = this.queue[this.head];
-        const equalized = this.clarity.tick(this.rumble.tick(chunk[this.offset++]));
+        const sample = this.interpolator ? this.interpolator.next(this) : this.readSample();
+        const equalized = this.clarity.tick(this.rumble.tick(sample));
         this.peaks.push(this.level.tick(equalized));
-        if (this.offset === chunk.length) {
-          this.queue[this.head++] = null;
-          this.offset = 0;
-        }
       }
       this.buffered--;
       // Only taper the outer edges. Crossing a packet must not reset a filter

@@ -1,3 +1,4 @@
+import {OutputClock} from "./outputClock";
 import {ASR_SAMPLE_RATE, Resampler} from "./pcm";
 
 // Hardware and browser echo cancellation stay enabled. This last check is
@@ -8,6 +9,10 @@ const WINDOW = Math.round(ASR_SAMPLE_RATE * EXPIRES_MS / 1000);
 const MIN_ENERGY = .00000008;
 const listeners = new Set<EchoReference>();
 const outputs = new Set<MessagePort>();
+
+export function captureRate() {
+  return listeners.values().next().value?.captureRate;
+}
 
 function request(port: MessagePort, enabled: boolean) {
   port.postMessage({type: "reference", enabled});
@@ -41,11 +46,14 @@ interface Match {
   detail: number;
 }
 
-/** Coarse search every other reference sample, checking a quarter of the input.
- * Normalizing by energy prevents a loud, unrelated beat from winning. */
-function locate(ref: Float32Array, end: number, frame: Float32Array, power: number) {
+/** Normalizing by energy prevents a loud, unrelated beat from winning.
+ * Search every other candidate across the window and all positions locally. */
+function locate(ref: Float32Array, end: number, frame: Float32Array, power: number, near?: number) {
   let best = 0, center = 0;
-  for (let start = end; start >= 0; start -= 2) {
+  const lo = near === undefined ? 0 : Math.max(0, near - frame.length);
+  const hi = near === undefined ? end : Math.min(end, near + frame.length);
+  const stride = near === undefined ? 2 : 1;
+  for (let start = hi; start >= lo; start -= stride) {
     let cross = 0, energy = 0;
     for (let i = 0; i < frame.length; i += 4) {
       const x = ref[start + i];
@@ -225,11 +233,17 @@ export class EchoReference {
   private nextFrame?: number;
   private written = 0;
   private captured = 0;
+  private inputFrame = 0;
   private aligned?: EchoPath;
   private last = -Infinity;
   private resampler?: Resampler;
+  private clock?: OutputClock;
 
-  start() {
+  captureRate?: number;
+
+  start(rate?: number) {
+    this.captureRate = rate;
+    this.inputFrame = 0;
     if (!listeners.size) for (const port of outputs) request(port, true);
     listeners.add(this);
   }
@@ -251,6 +265,8 @@ export class EchoReference {
     this.last = -Infinity;
     this.source = undefined;
     this.resampler = undefined;
+    this.clock?.clear();
+    this.clock = undefined;
   }
 
   append(input: Float32Array, rate: number, source?: MessagePort, firstFrame?: number) {
@@ -267,12 +283,16 @@ export class EchoReference {
       // speaker starts. Locate the leading edge, not a later similar vowel.
       this.used = 512;
       this.resampler = new Resampler(rate);
+      if (rate > ASR_SAMPLE_RATE && rate <= 96000) {
+        this.clock = new OutputClock(rate, WINDOW);
+      }
     } else if (gap) {
-      this.store(this.resampler.push(new Float32Array(gap)));
+      const silence = new Float32Array(gap);
+      this.store(this.clock?.append(silence, this.resampler) ?? this.resampler.push(silence));
     }
     this.last = now;
     this.nextFrame = firstFrame == null ? undefined : firstFrame + input.length;
-    this.store(this.resampler.push(input));
+    this.store(this.clock?.append(input, this.resampler) ?? this.resampler.push(input));
   }
 
   private store(block: Float32Array) {
@@ -288,6 +308,8 @@ export class EchoReference {
   }
 
   reduce(frame: Float32Array) {
+    const inputFrame = this.inputFrame;
+    this.inputFrame += frame.length;
     const base = this.captured - this.written + this.used;
     this.captured += frame.length;
     if (!this.used || frame.length < 160) return;
@@ -314,11 +336,36 @@ export class EchoReference {
     for (let i = 0; i < frame.length; i++) power += frame[i] * frame[i];
     if (power < frame.length * 1e-9) return;
 
-    const locked = predicted !== undefined && predicted >= 0 && predicted <= end;
-    const center = locked ? predicted : locate(this.samples, end, frame, power);
+    let locked = predicted !== undefined && predicted >= 0 && predicted <= end;
+    let center = locked ? predicted : locate(this.samples, end, frame, power);
     if (center === undefined) return;
+    const exact = this.clock?.match(frame, power, center + this.written - this.used, inputFrame, locked);
+    if (exact) {
+      this.aligned = {
+        delay: base - center - exact.shift, gain: exact.gain, age: 0, error: 0,
+        count: (this.aligned?.count ?? 0) + 1, coherent: (this.aligned?.coherent ?? 0) + 1,
+      };
+      return;
+    }
     const radius = locked ? 4 : 2;
-    const match = correlate(this.samples, frame, power, Math.max(0, center - radius), Math.min(end, center + radius));
+    let match = correlate(this.samples, frame, power, Math.max(0, center - radius), Math.min(end, center + radius));
+    // A browser resampling a media stream may add or remove a whole render
+    // packet. The old delay then predicts a different syllable. Reacquire
+    // only if both the waveform and its transient match much more closely.
+    if (locked && this.aligned && (match.explained < .8 || match.detail < .5)) {
+      const candidate = locate(this.samples, end, frame, power, center);
+      if (candidate !== undefined && Math.abs(candidate - center) > radius) {
+        const next = correlate(this.samples, frame, power, Math.max(0, candidate - 2), Math.min(end, candidate + 2));
+        const ratio = next.gain / this.aligned.gain;
+        if (next.explained > .84 && next.explained > match.explained + .13 &&
+            next.detail > .6 && ratio > .6 && ratio < 1.45) {
+          match = next;
+          center = next.at;
+          locked = false;
+          this.fractional.clear();
+        }
+      }
+    }
     const {at, gain, explained, detail} = match;
     if (!Number.isFinite(gain) || Math.abs(gain) > 2.5) return;
 

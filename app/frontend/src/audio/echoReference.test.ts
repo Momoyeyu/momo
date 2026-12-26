@@ -231,3 +231,49 @@ it("retains the real pause between output packets delivered in the same UI turn"
   echo.reduce(untouched);
   expect(untouched).toEqual(a);
 });
+
+it.each([[48000, 1], [48000, 2], [44100, 1], [44100, 2], [96000, 3]])(
+  "removes high-frequency consonants at %i Hz with a %i-sample phase shift", (rate, extra) => {
+  const delay = Math.round(.064 * rate) + extra;
+  const chunk = Math.round(rate * .032);
+  const size = chunk * 50;
+  const noise = sound(size, 81);
+  const playing = Float32Array.from(noise, (v, i) => {
+    const t = i / rate;
+    if (t > .5 && t < .86) return 1.6 * (v - noise[i - 1]);
+    return .24 * Math.sin(2 * Math.PI * 287 * t) + .13 * Math.sin(2 * Math.PI * 1244 * t);
+  });
+  const mic = playing.map((_, i) => i < delay ? 0 : .7 * playing[i - delay]);
+  const echo = new EchoReference();
+  const framer = new S16leFramer(rate);
+  let sent = 0, leak = 0;
+  for (let start = 0; start < size; start += chunk) {
+    while (sent + 576 <= start + chunk) {
+      echo.append(playing.subarray(sent, sent + 576), rate, undefined, sent);
+      sent += 576;
+    }
+    for (const packet of framer.push(mic.subarray(start, start + chunk))) {
+      const frame = s16leToFloat32(packet);
+      echo.reduce(frame);
+      leak += power(frame);
+    }
+  }
+  expect(leak).toBeLessThan(.001);
+});
+
+it.each([160, -160, 81, -272])("reacquires the speaker when input timing jumps %i samples", skew => {
+  const echo = new EchoReference();
+  const playing = spokenFrames(512 * 40);
+  const start = 512 * 12 + 193;
+  const captured = playing.map((_, i) => {
+    let offset = i - 1536;
+    if (skew > 0 && i >= start && i < start + skew) return 0;
+    if (i >= start) offset -= skew;
+    return (playing[offset] ?? 0) * .7;
+  });
+  for (let i = 0; i < playing.length; i += 512) {
+    echo.append(playing.subarray(i, i + 512), 16000, undefined, i);
+    echo.reduce(captured.subarray(i, i + 512));
+  }
+  expect(power(captured.subarray(start + 512))).toBeLessThan(.001);
+});

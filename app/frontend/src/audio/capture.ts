@@ -62,7 +62,7 @@ export class MicStreamer {
           if (this.active === capture) onChunk(pcm);
         }
       };
-      this.reference.start();
+      this.reference.start(context.sampleRate);
       capture.source.connect(node);
       node.connect(context.destination); // The processor itself is silent.
       ambient.microphone(this, true);

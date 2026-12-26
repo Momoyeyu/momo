@@ -61,6 +61,23 @@ describe("Resampler", () => {
     expect(Math.abs(n - whole)).toBeLessThanOrEqual(1);
   });
 
+  it.each([[22050, 64], [44100, 100], [48000, 137], [16000, 57]])(
+    "keeps the exact sample count across a block boundary at %i Hz",
+    (rate, chunk) => {
+      for (const length of [442, rate + 1, rate + 137]) {
+        const input = Float32Array.from({length}, (_, i) => Math.cos(i * .73) * .3);
+        const whole = new Resampler(rate).push(input);
+        const resampler = new Resampler(rate);
+        const parts: number[] = [];
+        for (let i = 0; i < input.length; i += chunk) {
+          parts.push(...resampler.push(input.subarray(i, i + chunk)));
+        }
+        expect(parts).toHaveLength(whole.length);
+        expect(whole.every((value, i) => value === parts[i])).toBe(true);
+      }
+    },
+  );
+
   it("interpolates linearly between samples", () => {
     // 2k→1k（step 2）：斜坡 0,1,2,3,4 → 输出取 0,2 位置的值。
     const r = new Resampler(2000, 1000);
