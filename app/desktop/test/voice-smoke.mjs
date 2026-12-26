@@ -108,8 +108,17 @@ async function seed() {
   const policy = await api("/api/computer/access");
   assert.ok(policy.ok);
   if ((await policy.json()).available) {
-    await button("暂不开启").click();
-    await page.$(".desktop-permission-modal").waitForExist({ reverse: true });
+    const dialog = page.$(".desktop-permission-modal");
+    await dialog.waitForDisplayed();
+    await dialog
+      .$(
+        './/footer//button[normalize-space(.)="暂不开启" or normalize-space(.)="Not now" or normalize-space(.)="今は許可しない"]',
+      )
+      .click();
+    await dialog.waitForExist({ reverse: true });
+    const declined = await api("/api/computer/access");
+    assert.ok(declined.ok);
+    assert.equal((await declined.json()).granted, false);
   }
   const form = new FormData();
   form.append(
