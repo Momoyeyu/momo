@@ -33,6 +33,11 @@ def load_soul() -> str:
     return re.sub(r"<!--.*?-->", "", raw, flags=re.S).strip()
 
 
+_TOOL_SPEECH = (
+    "Check memories and chat history silently. For other actions, first say in one sentence "
+    "what you intend to do."
+)
+
 _T: dict[str, Any] = {
     "persona_head": "# Persona Configuration",
     "settings_head": "## Your basic settings",
@@ -46,8 +51,7 @@ _T: dict[str, Any] = {
     "output_lines": (
         "You may speak in several separate outputs within one reply: say one "
         "thing at a time, one or two sentences per output",
-        "When you need a tool, first say in one sentence what you are about to "
-        "do, then call it — that line is shown and spoken to the user right away",
+        _TOOL_SPEECH,
         "Output only words you actually say to the player. Never include stage directions, "
         "action narration, facial-expression descriptions or inner monologue, whether in "
         "parentheses, brackets, asterisks or plain prose. Ordinary spoken parentheses are allowed",
@@ -103,7 +107,7 @@ def build_system_prompt(
         'Speak in brief complete sentences, one or two per output; never empty.',
         ('Use game tools without narrating the steps. Speak briefly about what you noticed or did. '
          'Only confirmed results count.' if playing else
-         'Briefly explain before calling a tool; only spoken words reach the player.'),
+         _TOOL_SPEECH),
         'No stage directions, narrated gestures or inner monologue. Ordinary spoken parentheses are fine.',
     ) if playing or compact_performance else t['output_lines']
     sections.append(t["output_head"] + "\n" + "\n".join(f"- {line}" for line in output_lines))
