@@ -16,6 +16,7 @@
     "build:backend": "node scripts/python.mjs freeze-backend.py",
     "prepare:models": "node scripts/python.mjs prepare-models.py",
     "prepare:runtime": "node scripts/python.mjs prepare-plugin-runtime.py",
+    "notices:rust": "node desktop/notices/refresh.mjs",
     "build": "node scripts/package-desktop.mjs",
     "build:macos": "pnpm build",
     "build:tests": "node scripts/package-desktop.mjs --native-e2e",
