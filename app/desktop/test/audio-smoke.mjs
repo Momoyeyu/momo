@@ -71,7 +71,9 @@ async function playAt(rate) {
   const power = a.reduce((sum, value) => sum + value * value, 0);
   const difference = a.findIndex((value, i) => value !== b[i]);
   if (difference >= 0)
-    throw Error(`Replay differs at ${rate} Hz, frame ${difference} (${a[difference]} vs ${b[difference]})`);
+    throw Error(
+      `Replay differs at ${rate} Hz, frame ${difference} (${a[difference]} vs ${b[difference]})`,
+    );
   if (!(power > rate * 0.001) || !a.every((value) => Math.abs(value) < 1))
     throw Error("Silent or clipped worklet output at " + rate);
   if (a.subarray(Math.ceil(rate * 0.65)).some(Boolean))
