@@ -47,10 +47,8 @@ function toExtension(name: string, raw: unknown): McpExtension {
   const transport = o.type ?? o.transport;
   const type = typeof transport === "string" ? transport.toLowerCase() : "";
   if (command) {
-    // command 应为可执行名；含空格（旧式整行命令）时首 token 作命令、
-    // 其余前置于 args。
-    // The host checks a path verbatim before trying legacy whole-line command parsing.
-    const pathCommand = /^(?:\.{0,2}\/|[A-Za-z]:[\\/]|\\\\)/u.test(command);
+    // Preserve path-like commands for resolution against the configured cwd.
+    const pathCommand = /^(?:\.{0,2}[\\/]|[A-Za-z]:[\\/])/u.test(command);
     const parts = pathCommand ? [command] : splitMcpWords(command);
     if (!parts?.[0]) throw new McpJsonError("invalid command");
     const cmd = parts[0];
@@ -60,6 +58,7 @@ function toExtension(name: string, raw: unknown): McpExtension {
       transport: "stdio",
       enabled,
       command: cmd,
+      ...(typeof o.cwd === "string" && o.cwd.trim() ? {cwd: o.cwd.trim()} : {}),
       args,
       env: strDict(o.env),
       endpoint: "",

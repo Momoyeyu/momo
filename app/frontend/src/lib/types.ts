@@ -105,6 +105,8 @@ export interface McpExtension {
   transport: "stdio" | "http" | "sse";
   /** 开关；关闭即不连接不注入（下一回合生效）。 */
   enabled: boolean;
+  /** Local MCP servers resolve relative scripts and resources from this directory. */
+  cwd?: string;
   /** stdio：可执行名（如 `npx`、`uvx`）。 */
   command: string;
   /** stdio：参数数组，按序传给子进程（如 ["-y","tavily-mcp"]）。 */

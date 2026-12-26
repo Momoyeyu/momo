@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, cp, rm } from 'node:fs/promises';
+import { mkdtemp, cp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,12 +12,13 @@ import { promisify } from 'node:util';
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 async function buildPackage(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), 'momo-mcp-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'momo 测试 MCP-'));
   t.after(() => rm(directory, {recursive:true, force:true}));
   const core = path.join(directory, 'src/core');
   await cp(path.join(root, 'src/core'), core, {recursive:true});
   await promisify(execFile)(process.execPath, [path.join(root, 'scripts/bundle-mcp.mjs'), directory]);
-  return import(pathToFileURL(path.join(core, 'mcp/session.mjs')).href);
+  const { McpSession } = await import(pathToFileURL(path.join(core, 'mcp/session.mjs')).href);
+  return { McpSession, directory };
 }
 
 function resultFor({method, params}) {
@@ -68,24 +69,40 @@ async function serve(t) {
 }
 
 test('the packaged MCP client handles stdio, streamable HTTP and SSE without node_modules', {timeout:20000}, async t => {
-  const { McpSession } = await buildPackage(t);
+  const { McpSession, directory } = await buildPackage(t);
+  // The launcher lives in the temporary working directory, not the project.
+  // Import the fixture by URL to keep its own dependencies in the test tree.
+  const fixture = new URL('./fixtures/mcp-server.mjs', import.meta.url);
+  const launcher = '中文 MCP server.mjs';
+  await writeFile(path.join(directory, launcher),
+    `import assert from 'node:assert/strict';
+     assert.deepEqual(process.argv.slice(2), ['two words', '', '汉字']);
+     await import(${JSON.stringify(fixture.href)});`);
   const url = await serve(t);
   for (const config of [
-    {transport:'stdio', command:process.execPath, args:[path.join(root, 'test/fixtures/mcp-server.mjs')]},
+    {transport:'stdio', command:process.execPath, cwd:directory, args:[launcher, 'two words', '', '汉字']},
     {transport:'streamable-http', url:url+'/mcp'},
     {transport:'sse', url:url+'/sse'},
   ]) {
     await t.test(config.transport, async () => {
       const client = new McpSession({...config, timeoutMs:4000}, {onClose() {}, onCatalogChanged() {}});
+      let child;
       try {
         const tools = await client.connect();
         assert.ok(tools.some(item => item.name === 'echo'));
         const result = await client.callTool('echo', {text:'hello'}, new AbortController().signal);
         const text = result.content[0].text;
-        assert.equal(config.transport === 'stdio' ? JSON.parse(text).text : text, 'hello');
+        if (config.transport === 'stdio') {
+          const echo = JSON.parse(text);
+          assert.equal(echo.text, 'hello');
+          child = client.transport.pid;
+          assert.ok(child > 0 && child !== process.pid);
+          assert.equal(child, echo.pid);
+        } else assert.equal(text, 'hello');
       } finally {
         await client.close(2000);
       }
+      if (child) assert.throws(() => process.kill(child, 0), {code:'ESRCH'});
     });
   }
 });

@@ -680,6 +680,8 @@ export const ja: Dict = {
     },
     extCommand: "コマンド",
     extCommandPh: "npx",
+    extCwd: "作業ディレクトリ",
+    extCwdDefault: "既定のディレクトリ",
     extArgs: "引数",
     extArgsHint: "引数はスペースで区切るか、JSON の文字列配列で入力してください。",
     extArgsInvalid: "引用符または JSON 配列を確認してください。",

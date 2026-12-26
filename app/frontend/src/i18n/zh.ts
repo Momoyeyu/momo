@@ -681,6 +681,8 @@ export const zh = {
     },
     extCommand: "命令",
     extCommandPh: "npx",
+    extCwd: "工作目录",
+    extCwdDefault: "默认目录",
     extArgs: "参数",
     extArgsHint: "用空格分隔参数，也可以输入 JSON 字符串数组。",
     extArgsInvalid: "请检查引号或 JSON 数组。",

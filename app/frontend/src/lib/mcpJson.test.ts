@@ -115,3 +115,13 @@ it('preserves executable path boundaries and quoted inline arguments in old comm
     .toMatchObject({command:"node", args:["some path/main.mjs", "--name", "it's me", "explicit arg", ""]});
   expect(() => parseCommand(`node "unterminated`)).toThrow(McpJsonError);
 });
+
+it("keeps a local server's working directory and relative Windows executable together", () => {
+  const cwd = "C:\\Temp\\测试 目录";
+  const command = ".\\My Tools\\node.exe";
+  const args = ["scripts\\文件.mjs", "", "a b"];
+  const [ext] = parseMcpJson(JSON.stringify({command, cwd, args}));
+  expect(ext).toMatchObject({command, cwd, args});
+  const [remote] = parseMcpJson(JSON.stringify({url: "https://example.test", cwd}));
+  expect(remote).not.toHaveProperty("cwd");
+});

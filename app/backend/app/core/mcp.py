@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import secrets
+import sys
 import threading
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -195,18 +196,37 @@ def _str_dict(raw):
     return {str(key): value for key, value in raw.items() if isinstance(value, str)}
 
 
+_WINDOWS_PATH = re.compile(r"(?:[a-zA-Z]:[\\/]|\.{1,2}\\|\\\\)")
+_WINDOWS_INLINE = re.compile(r"^\S+\.(?:exe|cmd|bat|com)\s+", re.I)
+
+
+def _legacy_words(text):
+    # Old profiles store argv in one string. Preserve Windows separators and
+    # UNC prefixes instead of consuming them as POSIX shell escapes.
+    if sys.platform != "win32" and not _WINDOWS_PATH.search(text):
+        return shlex.split(text)
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = lexer.escape = ""
+    return list(lexer)
+
+
 def _stdio_params(ext):
     """Compatibility parsing only; no Python transport, no parent environment copy."""
     command = str(ext.get("command") or "").strip()
     raw = ext.get("args", [])
     args = (
-        shlex.split(raw)
+        _legacy_words(raw)
         if isinstance(raw, str)
         else [str(arg) for arg in raw]
         if isinstance(raw, list)
         else []
     )
-    parts = [command] if Path(command).is_file() else shlex.split(command)
+    # An executable may be offline or relative to the MCP working directory.
+    # Never split a missing Windows executable into a different command.
+    cwd = str(ext.get("cwd") or "")
+    windows_path = _WINDOWS_PATH.match(command) and not _WINDOWS_INLINE.match(command)
+    parts = [command] if windows_path or (Path(cwd) / command).is_file() else _legacy_words(command)
     if not parts:
         raise ValueError("Unconfigured MCP command")
     return SimpleNamespace(

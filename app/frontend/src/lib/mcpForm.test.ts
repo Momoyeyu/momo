@@ -18,6 +18,14 @@ it('connection-only JSON fill cannot erase an existing adapter policy',()=>{
   expect(formToExt(extToForm({...connection,declaredPermissions:[],grantedPermissions:[]},scoped))).toMatchObject({declaredPermissions:[],grantedPermissions:[]});
 });
 
+it("does not attach a local directory to a remote server when changing transports", () => {
+  const local:McpExtension={name:"sample",transport:"stdio",enabled:false,command:"node",cwd:"C:\\MCP dir",args:[],env:{},endpoint:"",headers:{}};
+  const draft=extToForm(local);
+  expect(formToExt(draft)).toEqual(local);
+  expect(formToExt({...draft, transport:"http"})).not.toHaveProperty("cwd");
+  expect(formToExt({...draft, cwd:"  "})).not.toHaveProperty("cwd");
+});
+
 it('round-trips empty, quoted and whitespace-containing arguments through a single connection draft', () => {
   const args = ["--root", "/Users/Test User", "", `She said "it's done".`, "two\nlines", "C:\\Program Files\\MCP\\", "[literal]"];
   const original: McpExtension = {name:"fixture", transport:"stdio", enabled:false, command:"node", args, env:{}, endpoint:"", headers:{}};

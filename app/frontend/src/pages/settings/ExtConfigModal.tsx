@@ -230,6 +230,14 @@ export default function ExtConfigModal({
                 />
                 {!validArgs && <span className="probe-err" role="alert">{t("settings.extArgsInvalid")}</span>}
               </FieldRow>
+              <FieldRow label={t("settings.extCwd")}>
+                <input
+                  aria-label={t("settings.extCwd")} spellCheck={false}
+                  value={form.cwd}
+                  placeholder={t("settings.extCwdDefault")}
+                  onChange={(e) => patch({ cwd: e.target.value })}
+                />
+              </FieldRow>
               <FieldRow label={t("settings.extEnv")} top>
                 <KvEditor
                   pairs={form.envPairs}

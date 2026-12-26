@@ -680,6 +680,8 @@ export const en: Dict = {
     },
     extCommand: "Command",
     extCommandPh: "npx",
+    extCwd: "Working directory",
+    extCwdDefault: "Default directory",
     extArgs: "Args",
     extArgsHint: "Separate arguments with spaces, or enter a JSON array of strings.",
     extArgsInvalid: "Check the quotes or JSON array.",
