@@ -200,6 +200,9 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
         this.sequence = data.sequence;
         this.queue.push(data.samples);
         this.buffered += this.interpolator?.add(data.samples.length) ?? data.samples.length;
+      } else if (data.type === "sync") {
+        // The offline renderer has no wall clock to wait for port delivery.
+        this.port.postMessage({type: "queued", sequence: this.sequence, frames: this.buffered});
       } else if (data.type === "pause" && this.paused !== data.paused) {
         this.paused = data.paused;
         if (this.paused) {

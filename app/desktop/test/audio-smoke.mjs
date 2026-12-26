@@ -51,15 +51,33 @@ async function playAt(rate) {
       { length: Math.floor(rate / 2) },
       (_, i) => 0.2 * Math.sin((2 * Math.PI * 367 * i) / rate),
     );
+    // An offline graph can finish before a MessagePort callback is dispatched.
+    // Stop at frame zero and wait for proof that this specific PCM was queued.
+    const expected = signal.length;
+    const queued = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Error("PCM queue did not acknowledge input")),
+        5000,
+      );
+      node.port.onmessage = ({ data }) => {
+        if (data.type !== "queued") return;
+        clearTimeout(timer);
+        if (data.sequence !== 1 || data.frames !== expected) {
+          reject(Error("Unexpected PCM sequence or frame count"));
+        } else resolve();
+      };
+      node.onprocessorerror = () => {
+        clearTimeout(timer);
+        reject(Error("Speech processor failed to start"));
+      };
+    });
     node.port.postMessage({ type: "push", sequence: 1, samples: signal }, [
       signal.buffer,
     ]);
-    // The offline renderer can finish a whole second before the worklet's
-    // message task runs. Give both clocks a boundary at frame zero, without
-    // inserting samples or changing the actual player's queue.
+    node.port.postMessage({ type: "sync" });
     const atStart = context.suspend(0);
     const rendering = context.startRendering();
-    await atStart;
+    await Promise.all([atStart, queued]);
     await context.resume();
     const out = (await rendering).getChannelData(0);
     node.disconnect();

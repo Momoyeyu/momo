@@ -24,6 +24,7 @@ function worklet(rate = 24000, source = rate, duplex = false) {
     push: (samples: Float32Array) => send({type: 'push', sequence: ++sequence, samples}),
     pause: (paused: boolean) => send({type: 'pause', paused}),
     clear: () => send({type: 'clear'}),
+    sync: () => send({type: "sync"}),
     reference: (enabled: boolean) => send({type: 'reference',enabled}),
     audible: (enabled: boolean) => send({type: 'audible', enabled}),
     render(size = 128) {
@@ -362,4 +363,15 @@ it.each(["clear", "drain", "pause", "mute"])("forgets pre-roll on %s", state => 
   }
   voice.reference(true);
   expect(voice.messages.filter(x => x.type === "reference")).toHaveLength(0);
+});
+
+it("acknowledges only queued PCM on request, before the first frame", () => {
+  const voice = worklet(48000, 32000, true);
+  voice.push(tone(432, 16001, 32000));
+  expect(voice.messages).toEqual([]);
+  voice.sync();
+  expect(voice.messages).toEqual([{type:"queued", sequence:1, frames:24002}]);
+  voice.clear();
+  voice.sync();
+  expect(voice.messages.at(-1)).toEqual({type:"queued", sequence:1, frames:0});
 });
