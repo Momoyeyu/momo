@@ -10,8 +10,12 @@ from pathlib import Path
 
 
 def force_owned_group_exit():
-    """Only a dedicated Unix process group may be reclaimed by the backend."""
-    if os.name != "nt" and hasattr(os, "killpg") and os.getpgrp() == os.getpid():
+    """Last resort after parent EOF. Never signal a shared process group."""
+    if os.name == "nt":
+        # The Electron owner is gone and can no longer run its tree cleanup.
+        # Exit only this backend. Its E5 child receives EOF on the private pipe.
+        os._exit(1)
+    elif hasattr(os, "killpg") and os.getpgrp() == os.getpid():
         os.killpg(os.getpid(), signal.SIGKILL)
 
 
@@ -46,8 +50,7 @@ def main():
     from app.adapters.desktop import serve
     from app.adapters.queries import native_operations
 
-    # Parent death must also reclaim blocked native threads. The fallback only
-    # targets the dedicated group created by PythonWorker.
+    # Give cooperative shutdown a chance to flush the profile after parent EOF.
     retired = threading.Event()
 
     def disconnected():

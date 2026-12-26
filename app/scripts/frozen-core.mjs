@@ -120,24 +120,59 @@ async function verify() {
   console.error(
     "PASS isolated worker, native settings and multi-frame multipart validation",
   );
+  if (process.platform === "win32") {
+    const activities = await (await request("extensions/activities")).json();
+    for (const name of ["computer", "browser", "minecraft"]) {
+      assert.equal(activities.supported[name], false);
+      assert.equal(activities.enabled[name], false);
+    }
+    assert.ok(!activities.gameWindow);
+    assert.equal(
+      (await (await request("computer/access")).json()).available,
+      false,
+    );
+    console.error("PASS Windows native desktop capabilities stay unavailable");
+  }
   if (mode === "--transport-only") return;
 
   const content = "我们喜欢在夜晚一起看星星";
-  await request("memories", {
+  const headers = { "content-type": "application/json" };
+  const created = await request("memories", {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ content }),
+    headers,
+    body: JSON.stringify({ content, pinned: true }),
   });
-  assert.equal((await (await request("memories")).json())[0].content, content);
-  let status;
-  for (let retry = 0; retry < 120; retry++) {
-    status = await (await request("resources/status")).json();
-    if (status.index.indexed === 1 || status.index.state === "degraded") break;
-    await delay(500);
-  }
-  assert.equal(status.embedding.state, "loaded");
-  assert.equal(status.index.indexed, 1);
-  console.error("PASS frozen E5 inference and sqlite-vec index");
+  const { id } = await created.json();
+  const checkIndex = async (expected) => {
+    let status;
+    for (let retry = 0; retry < 120; retry++) {
+      status = await (await request("resources/status")).json();
+      if (["ready", "degraded"].includes(status.index.state)) break;
+      await delay(500);
+    }
+    assert.equal(status.embedding.state, "loaded");
+    assert.equal(status.index.state, "ready");
+    assert.equal(status.index.total, expected);
+    assert.equal(status.index.indexed, expected);
+  };
+  const memory = async () => (await request("memories")).json();
+  assert.equal((await memory())[0].content, content);
+  await checkIndex(1);
+  const revised = "夜空を見よう — Friday at 8 点";
+  await request("memories/" + id, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ content: revised }),
+  });
+  await checkIndex(1);
+  const [row] = await memory();
+  assert.equal(row.id, id);
+  assert.equal(row.content, revised);
+  assert.equal(row.pinned, true);
+  await request("memories/" + id, { method: "DELETE" });
+  assert.deepEqual(await memory(), []);
+  await checkIndex(0);
+  console.error("PASS frozen E5 inference, sqlite-vec reindex and deletion");
   await new Promise((resolve, reject) => {
     const mic = transport.microphone(
       (raw) => {

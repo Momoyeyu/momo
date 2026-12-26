@@ -250,3 +250,24 @@ def test_warm_deadline_replaces_a_cold_deadline_and_does_not_kill_a_replacement(
     assert run_embedding("3").index(1) == 3
     assert len(calls) == 2 and calls[1][0].poll() is None
     assert embed._worker._monitor is guard
+
+
+def test_frozen_inference_child_keeps_runtime_paths_and_omits_desktop_secrets(monkeypatch, tmp_path):
+    model = tmp_path / '模型 日本語'
+    model.mkdir()
+    monkeypatch.setattr(embed.sys, 'frozen', True, raising=False)
+    monkeypatch.setenv('SystemRoot', r'C:\Windows')
+    monkeypatch.setenv('_PYI_APPLICATION_HOME_DIR', str(tmp_path))
+    monkeypatch.setenv('MOMO_DESKTOP_TOKEN', 'secret')
+    monkeypatch.setenv('MOMO_DATA_DIR', 'private')
+    monkeypatch.setattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000, raising=False)
+    monkeypatch.setattr(subprocess, 'Popen', lambda command, **options: (command, options))
+
+    command, options = embed._launch(model)
+    assert command == [sys.executable, '--embed-stdio']
+    assert options['creationflags'] == 0x08000000 and options['close_fds']
+    env = {k.upper(): v for k, v in options['env'].items()}
+    assert env['SYSTEMROOT'] == r'C:\Windows'
+    assert env['_PYI_APPLICATION_HOME_DIR'] == str(tmp_path)
+    assert env['MOMO_E5_DIR'] == str(model.resolve())
+    assert 'MOMO_DESKTOP_TOKEN' not in env and 'MOMO_DATA_DIR' not in env

@@ -1,5 +1,26 @@
 # Windows 桌面验证
 
+## 冻结包复验
+
+在 Windows x64 构建机上，从同一提交的 `app` 目录执行。使用构建后端的原生 Python 环境和 Node 24，路径指向解压后的 `momo.exe` 同级 `resources`。检查只使用临时合成资料，不读取玩家存档。
+
+```powershell
+$resources = (Resolve-Path '.\out\momo-win32-x64\resources').Path
+.\backend\.venv\Scripts\python.exe scripts\audit-windows.py $resources --installed
+.\backend\.venv\Scripts\python.exe scripts\smoke-frozen.py $resources
+```
+
+| 检查 | 通过条件 |
+| --- | --- |
+| 依赖 | PE 导入和延迟导入完整，VC 运行库校验通过，后台实际加载包内 ONNX Runtime |
+| 记忆 | 在含空格与中文的目录新增置顶记忆，E5 和 sqlite-vec 就绪。中日英混合文本编辑后 ID 与置顶不变，索引重新匹配。删除后记忆和索引均归零 |
+| 平台 | 设置报告电脑、浏览器和 Minecraft 原生集成不可用，未暴露授权入口。旧配置也不能重新启用 |
+| 语音与退出 | 静音帧正常结束。关闭应用通信后驱动在 18 秒内退出，同目录再次启动不被旧进程占用 |
+
+正常退出先请求后台关闭并等待实际退出。默认 9 秒未响应时，桌面进程只对当前持有的后端 PID 调用系统目录里的 `taskkill.exe /PID … /T /F`。回收命令启动失败或超时（2 秒）时只终止该子进程。父进程意外断开时，后端留出 9 秒自行清理，再退出自身。原生复验需另外检查本次启动的后端与 `--embed-stdio` 子进程是否均退出，不按进程名清理。
+
+`smoke-frozen.py` 覆盖索引生命周期。排序、隐藏受众、撤销和编辑的断言分别在 `backend/tests/test_memory_recall.py` 和 `backend/tests/test_local_embedding.py` 中，不能由冻结包启动成功推断。
+
 ## v0.3.0
 
 当前 Electron x64 包在 `ssh laptop` 的原生 Windows 环境构建；WSL 只用于传输与编排，不将 Linux Python/Node 混入发行包。发行形式是完整目录的 ZIP，解压后运行 `momo.exe`，没有安装器和自动卸载器。
