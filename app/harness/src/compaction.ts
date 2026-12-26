@@ -195,9 +195,18 @@ export class ActiveCompaction {
             return [{id:sourceEntry.id, saved, reduction}];
           })
           .sort((a,b) => b.saved - a.saved);
+        // The newest batch is the evidence for the next decision. Even a
+        // version growing from 9 to 10 would otherwise displace a live status
+        // ahead of every older read. Keep the whole batch when older results
+        // can cover the deficit. Fall back to largest-first for oversized data.
+        const boundary = projection.findLastIndex(row =>
+          row.sourceEntry.message?.role === "assistant" || row.sourceEntry.message?.role === "user");
+        const recent = new Set(projection.slice(boundary + 1).map(row => row.sourceEntry.id));
+        const older = candidates.filter(row => !recent.has(row.id));
+        const enough = older.reduce((sum, row) => sum + row.reduction, 0) >= metric.tokens - hard;
         const changes: string[] = [];
         let remaining = metric.tokens;
-        for (const row of candidates) {
+        for (const row of enough ? older : candidates) {
           changes.push(row.id);
           remaining -= row.reduction;
           if (remaining <= hard) break;
