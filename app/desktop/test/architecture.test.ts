@@ -183,7 +183,7 @@ test("renderer excludes source maps, fixtures, legacy models and web-only mixes"
   }
 });
 
-test("desktop grants only event subscription to the main local window", () => {
+test("desktop limits events and title bar gestures to the main local window", () => {
   const config = JSON.parse(
     readFileSync(
       new URL("../../src-tauri/tauri.conf.json", import.meta.url),
@@ -194,11 +194,19 @@ test("desktop grants only event subscription to the main local window", () => {
   const { csp, capabilities } = config.app.security;
   assert.doesNotMatch(csp, /127\.0\.0\.1|https?:\/\/\*|unsafe-eval/);
   assert.match(csp, /frame-src 'none'/);
-  assert.equal(capabilities.length, 1);
-  assert.deepEqual(capabilities[0].windows, ["main"]);
-  assert.equal(capabilities[0].remote, undefined);
-  assert.deepEqual(capabilities[0].permissions, [
-    "core:event:allow-listen",
-    "core:event:allow-unlisten",
+  assert.deepEqual(capabilities, [
+    {
+      identifier: "main-events",
+      windows: ["main"],
+      permissions: ["core:event:allow-listen", "core:event:allow-unlisten"],
+    },
+    {
+      identifier: "main-titlebar",
+      windows: ["main"],
+      permissions: [
+        "core:window:allow-start-dragging",
+        "core:window:allow-internal-toggle-maximize",
+      ],
+    },
   ]);
 });

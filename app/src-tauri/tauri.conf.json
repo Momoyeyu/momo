@@ -20,6 +20,14 @@
             "core:event:allow-listen",
             "core:event:allow-unlisten"
           ]
+        },
+        {
+          "identifier": "main-titlebar",
+          "windows": ["main"],
+          "permissions": [
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize"
+          ]
         }
       ]
     }

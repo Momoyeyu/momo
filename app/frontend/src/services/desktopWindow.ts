@@ -28,6 +28,7 @@ export interface DesktopWindowBridge {
  setPermissionGuideGranted?(granted:boolean):Promise<void>;
  setGameOverlay?(enabled:boolean):Promise<void>;
  setPetPanel?(open:boolean):Promise<DesktopWindowState>;
+ finishTitleDrag?(dx:number,dy:number):Promise<void>;
  dragPetWindow?(phase:"start"|"move"|"end",point?:{x:number;y:number}):Promise<void>;
  setPetHitRegions?(regions:{x:number;y:number;width:number;height:number}[]):Promise<void>;
  getWindowState():Promise<DesktopWindowState>;
