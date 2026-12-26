@@ -1,4 +1,4 @@
-/** Build the private MCP client used by the staged Electron plugin host. */
+/** Build the private MCP client used by the staged Node plugin host. */
 import { build } from 'esbuild';
 import { isBuiltin } from 'node:module';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';

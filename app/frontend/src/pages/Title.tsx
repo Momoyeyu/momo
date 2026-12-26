@@ -37,7 +37,7 @@ export default function Title({active}: {active:boolean}) {
     if (action === "settings") return navigate("settings");
     if (!quit) return;
 
-    // Commit edits still in the autosave queue before Electron stops the runtime.
+    // Commit edits still in the autosave queue before the desktop host stops the runtime.
     closing.current = true;
     setExit("closing");
     let resume: (() => void) | undefined;

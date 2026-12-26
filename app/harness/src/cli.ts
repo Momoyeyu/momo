@@ -6,7 +6,7 @@ import { AgentSession } from "./session.ts";
 
 export { AgentSession };
 
-/** One scoped, cancellable endpoint shared by the Electron core and the stdio CLI. */
+/** One scoped, cancellable endpoint shared by the desktop and standalone stdio clients. */
 export function createPiEndpoint(write: (frame: object) => void) {
   const runs = new Map();
   let nextId = 0;

@@ -1435,7 +1435,7 @@ def test_point_rejects_mixed_fields(named_window, extra):
 @pytest.mark.parametrize("protocol", ["2.3", "2.4"])
 def test_stream_disconnect_stops_native_input_without_waiting_for_caption_or_http_interrupt(
         local, monkeypatch, protocol):
-    """A cancel over the Electron pipe must be enough, even before sentence one."""
+    """A cancel over the private desktop pipe must be enough, even before sentence one."""
     import asyncio
     from app.api import chat
     from app.services import delivery_ledger

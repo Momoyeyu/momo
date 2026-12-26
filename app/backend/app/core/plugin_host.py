@@ -1,4 +1,4 @@
-"""One authenticated plugin session over Electron IPC or standalone stdio."""
+"""One authenticated plugin session over the private runtime channel or standalone stdio."""
 
 from __future__ import annotations
 

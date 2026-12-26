@@ -62,7 +62,7 @@ class ApplicationQueue:
 
 
 class WebQueue:
-    """The standalone web service has no Electron utility process."""
+    """The standalone web service maintains its queue locally."""
 
     def __init__(self):
         self._sequence = count(1)

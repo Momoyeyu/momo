@@ -1,7 +1,6 @@
 import { createInterface } from 'node:readline';
 import { createHostEndpoint } from './core/endpoint.mjs';
 import { parseFrame, reject } from './core/host-protocol.mjs';
-import { bindPluginPort } from './core/utility.mjs';
 
 function stdioHost() {
   const send = message => process.stdout.write(JSON.stringify(message) + '\n');
@@ -27,26 +26,12 @@ function stdioHost() {
   };
 }
 
-function utilityHost(parent) {
-  let closePort;
-  parent.on('message', ({ data, ports }) => {
-    if (data?.type === 'stop') {
-      void shutdown();
-    } else if (data?.type === 'bind' && !closePort && !closing && ports.length === 1) {
-      closePort = bindPluginPort(ports[0]);
-    }
-  });
-  return () => closePort?.();
-}
-
-const parent = process.type === 'utility' && process.parentPort;
-const close = parent ? utilityHost(parent) : stdioHost();
+const close = stdioHost();
 let closing = false;
 async function shutdown(code = 0) {
   if (closing) return;
   closing = true;
   await close();
-  if (parent) process.exit(code);
   process.exitCode = code;
 }
 process.on('SIGTERM', () => { void shutdown(); });

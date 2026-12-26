@@ -12,7 +12,7 @@ from pathlib import Path
 def force_owned_group_exit():
     """Last resort after parent EOF. Never signal a shared process group."""
     if os.name == "nt":
-        # The Electron owner is gone and can no longer run its tree cleanup.
+        # The desktop owner is gone and can no longer run its tree cleanup.
         # Exit only this backend. Its E5 child receives EOF on the private pipe.
         os._exit(1)
     elif hasattr(os, "killpg") and os.getpgrp() == os.getpid():

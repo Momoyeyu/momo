@@ -73,7 +73,7 @@ class CoreResources(unittest.TestCase):
                 self.assertIn((qq.ROOT / 'plugin-host/src/qq-resources.mjs').as_uri(), command)
             self.assertEqual((qq.ROOT / 'resources/qq/resources/worker.cjs').read_text(), 'isolated')
 
-    def test_prepare_stages_entrypoints_without_a_second_node_executable(self):
+    def test_preparing_javascript_keeps_runtime_binaries_separate(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             harness = root / "harness/dist"
@@ -85,7 +85,7 @@ class CoreResources(unittest.TestCase):
                 prepare.main()
                 self.assertEqual(build.call_count, 4)
             self.assertTrue((root / "resources/plugin-host/src/core/endpoint.mjs").is_file())
-            self.assertTrue((root / "resources/plugin-host/src/core/utility.mjs").is_file())
+            self.assertTrue((root / "resources/plugin-host/src/core/host-protocol.mjs").is_file())
             self.assertTrue((root / "resources/harness/cli.mjs").is_file())
             self.assertFalse((root / "resources/node").exists())
 

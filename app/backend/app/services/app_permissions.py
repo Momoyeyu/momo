@@ -77,7 +77,7 @@ class DesktopPermissionError(ValueError):
 
 
 def web_preview():
-    # The authenticated Vite proxy and Electron both use a local bearer token.
+    # The authenticated Vite proxy and the desktop worker both use a local bearer token.
     return bool(os.environ.get('MOMO_WEB_ORIGIN')) and not getattr(sys, 'frozen', False)
 
 
