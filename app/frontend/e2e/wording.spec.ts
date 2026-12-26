@@ -8,12 +8,12 @@ import {ja} from '../src/i18n/ja';
 
 const dictionaries = {zh, en, ja};
 
-async function localizedTitle(page: Page, request: APIRequestContext, lang: string, mod: 'Minecraft' | 'QQ') {
+async function localizedTitle(page: Page, request: APIRequestContext, lang: string, mod?: 'Minecraft' | 'QQ') {
   const state = await (await request.get('/api/state')).json();
   Object.assign(state.settings.general, {lang, chatLang:'auto'});
   await page.route('**/api/state', route => route.fulfill({json:state}));
   await page.route('**/api/intro', route => route.fulfill({json:{phase:'completed',configurationValid:true}}));
-  await mockEnabledMod(page,mod);
+  if (mod) await mockEnabledMod(page,mod);
   await page.goto('/#/title');
   await expect(page.locator('#startup')).toHaveCount(0,{timeout:30_000});
 }
@@ -43,6 +43,34 @@ for (const [lang, words] of Object.entries(dictionaries)) {
         return range.getClientRects().length!==1 || node.scrollWidth>node.clientWidth+1;
       }).map(node=>node.textContent));
       expect(broken).toEqual([]);
+    }
+  });
+
+  test(`quotation marks follow the interface language in ${lang}`, async ({page,request}) => {
+    await localizedTitle(page, request, lang);
+    // Adjacent CJK punctuation can be kerned to half its nominal advance.
+    // Measure each mark alone and leave the renderer in its original state.
+    const widths = await page.locator('#root').evaluate(async root => {
+      const sample = document.createElement('span');
+      sample.style.cssText = 'position:fixed;visibility:hidden;font-size:100px;letter-spacing:0;white-space:pre';
+      root.append(sample);
+      try {
+        const style = getComputedStyle(sample);
+        const marks = '‘’“”';
+        await document.fonts.load(style.font, marks);
+        return [...marks].map(mark => {
+          sample.textContent = mark;
+          return sample.getBoundingClientRect().width / parseFloat(style.fontSize);
+        });
+      } finally {
+        sample.remove();
+      }
+    });
+    expect(Math.min(...widths)).toBeGreaterThan(0);
+    if (lang === 'zh') expect(Math.min(...widths)).toBeGreaterThan(0.8);
+    else {
+      expect(widths[1]).toBeLessThan(0.45);
+      expect(Math.max(...widths)).toBeLessThan(0.65);
     }
   });
 

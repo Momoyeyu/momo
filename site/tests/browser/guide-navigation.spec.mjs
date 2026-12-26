@@ -207,6 +207,28 @@ test('mobile: the upgrade steps stay in view when switching languages from an ol
   }
 })
 
+test('desktop: apostrophes use the local font metrics in each language', async ({ page }) => {
+  for (const code of ['zh', 'en', 'ja']) {
+    await page.goto(guidePath('data', code))
+    const em = await page.locator('article').evaluate(async article => {
+      const sample = document.createElement('span')
+      sample.textContent = '’'
+      sample.style.cssText = 'position:fixed;visibility:hidden;font-size:100px;letter-spacing:0'
+      article.append(sample)
+      try {
+        const style = getComputedStyle(sample)
+        await document.fonts.load(style.font, sample.textContent)
+        return sample.getBoundingClientRect().width / parseFloat(style.fontSize)
+      } finally {
+        sample.remove()
+      }
+    })
+    expect(em).toBeGreaterThan(0)
+    if (code === 'zh') expect(em).toBeGreaterThan(0.8)
+    else expect(em).toBeLessThan(0.45)
+  }
+})
+
 test('mobile: all translated articles fit a narrow phone, including setup and troubleshooting', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 })
   for (const code of Object.keys(headings)) {
