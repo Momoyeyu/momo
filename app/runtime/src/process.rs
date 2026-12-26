@@ -224,3 +224,34 @@ impl Job {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_hung_child_is_reaped_before_the_owner_returns() {
+        const FLAG: &str = "MOMO_TEST_HUNG_CHILD";
+        if std::env::var_os(FLAG).is_some() {
+            // Spawn only this test, without a shell or external service.
+            std::thread::sleep(Duration::from_secs(15));
+            return;
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "process::tests::a_hung_child_is_reaped_before_the_owner_returns",
+            ])
+            .env(FLAG, "1");
+        let mut process = Owned::launch(command).unwrap();
+        let graceful = timeout(
+            Duration::from_secs(4),
+            process.retire(Duration::from_millis(120)),
+        )
+        .await
+        .unwrap();
+        assert!(!graceful);
+        assert!(process.child.id().is_none());
+    }
+}

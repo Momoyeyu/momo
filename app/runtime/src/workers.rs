@@ -256,6 +256,96 @@ async fn run_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn channel(
+        workers: &mut Workers,
+        name: &str,
+        generation: u64,
+        plugin: bool,
+        probe: bool,
+    ) -> mpsc::Receiver<Vec<u8>> {
+        let (send, recv) = mpsc::channel(1);
+        workers.channels.insert(
+            name.into(),
+            Channel {
+                generation,
+                plugin,
+                probe,
+                send,
+            },
+        );
+        recv
+    }
+
+    #[tokio::test]
+    async fn reused_ids_and_probe_events_cannot_deliver_to_another_session() {
+        let mut workers = Workers::new();
+        let pi = "a".repeat(32);
+        let probe = "b".repeat(32);
+        let _pi_rx = channel(&mut workers, &pi, 2, false, false);
+        let _probe_rx = channel(&mut workers, &probe, 3, true, true);
+        let done = json!({"type":"completed","text":"current"});
+        for (name, generation, value) in [
+            (&pi, 1, Some(json!({"type":"completed","text":"stale"}))),
+            (&pi, 1, None),
+            (&probe, 3, Some(json!({"v":1,"event":"inbox","data":{}}))),
+            (&pi, 2, Some(done.clone())),
+            (&probe, 3, None),
+        ] {
+            workers
+                .sender
+                .try_send(Packet {
+                    channel: name.clone(),
+                    generation,
+                    value,
+                })
+                .unwrap();
+        }
+        let next = tokio::time::timeout(Duration::from_secs(1), async {
+            (workers.next().await, workers.next().await)
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            next,
+            (reply("pi", &pi, Some(done)), reply("plugin", &probe, None))
+        );
+        assert!(workers.channels.contains_key(&pi));
+        assert!(!workers.channels.contains_key(&probe));
+    }
+
+    #[test]
+    fn probe_permissions_cannot_be_promoted_and_queue_failure_is_local() {
+        let mut workers = Workers::new();
+        let pi = "a".repeat(32);
+        let probe = "b".repeat(32);
+        let mut pi_rx = channel(&mut workers, &pi, 2, false, false);
+        let mut probe_rx = channel(&mut workers, &probe, 3, true, true);
+        let paths = Resources {
+            root: Default::default(),
+            data: Default::default(),
+        };
+        let mut message = json!({"type":"worker","channel":probe,"worker":"plugin","op":"open"});
+        assert!(workers.handle(&paths, &message).is_none());
+        message["op"] = "send".into();
+        message["packet"] = json!({"method":"plugins.callTool","id":"one","params":{}});
+        let denied = workers.handle(&paths, &message).unwrap();
+        assert_eq!(denied.header["packet"]["error"]["code"], "FORBIDDEN");
+        assert!(probe_rx.try_recv().is_err());
+        message["channel"] = pi.clone().into();
+        assert!(workers.handle(&paths, &message).is_none());
+        assert!(pi_rx.try_recv().is_err());
+        message["channel"] = probe.clone().into();
+        message["packet"]["method"] = "heartbeat".into();
+        assert!(workers.handle(&paths, &message).is_none());
+        assert_eq!(
+            workers.handle(&paths, &message),
+            Some(reply("plugin", &probe, None))
+        );
+        assert!(!workers.channels.contains_key(&probe));
+        assert!(workers.channels.contains_key(&pi));
+    }
+
     #[test]
     fn probing_never_grants_tool_execution_or_native_login() {
         let mut frame = json!({"method":"hello","params":{}});

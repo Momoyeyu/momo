@@ -162,6 +162,21 @@ let instance, page;
 try {
   instance = await connectPackaged(executable, profile);
   page = instance.page;
+  // Inspect the native API before replacing any media tracks. Never request
+  // access to a physical input device from the automation build.
+  const capture = await page.execute(() => ({
+    secure: window.isSecureContext,
+    microphone: typeof navigator.mediaDevices?.getUserMedia,
+    worklet: typeof window.AudioWorkletNode,
+  }));
+  assert.deepEqual(capture, {
+    secure: true,
+    microphone: "function",
+    worklet: "function",
+  });
+  console.log(
+    "PASS native capture APIs available without opening the microphone",
+  );
   const assets = await page.execute(renderAssets);
   assert.ok(
     assets.music >= 12 && assets.effects >= 38,
