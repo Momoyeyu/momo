@@ -25,7 +25,9 @@ if args.installed:
 files = [path for path in root.rglob('*') if path.suffix.lower() in {'.dll', '.pyd', '.exe'}]
 names = {path.name.lower() for path in files}
 system = Path(os.environ['SystemRoot']) / 'System32'
-system_names = set('''advapi32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32
+# PyAV's avdevice imports the Windows Video for Windows capture library.
+# Accept only the named system DLL when it is present on the machine.
+system_names = set('''advapi32 avicap32 bcrypt bcryptprimitives cabinet cfgmgr32 combase comctl32 comdlg32
 crypt32 cryptbase cryptsp d2d1 d3d11 d3d12 d3dcompiler_47 dcomp dbghelp dnsapi dwrite dwmapi dxgi
 gdi32 imm32 iphlpapi kernel32 msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32 oleaut32
 opengl32 pdh powrprof propsys psapi rasapi32 rpcrt4 secur32 setupapi shell32 shlwapi user32 userenv
