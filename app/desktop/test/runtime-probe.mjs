@@ -64,8 +64,17 @@ export async function request(page, route, init = {}) {
           off();
           if (reply.type !== "response")
             reject(Error("Operation rejected: " + packet.command));
-          else
-            new Blob(parts).text().then((text) => resolve({ ...start, text }));
+          else {
+            const merged = new Uint8Array(
+              parts.reduce((size, part) => size + part.length, 0),
+            );
+            let offset = 0;
+            for (const part of parts) {
+              merged.set(part, offset);
+              offset += part.length;
+            }
+            resolve({ ...start, base64: merged.toBase64() });
+          }
         });
         if (body && body.length > 262144)
           bridge.postRuntime({ ...packet, upload: true });
@@ -74,7 +83,8 @@ export async function request(page, route, init = {}) {
     },
     { packet, bytes },
   );
-  return new Response(value.text || null, {
+  const body = Buffer.from(value.base64, "base64");
+  return new Response(body.length ? body : null, {
     status: value.status,
     headers: value.headers,
   });

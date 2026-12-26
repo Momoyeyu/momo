@@ -236,6 +236,82 @@ def test_owner_only_matches_the_group_speaker_but_never_gives_a_group_private_au
     assert [msg["messageId"] for msg in visible["messages"]]==["12"]
 
 
+@pytest.mark.parametrize("scope", [
+    {}, {"ownerOnly": False}, {"allowlistEnabled": None},
+    {"ownerOnly": False, "allowlistEnabled": 0},
+    {"ownerOnly": None, "allowlistEnabled": False},
+])
+def test_migration_never_turns_an_ambiguous_scope_into_everyone(scope):
+    store = SocialAccounts()
+    original = store._default("qq")
+    del original["ownerOnly"], original["allowlistEnabled"]
+    original.update(scope, enabled=True, expectedSelfId="10001", ownerPeerId="33333",
+                    allowlist=[{"peerId": "44444", "label": "keep"}])
+    store._write({"qq": original})
+    before = store._path().read_bytes()
+
+    assert store.authorize_event(event()) is None
+    restored = store.get("qq")
+    assert not restored["enabled"] and restored["ownerOnly"]
+    assert restored["allowlist"] == original["allowlist"]
+    assert store._path().read_bytes() == before
+    assert store.host_configs() == []
+    assert store.native_restore_binding() is None
+
+
+@pytest.mark.parametrize("grants", [None, [], {"groups": "false", "proactive": "false", "friendRequests": 1}])
+def test_invalid_saved_grants_never_enable_optional_qq_tools(grants):
+    store = SocialAccounts()
+    configured(store, groupAllowlist=[{"peerId": "30003"}])
+    data = store._read()
+    data["qq"]["permissions"] = grants
+    store._write(data)
+
+    saved = store.get("qq")
+    assert saved["permissions"]["receive"]
+    assert not any(saved["permissions"][name] for name in ("groups", "proactive", "friendRequests"))
+    group = event(conversationKind="group", peerId="group:30003", groupId="30003", mentionedSelf=True)
+    assert store.authorize_event(group) is None
+
+
+@pytest.mark.parametrize("broken", [None, [None], [{}], [{"peerId": []}]])
+def test_invalid_saved_allowlist_does_not_open_scope_or_break_settings(broken):
+    store = SocialAccounts()
+    configured(store, allowlistEnabled=True)
+    data = store._read()
+    data["qq"].update(allowlist=broken, groupAllowlist=broken)
+    store._write(data)
+    before = store._path().read_bytes()
+
+    assert store.authorize_event(event()) is None
+    assert store.get("qq")["allowlistEnabled"] is True
+    assert store.get("qq")["allowlist"] == []
+    assert store.get("qq")["groupAllowlist"] == []
+    assert store._path().read_bytes() == before
+    assert store.put("qq", {"allowlist": [{"peerId": "20002"}]})["allowlistEnabled"]
+    assert store.authorize_event(event()) is not None
+
+
+@pytest.mark.parametrize("changes", [
+    {"enabled": "false"}, {"quarantined": None},
+    {"proactivePolicy": {"quietStart": []}}, {"proactivePolicy": None},
+])
+def test_invalid_saved_login_or_rate_limit_cannot_authorize_outbound_activity(changes):
+    store = SocialAccounts()
+    configured(store, permissions={"proactive": True}, proactivePolicy={"recipientIds": ["20002"]})
+    data = store._read()
+    data["qq"].update(changes)
+    store._write(data)
+    saved = store.get("qq")
+    if "proactivePolicy" in changes:
+        assert saved["enabled"] and not saved["permissions"]["proactive"]
+    else:
+        assert not store.host_configs()
+        assert store.native_restore_binding() is None
+    with pytest.raises(SocialError):
+        store.authorize_action("private.send", {"peerId": "20002", "text": "test"}, local_owner=True)
+
+
 def test_existing_scopes_survive_upgrade_and_identical_saves_do_not_revoke_turns():
     store = SocialAccounts()
     for enabled in (True, False):

@@ -171,20 +171,56 @@ impl Owned {
     }
 
     pub async fn retire(&mut self, grace: Duration) -> bool {
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id().filter(|&pid| pid > 1) {
+            // Waiting normally would release the leader's PID before we could
+            // reap helpers left behind by an MCP launcher or a crashed worker.
+            drop(self.child.stdin.take());
+            let exited = timeout(grace, group_leader_exited(pid)).await;
+            if !matches!(exited, Ok(Err(_))) {
+                // SAFETY: process_group(0) created this launch's group. WNOWAIT
+                // keeps its leader reserved through the last group signal.
+                unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+                let status = timeout(Duration::from_secs(2), self.child.wait()).await;
+                return exited.is_ok() && matches!(status, Ok(Ok(s)) if s.success());
+            }
+            // If waitid couldn't establish ownership, never signal a group.
+        }
         if let Ok(Ok(status)) = timeout(grace, self.child.wait()).await {
             return status.success();
-        }
-        #[cfg(unix)]
-        if let Some(pid) = self.child.id() {
-            // The child owns its group, and remains unreaped until wait below.
-            // SAFETY: only this launch's group is targeted.
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-            }
         }
         let _ = self.child.start_kill();
         let _ = timeout(Duration::from_secs(2), self.child.wait()).await;
         false
+    }
+}
+
+#[cfg(unix)]
+async fn group_leader_exited(pid: u32) -> std::io::Result<()> {
+    loop {
+        // Poll only during the bounded drain. A blocking waitid could keep a
+        // thread alive after cancellation. Zero si_pid means no exit yet.
+        // SAFETY: waitid writes to an initialized, exclusively owned siginfo.
+        let (result, reported) = unsafe {
+            let mut info = std::mem::zeroed::<libc::siginfo_t>();
+            let result = libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+            );
+            (result, info.si_pid())
+        };
+        if result == 0 && reported == pid as libc::pid_t {
+            return Ok(());
+        }
+        if result < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -228,6 +264,33 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exiting_leader_retires_only_its_own_helpers() {
+        use tokio::io::AsyncReadExt;
+
+        // A stdio tool launcher can exit while its helper still holds a pipe.
+        // EOF proves the helper exited without looking up or killing a saved PID.
+        let mut neighbor = Owned::launch(Command::new("/bin/cat")).unwrap();
+        for status in [0, 1] {
+            let mut command = Command::new("/bin/sh");
+            command
+                .arg("-c")
+                .arg(format!("sleep 10 & echo started; exit {status}"));
+            let mut process = Owned::launch(command).unwrap();
+            let mut pipe = process.child.stdout.take().unwrap();
+            assert_eq!(process.retire(Duration::from_secs(3)).await, status == 0);
+            let mut output = String::new();
+            timeout(Duration::from_secs(2), pipe.read_to_string(&mut output))
+                .await
+                .expect("a helper survived the launcher")
+                .unwrap();
+            assert_eq!(output.trim(), "started");
+            assert!(neighbor.child.try_wait().unwrap().is_none());
+        }
+        assert!(neighbor.retire(Duration::from_secs(3)).await);
+    }
 
     #[tokio::test]
     async fn a_hung_child_is_reaped_before_the_owner_returns() {

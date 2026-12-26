@@ -52,6 +52,7 @@ class Channel:
         self._packets = deque()
         self._bytes = 0
         self.closed = False
+        self._retired = False
 
     def _write(self, op: str, **fields):
         self._send({"type": "worker", "worker": self.worker, "channel": self.id, "op": op, **fields})
@@ -84,10 +85,17 @@ class Channel:
                 self._bytes -= size
             yield packet, size
 
-    def _finish(self):
+    def _finish(self, *, retired=False):
         with self._condition:
             self.closed = True
+            self._retired |= retired
             self._condition.notify_all()
+
+    def wait_for_exit(self, timeout: float) -> bool:
+        """Local teardown and bridge loss are not proof of a worker exit."""
+        with self._condition:
+            self._condition.wait_for(lambda: self.closed, timeout)
+            return self._retired
 
     def close(self):
         with _lock:
@@ -138,7 +146,7 @@ def receive(frame: dict, *, wire_size: int | None = None):
             return
         if frame.get("op") == "closed":
             _channels.pop(channel_id)
-            channel._finish()
+            channel._finish(retired=True)
             return
     packet = frame.get("packet")
     if frame.get("op") == "packet" and isinstance(packet, dict):
