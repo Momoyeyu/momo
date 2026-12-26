@@ -75,8 +75,8 @@ function preparedTransport(invocation) {
 /** Owns one QQ engine independently of channel policy and message adapters. */
 export class QQRuntimeManager {
   #createTransport; #prepareInvocation; #forgetSession; #onState; #onDiagnostic; #now;
-  #requestTimeout; #stopTimeout; #phaseTimeout; #maxFrameBytes;
-  #child = null; #starting = null; #stopping = null; #forgetting = false;
+  #requestTimeout; #prepareTimeout; #stopTimeout; #phaseTimeout; #maxFrameBytes;
+  #child = null; #starting = null; #preparation = null; #stopping = null; #forgetting = false;
   #state = 'idle'; #error = null; #attempt = null; #expectedSelfId = null; #actualSelfId = null; #qr = null; #qrTimer = null;
   #pending = new Map(); #generation = 0; #loginRevision = 0; #unquiescent = false; #cancelStart = false;
   #killTree = null; #treeStopped = null; #parentExited = false;
@@ -87,12 +87,13 @@ export class QQRuntimeManager {
   #requireFreshLogin = false;
   #loginIntent = null; #retryTimer = null; #intentTimer = null; #retryDelay; #loginIntentTimeout;
 
-  constructor({ createTransport, prepareInvocation, forgetSession, onState = () => {}, onDiagnostic = () => {}, now = Date.now, requestTimeoutMs = 10000, stopTimeoutMs = 1000, phaseTimeoutMs = 30000, maxFrameBytes = 16 * 1024 * 1024, autoRetryDelayMs = 1000, loginIntentTimeoutMs = 300000 } = {}) {
+  constructor({ createTransport, prepareInvocation, forgetSession, onState = () => {}, onDiagnostic = () => {}, now = Date.now, requestTimeoutMs = 10000, prepareTimeoutMs = requestTimeoutMs, stopTimeoutMs = 1000, phaseTimeoutMs = 30000, maxFrameBytes = 16 * 1024 * 1024, autoRetryDelayMs = 1000, loginIntentTimeoutMs = 300000 } = {}) {
     this.#createTransport = createTransport;
     this.#prepareInvocation = prepareInvocation;
     this.#forgetSession = forgetSession;
     this.#onState = onState; this.#onDiagnostic = onDiagnostic; this.#now = now;
     this.#requestTimeout = Math.max(10, Math.min(Number(requestTimeoutMs) || 10000, 30000));
+    this.#prepareTimeout = Math.max(this.#requestTimeout, Math.min(Number(prepareTimeoutMs) || 0, 30000));
     this.#stopTimeout = Math.max(10, Math.min(Number(stopTimeoutMs) || 1000, 5000));
     this.#phaseTimeout = Math.max(10, Math.min(Number(phaseTimeoutMs) || 30000, 90000));
     this.#maxFrameBytes = Math.max(1024, Math.min(Number(maxFrameBytes) || 16 * 1024 * 1024, 16 * 1024 * 1024));
@@ -102,9 +103,18 @@ export class QQRuntimeManager {
 
   status({ authenticatedDetail = false, restoreDetail = false } = {}) {
     this.#expireQR();
+    this.#recheckLateExit();
     const state = { provider: 'qq', status: this.#state, running: this.#child !== null, connected: this.#state === 'connected', actualSelfId: this.#actualSelfId, attemptId: this.#attempt, error: this.#error, executorQuiescent: this.#child === null && this.#starting === null };
     // The authenticated API explicitly opts in after authorizing the caller.
-    if (authenticatedDetail === true) state.qr = this.#qr ? { ...this.#qr } : null;
+    if (authenticatedDetail === true) {
+      state.qr = this.#qr ? { ...this.#qr } : null;
+      // The old QR has already been revoked. Keep settings pending while
+      // the same explicit login waits for its bounded replacement worker.
+      if (this.#retryTimer && !this.#attempt && !this.#unquiescent) {
+        state.status = 'preparing';
+        state.error = null;
+      }
+    }
     // Only the trusted coordinator requests the compare-and-swap snapshot.
     if (restoreDetail === true) state.loginRevision = this.#loginRevision;
     return state;
@@ -194,6 +204,7 @@ export class QQRuntimeManager {
     // Check both fields before #begin can revoke anything. A stop/cancel while
     // idle still changes the revision even though the attempt remains null.
     if (expectedAttemptId !== this.#attempt || expectedLoginRevision !== this.#loginRevision) throw failure('ATTEMPT_CANCELLED');
+    this.#recheckLateExit();
     if (this.#unquiescent || this.#starting || this.#stopping || this.#forgetting || this.#loginIntent) throw failure('RUNTIME_NOT_QUIESCENT');
     if (this.#state === 'connected') {
       if (expectedSelfId !== this.#actualSelfId) throw failure('ACCOUNT_MISMATCH');
@@ -215,6 +226,7 @@ export class QQRuntimeManager {
       if (expectedSelfId && expectedSelfId !== this.#actualSelfId) throw failure('ACCOUNT_MISMATCH');
       return this.status();
     }
+    this.#recheckLateExit();
     if (this.#unquiescent || this.#forgetting) throw failure('RUNTIME_NOT_QUIESCENT');
     if (explicitLogin) {
       this.#clearLoginIntent();
@@ -256,10 +268,17 @@ export class QQRuntimeManager {
 
   async cancel() {
     this.#clearLoginIntent();
-    this.#loginRevision++;
+    const revision = ++this.#loginRevision;
     const attemptId = this.#attempt;
+    // Only a pre-auth worker is disposable. An admitted send can still
+    // receive its original receipt after the login is cancelled.
+    const reap = this.#child && !this.#actualSelfId && this.channelQuiescent();
     this.#revoke('ATTEMPT_CANCELLED'); this.#actualSelfId = null; this.#transition('cancelled');
-    if (attemptId && this.#child && !this.#stopping) {
+    if (revision !== this.#loginRevision) return this.status();
+    if (reap) {
+      const result = await this.#stopRuntime();
+      if (revision === this.#loginRevision && result.executorQuiescent) this.#transition('cancelled');
+    } else if (attemptId && this.#child && !this.#stopping) {
       try { await this.#request('cancel', { attemptId }); }
       catch (cause) { if (!this.#attempt) this.#fail(sanitizedError(cause).code); }
     }
@@ -345,8 +364,10 @@ export class QQRuntimeManager {
     this.#phaseTimer = setTimeout(() => {
       if (this.#attempt !== attemptId) return;
       const revision = this.#loginRevision;
+      const retrying = this.#loginIntent;
       this.#diagnostic('request_timeout', attemptId);
       this.#fail('RUNTIME_TIMEOUT');
+      if (!retrying || this.#loginRevision !== revision) return; // #fail owns terminal cleanup.
       // No business command can have been admitted before authentication.
       // Stop a late background authentication rather than only hiding its QR.
       void this.#stopRuntime().then(result => {
@@ -371,36 +392,48 @@ export class QQRuntimeManager {
   #expireQR() {
     if (this.#qr && this.#qr.expiresAt <= this.#now()) {
       this.#revoke('ATTEMPT_CANCELLED');
-      if (this.#state !== 'connected') { this.#state = 'expired'; this.#recoverLogin('qr'); }
+      if (this.#state !== 'connected') {
+        this.#state = 'expired';
+        if (this.#loginIntent) this.#recoverLogin('qr');
+        else this.#reapLogin('expired');
+      }
     }
   }
   #revoke(code) {
     const previous = this.#attempt; this.#attempt = null; this.#nativeAuthenticated = false; this.#clearQR(); this.#clearPhase();
+    this.#preparation?.abort();
     for (const [id, pending] of this.#pending) if (pending.attemptId === previous && pending.method !== 'stop') { this.#pending.delete(id); clearTimeout(pending.timer); pending.reject(failure(code)); }
   }
   #fail(code) {
     const intent = this.#loginIntent;
-    this.#revoke(code); this.#actualSelfId = null; this.#transition(code === 'ACCOUNT_MISMATCH' ? 'identity_mismatch' : 'error', code);
+    const pendingLogin = this.#attempt && !this.#actualSelfId;
+    const status = code === 'ACCOUNT_MISMATCH' ? 'identity_mismatch' : 'error';
+    this.#revoke(code);
+    this.#actualSelfId = null;
+    this.#transition(status, code);
     if (this.#loginIntent !== intent) return;
-    if (code === 'RUNTIME_TIMEOUT' || code === 'RUNTIME_STOPPED') this.#recoverLogin('transient');
-    else {
-      this.#clearLoginIntent();
-      if (intent && (this.#child || this.#starting)) {
-        const revision = this.#loginRevision;
-        const status = code === 'ACCOUNT_MISMATCH' ? 'identity_mismatch' : 'error';
-        // A terminal explicit login has no remaining user action that owns its
-        // worker. Reap it automatically, retaining the actionable failure while
-        // shutdown runs and fencing completion against a newer login or logout.
-        setImmediate(() => {
-          if (this.#loginRevision !== revision || this.#attempt || this.#loginIntent) return;
-          const stopping = this.#stopRuntime();
-          this.#transition(status, code);
-          void stopping.then(result => {
-            if (this.#loginRevision === revision && !this.#attempt && result.executorQuiescent) this.#transition(status, code);
-          });
-        });
-      }
+    if (intent && (code === 'RUNTIME_TIMEOUT' || code === 'RUNTIME_STOPPED')) {
+      this.#recoverLogin('transient');
+      return;
     }
+    this.#clearLoginIntent();
+    if (pendingLogin || intent) this.#reapLogin(status, code);
+  }
+
+  #reapLogin(status, code = null) {
+    if (!this.#child && !this.#starting) return;
+    const revision = this.#loginRevision;
+    // Keep the terminal reason visible. A new owner can supersede this
+    // cleanup before it starts or while it waits for the old process group.
+    setImmediate(async () => {
+      if (this.#loginRevision !== revision || this.#attempt || this.#loginIntent) return;
+      const stopping = this.#stopRuntime();
+      this.#transition(status, code);
+      const result = await stopping;
+      if (this.#loginRevision === revision && !this.#attempt && result.executorQuiescent) {
+        this.#transition(status, code);
+      }
+    });
   }
 
   async #ensureStarted() {
@@ -412,10 +445,16 @@ export class QQRuntimeManager {
       let invocation;
       this.#diagnostic('resource_begin', attemptId, generation);
       if (this.#prepareInvocation) {
-        try { invocation = await this.#prepareInvocation(); }
-        catch (cause) { throw sanitizedError(cause); }
+        const controller = new AbortController();
+        this.#preparation = controller;
+        try { invocation = await this.#prepareInvocation(controller.signal); }
+        catch (cause) {
+          if (controller.signal.aborted) throw failure(this.#cancelStart ? 'RUNTIME_STOPPED' : 'ATTEMPT_CANCELLED');
+          throw sanitizedError(cause);
+        } finally { this.#preparation = null; }
       } else if (!this.#createTransport) throw failure('RESOURCE_UNAVAILABLE');
       if (this.#cancelStart) throw failure('RUNTIME_STOPPED');
+      if (this.#attempt !== attemptId) throw failure('ATTEMPT_CANCELLED');
       this.#diagnostic('resource_ready', attemptId, generation);
       const transport = await (this.#createTransport ? this.#createTransport(invocation) : preparedTransport(invocation));
       const child = transport?.child ?? transport;
@@ -429,6 +468,12 @@ export class QQRuntimeManager {
       this.#observe(child, generation);
       this.#diagnostic('process_started', attemptId, generation);
       if (this.#cancelStart) { void this.stop(); throw failure('RUNTIME_STOPPED'); }
+      if (this.#attempt !== attemptId) {
+        // The transport factory completed after cancellation. It owns no
+        // admitted sends, so reap this child before another login can use it.
+        this.#reapLogin('cancelled');
+        throw failure('ATTEMPT_CANCELLED');
+      }
     })();
     this.#starting = starting;
     try { await starting; }
@@ -488,12 +533,16 @@ export class QQRuntimeManager {
     const child = this.#child;
     if (!child || this.#pending.size >= 32) return Promise.reject(failure('RUNTIME_FAILED'));
     const id = randomUUID();
+    let timeout = method === 'prepare' ? this.#prepareTimeout : this.#requestTimeout;
+    if (method === 'onebot' && params.action === 'message.send' &&
+        ['forward', 'forward_single'].includes(params.params?.parts?.[0]?.type)) {
+      timeout = Math.max(timeout, 30000);
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#diagnostic('request_timeout', params.attemptId);
         this.#pending.delete(id); reject(failure('RUNTIME_TIMEOUT'));
-      }, method==='onebot' && params.action==='message.send' && ['forward','forward_single'].includes(params.params?.parts?.[0]?.type)
-          ? Math.max(this.#requestTimeout,30000) : this.#requestTimeout);
+      }, timeout);
       this.#pending.set(id, { method, attemptId: params.attemptId, resolve, reject, timer });
       try {
         onDispatch();
@@ -548,13 +597,18 @@ export class QQRuntimeManager {
       else if (data.status === 'expired') {
         const intent = this.#loginIntent, revision = this.#loginRevision;
         this.#revoke('ATTEMPT_CANCELLED'); this.#transition('expired');
-        if (this.#loginIntent === intent && this.#loginRevision === revision) this.#recoverLogin('qr');
+        if (this.#loginRevision !== revision || this.#loginIntent !== intent) return;
+        if (intent) this.#recoverLogin('qr');
+        else this.#reapLogin('expired');
       }
       else if (data.status === 'error') this.#fail(knownErrorCode(data.code));
       else if (data.status === 'disconnected') {
         const intent = this.#loginIntent, revision = this.#loginRevision;
+        const pendingLogin = !this.#actualSelfId;
         this.#revoke('RUNTIME_STOPPED'); this.#actualSelfId = null; this.#transition('disconnected');
-        if (this.#loginIntent === intent && this.#loginRevision === revision) this.#recoverLogin('transient');
+        if (this.#loginRevision !== revision || this.#loginIntent !== intent) return;
+        if (intent) this.#recoverLogin('transient');
+        else if (pendingLogin) this.#reapLogin('disconnected');
       }
     }
     // Message execution and receipts remain owned by the existing QQChannel.
@@ -584,6 +638,15 @@ export class QQRuntimeManager {
     this.#actualSelfId = data.selfId; this.#transition('connected');
   }
 
+  #recheckLateExit() {
+    // A late exit can settle without a fresh status event. Never relinquish
+    // ownership based on a stop ACK, elapsed time or parent exit alone.
+    if (!this.#unquiescent || !this.#parentExited || !this.#child || this.#stopping) return;
+    if (this.#releaseStoppedTree(this.#child) && this.#error === 'RUNTIME_NOT_QUIESCENT') {
+      this.#state = 'stopped';
+      this.#error = null;
+    }
+  }
   #releaseStoppedTree(child) {
     if (this.#child !== child) return true;
     let stopped = false; try { stopped = this.#treeStopped?.() === true; } catch {}

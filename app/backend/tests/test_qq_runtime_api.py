@@ -442,3 +442,50 @@ def test_revoke_during_automatic_login_connection_cannot_reenable_chat(private_h
         social.managed_qq_runtime("begin")
     assert not social._account("qq")["enabled"]
     assert not social.host_configs()
+
+
+@pytest.mark.parametrize("action", ["begin", "refresh"])
+@pytest.mark.parametrize("phase", ["disk", "retry", "slow_status", "verification"])
+def test_slow_login_connects_once_even_when_settings_closes(private_host, monkeypatch, action, phase):
+    configured = threading.Event()
+    calls = []
+    ready = login_status(status="connected", connected=True, actualSelfId="10001", qr=None)
+
+    def request(method, params=None, timeout=None):
+        calls.append(method)
+        if method == "qq.runtime." + action:
+            raise HostError("Plugin host timed out")
+        assert method == "qq.runtime.status"
+        if phase == "slow_status" and len(calls) == 2:
+            raise HostError("Plugin host timed out")
+        if len(calls) == (3 if phase == "slow_status" else 2):
+            return login_status(status="preparing", running=phase == "retry", executorQuiescent=False,
+                                attemptId=None if phase == "retry" else ATTEMPT, qr=None)
+        if phase == "verification" and len(calls) == 4:
+            raise HostError("Plugin host timed out")
+        return ready
+
+    monkeypatch.setattr(runtime.host, "request", request)
+    monkeypatch.setattr(runtime, "_unresolved_commands", lambda: [])
+    monkeypatch.setattr(social, "_refresh", configured.set)
+    monkeypatch.setattr(social, "_health", lambda _: {"status": "connected", "actualSelfId": "10001"})
+    monkeypatch.setattr("app.services.social.QQ_LOGIN_POLL", 0.02)
+    assert social.managed_qq_runtime(action)["status"] == "preparing"
+    assert configured.wait(2)
+    assert social._account("qq")["enabled"] is True
+    assert calls.count("qq.runtime." + action) == 1
+
+
+def test_slow_login_does_not_bind_a_replacement_host(private_host, monkeypatch):
+    from app.services.social import QQRuntimeError
+
+    replacement = []
+
+    def request(method, params=None, timeout=None):
+        monkeypatch.setattr(runtime, "host", SimpleNamespace(request=lambda *a, **k: replacement.append(a)))
+        raise HostError("Plugin host timed out")
+
+    monkeypatch.setattr(runtime.host, "request", request)
+    with pytest.raises(QQRuntimeError):
+        social.managed_qq_runtime("begin")
+    assert not replacement and not social._path().exists()

@@ -250,8 +250,14 @@ test('a stale tool binding cannot execute against a replacement account configur
 
 test('a dispatched MCP timeout blocks new execution until its outcome is reconciled', async t => {
   const { req, permit, host } = await mcpFixture(t);
-  const config = { id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], timeoutMs: 30, connectTimeoutMs: 15000 };
-  await req('plugins.configure', { plugins: [config] });
+  const config = {
+    id: 'echo', type: 'mcp', transport: 'stdio', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))],
+    connectTimeoutMs: 8000, timeoutMs: 30000,
+  };
+  // Only the deliberately stalled call races 30ms. Startup and recovery
+  // use the normal transport budgets, independently of the watchdog clock.
+  await req('plugins.configure', { plugins: [{ ...config, timeoutMs: 30 }] });
   const childPid = host.plugins.get('echo').mcp.transport.pid;
   const original = permit();
   await assert.rejects(req('plugins.callTool', { name: 'echo__slow', permit: original }), { code: 'MCP_CALL' });
@@ -269,8 +275,7 @@ test('a dispatched MCP timeout blocks new execution until its outcome is reconci
   assert.equal(host.paused, true);
   assert.equal((await req('revoke', { activityEpoch: 3 })).stopped, true);
   await req('grant', { activityEpoch: 3 });
-  // The second request proves recovery. Only echo__slow above should race 30 ms.
-  await req('plugins.configure', { plugins: [{...config, timeoutMs: 5000}] });
+  await req('plugins.configure', { plugins: [config] });
   const result = await req('plugins.callTool', { name: 'echo__echo', permit: permit() });
   assert.equal(result.receipt.status, 'completed');
 });

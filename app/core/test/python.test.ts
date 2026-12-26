@@ -98,7 +98,8 @@ test("startup diagnostics identify missing dependencies without leaking stderr",
 test(
   "an unexpected exit never respawns on a renderer retry",
   { timeout: 5000 },
-  async () => {
+  async (t) => {
+    const spawn = t.mock.method(childProcess, "spawn");
     let notifyFailure!: () => void;
     const failure = new Promise<void>((resolve) => {
       notifyFailure = resolve;
@@ -110,6 +111,7 @@ test(
       await backend.stop();
       await assert.rejects(backend.start(), /restart/);
       assert.equal(backend.pid, undefined);
+      assert.equal(spawn.mock.callCount(), 1);
     } finally {
       await backend.stop();
     }

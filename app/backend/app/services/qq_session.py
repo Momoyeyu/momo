@@ -18,7 +18,9 @@ from .run_context import CoordinationError
 from .social import SocialError, social
 from .social_actions import MUTATIONS
 
-RESTORE_SECONDS = 35
+# Boot does not wait for this background task. Allow cold disk verification,
+# native loading and account verification to finish on a busy machine.
+RESTORE_SECONDS = 120
 RESTORE_POLL_SECONDS = 0.2
 GROUP_REVIEW_MAX_AGE = 30
 log = logging.getLogger(__name__)

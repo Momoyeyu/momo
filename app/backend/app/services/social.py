@@ -24,6 +24,7 @@ import uuid
 from contextlib import nullcontext
 
 from ..core import db
+from ..contracts.errors import HostError
 
 
 QQ_RUNTIME_ERRORS = {
@@ -160,10 +161,22 @@ class SocialAccounts(AccountStore):
                 self._qq_login_revision += 1
                 host = runtime.host
                 owner = (host, getattr(host, "host_instance", None), self._qq_login_revision)
-            result = self._request_qq_runtime(action)
+            try:
+                result = self._request_qq_runtime(action)
+            except QQRuntimeError as error:
+                # A late native startup can outlive its RPC. Observe that same
+                # intent without issuing a second begin or refreshing its QR.
+                if error.code != "RUNTIME_TIMEOUT":
+                    raise
+                result = self._pending_login(owner, error)
             if result["connected"] and result["attemptId"]:
-                self.connect("qq", _login_owner=owner, _attempt=result["attemptId"])
-            elif result["running"]:
+                try:
+                    self.connect("qq", _login_owner=owner, _attempt=result["attemptId"])
+                    return result
+                except QQRuntimeError as error:
+                    if error.code != "RUNTIME_TIMEOUT":
+                        raise
+            if result["running"] or result["status"] == "preparing":
                 threading.Thread(target=self._await_login, args=(owner,),
                                  name="momo-qq-login", daemon=True).start()
             return result
@@ -198,6 +211,26 @@ class SocialAccounts(AccountStore):
                 and not runtime.closed.is_set() and not self._qq_logging_out
                 and self._qq_login_revision == revision)
 
+    def _pending_login(self, owner, timeout):
+        # Up to two read-only 3 s snapshots after the 35 s login RPC, within
+        # the client's 45 s deadline. Backoff between native attempts has no QR.
+        for _ in range(2):
+            with self.lock:
+                if not self._owns_login(owner):
+                    raise QQRuntimeError("ATTEMPT_CANCELLED") from None
+            try:
+                result = self._request_qq_runtime("status")
+            except QQRuntimeError as error:
+                if error.code == "RUNTIME_TIMEOUT":
+                    continue
+                raise
+            if result["status"] == "preparing" or (result["attemptId"] and result["status"] in {
+                "connecting", "verifying", "qr_pending", "awaiting_confirmation", "connected",
+            }):
+                return result
+            break
+        raise timeout
+
     def _await_login(self, owner):
         # A QR may be scanned after the user closes settings. Read only the
         # native status here; an HTTP status poll never expresses login intent.
@@ -212,6 +245,9 @@ class SocialAccounts(AccountStore):
                     self.connect("qq", _login_owner=owner, _attempt=status["attemptId"])
                     return
                 if status["status"] in {"idle", "cancelled", "stopped", "identity_mismatch"}:
+                    return
+            except QQRuntimeError as error:
+                if error.code != "RUNTIME_TIMEOUT":
                     return
             except SocialError:
                 return
@@ -239,6 +275,8 @@ class SocialAccounts(AccountStore):
             # HostError already strips native diagnostics. Preserve only the
             # finite public codes even if a future transport regresses that rule.
             code = str(error)
+            if isinstance(error, HostError) and code == "Plugin host timed out":
+                code = "RUNTIME_TIMEOUT"
             raise QQRuntimeError(code if code in QQ_RUNTIME_ERRORS else "RUNTIME_UNAVAILABLE") from None
         result = _public_qq_runtime_status(value)
         if action == "forget" and (result["status"] != "idle" or result["running"]

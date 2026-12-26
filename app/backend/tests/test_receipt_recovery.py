@@ -3,7 +3,7 @@ from pathlib import Path
 import shutil
 import pytest
 from app.services.channel_processing import process_channel
-from app.core import db
+from app.core import db, mcp
 from app.core.plugin_host import HostError
 from app.services.coordinator import Coordinator, CoordinationError
 
@@ -186,7 +186,9 @@ def test_real_mcp_timeout_requires_observed_outcome_before_a_new_meeting():
             "id": "echo", "type": "mcp", "transport": "stdio",
             "command": shutil.which("node"),
             "args": [str(Path(__file__).resolve().parents[2] / "plugin-host/test/fixtures/mcp-server.mjs")],
-            "timeoutMs": 30, "connectTimeoutMs": 1000,
+            # Only the tool response is intentionally short. Exercise the
+            # production handshake before checking the unknown outcome.
+            "timeoutMs": 30, "connectTimeoutMs": int(mcp.CONNECT_TIMEOUT * 1000),
         }]})
         core.enter("client-one")
         with core.run("unknown-run", source="virtual"):
