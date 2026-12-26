@@ -203,3 +203,59 @@ def test_batched_completed_segments_keep_order_and_do_not_wait_for_next_packet(m
         ]
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("variant", ["equal", "changed", "longer", "failed", "interrupted", "stop"])
+def test_preview_cannot_publish_or_charge_before_identical_final_audio(monkeypatch, variant):
+    from types import SimpleNamespace
+
+    from app.services.asr import SpeechSegment
+
+    decoded = []
+    billed = []
+
+    def decode(pcm):
+        decoded.append(pcm)
+        if variant == "failed" and len(decoded) == 1:
+            raise RuntimeError("preview not available")
+        return "old" if len(decoded) == 1 else "new"
+
+    async def correct(text):
+        billed.append(text)
+        return text + "!"
+
+    monkeypatch.setattr(dictation, "correct", correct)
+
+    async def exercise():
+        sent = []
+
+        async def send(event):
+            sent.append(event)
+
+        delivery = TranscriptDelivery(send, True)
+        voice = SimpleNamespace(_transcribe=decode)
+        try:
+            await delivery.events([SpeechSegment(voice, b"pcm", preview=True)])
+            assert delivery._preview
+            await asyncio.wait_for(asyncio.wait((delivery._preview[1],)), 1)
+            assert not sent and not billed and decoded == [b"pcm"]
+            if variant == "stop":
+                await delivery.close()
+                await delivery.drain()
+                assert not sent and not billed
+                return
+            if variant == "interrupted":
+                await delivery.events([{"type": "speech_started"}])
+                assert sent.pop() == {"type": "speech_started"}
+            final = {"changed": b"PCm", "longer": b"pcm2"}.get(variant, b"pcm")
+            await delivery.events([SpeechSegment(voice, final)])
+            await delivery.drain()
+            expected = "old" if variant == "equal" else "new"
+            assert decoded == ([b"pcm"] if variant == "equal" else [b"pcm", final])
+            assert billed == [expected]
+            assert sent == [{"type": "transcript", "text": expected + "!", "sequence": 1}]
+        finally:
+            await delivery.close()
+        assert not delivery._preview
+
+    asyncio.run(exercise())

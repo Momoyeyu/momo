@@ -92,3 +92,15 @@ def test_mixed_tail_second_decode_runtime_error_keeps_original():
 
     assert mixed_tail(result, np.zeros(48000, dtype=np.float32), 16000, decode) == raw
     assert len(calls) == 1
+
+
+def test_previewing_a_segment_does_not_claim_the_next_sentence_or_trim_its_start(monkeypatch):
+    monkeypatch.setattr(SpeechWindow, "LEAD", 3)
+    monkeypatch.setattr(SpeechWindow, "TAIL", 1)
+    window = SpeechWindow(16)
+    window.push(np.arange(12, dtype=np.float32))
+    first = window.take(seg(4, [4, 5]), preview=True)
+    np.testing.assert_array_equal(first, np.arange(1, 7))
+    complete = window.take(seg(4, [4, 5, 6, 7]))
+    np.testing.assert_array_equal(complete, np.arange(1, 9))
+    np.testing.assert_array_equal(window.take(seg(10, [10]), preview=True), np.arange(9, 12))

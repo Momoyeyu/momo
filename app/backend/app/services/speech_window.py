@@ -31,7 +31,7 @@ class SpeechWindow:
             self._audio[: frame.size - first] = frame[first:]
         self._count += frame.size
 
-    def take(self, segment):
+    def take(self, segment, *, preview=False):
         import numpy as np
 
         # Older VAD bindings can provide samples without an absolute position.
@@ -41,7 +41,8 @@ class SpeechWindow:
             return np.array(audio, dtype=np.float32, copy=True)
         lo = max(0, self._used, self._count - self._audio.size, start - self.LEAD)
         hi = min(self._count, start + len(audio) + self.TAIL)
-        self._used = max(self._used, hi)
+        if not preview:
+            self._used = max(self._used, hi)
         if hi <= lo:
             return self._audio[:0]
         pos = lo % self._audio.size

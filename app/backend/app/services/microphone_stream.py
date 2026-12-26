@@ -15,6 +15,7 @@ class TranscriptDelivery:
         self.active = active
         self.pending: asyncio.Task[str] | None = None
         self.waiting: deque[SpeechSegment] = deque()
+        self._preview: tuple[SpeechSegment, asyncio.Task[str]] | None = None
         self.original = ""
         self.sequence = 0
         self.retiring: set[asyncio.Task] = set()
@@ -41,8 +42,15 @@ class TranscriptDelivery:
         while self.pending:
             await self._finish_one()
             self._advance()
+        self._forget_preview()
+
+    def _forget_preview(self):
+        if self._preview:
+            self._retire(self._preview[1])
+            self._preview = None
 
     async def _interrupt(self):
+        self._forget_preview()
         self.waiting.clear()
         await self._finish_one(fallback=True)
 
@@ -68,8 +76,24 @@ class TranscriptDelivery:
         if text:
             await self._emit(text)
 
+    async def _decode(self, segment):
+        # Never trust the preview endpoint to decide what the player said.
+        # Reuse only a byte-identical slice of this same speaking turn.
+        if self._preview:
+            draft, job = self._preview
+            if draft.session is segment.session and memoryview(draft.audio).cast("B") == memoryview(
+                segment.audio
+            ).cast("B"):
+                self._preview = None
+                try:
+                    return await job
+                except Exception:
+                    pass  # The final decode below is authoritative.
+            self._forget_preview()
+        return await asyncio.to_thread(segment.recognize)
+
     async def _recognize(self, segment):
-        text = (await asyncio.to_thread(segment.recognize)).strip()
+        text = (await self._decode(segment)).strip()
         if not text or self.pending is not asyncio.current_task():
             return ""
         self.original = text
@@ -84,6 +108,11 @@ class TranscriptDelivery:
     async def events(self, events):
         for event in events:
             if isinstance(event, SpeechSegment):
+                if event.preview:
+                    if not self.pending and (not self._preview or self._preview[1].done()):
+                        self._forget_preview()
+                        self._preview = (event, asyncio.create_task(asyncio.to_thread(event.recognize)))
+                    continue
                 # A large packet or flush may finish several fragments of a
                 # single utterance. Only a real onset supersedes pending audio.
                 self.waiting.append(event)
@@ -125,6 +154,7 @@ class TranscriptDelivery:
                 await asyncio.gather(incoming, return_exceptions=True)
 
     async def close(self):
+        self._forget_preview()
         self.waiting.clear()
         if self.pending:
             self._retire(self.pending)

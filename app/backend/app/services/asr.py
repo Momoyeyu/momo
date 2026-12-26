@@ -161,7 +161,7 @@ def _recognizer(lang: str) -> Any:
         return rec
 
 
-def _vad(*, microphone=False) -> Any:
+def _vad(*, microphone=False, early=False) -> Any:
     _ensure_onnxruntime_lib()
     import sherpa_onnx
 
@@ -170,7 +170,7 @@ def _vad(*, microphone=False) -> Any:
     # A short onset opens the interrupt path. Eleven silent 32 ms frames
     # avoid cutting a pause between a name and the rest of the sentence.
     cfg.silero_vad.threshold = .45 if microphone else VAD_THRESHOLD
-    cfg.silero_vad.min_silence_duration = .352 if microphone else MIN_SILENCE_SECONDS
+    cfg.silero_vad.min_silence_duration = (.256 if early else .352) if microphone else MIN_SILENCE_SECONDS
     cfg.silero_vad.min_speech_duration = .064 if microphone else MIN_SPEECH_SECONDS
     cfg.silero_vad.window_size = 512
     cfg.sample_rate = SAMPLE_RATE
@@ -181,6 +181,7 @@ def _vad(*, microphone=False) -> Any:
 class SpeechSegment:
     session: AsrSession
     audio: np.ndarray
+    preview: bool = False
 
     def recognize(self) -> str:
         return self.session._transcribe(self.audio)
@@ -206,9 +207,15 @@ class AsrSession:
         self._closed = True
         self._lang = _LANG.get(lang, "auto")
         self._speaking = False
+        self._quiet = 0
+        self._early = None
         with _rec_lock:
             _verify_models()
             self._vad = _vad(microphone=True) if microphone else _vad()
+            # A second Silero endpoint can finish a local decode during the
+            # final three frames of silence. It never commits a transcript.
+            if microphone:
+                self._early = _vad(microphone=True, early=True)
             try:
                 _recognizer(self._lang)
             except Exception:
@@ -227,7 +234,7 @@ class AsrSession:
             if self._closed:
                 return
             self._closed = True
-            self._vad = None
+            self._vad = self._early = None
             self._audio = None
             self._carry = self._carry[:0].copy()
             _active_sessions -= 1
@@ -296,6 +303,11 @@ class AsrSession:
             self._carry = self._carry[:0].copy()
             events.extend(self._consume(frame))
         self._vad.flush()
+        if self._early is not None:
+            self._early.flush()
+            while not self._early.empty():
+                self._early.pop()
+        self._quiet = 0
         if self._audio is not None:
             events.extend(self._drain_segments())
             self._audio.finish()
@@ -322,6 +334,18 @@ class AsrSession:
                 events.append({"type": "speech_started"})
             elif not now:
                 self._speaking = False
+            if self._early is not None:
+                self._early.accept_waveform(frame)
+                self._quiet = self._quiet + 1 if frame.max() < .004 and frame.min() > -.004 else 0
+                while not self._early.empty():
+                    # Skip partial words, noisy pauses and speculative work
+                    # on long speech. A missed preview only costs latency.
+                    draft = self._early.front
+                    if now and self._quiet >= 6 and len(draft.samples) <= 7 * SAMPLE_RATE:
+                        audio = self._audio.take(draft, preview=True)
+                        if audio.size:
+                            events.append(SpeechSegment(self, audio.copy(), preview=True))
+                    self._early.pop()
             if not self._vad.empty():
                 events.extend(self._drain_segments())
         if n > usable:
