@@ -109,8 +109,12 @@ describe("parseMcpJson", () => {
 
 it('preserves executable path boundaries and quoted inline arguments in old command lines', () => {
   const parseCommand = (command: string) => parseMcpJson(JSON.stringify({command, args:["explicit arg", ""]}))[0];
-  const path = "/Users/A User/bin/example";
-  expect(parseCommand(path)).toMatchObject({command:path, args:["explicit arg", ""]});
+  for (const path of ["/Users/A User/bin/example", "./my server/node", "tools\\My Server\\node.exe", "tools/my server/node"]) {
+    expect(parseCommand(path)).toMatchObject({command:path, args:["explicit arg", ""]});
+  }
+  expect(parseCommand("node ./test/path.mjs")).toMatchObject({
+    command:"node", args:["./test/path.mjs", "explicit arg", ""],
+  });
   expect(parseCommand(`node 'some path/main.mjs' --name "it's me"`))
     .toMatchObject({command:"node", args:["some path/main.mjs", "--name", "it's me", "explicit arg", ""]});
   expect(() => parseCommand(`node "unterminated`)).toThrow(McpJsonError);

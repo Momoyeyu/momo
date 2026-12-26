@@ -48,7 +48,7 @@ function toExtension(name: string, raw: unknown): McpExtension {
   const type = typeof transport === "string" ? transport.toLowerCase() : "";
   if (command) {
     // Preserve path-like commands for resolution against the configured cwd.
-    const pathCommand = /^(?:\.{0,2}[\\/]|[A-Za-z]:[\\/])/u.test(command);
+    const pathCommand = /^[^\s"']*[\\/]/u.test(command);
     const parts = pathCommand ? [command] : splitMcpWords(command);
     if (!parts?.[0]) throw new McpJsonError("invalid command");
     const cmd = parts[0];

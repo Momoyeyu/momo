@@ -196,19 +196,35 @@ def _str_dict(raw):
     return {str(key): value for key, value in raw.items() if isinstance(value, str)}
 
 
-_WINDOWS_PATH = re.compile(r"(?:[a-zA-Z]:[\\/]|\.{1,2}\\|\\\\)")
-_WINDOWS_INLINE = re.compile(r"^\S+\.(?:exe|cmd|bat|com)\s+", re.I)
+_PATH_COMMAND = re.compile(r"""^[^\s"']*[\\/]""")
+_WINDOWS_EXECUTABLE = re.compile(r"""^([^"]+?\.(?:exe|cmd|bat|com))\s+(.+)$""", re.I)
 
 
 def _legacy_words(text):
-    # Old profiles store argv in one string. Preserve Windows separators and
-    # UNC prefixes instead of consuming them as POSIX shell escapes.
-    if sys.platform != "win32" and not _WINDOWS_PATH.search(text):
+    """Keep Windows path separators literal, including the UNC prefix."""
+    if sys.platform != "win32" and not re.search(r"""\\[^\s"']""", text):
         return shlex.split(text)
     lexer = shlex.shlex(text, posix=True)
     lexer.whitespace_split = True
     lexer.commenters = lexer.escape = ""
     return list(lexer)
+
+
+def _command_words(command, cwd):
+    if not command:
+        return []
+    if not _PATH_COMMAND.match(command):
+        return [command] if (cwd / command).is_file() else _legacy_words(command)
+    # Resolve an explicit executable as one argument, including offline paths.
+    # Do not probe network shares just to decide whether to split a command.
+    inline = _WINDOWS_EXECUTABLE.match(command)
+    if inline:
+        return [inline[1], *_legacy_words(inline[2])]
+    if "\\" in command or not re.search(r"\s", command) or (cwd / command).is_file():
+        return [command]
+    # Preserve legacy POSIX commands whose first token is a real launcher.
+    first, tail = command.split(maxsplit=1)
+    return _legacy_words(command) if (cwd / first).is_file() or tail.startswith("-") else [command]
 
 
 def _stdio_params(ext):
@@ -222,11 +238,7 @@ def _stdio_params(ext):
         if isinstance(raw, list)
         else []
     )
-    # An executable may be offline or relative to the MCP working directory.
-    # Never split a missing Windows executable into a different command.
-    cwd = str(ext.get("cwd") or "")
-    windows_path = _WINDOWS_PATH.match(command) and not _WINDOWS_INLINE.match(command)
-    parts = [command] if windows_path or (Path(cwd) / command).is_file() else _legacy_words(command)
+    parts = _command_words(command, Path(str(ext.get("cwd") or "")))
     if not parts:
         raise ValueError("Unconfigured MCP command")
     return SimpleNamespace(

@@ -126,12 +126,19 @@ def test_legacy_command_line_and_explicit_env_only(tmp_path, monkeypatch):
     executable.parent.mkdir()
     executable.write_text("#!/bin/sh\n")
     assert mcp._stdio_params({"command": str(executable)}).command == str(executable)
+    runner = tmp_path / "launcher"
+    runner.touch()
+    params = mcp._stdio_params({"command": './launcher "test path"', "cwd": str(tmp_path)})
+    assert (params.command, params.args) == ("./launcher", ["test path"])
 
 
 @pytest.mark.parametrize("command", [
     r"C:\Program Files\星 星\server.exe",
     r"D:\tools\server.exe",
     r".\local tools\server.cmd",
+    r"tools\local folder\server.exe",
+    "./local folder/server",
+    "tools/my folder/server",
     r"\\server\shared tools\server.exe",
 ])
 def test_mcp_keeps_windows_executables_intact_even_when_offline(command):
@@ -154,6 +161,15 @@ def test_legacy_mcp_command_keeps_windows_separators_and_working_directory(tmp_p
     params = mcp._stdio_params({"command": r"C:\bin\node.exe .\tools\main.mjs --debug"})
     assert params.command == r"C:\bin\node.exe"
     assert params.args == [r".\tools\main.mjs", "--debug"]
+
+
+def test_legacy_mcp_command_takes_the_whole_windows_executable_before_inline_arguments():
+    params = mcp._stdio_params({
+        "command": r'.\My Tools\server.exe --log "C:\Test Dir\test.log"',
+        "args": ["--quiet"],
+    })
+    assert params.command == r".\My Tools\server.exe"
+    assert params.args == ["--log", r"C:\Test Dir\test.log", "--quiet"]
 
 
 def test_http_headers_travel_only_in_private_host_config():
