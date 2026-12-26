@@ -100,6 +100,7 @@ export class ChatEngine {
   // A transcript can still be waiting for the previous display receipt.
   // Speech onset supersedes only pending local dictation, never typed input or phone follow-ups.
   private speechRevision = 0;
+  private utterance?: {revision: number; lease?: string};
   private readonly microphone = new Microphone({
     speechStarted: () => {
       if (this.phase !== "idle" && !this.usingPhone()) {
@@ -111,13 +112,21 @@ export class ChatEngine {
         this.speechRevision++;
         void this.stopReplay();
       }
+      this.utterance = {revision: this.speechRevision, lease: meetingIdentity()?.leaseId};
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
       clearTimeout(this.listeningPose);
       withStage(stage => stage.setScene("listening", true));
       this.listeningPose = setTimeout(() => this.finishListeningPose(), 2200);
     },
-    transcript: text => this.submit(text, [], undefined, this.speechRevision),
+    transcript: text => {
+      // A delayed decoder callback belongs to the utterance at onset. A stop,
+      // new meeting or typed correction must not revive the old instruction.
+      const utterance = this.utterance;
+      if (!utterance || utterance.revision !== this.speechRevision ||
+          utterance.lease !== meetingIdentity()?.leaseId) return;
+      this.submit(text, [], undefined, utterance.revision);
+    },
     statusChanged: () => {
       if (!this.listening) {
         this.speechRevision++;
@@ -228,6 +237,7 @@ export class ChatEngine {
   stopReplay() { return this.replay.stop(); }
 
   loadHistory(messages: StoredMessage[]) {
+    this.speechRevision++;
     this.recordings.clear();
     this.clearFollowUps();
     withStage(stage => stage.cancelPerformance());

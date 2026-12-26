@@ -377,6 +377,33 @@ describe("麦克风开关语义", () => {
     }
   });
 
+  it.each(["manual stop", "typed override", "new lease", "history restore"])(
+    "drops the pending recognition result after %s without losing the next utterance", async reason => {
+      const owner = {clientId: "owner", leaseId: "old"};
+      vi.mocked(meetingIdentity).mockReturnValue(owner);
+      chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+      const {eng} = makeEngine();
+      try {
+        await eng.startListening();
+        const [input] = vi.mocked(createAsr).mock.calls.at(-1)!;
+        input.onSpeechStarted?.();
+        if (reason === "manual stop") eng.interrupt();
+        if (reason === "typed override") eng.sendText("不要点击");
+        if (reason === "new lease") vi.mocked(meetingIdentity).mockReturnValue({...owner, leaseId:"new"});
+        if (reason === "history restore") eng.loadHistory([]);
+        await tick(6);
+        input.onTranscript?.("旧请求");
+        await tick(6);
+        const expected = reason === "typed override" ? ["不要点击"] : [];
+        expect(chatMock.mock.calls.map(([text]) => text)).toEqual(expected);
+        input.onSpeechStarted?.();
+        input.onTranscript?.("只指给我看");
+        await tick(8);
+        expect(chatMock.mock.calls.map(([text]) => text)).toEqual([...expected,"只指给我看"]);
+      } finally { eng.dispose(); }
+    },
+  );
+
   it("uses voice onset for the listening gesture, and releases it even without a transcript", async () => {
     vi.useFakeTimers();
     const {eng} = makeEngine();
