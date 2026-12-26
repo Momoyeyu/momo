@@ -36,8 +36,9 @@ for (const lang of ["zh", "en", "ja"] as const) {
   }, info) => {
     await page.setViewportSize({ width: 640, height: 360 });
     const guide = page.locator(".intro-guide");
+    const picker = page.locator("[data-intro=language] .sel-face");
     if (lang !== "zh") {
-      await page.locator("[data-intro=language] .sel-face").click();
+      await picker.click();
       await page
         .getByRole("option", { name: copy.settings.langs[lang], exact: true })
         .click();
@@ -52,9 +53,19 @@ for (const lang of ["zh", "en", "ja"] as const) {
     await expect(guide.getByRole("button")).toHaveCount(1);
     await expect(guide).toBeInViewport({ ratio: 1 });
     await expect(confirm).toBeInViewport({ ratio: 1 });
+    await picker.click();
+    // An in-bounds guide can still cover the menu. Exercise the mouse target,
+    // including the first option where the previous overlay intercepted clicks.
+    const choices = page.locator("[data-intro=language]").getByRole("option");
+    await expect(choices).toHaveCount(3);
+    for (const choice of await choices.all()) {
+      await expect(choice).toBeInViewport({ ratio: 1 });
+      await choice.click({ trial: true });
+    }
     await page.screenshot({
       path: info.outputPath("language-error-" + lang + ".png"),
     });
+    await choices.filter({ hasText: copy.settings.langs[lang] }).click();
     await confirm.click();
     await expect(guide).toHaveAttribute("data-step", "tab-models");
     expect(calls()).toBe(2);
@@ -115,12 +126,20 @@ test("a disconnected first Boot reports the connection problem once", async ({
 test("voice probes, progress writes and reads recover with one action each", async ({
   page,
 }, info) => {
+  await page.setViewportSize({ width: 640, height: 360 });
   await configure(page);
   const guide = page.locator(".intro-guide");
   const skip = guide.getByRole("button", { name: "暂时跳过", exact: true });
   const calls = await failOnce(page, "tts");
   await guide.getByRole("button", { name: "继续", exact: true }).click();
   await expect(guide.getByRole("alert")).toContainText("语音");
+  await page.locator("[data-intro=tts] .sel-face").click({ trial: true });
+  const transcript = page.locator("[data-intro=tts] input").last();
+  await skip.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(transcript).toBeFocused();
+  await expect(transcript).toBeInViewport({ ratio: 1 });
   await skip.click();
   await expect(guide.getByRole("alert")).toHaveCount(1);
   await expect(guide.getByRole("alert")).toContainText("进度");

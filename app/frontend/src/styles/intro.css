@@ -11,6 +11,44 @@
 .intro-help svg {width:100%;height:100%;}.intro-model-help {padding:12px 0;margin-bottom:12px;border-bottom:1px solid var(--line);font-size:12px;}
 .intro-model-help a {color:var(--accent);text-decoration:underline;text-underline-offset:3px;}
 
+/* The header keeps its place while the player tests or corrects the form. */
+.app-stage:has(.intro-guide-banner) .config-header {height:86px;opacity:0;}
+.intro-guide-banner {
+  inset: 9px 0 auto;
+  margin-inline: auto;
+  width: min(1096px,92%);
+  min-height: 68px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  line-height: 1.5;
+}
+.intro-guide-banner p, .intro-guide-banner .intro-guide-mark {margin:0;}
+.intro-guide-banner p, .intro-guide-banner .intro-model-help {flex:1;min-width:0;}
+.intro-guide-banner .intro-help {position:static;order:1;flex:none;}
+.intro-guide-banner .intro-model-help {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  border:0;
+  padding:0;
+  margin:0;
+  font:inherit;
+}
+.intro-guide-banner button {flex:none;}
+.intro-guide-banner button+button {margin-left:0;}
+@container (max-height: 490px) {
+  .app-stage:has(.intro-guide-banner) #config-models .settings-col {
+    padding: 5px 10px;
+  }
+  .app-stage:has(.intro-guide-banner) #config-models .settings-col .opt-row {
+    padding-block: 2px;
+    min-height: 42px;
+    grid-template-columns: minmax(108px, .68fr) minmax(155px, 1.25fr);
+  }
+}
+
 .intro-celebration {text-align:center;width:min(420px,calc(100% - 32px));padding:34px 28px;isolation:isolate;}
 .intro-celebration p {white-space:pre-line;}
 .intro-celebration .intro-guide-mark {font-size:32px;}

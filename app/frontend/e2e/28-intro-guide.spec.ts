@@ -160,6 +160,9 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
 
 
 test('a failed greeting still leaves the confirmed name reachable after reload', async ({page},info) => {
+  // This covers two launches and four separate window sizes. Keep the
+  // deadlines for each actual step independent of the total scenario.
+  test.setTimeout(120_000);
   await page.setViewportSize({width:800,height:450});
   await setup(page, {greetingFailure:true});
   await page.locator('[data-intro=boot]').click();

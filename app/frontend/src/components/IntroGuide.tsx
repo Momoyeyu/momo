@@ -24,6 +24,18 @@ const errorMessages = {
 function quitTicket(target: HTMLElement | null) {
  return target?.closest('.title-menu')?.querySelector<HTMLElement>('[data-intro="quit"]') ?? null;
 }
+
+function revealInSettings(element: HTMLElement) {
+ const pane=element.closest<HTMLElement>('.config-scroll');
+ if(!pane)return;
+ const bounds=pane.getBoundingClientRect(),rect=element.getBoundingClientRect();
+ const inset=10;
+ if(rect.top<bounds.top || rect.height>bounds.height-2*inset) {
+   pane.scrollTop+=rect.top-bounds.top-inset;
+ }else if(rect.bottom>bounds.bottom){
+   pane.scrollTop+=rect.bottom-bounds.bottom+inset;
+ }
+}
 export default function IntroGuide({ready}:{ready:boolean}){
  const intro=useIntro(),route=useRoute(),t=useT();
  const [guideHeight,setGuideHeight]=useState(140);
@@ -92,6 +104,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  useLayoutEffect(()=>{
    if(!ready||!restricted)return;
    let previous:HTMLElement|null=null;
+   let paneHeight=0;
    const fit=()=>{
      setDataTab(!!document.querySelector('.page-wrap:not([aria-hidden]) [data-intro="tab-data"].active'));
      setRetryNote(phase==='memory' && route==='settings' &&
@@ -100,9 +113,10 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const stage=document.querySelector('.app-stage')?.getBoundingClientRect();
      const el=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
      if(!stage||!el||el.closest('[inert]:not([data-intro-inert])')||(anchor==='chat-settings'&&!getChatEngine().replyTextShown || anchor==='chat-back'&&getChatEngine().status!=='idle')) {target.current=null;setBox(null);return;}
-     if(el!==previous){
-       const pane=el.closest<HTMLElement>('.config-scroll');
-       if(pane){const bounds=pane.getBoundingClientRect(),r=el.getBoundingClientRect();if(r.bottom>bounds.bottom)pane.scrollTop+=r.bottom-bounds.bottom+12;if(r.top<bounds.top)pane.scrollTop+=r.top-bounds.top-12;}
+     const height=el.closest<HTMLElement>('.config-scroll')?.clientHeight??0;
+     if(el!==previous||height!==paneHeight){
+       revealInSettings(el);
+       paneHeight=height;
        previous=el;
      }
      target.current=el;
@@ -145,7 +159,21 @@ export default function IntroGuide({ready}:{ready:boolean}){
    const permits=(node:EventTarget|null)=>node instanceof Node && allowed.some(el=>el===node||el.contains(node));
    const focusables=()=>allowed.flatMap(el=>Array.from(el.matches('button,input,a,[tabindex]')?[el,...el.querySelectorAll<HTMLElement>('button,input,a,[tabindex]')]:el.querySelectorAll<HTMLElement>('button,input,a,[tabindex]'))).filter(el=>!el.closest('[inert]:not([data-intro-inert])')&&!el.hasAttribute('disabled')&&el.tabIndex>=0&&el.getClientRects().length>0);
    const focus=()=>{if(!permits(document.activeElement))(focusables()[0]??panel.current)?.focus({preventScroll:true});};
-   const key=(e:KeyboardEvent)=>{if(e.key==='Tab'){e.preventDefault();const list=focusables();const i=list.indexOf(document.activeElement as HTMLElement);list[(i+(e.shiftKey?-1:1)+list.length)%list.length]?.focus({preventScroll:true});}else if(!permits(e.target)){e.preventDefault();e.stopPropagation();}else if((e.ctrlKey||e.metaKey)&&!['c','v','a','x','z'].includes(e.key.toLowerCase())){e.stopPropagation();}};
+   const key=(e:KeyboardEvent)=>{
+     if(e.key==='Tab'){
+       e.preventDefault();
+       const list=focusables(),i=list.indexOf(document.activeElement as HTMLElement);
+       const next=list[(i+(e.shiftKey?-1:1)+list.length)%list.length];
+       if(next){
+         revealInSettings(next);
+         next.focus({preventScroll:true});
+       }
+     }else if(!permits(e.target)){
+       e.preventDefault();e.stopPropagation();
+     }else if((e.ctrlKey||e.metaKey)&&!['c','v','a','x','z'].includes(e.key.toLowerCase())){
+       e.stopPropagation();
+     }
+   };
    const click=(e:MouseEvent)=>{if(!permits(e.target)){e.preventDefault();e.stopPropagation();}};
    document.addEventListener('focusin',focus,true);document.addEventListener('keydown',key,true);document.addEventListener('click',click,true);focus();
    return()=>{for(const [el,inert]of changed){el.inert=inert;delete el.dataset.introInert;}document.removeEventListener('focusin',focus,true);document.removeEventListener('keydown',key,true);document.removeEventListener('click',click,true);};
@@ -174,16 +202,25 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const placement=shown?.box;
  const displayedAnchor=shown?.anchor??anchor;
  const pinFailed=displayedAnchor==='name-pin' && box?.pinFailed;
+ // A whole connection form is highlighted, so on a short stage its guide
+ // lives in the inactive header instead of floating over editable fields.
+ const formStep=displayedAnchor==='llm'||displayedAnchor==='tts';
+ const inHeader=formStep && !!placement && placement.stageHeight<700;
+ const showHelp=displayedAnchor==='llm'&&helpOpen&&!intro.readFailed;
  let style:React.CSSProperties={left:'50%',top:'40%',transform:'translateX(-50%)'};
- if(placement){
+ if(inHeader){
+   style={};
+ }else if(placement){
    const rightSpace=placement.stageWidth-placement.x-placement.width-32;
-   const w=Math.min(318,placement.quit&&rightSpace>=220?rightSpace:placement.stageWidth-32),h=guideHeight;
+   // Leave the picker and its open list in the same cutout.
+   const beside=displayedAnchor==='language'?rightSpace>=168:placement.quit&&rightSpace>=220;
+   const w=Math.min(318,beside?rightSpace:placement.stageWidth-32),h=guideHeight;
    let left=placement.x,top=placement.y+placement.height+16;
    if(w<=rightSpace){left=placement.x+placement.width+16;top=placement.y;}
    else if(placement.x>=w+32){left=placement.x-w-16;top=placement.y;}
    else if(placement.quit||top+h>placement.stageHeight-16)top=placement.y-h-16;
    if(placement.dialog){left=placement.dialog.x;top=placement.dialog.y-h-16;}
-   style={width:placement.quit?w:undefined,left:Math.max(16,Math.min(placement.stageWidth-w-16,left)),top:Math.max(16,Math.min(placement.stageHeight-h-16,top))};
+   style={width:w,left:Math.max(16,Math.min(placement.stageWidth-w-16,left)),top:Math.max(16,Math.min(placement.stageHeight-h-16,top))};
  }
 
  if(phase==='celebration')style={left:'50%',top:'50%',transform:'translate(-50%,-50%)'};
@@ -201,11 +238,11 @@ export default function IntroGuide({ready}:{ready:boolean}){
  return <div className="intro-layer">
    <svg className="intro-shade" width="100%" height="100%" aria-hidden="true"><path fillRule="evenodd" d={box?`M0 0 H${box.stageWidth} V${box.stageHeight} H0 Z ${holes}`:'M0 0 H10000 V10000 H0 Z'}/></svg>
    {box&&phase!=='celebration'&&<div className="intro-ring" style={{left:box.x,top:box.y,width:box.width,height:box.height}}/>}
-   <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}`} data-step={anchor} data-ready={!!box} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
+   <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}${inHeader?' intro-guide-banner':''}`} data-step={anchor} data-ready={!!box} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
      {phase==='celebration'&&<div className="intro-fireworks" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{'--angle':`${i*137.5}deg`,'--delay':`${i%6*.12}s`,'--distance':`${65+i%5*22}px`} as React.CSSProperties}/>)}</div>}
      <span className="intro-guide-mark" aria-hidden="true">✦</span>
      {displayedAnchor==='llm'&&<UiButton variant="bare" className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></UiButton>}
-     {displayedAnchor==='llm'&&helpOpen&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
+     {showHelp&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
 
      {intro.readFailed ? <>
        <p role="alert" className="intro-error">{t('intro.readError')}</p>
@@ -214,11 +251,11 @@ export default function IntroGuide({ready}:{ready:boolean}){
        <p role="alert" className="intro-error">{t('intro.finishError')}</p>
        <Button size="sm" disabled={intro.busy} onClick={()=>void finishIntro().catch(()=>{})}>{t('meeting.retry')}</Button>
      </> : <>
-       <p>
+       {!(inHeader&&(showHelp||intro.error))&&<p>
          {pinFailed?<span role="alert" className="intro-error">{t('intro.pinError')}</span>:t(`intro.${shown?.message||message||'loading'}`)}
          {displayedAnchor==='name-pin'&&<><br/>{t('intro.pinHelp')}</>}
-       </p>
-       {!pinFailed&&intro.error&&<p role="alert" className="intro-error">{t(errorMessages[intro.error])}</p>}
+       </p>}
+       {!pinFailed&&intro.error&&!(inHeader&&showHelp)&&<p role="alert" className="intro-error">{t(errorMessages[intro.error])}</p>}
        {displayedAnchor==='tts'&&<>
          <Button size="sm" disabled={intro.busy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.continue')}</Button>
          <Button size="sm" variant="ghost" disabled={intro.busy||!box} onClick={()=>void skipIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>
