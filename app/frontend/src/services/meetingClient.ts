@@ -515,15 +515,26 @@ export async function acknowledgePresentation(
     requestId: crypto.randomUUID(),
   };
   const current = () => meetingIdentity()?.leaseId === owner.leaseId;
+  return deliverReceipt(owner, async () => {
+    const response = await post("presentation", body);
+    if (award && response.body) {
+      const result = await response.json();
+      if (result?.newMarks && current()) award(result.newMarks);
+    } else {
+      void response.body?.cancel().catch(() => {});
+    }
+  });
+}
+
+/** Retry only a receipt with a stable server identity, never a tool or a turn. */
+export async function deliverReceipt(
+  owner: NonNullable<ReturnType<typeof meetingIdentity>>,
+  deliver: () => Promise<void>,
+): Promise<void> {
+  const current = () => meetingIdentity()?.leaseId === owner.leaseId;
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await post("presentation", body);
-      if (award && response.body) {
-        const result = await response.json();
-        if (result?.newMarks && current()) award(result.newMarks);
-      } else {
-        void response.body?.cancel().catch(() => {});
-      }
+      await deliver();
       return;
     } catch (error) {
       if (

@@ -315,6 +315,42 @@ def test_interrupt_settles_display_before_releasing_the_phone(local, monkeypatch
     assert checkpoint.live_messages()[-1]["text"] == "Seen."
 
 
+def test_duplicate_early_stop_does_not_advance_generation_while_pi_is_unwinding(local, monkeypatch):
+    """Before any caption, the client only has its local message identity."""
+    runtime, control, _, _, calls = local
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    row = runtime.enqueue("meeting", OWNER["clientId"], "early", REQUEST)
+    rid = row["run_id"]
+    generation = checkpoint.generation()
+    with runtime.run(rid, client=OWNER["clientId"], lease=OWNER["leaseId"]):
+        assert checkpoint.begin_turn(REQUEST, generation, "at", run_id=rid)
+        control.desktop_run = rid
+        req = chat.InterruptIn(**OWNER, user=REQUEST, messageId="early")
+        for _ in range(2):
+            response = chat.interrupt(req)
+            assert int(response.headers["x-momo-generation"]) == generation + 1
+    assert calls.count("native.stop") == 1
+
+
+def test_late_interrupt_does_not_cancel_replay_of_the_same_run(local, monkeypatch):
+    runtime, control, _, _, calls = local
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    generation = checkpoint.generation()
+    with runtime.run("r", client=OWNER["clientId"], lease=OWNER["leaseId"]):
+        assert checkpoint.begin_turn(REQUEST, generation, "at", run_id="r")
+        assert checkpoint.append_sentence("Visible.", generation, "at")
+        checkpoint.finish_turn(generation, "at")
+    assert checkpoint.acknowledge("r", "Visible.", generation)
+    event = db.query("SELECT event_id FROM messages WHERE run_id='r' AND role='assistant'")[0]["event_id"]
+    runtime.replay(OWNER["clientId"], OWNER["leaseId"], "r", event)
+    token = runtime.presentation["token"]
+    chat.interrupt(chat.InterruptIn(**OWNER, user=REQUEST, runId="r", generation=generation))
+    assert runtime.presentation["token"] == token and checkpoint.generation() == generation
+    assert control.target and "native.stop" not in calls
+
+
 def test_stop_owns_only_the_latest_local_presentation(local):
     runtime, control, _, _, calls = local
     runtime.schema()

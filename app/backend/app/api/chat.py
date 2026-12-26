@@ -358,16 +358,20 @@ def interrupt(req: InterruptIn) -> Response:
         run_id = matched
 
     def stale():
-        if req.generation is not None and req.generation != checkpoint.generation():
+        generation = checkpoint.generation()
+        if req.generation is not None and req.generation != generation:
             return True
         if not run_id:
             return False  # Opening and legacy requests have no message identity.
         if runtime.started and runtime.active_meeting_id() != req.leaseId:
             return True
         if runtime.active:
-            return runtime.active != run_id
+            # Pi may still be unwinding after an earlier copy of this stop.
+            return not runtime.owns_local_run(run_id, generation=generation)
         if runtime.presentation:
-            return runtime.presentation["runId"] != run_id or runtime.presentation.get("kind") == "replay"
+            item = runtime.presentation
+            return (item["runId"] != run_id or item.get("kind") == "replay"
+                    or item.get("generation") != generation)
         # A request can finish before its HTTP stop receipt arrives.
         return runtime.started and not checkpoint.latest_local_run(run_id)
 

@@ -1,4 +1,5 @@
 import {command} from "../../../contracts/commands";
+import {interrupt} from "./chatClient";
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('./runtime',()=>({runtimeFetch:vi.fn()}));
 import {runtimeFetch} from './runtime';
@@ -281,6 +282,41 @@ describe("presentation recovery", () => {
     expect(new Set(bodies).size).toBe(1);
     expect(JSON.parse(bodies[0]).requestId).toBeTruthy();
     expect(meetingIdentity()?.leaseId).toBe("presenting");
+  });
+
+  it.each(["run", "before-caption"])("only retries the same stop receipt after a lost reply (%s)", async mode => {
+    fetch.mockRejectedValueOnce(new TypeError("connection lost"));
+    fetch.mockResolvedValueOnce(new Response(null, {status:204,headers:{"x-momo-generation":"5"}}));
+    const receipt = mode === "run"
+      ? interrupt("stop", "partial", 4, "run-1", meetingIdentity())
+      : interrupt("stop", "", undefined, undefined, meetingIdentity(), "player-message");
+    await vi.advanceTimersByTimeAsync(1000);
+    await receipt;
+    expect(fetch.mock.calls.map(([address])=>address)).toEqual([
+      command("conversation.interrupt"),command("conversation.interrupt"),
+    ]);
+    expect(fetch.mock.calls[0][1]?.body).toEqual(fetch.mock.calls[1][1]?.body);
+    expect(meetingIdentity()?.leaseId).toBe("presenting");
+  });
+
+  it("does not retry a rejected stop, or a stop with no stable identity", async () => {
+    fetch.mockResolvedValueOnce(new Response(null,{status:409}));
+    await interrupt("hello", "partial", 4, "old-run", meetingIdentity());
+    fetch.mockRejectedValueOnce(new TypeError("connection lost"));
+    await interrupt("", "");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(meetingIdentity()?.leaseId).toBe("presenting");
+  });
+
+  it("does not retry a stop after the meeting has changed", async () => {
+    fetch.mockRejectedValueOnce(new TypeError("offline"));
+    const receipt = interrupt("stop", "partial", 4, "run-1", meetingIdentity());
+    await vi.advanceTimersByTimeAsync(20);
+    resetMeetingClient();
+    await vi.advanceTimersByTimeAsync(1000);
+    await receipt;
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("never retries stale presentation tokens", async () => {

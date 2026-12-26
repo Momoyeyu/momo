@@ -1,4 +1,4 @@
-/** For reads, renewals and explicitly idempotent display receipts only.
+/** For reads, renewals and idempotent display or interrupt receipts only.
  * Never retry meeting entry, chat, control or tool execution here. */
 export const retryDelay = [250, 750];
 

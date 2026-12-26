@@ -47,7 +47,7 @@ class Coordinator:
         self.owner = None
         self._interruption = None
         self.active = None
-        self._active_lease = None
+        self._active_lease = self._active_generation = None
         self.activity = None
         self.last_phone_activity = None
         self.phone_draft = None
@@ -106,7 +106,7 @@ class Coordinator:
         self.closed = threading.Event()
         self.mode, self.owner, self.active, self.activity = "dormant", None, None, None
         self._interruption = None
-        self._active_lease = None
+        self._active_lease = self._active_generation = None
         self.presentation, self.queue = None, []
         self.focus = self.phone_paused = self.interrupt_hold = False
         self.lock = InstanceLock(state.DATA_DIR).acquire()
@@ -750,6 +750,7 @@ class Coordinator:
                 self.queue.remove(run_id)
             self.active = run_id
             self._active_lease = lease if source == "meeting" else None
+            self._active_generation = admission[1]
             self.activity = {"runId": run_id, "source": source, "accountId": account_id, "phase": "thinking"}
             self._note_phone_activity()
         try:
@@ -758,7 +759,8 @@ class Coordinator:
             with self.condition:
                 try:
                     if self.active == run_id and self.agenda is agenda:
-                        self.active = self._active_lease = self.activity = self.phone_draft = None
+                        self.active = self._active_lease = self._active_generation = None
+                        self.activity = self.phone_draft = None
                         phone_events.changed("activity" if source == "qq" else "attention")
                         if source == "meeting" and not self.presentation:
                             self.interrupt_hold = False
@@ -783,12 +785,13 @@ class Coordinator:
                 return None
             return self.agenda.opening_clock(self._active_lease, consume)
 
-    def owns_local_run(self, run_id: str | None) -> bool:
+    def owns_local_run(self, run_id: str | None, *, generation: int | None = None) -> bool:
         """Check the admitted local lease without causing an attention transition."""
         with self.condition:
             return bool(run_id and self.active == run_id and self.mode == "meeting"
                         and not self.restoring and self.owner
                         and self._active_lease == self.owner["leaseId"]
+                        and (generation is None or self._active_generation == generation)
                         and self.owner["expiresAt"] > time.monotonic())
 
     def can_interrupt_local_reply(self, run_id: str | None) -> bool:

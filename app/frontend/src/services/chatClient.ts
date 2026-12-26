@@ -1,6 +1,6 @@
 import { command } from "../../../contracts/commands";
 import {readActivity, type Activity} from "./stageActivity";
-import { meetingIdentity } from "./meetingClient";
+import { deliverReceipt, meetingIdentity } from "./meetingClient";
 import { runtimeFetch } from "./runtime";
 // Pi drives the turn. The renderer consumes the same public sentence stream
 // over a desktop port or the HTTP adapter and acknowledges what was displayed.
@@ -16,13 +16,8 @@ import {
 } from "./onboardingClient";
 import { ServiceError } from "../lib/errors";
 
-/**
- * 打断回传：本回合用户输入 + 用户实际看到的 assistant 文本（可空）。
- * backend 据此修正 live 尾对（截断/补写），保证两侧落账一致。
- * 返回在回传完成（响应体收完）后兑现的 Promise——调用方可 await 它来
- * 给「打断 → 新回合」排序；失败静默（打断本身已本地生效，backend 幂等调和）。
- */
-export function interrupt(
+/** The stop receipt contains only the visible prefix. Never resend the actual turn. */
+export async function interrupt(
   user: string,
   assistant: string,
   generation?: number,
@@ -30,33 +25,31 @@ export function interrupt(
   owner = meetingIdentity(),
   messageId?: string,
 ): Promise<void> {
-  try {
-    return runtimeFetch(command("conversation.interrupt"), {
+  const body = JSON.stringify({
+    ...owner, user, assistant,
+    ...(generation == null ? {} : { generation }),
+    ...(runId ? { runId } : {}),
+    ...(messageId ? { messageId } : {}),
+  });
+  const deliver = async () => {
+    const response = await runtimeFetch(command("conversation.interrupt"), {
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        ...owner,
-        user,
-        assistant,
-        ...(generation == null ? {} : { generation }),
-        ...(runId ? { runId } : {}),
-        ...(messageId ? { messageId } : {}),
-      }),
+      body,
       keepalive: true,
       signal: AbortSignal.timeout(8000),
-    })
-      .then((r) =>
-        r.arrayBuffer().then(() => {
-          if (r.ok && r.headers.has("x-momo-generation")) {
-            acknowledgeMeetingGeneration(
-              Number(r.headers.get("x-momo-generation")),
-            );
-          }
-        }),
-      )
-      .catch(() => undefined);
+    });
+    await response.arrayBuffer();
+    if (!response.ok) throw new ServiceError("llm", "http", response.status);
+    if (response.headers.has("x-momo-generation"))
+      acknowledgeMeetingGeneration(Number(response.headers.get("x-momo-generation")));
+  };
+  try {
+    if (owner && (messageId || (runId && generation != null)))
+      await deliverReceipt(owner, deliver);
+    else await deliver();
   } catch {
-    // 同步异常（如已 unload）忽略
-    return Promise.resolve();
+    // The device is already stopped. An expired or disconnected lease must
+    // not modify a replacement meeting, even while the window is closing.
   }
 }
 
