@@ -442,6 +442,8 @@ export const en: Dict = {
     officialSource: "Signed official package", localSource: "Local content pack", allPlatforms: "All platforms",
     "search": "Search mods",
     "integrity": "Invalid signature or checksum. Get a fresh package.",
+    downloadError: "Download failed",
+    downloadAgain: "Retry download",
     "download": "Download failed. Try again or import a signed package from this device.",
     "size": "The package is too large.",
     "runtimeError": "Mod status unknown. Try stopping it again.",

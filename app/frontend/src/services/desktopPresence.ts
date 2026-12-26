@@ -14,7 +14,9 @@ let mode: Mode = "pet";
 let observationLease: string | undefined;
 let last: Presence | undefined;
 let pending: Promise<void> | undefined;
-let contactedOwner: Owner | undefined;
+// An unacknowledged grant may already be active. Only the newest confirmed
+// denial can retire the need for a final revocation on pagehide or lease loss.
+let possiblyObserving: Owner | undefined;
 
 function send(value: Presence) {
   // A reload may resume the same lease while the preceding pagehide is still in flight.
@@ -47,19 +49,25 @@ export function syncDesktopPresence(): Promise<void> {
     return pending ?? Promise.resolve();
   }
   last = value;
-  contactedOwner = owner;
-  const request = send(value).catch((error) => {
-    if (last === value) last = undefined;
-    throw error;
-  });
+  // A restored lease may still have the previous page's observation grant.
+  possiblyObserving = owner;
+  const request = send(value).then(
+    () => {
+      if (last === value && !value.observation) possiblyObserving = undefined;
+    },
+    (error) => {
+      if (last === value) last = undefined;
+      throw error;
+    },
+  );
   pending = request;
   return request;
 }
 
 export function releaseDesktopPresence(): Promise<void> {
   observationLease = undefined;
-  const old = contactedOwner;
-  contactedOwner = undefined;
+  const old = possiblyObserving;
+  possiblyObserving = undefined;
   last = undefined;
   pending = undefined;
   if (!old) return Promise.resolve();

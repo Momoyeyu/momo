@@ -405,8 +405,22 @@ export async function refreshAttention(signal?: AbortSignal): Promise<void> {
     read === attentionRead &&
     version === generation &&
     snapshot.lease?.leaseId === lease.leaseId
-  )
-    publish({ ...snapshot, attention: attentionOf(data) });
+  ) {
+    const attention = attentionOf(data);
+    // The server withdrew this grant. A revoked host and an unresolved
+    // phone delivery have different recovery paths. Neither is retried here.
+    const reason = (data as { interruption?: unknown }).interruption;
+    if (attention.activation === "fault") {
+      if (reason === "lease_expired") return fail("expired");
+      if (
+        reason === "heartbeat_failed" ||
+        reason === "heartbeat_expired" ||
+        reason === "disconnected"
+      )
+        return fail("disconnected");
+    }
+    publish({ ...snapshot, attention });
+  }
 }
 
 /** Subscribe only for the lifetime of the active lease. A burst costs one read plus a trailing update. */

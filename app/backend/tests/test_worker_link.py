@@ -189,3 +189,55 @@ def test_desktop_parent_loss_never_falls_back_to_yaml_or_extra_node(monkeypatch)
             worker_link.open_channel(kind)
     with pytest.raises(RuntimeError):
         runtime_link.install(lambda _: None)
+
+
+def test_slow_heartbeat_reply_within_the_host_deadline_keeps_the_session(guest):
+    host, peer = guest
+    waiting = threading.Event()
+    resumed = threading.Event()
+    slow = None
+    original = peer.send
+
+    def hold_one(frame):
+        nonlocal slow
+        if frame.get("packet", {}).get("method") == "heartbeat":
+            if slow is None:
+                slow = frame
+                waiting.set()
+                return
+            resumed.set()
+        original(frame)
+
+    host.channel._send = hold_one
+    assert waiting.wait(2)
+    # Reproduce the former 2 s cutoff while the 5 s host grant is valid.
+    assert not resumed.wait(2.25)
+    peer.complete(slow, {"paused": False, "activityEpoch": 5})
+    assert resumed.wait(2)
+    assert peer.events == []
+
+
+def test_timeout_does_not_kill_monitoring_or_pause_a_newer_epoch(monkeypatch):
+    from app.core import plugin_host
+    epoch = 7
+    events = []
+    host = PluginHost("owner", lambda *args: events.append(args), lambda: epoch)
+    seen = []
+
+    def ping(method, body, timeout):
+        nonlocal epoch
+        assert method == "heartbeat"
+        seen.append(body["activityEpoch"])
+        if len(seen) == 1:
+            epoch = 8
+            raise plugin_host.HeartbeatTimeout("late acknowledgement")
+        if len(seen) == 2:
+            raise plugin_host.HeartbeatTimeout("lost acknowledgement")
+        host.closed.set()
+        return {"paused": True, "activityEpoch": epoch}
+
+    monkeypatch.setattr(host.closed, "wait", lambda interval: host.closed.is_set())
+    monkeypatch.setattr(host,"request",ping)
+    host._heartbeat()
+    assert seen == [7,8,8]
+    assert events == [("host.paused", {"reason":"heartbeat_failed","activityEpoch":8})]

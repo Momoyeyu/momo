@@ -18,6 +18,16 @@ from ..contracts.errors import HostError
 from . import worker_link
 
 
+# The host stops effects independently after five seconds. Waiting for a
+# reply must account for the one second already spent between checks.
+_WATCHDOG_SECONDS = 5
+_PING_INTERVAL = 1
+
+
+class HeartbeatTimeout(HostError):
+    """The request was sent but the bridge has not delivered a reply yet."""
+
+
 def managed_qq_runtime_config():
     """Read a fixed private startup binding, never an account request or model tool."""
     if sys.platform == "win32" or (sys.platform != "darwin" and (getattr(sys, "frozen", False) or os.environ.get("MOMO_DESKTOP_TOKEN"))):
@@ -158,7 +168,7 @@ class PluginHost:
             {
                 "coreInstance": self.core_instance,
                 "token": self.token,
-                "heartbeatMs": 5000,
+                "heartbeatMs": _WATCHDOG_SECONDS * 1000,
             },
         )
         self.host_instance = result["hostInstance"]
@@ -245,19 +255,30 @@ class PluginHost:
         except concurrent.futures.TimeoutError as error:
             with self.lock:
                 self.pending.pop(request_id, None)
+            if method == "heartbeat":
+                raise HeartbeatTimeout("Plugin heartbeat timed out") from error
             raise HostError("Plugin host timed out") from error
 
     def _heartbeat(self):
-        while not self.closed.wait(1):
+        timed_out = None
+        while not self.closed.wait(_PING_INTERVAL):
+            epoch = self.epoch()
             try:
-                # A long native action or mod transition can hold control past
-                # the watchdog. Liveness uses the independent request mailbox.
-                # The host checks the epoch and never grants via a renewal.
-                self.request("heartbeat", {"activityEpoch": self.epoch()}, timeout=2)
+                # Neither a delayed round trip nor a native action holding the
+                # control lock gets to cut the host watchdog interval in half.
+                self.request("heartbeat", {"activityEpoch": epoch},
+                             timeout=_WATCHDOG_SECONDS - _PING_INTERVAL)
+                timed_out = None
+            except HeartbeatTimeout:
+                # A delayed reply is not a broken pipe. Keep monitoring after
+                # a pause so an explicit new grant will still have a watchdog.
+                if not self.closed.is_set() and epoch == self.epoch() and timed_out != epoch:
+                    timed_out = epoch
+                    self.on_event("host.paused", {"reason": "heartbeat_failed", "activityEpoch": epoch})
             except HostError as error:
                 if str(error) in {"EPOCH_MISMATCH", "STALE_EPOCH"}:
                     continue
-                self._pause_once("heartbeat_failed")
+                self._pause_once("disconnected")
                 return
 
     def permit(self, run_id):

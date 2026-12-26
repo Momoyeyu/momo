@@ -316,7 +316,7 @@ def search_memories(query: str) -> list[MemoryRef]:
         return []
     # Inference may overlap an edit, a restore, or an audience change. Take
     # the candidate snapshot afterwards, also on the lexical fallback path.
-    query_vec = embed.embed(query, embedding_config())
+    query_vec = embed.embed(query, {**embedding_config(), "interactive": True})
     with db._lock:
         if db._conn is not connection:
             return []

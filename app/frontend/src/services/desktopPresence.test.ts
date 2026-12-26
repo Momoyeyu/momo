@@ -128,3 +128,81 @@ it("closes access before switching either way and restores normal chat only afte
   await expect(setDesktopMode("pet", true)).rejects.toThrow("Window lost");
   expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
 });
+
+it("returns from ordinary chat without posting after the meeting has ended", async () => {
+  const p = await import("./desktopPresence");
+  await p.nativeWindowModeChanged("chat");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0]).toMatchObject({ mode: "chat", observation: false });
+  mock.owner = undefined;
+  await p.syncDesktopPresence();
+  await p.releaseDesktopPresence();
+  expect(sent()).toHaveLength(1);
+
+  mock.owner = { clientId: "owner", leaseId: "another" };
+  await p.syncDesktopPresence();
+  expect(sent().at(-1)).toMatchObject({ leaseId: "another", mode: "chat", observation: false });
+});
+
+it("does not repeat an acknowledged revocation when leaving the meeting", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  await p.nativeWindowModeChanged("chat");
+  const count = sent().length;
+  expect(sent().at(-1)).toMatchObject({ mode: "chat", observation: false });
+  mock.owner = undefined;
+  await p.syncDesktopPresence();
+  expect(sent()).toHaveLength(count);
+});
+
+it("revokes a possible visit when an older denial arrives late or the newest denial loses its reply", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  p.allowObservationForCurrentPet(false);
+  let finished!: (r: Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { finished = resolve; }));
+  const denial = p.syncDesktopPresence();
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  finished(new Response());
+  await denial;
+  p.allowObservationForCurrentPet(false);
+  mock.post.mockRejectedValueOnce(new Error("delivery uncertain"));
+  await expect(p.syncDesktopPresence()).rejects.toThrow("delivery uncertain");
+  const count = sent().length;
+  mock.owner = undefined;
+  await p.syncDesktopPresence();
+  await p.releaseDesktopPresence();
+  expect(sent()).toHaveLength(count + 1);
+  expect(sent().at(-1)).toMatchObject({ leaseId: "visit", mode: "pet", observation: false });
+});
+
+it("a lost grant response still requires one explicit pagehide revocation", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  p.allowObservationForCurrentPet(true);
+  mock.post.mockRejectedValueOnce(new Error("application suspended"));
+  await expect(p.syncDesktopPresence()).rejects.toThrow("application suspended");
+  await p.releaseDesktopPresence();
+  await p.releaseDesktopPresence();
+  expect(sent().map(value => value.observation)).toEqual([false, true, false]);
+});
+
+it("keeps a pagehide revocation when resuming a visit whose status was not confirmed", async () => {
+  const p = await import("./desktopPresence");
+  await p.nativeWindowModeChanged("chat");
+  mock.post.mockRejectedValueOnce(new Error("unacknowledged resumption"));
+  p.desktopObservationAvailable(true);
+  await expect(p.syncDesktopPresence()).rejects.toThrow("unacknowledged resumption");
+  await p.releaseDesktopPresence();
+  expect(sent().map(value => value.observation)).toEqual([false, false]);
+  expect(sent()[1].revision).toBeGreaterThan(sent()[0].revision);
+});

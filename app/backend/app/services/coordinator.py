@@ -45,6 +45,7 @@ class Coordinator:
         self.epoch = 0
         self.mode = "dormant"
         self.owner = None
+        self._interruption = None
         self.active = None
         self._active_lease = None
         self.activity = None
@@ -104,6 +105,7 @@ class Coordinator:
         self.core_id = uuid.uuid4().hex
         self.closed = threading.Event()
         self.mode, self.owner, self.active, self.activity = "dormant", None, None, None
+        self._interruption = None
         self._active_lease = None
         self.presentation, self.queue = None, []
         self.focus = self.phone_paused = self.interrupt_hold = False
@@ -219,14 +221,27 @@ class Coordinator:
                 channel_ingress.record_virtual(data, self.enqueue)
         elif name == "host.paused":
             with self.condition:
-                if self.started:
-                    self.mode = "paused"
-                    self.owner = None
-                    self.presentation = None
-                    self.epoch += 1
-                    self._cancel_generation()
-                    self.condition.notify_all()
-                    phone_events.changed("reset")
+                if not self.started or self.closed.is_set():
+                    return
+                reason = data.get("reason")
+                timed_out = reason in ("heartbeat_failed", "heartbeat_expired")
+                if timed_out and data.get("activityEpoch", self.epoch) != self.epoch:
+                    # A local timeout and the host watchdog may describe the
+                    # same grant. A delayed notification must never revoke its
+                    # replacement or interrupt the transcript twice.
+                    return
+                if timed_out and self.mode == "paused" and not self.owner:
+                    return
+                self._interruption = reason if timed_out or reason == "disconnected" else None
+                self.mode = "paused"
+                self.owner = None
+                self.presentation = None
+                self.paused_presentations.clear()
+                self.presentation_receipts.clear()
+                self.epoch += 1
+                self._cancel_generation()
+                self.condition.notify_all()
+                phone_events.changed("reset")
 
     def _record_qq(self, data, current):
         def enqueue(*args, **kwargs):
@@ -389,6 +404,7 @@ class Coordinator:
             self.epoch += 1
             epoch = self.epoch
             self._cancel_generation()
+            self._interruption = None
             self.presentation = None
             self.paused_presentations.clear()
             self.presentation_receipts.clear()
@@ -436,6 +452,7 @@ class Coordinator:
                     if not intro.can_boot():
                         raise CoordinationError("Model configuration changed during Boot")
                     self.mode = "meeting"
+                    self._interruption = None
                     self.rebinding = False
                     self.interrupt_hold = False
                     new_lease = uuid.uuid4().hex
@@ -484,8 +501,26 @@ class Coordinator:
     def snapshot(self):
         with self.condition:
             self._expire()
-            activity = self.activity or ({"runId": self.presentation["runId"], "source": "meeting", "accountId": None, "phase": "presenting"} if self.presentation else None)
-            return {"mode": self.mode, "epoch": self.epoch, "busy": bool(activity), "activation": "active" if self.mode == "meeting" else "fault" if self.mode in {"paused", "stopping"} else "dormant", "focus": self.focus, "phonePaused": self.phone_paused, "activity": activity, "presentation": ({k: self.presentation[k] for k in ("runId", "token", "generation", "text") if k in self.presentation} if self.presentation else None)}
+            activity = self.activity
+            presentation = None
+            if self.presentation:
+                presentation = {key: self.presentation[key] for key in ("runId", "token", "generation", "text")
+                                if key in self.presentation}
+                activity = activity or {
+                    "runId": self.presentation["runId"], "source": "meeting",
+                    "accountId": None, "phase": "presenting",
+                }
+            activation = "active" if self.mode == "meeting" else (
+                "fault" if self.mode in {"paused", "stopping"} else "dormant"
+            )
+            result = {
+                "mode": self.mode, "epoch": self.epoch, "busy": bool(activity), "activation": activation,
+                "focus": self.focus, "phonePaused": self.phone_paused,
+                "activity": activity, "presentation": presentation,
+            }
+            if self._interruption and not self.owner and self.mode == "paused":
+                result["interruption"] = self._interruption
+            return result
 
     def _lease(self):
         return {**self.snapshot(), "leaseId": self.owner["leaseId"], "expiresIn": LEASE_SECONDS,
@@ -493,6 +528,7 @@ class Coordinator:
 
     def _expire(self):
         if self.owner and self.owner["expiresAt"] < time.monotonic():
+            self._interruption = "lease_expired"
             self.owner = None
             self.mode = "paused"
             self.presentation = None

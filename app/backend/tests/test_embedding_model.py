@@ -16,6 +16,14 @@ pytestmark = [pytest.mark.bundled_model, pytest.mark.skipif(
     os.environ.get('MOMO_TEST_BUNDLED_MODEL') != '1', reason='opt-in real bundled model')]
 
 
+@pytest.fixture(scope="module", autouse=True)
+def isolated_model():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(embed, "_worker", embed.EmbeddingWorker())
+        yield
+        embed.shutdown()
+
+
 def test_offline_multilingual_recall_uses_bundled_model(monkeypatch):
     def no_network(*args, **kwargs):
         raise AssertionError('Bundled embedding must not open a network connection')

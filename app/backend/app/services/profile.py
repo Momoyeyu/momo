@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from ..core import state
+from ..core import embed, state
 from ..core.data_lock import DataDirectoryLock
 from ..core.mcp import hub
 from . import extend, intro, memory, pi_transport, state as preferences
@@ -24,6 +24,7 @@ async def running(coordinator: Coordinator):
         intro.initialize()
         await asyncio.to_thread(coordinator.start, process_channel)
         try:
+            embed.start()
             preferences.migrate_legacy_services()
             await asyncio.to_thread(extend.configure, state.load()["settings"]["extensions"])
             memory.schedule_index()
@@ -31,10 +32,11 @@ async def running(coordinator: Coordinator):
                 yield
         finally:
             try:
+                await asyncio.to_thread(embed.shutdown)
                 await asyncio.to_thread(coordinator.close)
             finally:
                 await asyncio.to_thread(pi_transport.shutdown)
-                memory.shutdown_index()
+                await asyncio.to_thread(memory.shutdown_index)
                 hub.close()
     finally:
         ownership.release()

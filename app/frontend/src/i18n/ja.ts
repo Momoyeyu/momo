@@ -442,6 +442,8 @@ export const ja: Dict = {
     officialSource: "署名済み公式パッケージ", localSource: "ローカルのコンテンツパック", allPlatforms: "全プラットフォーム",
     "search": "MOD を検索",
     "integrity": "署名またはチェックサムが無効です。パッケージを取得し直してください。",
+    downloadError: "取得できませんでした",
+    downloadAgain: "再ダウンロード",
     "download": "ダウンロードに失敗しました。再試行するか、署名済みの MOD パッケージを端末から読み込んでください。",
     "size": "ファイルが大きすぎます。",
     "runtimeError": "MOD の状態を確認できません。もう一度停止をお試しください。",
