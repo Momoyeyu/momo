@@ -16,17 +16,22 @@ test('settings directory selects the last chapter at the scroll limit',async({pa
  }
 });
 
-test('sound controls align in three full rows and model details occupy two full rows',async({page})=>{
+test('three volume rows align above dictation and model details occupy two full rows',async({page})=>{
  await page.route('**/api/intro',route=>route.fulfill({json:{phase:'completed',configurationValid:true}}));
  await openApp(page,'settings');
  for(const [width,height] of [[1280,720],[960,540],[1280,360]]){
   await page.setViewportSize({width,height});
-  const sound=page.locator('#config-sound .opt-row');
+  const sound=page.locator('#config-sound .opt-row:has(input[type=range])');
   await expect(sound).toHaveCount(3);
   const actionEdges=await sound.evaluateAll(rows=>rows.map(row=>[...row.querySelectorAll('.icon-btn')].map(button=>button.getBoundingClientRect().right)));
   expect(actionEdges[0]).toHaveLength(2);
   expect(actionEdges[1]).toEqual(actionEdges[0]);
   expect(actionEdges[2]).toEqual(actionEdges[0]);
+  const dictation=page.locator('#config-sound .dictation-option');
+  await expect(dictation).toHaveCount(1);
+  await expect(dictation.getByRole('switch')).toHaveCount(1);
+  const rowBottoms=await sound.evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().bottom));
+  expect(await dictation.evaluate((el,bottoms)=>el.getBoundingClientRect().top>=Math.max(...bottoms)-1,rowBottoms)).toBe(true);
   const rows=page.locator('#config-models .config-model-row');
   await expect(rows.locator('b')).toHaveText(['LLM','TTS']);
   expect(await rows.evaluateAll(nodes=>{
