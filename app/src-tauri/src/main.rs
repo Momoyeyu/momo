@@ -3,6 +3,8 @@
 mod backup;
 mod guide;
 mod locale;
+#[cfg(target_os = "macos")]
+mod stage_frame;
 mod window;
 
 use momo_runtime::{Connection, Resources, Runtime, Status};
@@ -263,7 +265,9 @@ fn main() {
             backup::begin_export,
             backup::export_chunk,
             window::control,
-            guide::guide_control
+            guide::guide_control,
+            #[cfg(target_os = "macos")]
+            stage_frame::stage_frame
         ])
         .setup(|app| {
             let resources = paths(app.handle())?;

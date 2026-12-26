@@ -67,3 +67,50 @@ it("abandons an expired texture without retaining its canvas or finishing the cl
   await vi.advanceTimersByTimeAsync(0);
   expect([frame.width,frame.height]).toEqual([0,0]);
 });
+
+const matte = {
+  getBoundingClientRect: () => ({left: 0, top: 56, width: 1280, height: 720}),
+} as HTMLElement;
+
+function webview() {
+  const snapshotStage = vi.fn().mockResolvedValue(new ArrayBuffer(12));
+  const bitmap = {width: 1280, height: 720, close: vi.fn()};
+  const decode = vi.fn().mockResolvedValue(bitmap);
+  const drawImage = vi.fn();
+  const texture = {width: 0, height: 0, getContext: () => ({drawImage})};
+  Object.assign(window, {innerWidth: 1280, innerHeight: 800, momoDesktop: {snapshotStage}});
+  Object.assign(document, {createElement: () => texture});
+  vi.stubGlobal("createImageBitmap", decode);
+  return {snapshotStage, decode, drawImage, texture, bitmap};
+}
+
+it("uses only the registered stage inside the native window and releases its bitmap", async () => {
+  const {snapshotStage, drawImage, texture, bitmap} = webview();
+  expect(await captureStage(matte)).toBe(texture);
+  expect(snapshotStage).toHaveBeenCalledWith([0, 0.07, 1, 0.9]);
+  expect(texture).toMatchObject({width: 1280, height: 720});
+  expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0);
+  expect(bitmap.close).toHaveBeenCalledTimes(1);
+  expect(toCanvas).not.toHaveBeenCalled();
+});
+
+it("discards a late native texture even if decoding finishes after Home", async () => {
+  const {decode, drawImage, bitmap} = webview();
+  let finish!: (decoded: typeof bitmap) => void;
+  decode.mockReturnValueOnce(new Promise(resolve => {finish = resolve;}));
+  const frame = captureStage(matte);
+  await vi.advanceTimersByTimeAsync(1400);
+  expect(await frame).toBeNull();
+  finish(bitmap);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(drawImage).not.toHaveBeenCalled();
+  expect(bitmap.close).toHaveBeenCalledTimes(1);
+});
+
+it("allows navigation on snapshot failure without substituting a partial SVG", async () => {
+  const {snapshotStage, decode} = webview();
+  snapshotStage.mockRejectedValueOnce(new Error("view closed"));
+  expect(await captureStage(matte)).toBeNull();
+  expect(decode).not.toHaveBeenCalled();
+  expect(toCanvas).not.toHaveBeenCalled();
+});

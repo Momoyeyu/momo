@@ -239,6 +239,69 @@ const marks = (page) =>
     ),
   );
 
+// Compare the first intact pane to the actor actually drawn in this run.
+// A completely opaque background alone used to pass the glass smoke test.
+async function verifyHomeFrame(page) {
+  const animate = await page.execute(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+    const actor = document.querySelector(".portrait-canvas");
+    const sampler = document.createElement("canvas");
+    sampler.width = 200;
+    sampler.height = 112;
+    const pen = sampler.getContext("2d", { willReadFrequently: true });
+    const sample = (image) => {
+      pen.clearRect(0, 0, 200, 112);
+      pen.drawImage(image, 0, 0, 200, 112);
+      return pen.getImageData(0, 0, 200, 66).data;
+    };
+    const original = sample(actor);
+    const area = document.querySelector(".app-stage");
+    const observer = new MutationObserver(() => {
+      const pane = area.querySelector(
+        '.glass-return-canvas[data-textured="true"]',
+      );
+      if (!pane?.width) return;
+      observer.disconnect();
+      const frame = sample(pane);
+      let count = 0,
+        matches = 0;
+      // Ignore translucent edges, dark fabric that resembles the room,
+      // and the lower part of the image behind the translucent dialogue.
+      for (let i = 0; i < frame.length; i += 4) {
+        const [r, g, b, a] = original.subarray(i, i + 4);
+        if (a < 250 || r + g + b < 320) continue;
+        count++;
+        const delta =
+          Math.abs(r - frame[i]) +
+          Math.abs(g - frame[i + 1]) +
+          Math.abs(b - frame[i + 2]);
+        if (delta < 100) matches++;
+      }
+      window.stageProbe.pane = { count, matches };
+    });
+    observer.observe(area, {
+      childList: true,
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["data-textured"],
+    });
+    return true;
+  });
+  await page.$("[data-intro=chat-back]").click();
+  await page.$(".title-screen").waitForDisplayed();
+  await page
+    .$(".app-stage:not([inert]) .page-wrap:not([inert]) .title-screen")
+    .waitForDisplayed();
+  await page.$(".glass-return-canvas").waitForExist({ reverse: true });
+  if (!animate) return;
+  const pane = await page.execute(() => window.stageProbe.pane ?? null);
+  assert.ok(
+    pane && pane.count > 60 && pane.matches > pane.count * 0.65,
+    "Home lost the portrait: " + JSON.stringify(pane),
+  );
+  console.log("PASS same portrait in the first home frame", pane);
+}
+
 async function verify() {
   const page = await open();
   const seedNote = await request(page, "/api/memories", {
@@ -303,8 +366,10 @@ async function verify() {
     "momo-k2",
   );
   await page.$("[data-intro=chat-settings]").click();
-  await page.$("[data-intro=settings-back]").click();
-  await page.$(".input-row input").waitForDisplayed();
+  await page.$(".page-wrap:not([inert]) [data-intro=settings-back]").click();
+  await page
+    .$(".page-wrap:not([inert]) .chat-page:not([inert]) .input-row input")
+    .waitForDisplayed();
   assert.ok(
     await page.execute(() => {
       const { canvas } = window.stageProbe;
@@ -322,7 +387,9 @@ async function verify() {
     /test-only boat|Harbor_departures|memory_search|settings_update|<\|ACT/,
   );
   await log.$("aria/返回对话").click();
-  await page.$(".input-row input").waitForDisplayed();
+  await page
+    .$(".page-wrap:not([inert]) .chat-page:not([inert]) .input-row input")
+    .waitForDisplayed();
   assert.ok(
     await page.execute(
       () =>
@@ -331,6 +398,7 @@ async function verify() {
           sessionStorage.getItem("momo.meeting-owner.v1"),
     ),
   );
+  await verifyHomeFrame(page);
   await close();
 
   const next = await open();
