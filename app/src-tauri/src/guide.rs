@@ -15,14 +15,13 @@ pub enum Kind {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Copy {
+    language: String,
     title: String,
     instructions: String,
+    manual_instructions: String,
     drag_label: String,
-    done_label: String,
-    granted_label: String,
     close_label: String,
-    open_settings_label: Option<String>,
-    reveal_label: Option<String>,
+    reveal_label: String,
 }
 
 #[cfg(target_os = "macos")]
@@ -132,24 +131,20 @@ async fn settings_frame(app: &std::path::Path) -> Option<[f64; 4]> {
 
 #[cfg(target_os = "macos")]
 pub async fn open(window: &WebviewWindow, kind: Kind, copy: Copy) -> Result<(), String> {
+    if !matches!(copy.language.as_str(), "zh" | "en" | "ja") {
+        return Err("Invalid guide language".into());
+    }
     for (text, limit) in [
         (&copy.title, 100),
         (&copy.instructions, 500),
+        (&copy.manual_instructions, 500),
         (&copy.drag_label, 200),
-        (&copy.done_label, 100),
-        (&copy.granted_label, 200),
+        (&copy.reveal_label, 100),
         (&copy.close_label, 100),
     ] {
         if text.trim().is_empty() || text.encode_utf16().count() > limit {
             return Err("Invalid guide copy".into());
         }
-    }
-    if [&copy.open_settings_label, &copy.reveal_label]
-        .into_iter()
-        .flatten()
-        .any(|s| s.trim().is_empty() || s.encode_utf16().count() > 100)
-    {
-        return Err("Invalid guide label".into());
     }
     close(window);
     let app = bundle();

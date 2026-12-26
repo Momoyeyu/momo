@@ -106,5 +106,72 @@ for (const [lang, scale] of [
       await expect(area.getByRole("button")).toHaveCount(2);
       expect(systemReads).toBeGreaterThan(0);
     });
+
+    test("the permission guide describes only actions available in this window", async ({
+      page,
+    }, info) => {
+      const strings = { zh, en, ja }[lang].desktopAccess;
+      const copy = {
+        language: lang,
+        title: strings.input,
+        instructions: strings.guideInstructions,
+        manualInstructions: strings.settingsHelp,
+        dragLabel: "momo.app",
+        revealLabel: strings.guideReveal,
+        closeLabel: strings.guideClose,
+      };
+      // The native builder injects this payload before loading the isolated page.
+      await page.addInitScript((copy) => {
+        const canDrag = location.search.includes("bundle");
+        Object.assign(window, {
+          momoGuide: { copy, canDrag, arrow: canDrag ? "left" : "up" },
+        });
+      }, copy);
+      await page.route("**/app-icon.png", (route) =>
+        route.fulfill({ path: "../desktop/assets/icon.png" }),
+      );
+      for (const canDrag of [true, false]) {
+        await page.setViewportSize({ width: canDrag ? 340 : 520, height: 132 });
+        await page.goto(
+          "/permission-guide.html?" + (canDrag ? "bundle" : "manual"),
+        );
+        await expect(page.locator("html")).toHaveAttribute(
+          "lang",
+          lang === "zh" ? "zh-CN" : lang,
+        );
+        await expect(page).toHaveTitle(strings.input);
+        await expect(page.getByRole("heading")).toHaveText(strings.input);
+        await expect(
+          page.getByRole("button", { name: strings.guideClose }),
+        ).toBeVisible();
+        const instructions = page.locator("#instructions");
+        await expect(instructions).toHaveText(
+          canDrag ? strings.guideInstructions : strings.settingsHelp,
+        );
+        await expect(instructions).toBeInViewport({ ratio: 1 });
+        const tile = page.locator("#tile");
+        if (canDrag) {
+          await expect(tile).toBeInViewport({ ratio: 1 });
+          await expect(tile).toHaveAccessibleName(
+            "momo.app · " + strings.guideReveal,
+          );
+          await expect(tile).toHaveAccessibleDescription(
+            strings.guideInstructions,
+          );
+        } else {
+          await expect(tile).toBeHidden();
+        }
+        expect(
+          await page
+            .locator("main")
+            .evaluate((el) => el.scrollHeight - el.clientHeight),
+        ).toBeLessThanOrEqual(1);
+        await page.screenshot({
+          path: info.outputPath(
+            `guide-${lang}-${canDrag ? "bundle" : "manual"}.png`,
+          ),
+        });
+      }
+    });
   });
 }

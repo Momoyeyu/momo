@@ -3,16 +3,16 @@ import './runtime';
 import {meetingIdentity, subscribeMeeting} from './meetingClient';
 import {allowObservationForCurrentPet, nativeWindowModeChanged, preparePetTransition, releaseDesktopPresence, syncDesktopPresence} from './desktopPresence';
 import {getSettings,updateGeneral} from '../lib/store';
+import type {Lang} from '../lib/types';
 export type DesktopWindowState={mode:'chat'|'pet';clickThrough:boolean;fullscreen?:boolean;panel?:{width:number;petWidth:number}};
 export interface PermissionGuideCopy {
+ language:Lang;
  title:string;
  instructions:string;
+ manualInstructions:string;
  dragLabel:string;
- doneLabel:string;
- grantedLabel:string;
  closeLabel:string;
- openSettingsLabel?:string;
- revealLabel?:string;
+ revealLabel:string;
 }
 /** Left, top, width and height relative to the game window. */
 export type StageSnapshot = (rect: [number, number, number, number]) => Promise<ArrayBuffer>;
