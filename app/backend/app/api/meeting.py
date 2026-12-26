@@ -2,18 +2,14 @@
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from ..contracts.lease import LeaseIn
 from ..services.coordinator import runtime, CoordinationError
 from ..services.presentation_receipts import Receipt
 from ..services.run_context import PresentationBusy
-from ..services import checkpoint, memory, pi_transport, stage_activity, tts_sessions
+from ..services import checkpoint, memory, meeting_lease
 
 router = APIRouter()
-
-
-class LeaseIn(BaseModel):
-    clientId: str = Field(min_length=8, max_length=128)
-    leaseId: str | None = Field(default=None, max_length=128)
-    restore: bool = False
 
 
 def require(client, lease):
@@ -26,12 +22,7 @@ def require(client, lease):
 @router.post("/api/meeting/enter")
 def enter(body: LeaseIn):
     try:
-        result = runtime.enter(body.clientId, body.leaseId, restore=body.restore)
-        if marks := stage_activity.souvenirs():
-            result["roomMarks"] = marks
-        pi_transport.prewarm()
-        tts_sessions.sessions.wake()
-        return result
+        return meeting_lease.enter(runtime, body)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
 
@@ -39,7 +30,7 @@ def enter(body: LeaseIn):
 @router.post("/api/meeting/heartbeat")
 def heartbeat(body: LeaseIn):
     try:
-        return runtime.heartbeat(body.clientId, body.leaseId)
+        return meeting_lease.heartbeat(runtime, body)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
 
@@ -47,12 +38,9 @@ def heartbeat(body: LeaseIn):
 @router.post("/api/meeting/leave")
 def leave(body: LeaseIn):
     try:
-        runtime.leave(body.clientId, body.leaseId)
+        return meeting_lease.leave(runtime, body)
     except CoordinationError as error:
         raise HTTPException(409, str(error)) from error
-    finally:
-        tts_sessions.sessions.wake()
-    return {"ok": True}
 
 
 @router.get("/api/meeting")

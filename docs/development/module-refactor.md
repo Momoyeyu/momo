@@ -32,7 +32,7 @@
 
 桌面版的 Pi 和插件分别运行在 Electron 的应用和插件 Utility Process 中。桌面界面通过沙箱 preload 使用 MessagePort。应用工作进程通过私有管道传输控制帧和原始二进制数据。桌面启动无需监听 HTTP 端口，Python 路由校验器可延后加载。
 
-Python 仍承担会面准入、渠道策略、消息事务、记忆检索、备份、模型推理和媒体处理。[原生查询适配器](../../app/backend/app/adapters/queries.py)直接调用启动所需的服务，写入、流式和复杂查询继续复用进程内 API 校验。独立 Web 开发实例保留自己的 HTTP、SSE、WebSocket、YAML 和队列适配器。两种入口使用同一个 Pi 实现和领域服务，资料目录分开。
+Python 仍承担会面准入、渠道策略、消息事务、记忆检索、备份、模型推理和媒体处理。[原生查询适配器](../../app/backend/app/adapters/queries.py)直接读取首屏所需状态，桌面授权和系统权限分开检查。进入、续约、离开会面使用两端共用的[请求定义](../../app/backend/app/contracts/lease.py)和[会面服务](../../app/backend/app/services/meeting_lease.py)，避免首次加载其余路由耗尽会面时限。资料维护和身份校验先于分派。其余写入、流式、分块上传及不符合契约的请求继续走进程内 API。已执行的命令即使失败也不回退重试。独立 Web 开发实例保留自己的 HTTP、SSE、WebSocket、YAML 和队列适配器。两种入口使用同一个 Pi 实现和领域服务，资料目录分开。
 
 ## 增加能力
 

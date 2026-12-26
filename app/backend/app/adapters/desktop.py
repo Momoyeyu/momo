@@ -45,6 +45,10 @@ class Exchange:
                 }
             )
         elif not header.get("upload"):
+            # Single-frame JSON may be validated before consuming the ASGI body.
+            # Keep that body intact so non-standard input still follows HTTP validation.
+            if data and self.scope["method"] == "POST" and self.scope["path"].startswith("/api/meeting/"):
+                self.scope["momo.inline"] = data
             self.incoming.put_nowait({"type": "http.request", "body": data, "more_body": False})
 
     def _scope(self, header):

@@ -205,3 +205,19 @@ class AppPermissions:
 
 
 permissions = AppPermissions()
+
+
+def access_snapshot(origin: str | None, credential: str | None):
+    """The profile's choice is independent of a potentially slow OS permission probe."""
+    if not native_desktop():
+        return {"available": False}
+    if not trusted_renderer(origin, credential):
+        raise DesktopPermissionError("Local desktop required")
+    return {"available": True, **permissions.status()}
+
+
+def system_snapshot(origin: str | None, credential: str | None, host):
+    """Inspect macOS permissions only. Requesting a grant is a separate command."""
+    if not native_desktop() or not trusted_renderer(origin, credential):
+        raise DesktopPermissionError("Local desktop required")
+    return read_system_permissions(host)
