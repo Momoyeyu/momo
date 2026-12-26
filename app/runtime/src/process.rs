@@ -189,7 +189,10 @@ impl Owned {
 }
 
 #[cfg(windows)]
-struct Job(std::os::windows::io::OwnedHandle);
+struct Job {
+    // Closing the last handle reaps the owned process tree.
+    _handle: std::os::windows::io::OwnedHandle,
+}
 
 #[cfg(windows)]
 impl Job {
@@ -217,7 +220,7 @@ impl Job {
             {
                 return Err(std::io::Error::last_os_error().into());
             }
-            Ok(Self(job))
+            Ok(Self { _handle: job })
         }
     }
 }

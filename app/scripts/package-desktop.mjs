@@ -101,6 +101,11 @@ try {
     else node("scripts/sign-local-macos.cjs", bundle);
   }
   if (windows) {
+    // The GNU WebView2 bindings link this DLL dynamically. MSVC uses
+    // the static loader when available.
+    const loader = join(target, "WebView2Loader.dll");
+    if (existsSync(loader))
+      await copyFile(loader, join(product, "WebView2Loader.dll"));
     for (const file of ["vcruntime140.dll", "vcruntime140_1.dll"]) {
       await copyFile(
         join(destination, "backend/_internal", file),

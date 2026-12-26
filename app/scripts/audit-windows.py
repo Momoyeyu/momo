@@ -23,6 +23,11 @@ if args.installed:
     for name in ['vcruntime140.dll', 'vcruntime140_1.dll']:
         assert (root.parent / name).read_bytes() == (internal / name).read_bytes(), f'Main executable lacks its own {name}'
 files = [path for path in root.rglob('*') if path.suffix.lower() in {'.dll', '.pyd', '.exe'}]
+if args.installed:
+    files.append(root.parent / 'momo.exe')
+    loader = root.parent / 'WebView2Loader.dll'
+    if loader.exists():
+        files.append(loader)
 names = {path.name.lower() for path in files}
 system = Path(os.environ['SystemRoot']) / 'System32'
 # PyAV's avdevice imports the Windows Video for Windows capture library.
@@ -57,12 +62,12 @@ for path in files:
                 available = symbol.name in named if symbol.name else symbol.ordinal in ordinals
                 if not available:
                     label = symbol.name.decode('ascii') if symbol.name else f'ordinal {symbol.ordinal}'
-                    missing_symbols.append(f'{path.relative_to(root)} -> {name}!{label}')
+                    missing_symbols.append(f'{path.relative_to(root.parent)} -> {name}!{label}')
         if name in names or name.startswith(('api-ms-', 'ext-ms-')):
             continue
         if name.rsplit('.', 1)[0] in system_names and (system / name).is_file():
             continue
-        missing.append(f'{path.relative_to(root)} -> {name}')
+        missing.append(f'{path.relative_to(root.parent)} -> {name}')
     image.close()
 assert not missing, '\n'.join(missing)
 assert not missing_symbols, '\n'.join(missing_symbols)
