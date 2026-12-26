@@ -15,7 +15,6 @@ type Profile = {
   legacy?: boolean;
   pristine?: boolean;
   tts?: boolean;
-  delayedReply?: boolean;
   greetingFailure?: boolean;
   waitForHeartbeat?: boolean;
   searchQuery?: string;
@@ -75,7 +74,9 @@ export class IsolatedMeeting {
     });
   }
 
-  async attach(page: Page, options: Profile = {}) {
+  async attach(page: Page, { beforeChatReply, ...options }: Profile & {
+    beforeChatReply?: () => Promise<void> | undefined;
+  } = {}) {
     // Python waits for its first request before loading the disposable profile.
     // Complete that handshake before starting any renderer timing assertions.
     const ready = await this.call('/api/health', 'GET', undefined, options);
@@ -88,7 +89,7 @@ export class IsolatedMeeting {
       const intro = options.intro && pathname.startsWith('/api/intro');
       if (!intro && !routes.test(pathname)) return route.continue();
       const result = await this.call(pathname + search, req.method(), req.postData() ? req.postDataJSON() : undefined, options);
-      if (pathname === '/api/chat' && options.delayedReply) await new Promise(r => setTimeout(r, 1800));
+      if (pathname === '/api/chat') await beforeChatReply?.();
       if (!page.isClosed()) await route.fulfill(result);
     });
   }

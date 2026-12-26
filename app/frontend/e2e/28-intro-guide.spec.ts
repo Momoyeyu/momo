@@ -42,7 +42,11 @@ async function setup(page:Page,options={}){
 }
 
 test('settings spotlight persists CP1 and naming memory completes only after returning to title',async({page},info)=>{
- await setup(page,{delayedReply:true});await page.reload();
+ let holdGreeting = false;
+ let release!: () => void;
+ const pendingReply = new Promise<void>(resolve => { release = resolve; });
+ await setup(page,{beforeChatReply: () => holdGreeting ? pendingReply : undefined});
+ await page.reload();
  await expect(page.locator('.intro-guide')).toContainText('启动');
  await page.locator('[data-intro=boot]').click();
  await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
@@ -55,8 +59,26 @@ test('settings spotlight persists CP1 and naming memory completes only after ret
  await page.locator('.input-row input').fill('随便聊聊');await page.locator('.input-row input').press('Enter');
  await expect.poll(async()=>JSON.parse((await meeting.call('/api/onboarding')).body).stage).toBe('clarifying');
  await expect(page.locator('.input-row input')).toBeEnabled();
- await page.locator('.input-row input').fill('叫我小星');await page.locator('.input-row input').press('Enter');
- await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','chat-settings');
+ holdGreeting = true;
+ const guide = page.locator('.intro-guide[data-step=chat-settings]');
+ try {
+  await page.locator('.input-row input').fill('叫我小星');await page.locator('.input-row input').press('Enter');
+  // The nickname transaction commits before the greeting arrives.
+  await expect(guide).toHaveAttribute('data-ready','false');
+  await page.screenshot({path:info.outputPath('intro-name-waiting.png')});
+  await expect(guide.locator('p')).toHaveText('称呼记好了。');
+  await expect(page.locator('.intro-ring')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await expect(guide).toBeFocused();
+  await page.locator('[data-intro=chat-settings]').dispatchEvent('click');
+  await expect(guide).toHaveAttribute('data-ready','false');
+ } finally {
+  release();
+ }
+ await expect(guide).toHaveAttribute('data-ready','true');
+ await expect(guide).toContainText('打开「设置」');
+ await page.keyboard.press('Tab');
+ await expect(page.locator('[data-intro=chat-settings]')).toBeFocused();
  await page.screenshot({path:info.outputPath('intro-name-saved.png')});
  const guideEnd=await page.locator('.intro-guide').boundingBox(),dialogEnd=await page.locator('.dialog-box').boundingBox();
  expect(guideEnd!.y+guideEnd!.height).toBeLessThanOrEqual(dialogEnd!.y-8);
