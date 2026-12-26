@@ -7,7 +7,7 @@ function worklet(rate = 24000) {
     port: {onmessage: (event: {data: unknown}) => void};
     process: (_input: unknown, output: Float32Array[][]) => boolean;
   };
-  const messages: {type: string; sequence: number; rms?: number; samples?: Float32Array}[] = [];
+  const messages: {type: string; sequence: number; rms?: number; samples?: Float32Array; firstFrame?: number}[] = [];
   runInNewContext(readFileSync(new URL('../../public/worklets/pcm-player.js', import.meta.url), 'utf8'), {
     AudioWorkletProcessor: class {port = {postMessage: (message: typeof messages[number]) => messages.push(message)};},
     registerProcessor: (_name: string, value: typeof Processor) => {Processor = value;},
@@ -235,12 +235,25 @@ it('sends only the rendered waveform to an active microphone', () => {
   const packets = voice.messages.filter(event => event.type === 'reference');
   const joined = Float32Array.from(packets.flatMap(event => [...event.samples!]));
   expect(joined).toEqual(mix);
+  expect(packets.map(packet => packet.firstFrame)).toEqual(packets.map((_, i) => i * 288));
   expect(original.messages.every(event => event.type !== 'reference')).toBe(true);
   expect(voice.messages.at(-1)?.type).toBe('drain');
   voice.reference(false);
   voice.push(input);
   voice.render(2048);
   expect(voice.messages.filter(event => event.type === 'reference')).toHaveLength(packets.length);
+});
+
+it("counts idle render frames between separate utterances", () => {
+  const voice = worklet();
+  voice.reference(true);
+  voice.push(tone(440, 1024));
+  voice.render(1024);
+  voice.render(4096);
+  voice.push(tone(310, 1024));
+  voice.render(1024);
+  const packets = voice.messages.filter(message => message.type === "reference");
+  expect(packets[4].firstFrame).toBe(5120);
 });
 
 it.each([16000, 44100, 48000, 96000])('capture batches exact input at %i Hz and stays silent', rate => {

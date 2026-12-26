@@ -149,10 +149,10 @@ export class TtsPlayer {
     if (ctx.state !== "running") throw new Error("Voice playback blocked");
 
     const node = new AudioWorkletNode(ctx, "pcm-player");
-    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg | {type:"reference"; samples:Float32Array}>) => {
+    node.port.onmessage = (ev: MessageEvent<WorkletOutMsg | {type:"reference"; samples:Float32Array; firstFrame:number}>) => {
       if (this.node !== node) return;
       if (ev.data.type === "reference") {
-        if (this.audible) playedVoice(node.port, ev.data.samples, this.rate);
+        if (this.audible) playedVoice(node.port, ev.data.samples, this.rate, ev.data.firstFrame);
       } else this.onWorkletMsg(ev.data);
     };
     node.onprocessorerror = () => {

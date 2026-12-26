@@ -192,3 +192,42 @@ it.each([1, 2])("retains a quiet interruption at a delay of %i hardware samples 
   expect(first).toBeLessThan(.005);
   expect(error).toBeLessThan(energy * .4);
 });
+
+it("tracks samples across stalled UI delivery without mistaking the stall for silence", () => {
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  const echo = new EchoReference();
+  const playing = sound(512 * 100, 75);
+  let next = 0, leaked = 0;
+  for (let mic = 0; mic < playing.length; mic += 512) {
+    // Both worklets keep rendering while the UI occasionally blocks for 120 ms.
+    time = Math.floor(mic / 6400) * 400 + Math.max(120, (mic % 6400) / 16);
+    while (next + 192 <= mic + 512) {
+      echo.append(playing.subarray(next, next + 192), 16000);
+      next += 192;
+    }
+    const frame = mic < 2048 ? new Float32Array(512)
+      : playing.slice(mic - 2048, mic - 2048 + 512).map(v => v * .6);
+    echo.reduce(frame);
+    leaked += power(frame);
+  }
+  expect(leaked).toBeLessThan(.001);
+});
+
+it("retains the real pause between output packets delivered in the same UI turn", () => {
+  const echo = new EchoReference();
+  const a = sound(256, 9), b = sound(144, 23);
+  const signal = new Float32Array(512);
+  signal.set(a, 0);
+  signal.set(b, 368);
+  echo.append(a, 16000, undefined, 2000);
+  echo.append(b, 16000, undefined, 2368);
+  echo.reduce(signal);
+  expect(power(signal)).toBeLessThan(.0001);
+
+  // A new timeline, even with the same port, must discard the earlier match.
+  echo.append(b, 16000, undefined, 0);
+  const untouched = a.slice();
+  echo.reduce(untouched);
+  expect(untouched).toEqual(a);
+});

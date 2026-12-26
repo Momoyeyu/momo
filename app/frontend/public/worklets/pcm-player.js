@@ -132,6 +132,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
     this.level = new SpeechLevel();
     this.startup = Math.round(.032 * sampleRate);
     this.maxWait = Math.round(.022 * sampleRate);
+    this.rendered = 0;
     this.reference = null;
     this.referenceSize = Math.round(.012 * sampleRate);
     this.referenceUsed = 0;
@@ -146,7 +147,10 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
         this.buffered += data.samples.length;
       } else if (data.type === "pause" && this.paused !== data.paused) {
         this.paused = data.paused;
-        if (this.paused) this.release();
+        if (this.paused) {
+          this.referenceUsed = 0;
+          this.release();
+        }
       } else if (data.type === "reference") {
         this.reference = data.enabled ? new Float32Array(this.referenceSize) : null;
         this.referenceUsed = 0;
@@ -188,7 +192,10 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
       offset += take;
       if (this.referenceUsed === this.referenceSize || (draining && offset === out.length)) {
         const samples = this.reference.subarray(0, this.referenceUsed);
-        this.port.postMessage({type: "reference", samples}, [samples.buffer]);
+        // The UI may be busy for several render quanta. Send the actual
+        // position in the output, including silence between utterances.
+        const firstFrame = this.rendered + offset - samples.length;
+        this.port.postMessage({type: "reference", samples, firstFrame}, [samples.buffer]);
         this.reference = new Float32Array(this.referenceSize);
         this.referenceUsed = 0;
       }
@@ -235,6 +242,7 @@ class PcmPlayerProcessor extends AudioWorkletProcessor {
       out[i] += this.tail * smooth(--this.remaining / this.edge);
     }
     if (this.reference && frames) this.sendReference(out, !this.buffered);
+    this.rendered += out.length;
     this.last = out[out.length - 1];
     if (frames && !this.buffered) {
       this.port.postMessage({type: "drain", sequence: this.sequence});

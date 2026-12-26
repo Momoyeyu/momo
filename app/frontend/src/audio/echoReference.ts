@@ -3,8 +3,8 @@ import {ASR_SAMPLE_RATE, Resampler} from "./pcm";
 // Hardware and browser echo cancellation stay enabled. This last check is
 // for recognizably delayed copies of the game's own speech, including digital
 // loopback. Keep mixed near-end speech even when the player's voice is quieter.
-const WINDOW = Math.round(ASR_SAMPLE_RATE * .45);
 const EXPIRES_MS = 450;
+const WINDOW = Math.round(ASR_SAMPLE_RATE * EXPIRES_MS / 1000);
 const MIN_ENERGY = .00000008;
 const listeners = new Set<EchoReference>();
 const outputs = new Set<MessagePort>();
@@ -20,9 +20,9 @@ export function observeOutput(port: MessagePort) {
   return () => outputs.delete(port);
 }
 
-export function playedVoice(port: MessagePort, samples: Float32Array, rate: number) {
+export function playedVoice(port: MessagePort, samples: Float32Array, rate: number, firstFrame?: number) {
   if (!listeners.size || !outputs.has(port)) return;
-  for (const listener of listeners) listener.append(samples, rate, port);
+  for (const listener of listeners) listener.append(samples, rate, port, firstFrame);
 }
 
 interface EchoPath {
@@ -222,6 +222,7 @@ export class EchoReference {
   private used = 0;
   private source?: MessagePort;
   private rate = 0;
+  private nextFrame?: number;
   private written = 0;
   private captured = 0;
   private aligned?: EchoPath;
@@ -244,6 +245,7 @@ export class EchoReference {
     this.samples.fill(0);
     this.fractional.clear();
     this.used = 0;
+    this.nextFrame = undefined;
     this.written = this.captured = 0;
     this.aligned = undefined;
     this.last = -Infinity;
@@ -251,19 +253,29 @@ export class EchoReference {
     this.resampler = undefined;
   }
 
-  append(input: Float32Array, rate: number, source?: MessagePort) {
+  append(input: Float32Array, rate: number, source?: MessagePort, firstFrame?: number) {
     const now = performance.now();
-    if (source !== this.source || this.rate !== rate || now - this.last > 80) {
+    // A main-thread stall delays both ports. Only the render clock can
+    // distinguish a real pause in the waveform from delayed callbacks.
+    const gap = firstFrame == null || this.nextFrame == null ? 0 : firstFrame - this.nextFrame;
+    if (!this.resampler || source !== this.source || this.rate !== rate || now - this.last > EXPIRES_MS
+        || gap < 0 || gap >= rate * EXPIRES_MS / 1000) {
       this.reset();
       this.source = source;
       this.rate = rate;
       // Capture may already be in the middle of a VAD packet when a
       // speaker starts. Locate the leading edge, not a later similar vowel.
       this.used = 512;
+      this.resampler = new Resampler(rate);
+    } else if (gap) {
+      this.store(this.resampler.push(new Float32Array(gap)));
     }
     this.last = now;
-    this.resampler ??= new Resampler(rate);
-    const block = this.resampler.push(input);
+    this.nextFrame = firstFrame == null ? undefined : firstFrame + input.length;
+    this.store(this.resampler.push(input));
+  }
+
+  private store(block: Float32Array) {
     const data = block.length > WINDOW ? block.subarray(block.length - WINDOW) : block;
     const overflow = this.used + data.length - WINDOW;
     if (overflow > 0) {

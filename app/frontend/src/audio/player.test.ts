@@ -216,13 +216,13 @@ it("routes only audible output to a live microphone and detaches on rate change"
     player.push(new Uint8Array(2048));
     await flush();
     const node=nodes[0], old=node.port.onmessage!;
-    const played=()=>old({data:{type:"reference",samples:pcm}});
+    const played=()=>old({data:{type:"reference",samples:pcm,firstFrame:257}});
     played();
     expect(append).not.toHaveBeenCalled();
     mic.start();
     expect(node.frames.at(-1)).toEqual({type:'reference',enabled:true});
     played();
-    expect(append).toHaveBeenCalledWith(pcm,24000,node.port);
+    expect(append).toHaveBeenCalledWith(pcm,24000,node.port,257);
     player.setPaused(true);
     played();
     player.setPaused(false);
