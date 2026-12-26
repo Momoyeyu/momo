@@ -1,0 +1,16 @@
+[package]
+name = "momo-sdk"
+version = "0.1.0"
+description = "momo's public desktop operations and framed streaming protocol"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+include = ["src/**", "tests/**", "build.rs", "commands.ts", "README.md"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true

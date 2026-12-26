@@ -1,0 +1,279 @@
+//! A channel owns exactly one fixed Node entrypoint. Workers can reply only
+//! within that channel, never select another destination or call the core.
+use crate::{Error, Resources, process::Owned};
+use momo_sdk::Frame;
+use serde_json::{Value, json};
+use std::{collections::HashMap, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    sync::mpsc,
+    task::JoinSet,
+};
+
+struct Channel {
+    generation: u64,
+    plugin: bool,
+    probe: bool,
+    send: mpsc::Sender<Vec<u8>>,
+}
+
+struct Packet {
+    channel: String,
+    generation: u64,
+    value: Option<Value>,
+}
+
+pub(crate) struct Workers {
+    channels: HashMap<String, Channel>,
+    sequence: u64,
+    incoming: mpsc::Receiver<Packet>,
+    sender: mpsc::Sender<Packet>,
+    tasks: JoinSet<()>,
+}
+
+fn allows_probe(packet: &Value) -> bool {
+    let Some(params) = packet["params"].as_object() else {
+        return false;
+    };
+    match packet["method"].as_str() {
+        Some("hello") => !params.contains_key("qqRuntime"),
+        Some("plugins.configure") => {
+            params
+                .get("plugins")
+                .and_then(Value::as_array)
+                .is_some_and(|plugins| {
+                    plugins.len() == 1 && plugins[0]["id"] == "probe" && plugins[0]["type"] == "mcp"
+                })
+        }
+        Some("heartbeat" | "plugins.listTools" | "shutdown") => true,
+        _ => false,
+    }
+}
+
+fn valid_reply(packet: &Value, plugin: bool) -> bool {
+    if !packet.is_object() {
+        return false;
+    }
+    if !plugin {
+        return true;
+    }
+    packet["v"] == 1
+        && (packet["event"].is_string() || (packet["id"].is_string() && packet["ok"].is_boolean()))
+}
+
+fn reply(worker: &str, channel: &str, packet: Option<Value>) -> Frame {
+    let mut header = json!({"type":"worker","worker":worker,"channel":channel,"op":"closed"});
+    if let Some(value) = packet {
+        header["op"] = "packet".into();
+        header["packet"] = value;
+    }
+    Frame::new(header)
+}
+
+impl Workers {
+    pub fn new() -> Self {
+        let (sender, incoming) = mpsc::channel(64);
+        Self {
+            channels: HashMap::new(),
+            sequence: 0,
+            incoming,
+            sender,
+            tasks: JoinSet::new(),
+        }
+    }
+
+    pub fn handle(&mut self, resources: &Resources, frame: &Value) -> Option<Frame> {
+        let channel = frame["channel"].as_str()?;
+        if channel.len() != 32
+            || !channel
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        let worker = frame["worker"].as_str()?;
+        let plugin = match worker {
+            "plugin" => true,
+            "pi" => false,
+            _ => return None,
+        };
+        let closed = || reply(worker, channel, None);
+        if frame["op"] == "open" {
+            if self.channels.contains_key(channel) {
+                return None;
+            }
+            let probe = plugin && frame["purpose"] == "probe";
+            if (frame.get("purpose").is_some() && !probe) || self.channels.len() >= 64 {
+                return Some(closed());
+            }
+            let Ok(child) = Owned::launch(resources.node_command(plugin)) else {
+                return Some(closed());
+            };
+            let (send, rx) = mpsc::channel(128);
+            self.sequence += 1;
+            let generation = self.sequence;
+            self.channels.insert(
+                channel.to_owned(),
+                Channel {
+                    generation,
+                    plugin,
+                    probe,
+                    send,
+                },
+            );
+            while self.tasks.try_join_next().is_some() {}
+            let sender = self.sender.clone();
+            let channel = channel.to_owned();
+            self.tasks.spawn(async move {
+                run_node(child, rx, &sender, &channel, generation, plugin).await;
+                let _ = sender
+                    .send(Packet {
+                        channel,
+                        generation,
+                        value: None,
+                    })
+                    .await;
+            });
+            return None;
+        }
+        let active = self.channels.get(channel)?;
+        if active.plugin != plugin {
+            return None;
+        }
+        match frame["op"].as_str()? {
+            "close" => {
+                self.channels.remove(channel);
+            }
+            "send" if frame["packet"].is_object() => {
+                let packet = &frame["packet"];
+                if active.probe && !allows_probe(packet) {
+                    return Some(reply(
+                        worker,
+                        channel,
+                        Some(
+                            json!({"v":1,"id":packet["id"],"ok":false,"error":{"code":"FORBIDDEN"}}),
+                        ),
+                    ));
+                }
+                let mut line = serde_json::to_vec(packet).ok()?;
+                let limit = if plugin { 20 } else { 48 } * 1024 * 1024;
+                if line.len() <= limit {
+                    line.push(b'\n');
+                    if active.send.try_send(line).is_ok() {
+                        return None;
+                    }
+                }
+                self.channels.remove(channel);
+                return Some(closed());
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub async fn next(&mut self) -> Frame {
+        loop {
+            let packet = self.incoming.recv().await.expect("sender owned by Workers");
+            let Some(active) = self.channels.get(&packet.channel) else {
+                continue;
+            };
+            if active.generation != packet.generation {
+                continue;
+            }
+            let worker = if active.plugin { "plugin" } else { "pi" };
+            if let Some(value) = packet.value {
+                if active.probe && value.get("event").is_some() {
+                    continue;
+                }
+                return reply(worker, &packet.channel, Some(value));
+            }
+            self.channels.remove(&packet.channel);
+            return reply(worker, &packet.channel, None);
+        }
+    }
+
+    pub async fn shutdown(&mut self) {
+        self.channels.clear();
+        self.incoming.close();
+        while self.tasks.join_next().await.is_some() {}
+    }
+}
+
+async fn run_node(
+    mut process: Owned,
+    mut outgoing: mpsc::Receiver<Vec<u8>>,
+    sender: &mpsc::Sender<Packet>,
+    id: &str,
+    generation: u64,
+    plugin: bool,
+) {
+    let mut input = process.child.stdin.take().unwrap();
+    let mut output = BufReader::new(process.child.stdout.take().unwrap());
+    let read = async {
+        let limit = if plugin { 20 } else { 48 } * 1024 * 1024;
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let n = (&mut output)
+                .take(limit + 2)
+                .read_until(b'\n', &mut buf)
+                .await?;
+            if n == 0 || buf.last() != Some(&b'\n') || n as u64 > limit + 1 {
+                break;
+            }
+            let value = serde_json::from_slice(&buf)?;
+            if !valid_reply(&value, plugin) {
+                break;
+            }
+            sender
+                .send(Packet {
+                    channel: id.to_owned(),
+                    generation,
+                    value: Some(value),
+                })
+                .await
+                .map_err(|_| Error::Stopped)?;
+        }
+        Ok::<(), Error>(())
+    };
+    let write = async {
+        while let Some(bytes) = outgoing.recv().await {
+            if input.write_all(&bytes).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        _ = read => {},
+        _ = write => {},
+        _ = sender.closed() => {},
+    }
+    drop(input);
+    drop(output);
+    process.retire(Duration::from_millis(6500)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn probing_never_grants_tool_execution_or_native_login() {
+        let mut frame = json!({"method":"hello","params":{}});
+        assert!(allows_probe(&frame));
+        frame["params"]["qqRuntime"] = json!({});
+        assert!(!allows_probe(&frame));
+        assert!(allows_probe(
+            &json!({"method":"plugins.configure","params":{"plugins":[{"type":"mcp","id":"probe"}]}})
+        ));
+        assert!(!allows_probe(
+            &json!({"method":"plugins.configure","params":{"plugins":[{"type":"mcp","id":"session"}]}})
+        ));
+        assert!(!allows_probe(
+            &json!({"method":"plugins.callTool","params":{}})
+        ));
+        assert!(!valid_reply(
+            &json!({"type":"call","method":"settings.commit"}),
+            true
+        ));
+    }
+}

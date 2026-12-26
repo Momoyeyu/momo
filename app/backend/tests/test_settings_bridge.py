@@ -19,32 +19,21 @@ from app.services import archive, checkpoint, coordinator, preferences_tools
 from app.services import state as settings
 
 
-# Only the framing is synthetic. The worker uses the same SettingsService class as Electron.
-CORE = """
-import { createInterface } from "node:readline";
-const { createApplication } = await import(process.argv[1]);
-const events = [];
-const application = createApplication({
-  dataDir: process.argv[2],
-  settingsChanged: value => events.push(value),
-  localeChanged: () => {},
-});
-for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, payload } = JSON.parse(line);
-  try {
-    const result = application.call(method, payload);
-    const view = application.read("settings.read");
-    const projection = view && {
-      revision: Number(view.headers["x-momo-settings-revision"]),
-      state: JSON.parse(new TextDecoder().decode(view.body)),
-    };
-    console.log(JSON.stringify({ id, ok: true, result, projection, events: events.splice(0) }));
-  } catch {
-    console.log(JSON.stringify({ id, ok: false, events: events.splice(0) }));
-  }
-}
-application.close();
-"""
+@pytest.fixture(scope="session")
+def settings_driver():
+    """Exercise the same Rust service and publication point as the native app."""
+    cargo = shutil.which("cargo")
+    if not cargo:
+        pytest.skip("The desktop settings integration requires Cargo")
+    result = subprocess.run(
+        [cargo, "build", "--locked", "-p", "momo-runtime", "--example", "settings_bridge", "--message-format=json"],
+        cwd=Path(__file__).resolve().parents[2],
+        stdout=subprocess.PIPE, text=True, encoding="utf-8", check=True,
+    )
+    return next(
+        entry["executable"] for line in result.stdout.splitlines()
+        if (entry := json.loads(line)).get("executable") and entry["target"]["name"] == "settings_bridge"
+    )
 
 
 @pytest.fixture
@@ -53,20 +42,8 @@ def views():
 
 
 @pytest.fixture
-def bridge(views):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("The desktop settings integration requires Node")
-    entry = Path(__file__).resolve().parents[2] / "core" / "application.ts"
-    command = [
-        node,
-        "--experimental-transform-types",
-        "--input-type=module",
-        "-e",
-        CORE,
-        entry.as_uri(),
-        str(state.DATA_DIR),
-    ]
+def bridge(views, settings_driver):
+    command = [settings_driver, str(state.DATA_DIR)]
     events = []
     transport_lock = Lock()
     with subprocess.Popen(
