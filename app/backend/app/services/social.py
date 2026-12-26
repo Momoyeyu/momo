@@ -9,8 +9,8 @@ from __future__ import annotations
 from . import mods, qq_context, qq_names, social_actions
 from .plugin_session import runtime
 from .social_accounts import (
-    BASE_CAPABILITIES, CAPABILITIES, PERMISSIONS, PROACTIVE_POLICY, PROVIDERS,
-    AccountStore, QQAccountChanged, SocialError,
+    BASE_CAPABILITIES, CAPABILITIES, PERMISSIONS, PROVIDERS,
+    AccountStore, QQAccountChanged, SocialError, contact_list, identifier, proactive_policy,
 )
 
 import copy
@@ -98,12 +98,6 @@ def _public_qq_runtime_status(value):
         elif not value["connected"] and result["status"] == "qr_pending":
             result["status"] = "expired"
     return result
-
-
-def _identifier(value, label="identity"):
-    if not isinstance(value, str) or not value.strip() or len(value) > 160 or any(ord(c) < 32 for c in value):
-        raise SocialError(f"Invalid {label}")
-    return value.strip()
 
 
 # The native login owner keeps its QR/retry intent alive for up to five minutes.
@@ -333,7 +327,7 @@ class SocialAccounts(AccountStore):
                 account["allowlistEnabled"] = False
             for key in ("accountId", "expectedSelfId"):
                 if key in values:
-                    account[key] = _identifier(values[key], key) if values[key] else ""
+                    account[key] = identifier(values[key], key) if values[key] else ""
             if "permissions" in values:
                 grants = values["permissions"]
                 if not isinstance(grants, dict) or set(grants) - set(PERMISSIONS):
@@ -344,36 +338,9 @@ class SocialAccounts(AccountStore):
             for list_key in ("allowlist", "groupAllowlist"):
                 if list_key not in values:
                     continue
-                entries = values[list_key]
-                if not isinstance(entries, list) or len(entries) > 200:
-                    raise SocialError("Use at most 200 allowed contacts or groups")
-                normalized = {}
-                for entry in entries:
-                    if not isinstance(entry, dict) or set(entry) - {"peerId", "label"}:
-                        raise SocialError("Invalid allowed contact or group")
-                    peer = _identifier(entry.get("peerId"), "contact identity")
-                    if list_key == "groupAllowlist" and not re.fullmatch(r"[1-9][0-9]{0,19}", peer):
-                        raise SocialError("Invalid QQ group number")
-                    label = entry.get("label", "")
-                    if not isinstance(label, str) or len(label) > 160:
-                        raise SocialError("Invalid contact label")
-                    normalized[peer] = {"peerId": peer, "label": label}
-                account[list_key] = list(normalized.values())
+                account[list_key] = contact_list(list_key, values[list_key])
             if "proactivePolicy" in values:
-                proposed = values["proactivePolicy"]
-                if not isinstance(proposed, dict) or set(proposed) - set(PROACTIVE_POLICY):
-                    raise SocialError("Invalid proactive policy")
-                policy = {**account["proactivePolicy"], **proposed}
-                recipients = policy["recipientIds"]
-                if (not isinstance(recipients, list) or len(recipients) > 200
-                    or any(not isinstance(peer, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", peer) for peer in recipients)):
-                    raise SocialError("Invalid proactive recipient list")
-                policy["recipientIds"] = list(dict.fromkeys(recipients))
-                for field, lower, upper in (("maxPerHour", 1, 60), ("minIntervalSeconds", 0, 86400),
-                                             ("quietStart", 0, 23), ("quietEnd", 0, 23)):
-                    if type(policy[field]) is not int or not lower <= policy[field] <= upper:
-                        raise SocialError("Invalid proactive rate or quiet hours")
-                account["proactivePolicy"] = policy
+                account["proactivePolicy"] = proactive_policy(account["proactivePolicy"], values["proactivePolicy"])
             required = ("accountId", "expectedSelfId")
             if account["enabled"] and not all(account[k] for k in required):
                 raise SocialError("Configure the account identity first")

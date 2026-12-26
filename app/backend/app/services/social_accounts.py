@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -48,6 +49,45 @@ PROACTIVE_POLICY = {
 }
 
 
+def identifier(value, label="identity"):
+    if not isinstance(value, str) or not value.strip() or len(value) > 160 or any(ord(c) < 32 for c in value):
+        raise SocialError(f"Invalid {label}")
+    return value.strip()
+
+
+def contact_list(list_key, entries):
+    if not isinstance(entries, list) or len(entries) > 200:
+        raise SocialError("Use at most 200 allowed contacts or groups")
+    normalized = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) - {"peerId", "label"}:
+            raise SocialError("Invalid allowed contact or group")
+        peer = identifier(entry.get("peerId"), "contact identity")
+        if list_key == "groupAllowlist" and not re.fullmatch(r"[1-9][0-9]{0,19}", peer):
+            raise SocialError("Invalid QQ group number")
+        label = entry.get("label", "")
+        if not isinstance(label, str) or len(label) > 160:
+            raise SocialError("Invalid contact label")
+        normalized[peer] = {"peerId": peer, "label": label}
+    return list(normalized.values())
+
+
+def proactive_policy(previous, proposed):
+    if not isinstance(proposed, dict) or set(proposed) - set(PROACTIVE_POLICY):
+        raise SocialError("Invalid proactive policy")
+    policy = {**previous, **proposed}
+    recipients = policy["recipientIds"]
+    if (not isinstance(recipients, list) or len(recipients) > 200
+        or any(not isinstance(peer, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", peer) for peer in recipients)):
+        raise SocialError("Invalid proactive recipient list")
+    policy["recipientIds"] = list(dict.fromkeys(recipients))
+    for field, lower, upper in (("maxPerHour", 1, 60), ("minIntervalSeconds", 0, 86400),
+                                 ("quietStart", 0, 23), ("quietEnd", 0, 23)):
+        if type(policy[field]) is not int or not lower <= policy[field] <= upper:
+            raise SocialError("Invalid proactive rate or quiet hours")
+    return policy
+
+
 class AccountStore:
     # Only the currently selected profile is active. All tools, including
     # concurrent directory refreshes, share its read/modify/write boundary.
@@ -66,40 +106,57 @@ class AccountStore:
             content = json.loads(path.read_text())
             if not isinstance(content, dict):
                 raise SocialError("Private account storage is invalid")
-            account = content.get("qq")
-            if isinstance(account, dict):
-                # Disposable bridge configuration cannot enable the native
-                # account or carry an old gateway credential into the host.
-                managed = account.get("transport") == "managed"
-                # Older accounts already have an explicit all/allowlist policy.
-                # Keep it. A fresh profile cannot start replying before setup.
-                # Preserve the original audience only for the one login which
-                # actually owned it before we partitioned by QQ self ID.
-                if "ownerOnly" not in account:
-                    account.setdefault("legacyAudienceSelf", account.get("expectedSelfId") or None)
-                account = {**self._default("qq"), "ownerOnly": False, **account}
-                if type(account["ownerOnly"]) is not bool:
-                    raise SocialError("Invalid QQ conversation scope")
-                account["permissions"] = {
-                    **PERMISSIONS,
-                    **account.get("permissions", {}),
-                    **BASE_CAPABILITIES,
-                }
-                account["proactivePolicy"] = {
-                    **copy.deepcopy(PROACTIVE_POLICY),
-                    **account.get("proactivePolicy", {}),
-                }
-                if not managed:
-                    account["enabled"] = False
-                account["transport"] = "managed"
-                for key in ("endpoint", "token", "credentialRef", "ownerChallenge"):
-                    account.pop(key, None)
-                content["qq"] = account
+            if "qq" in content:
+                content["qq"] = self._restore_qq(content["qq"])
             return content
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as error:
             raise SocialError("Private account storage is unavailable") from error
+
+    def _restore_qq(self, saved):
+        if not isinstance(saved, dict):
+            raise SocialError("Private account storage is invalid")
+        account = {**self._default("qq"), **saved}
+        # An old account explicitly chose either a list or everyone. A missing
+        # or malformed switch must never silently select everyone on upgrade.
+        listed = saved.get("allowlistEnabled")
+        owner_only = saved.get("ownerOnly", False)
+        if owner_only is False and type(listed) is bool:
+            account["ownerOnly"] = False
+            if "ownerOnly" not in saved:
+                account.setdefault("legacyAudienceSelf", saved.get("expectedSelfId") or None)
+        elif owner_only is not True:
+            account["enabled"] = False
+            account["ownerOnly"] = True
+        account["allowlistEnabled"] = listed is True
+
+        # Validate saved lists as strictly as edits. A damaged list admits
+        # nobody, remains replaceable in settings and isn't rewritten on read.
+        for key in ("allowlist", "groupAllowlist"):
+            try:
+                account[key] = contact_list(key, account[key])
+            except SocialError:
+                account[key] = []
+        grants = saved.get("permissions")
+        if not isinstance(grants, dict):
+            grants = {}
+        account["permissions"] = {
+            name: name in BASE_CAPABILITIES or grants.get(name) is True for name in PERMISSIONS
+        }
+        try:
+            account["proactivePolicy"] = proactive_policy(PROACTIVE_POLICY, saved.get("proactivePolicy", {}))
+        except SocialError:
+            account["permissions"]["proactive"] = False
+            account["proactivePolicy"] = copy.deepcopy(PROACTIVE_POLICY)
+
+        # Retired gateway credentials never authorize the managed account.
+        account["enabled"] = account["enabled"] is True and saved.get("transport") == "managed"
+        account["quarantined"] = account["quarantined"] is not False
+        account["transport"] = "managed"
+        for key in ("endpoint", "token", "credentialRef", "ownerChallenge"):
+            account.pop(key, None)
+        return account
 
     def _write(self, content):
         path = self._path()
