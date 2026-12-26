@@ -128,10 +128,10 @@ class HostPeer:
 def guest():
     peer = HostPeer()
     worker_link.install(peer.send)
-    host = PluginHost("probe-test", lambda *event: peer.events.append(event), lambda: 5, probe=True)
+    host = PluginHost("session-test", lambda *event: peer.events.append(event), lambda: 5)
     try:
         host.start()
-        assert host.process is None and peer.requests[0].get("purpose") == "probe"
+        assert host.process is None and "purpose" not in peer.requests[0]
         yield host, peer
     finally:
         worker_link.shutdown()
@@ -169,6 +169,45 @@ def test_shutdown_is_exclusive_but_accepts_last_receipts(guest):
     assert sum(frame["op"] == "close" for frame in peer.requests) == 1
     assert sum(frame.get("packet", {}).get("method") == "shutdown" for frame in peer.requests) == 1
     assert not host.pending
+
+
+@pytest.mark.parametrize("outcome", ["retired", "unconfirmed", "bridge_lost"])
+def test_probe_success_requires_host_drain_and_owned_exit(outcome):
+    from app.core.mcp import McpHub
+
+    peer = HostPeer()
+    local_close = threading.Event()
+
+    def route(frame):
+        if frame["op"] == "close":
+            local_close.set()
+        if frame.get("packet", {}).get("method") == "plugins.listTools":
+            peer.complete(frame, {"tools": [{"name": "echo"}]})
+        else:
+            peer.send(frame)
+
+    worker_link.install(route)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(McpHub().probe, {"transport": "stdio", "command": "synthetic"})
+            assert peer.terminating.wait(timeout=2)
+            opened = peer.requests[0]
+            assert opened["purpose"] == "probe"
+            peer.complete(peer.shutdown_packet, {"stopped": outcome != "unconfirmed"})
+            try:
+                # An acknowledgement is not proof that the worker has exited.
+                assert not local_close.wait(.1)
+                assert not result.done()
+            finally:
+                if outcome == "bridge_lost":
+                    worker_link.shutdown()
+                else:
+                    worker_link.receive({**opened, "op": "closed"})
+            expected = ({"ok": True, "tools": 1} if outcome == "retired"
+                        else {"ok": False, "tools": 0, "error": "unavailable"})
+            assert result.result(timeout=1) == expected
+    finally:
+        worker_link.shutdown()
 
 
 def test_desktop_parent_loss_never_falls_back_to_yaml_or_extra_node(monkeypatch):

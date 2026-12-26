@@ -477,12 +477,14 @@ class McpHub:
             host.request(
                 "plugins.configure", {"plugins": [config]}, timeout=CONNECT_TIMEOUT + 3
             )
-            tools = host.request("plugins.listTools").get("tools", [])
-            return {"ok": True, "tools": len(tools)}
+            count = len(host.request("plugins.listTools").get("tools", []))
         except Exception:
             return {"ok": False, "tools": 0, "error": "unavailable"}
         finally:
-            host.close()
+            stopped = host.close()
+        if not stopped:
+            return {"ok": False, "tools": 0, "error": "unavailable"}
+        return {"ok": True, "tools": count}
 
     def close(self):
         # Application shutdown owns the host process. This method only retires

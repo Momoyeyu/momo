@@ -122,6 +122,7 @@ class PluginHost:
         self.lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._close_lock = threading.Lock()
+        self._stopped = False
         self._reader_thread = None
         self._disconnected = False
         self._pause_reported = False
@@ -294,25 +295,32 @@ class PluginHost:
             "expiresAt": int(time.time() * 1000) + 4000,
         }
 
-    def close(self):
+    def close(self) -> bool:
         with self._close_lock:
             if self.closed.is_set():
-                return
+                return self._stopped
             self.closed.set()
             try:
-                # The host has a five-second bounded drain. Keep its channel
-                # alive until the last delivery receipts have been observed.
-                self.request("shutdown", timeout=5.5 if self.channel else 3)
+                # Keep the private pipe alive through the host's 5 s drain.
+                result = self.request("shutdown", timeout=5.5 if self.channel else 3)
+                self._stopped = isinstance(result, dict) and result.get("stopped") is True
             except HostError:
                 pass
             if self.channel is not None:
+                # The permanent worker is joined at application shutdown. A
+                # disposable probe must finish before a player can retry it.
+                if self._probe and not self.channel.wait_for_exit(timeout=5):
+                    self._stopped = False
                 self.channel.close()
             if self.process:
                 try:
                     self.process.stdin.close()
-                    self.process.wait(timeout=3)
+                    if self.process.wait(timeout=3) != 0:
+                        self._stopped = False
                 except (subprocess.TimeoutExpired, OSError):
+                    self._stopped = False
                     self.process.kill()
                     self.process.wait(timeout=2)
             if self._reader_thread and self._reader_thread is not threading.current_thread():
                 self._reader_thread.join(timeout=.5)
+            return self._stopped
