@@ -54,7 +54,14 @@ async function playAt(rate) {
     node.port.postMessage({ type: "push", sequence: 1, samples: signal }, [
       signal.buffer,
     ]);
-    const out = (await context.startRendering()).getChannelData(0);
+    // The offline renderer can finish a whole second before the worklet's
+    // message task runs. Give both clocks a boundary at frame zero, without
+    // inserting samples or changing the actual player's queue.
+    const atStart = context.suspend(0);
+    const rendering = context.startRendering();
+    await atStart;
+    await context.resume();
+    const out = (await rendering).getChannelData(0);
     node.disconnect();
     node.port.close();
     return out;
@@ -62,12 +69,13 @@ async function playAt(rate) {
   const a = await render();
   const b = await render();
   const power = a.reduce((sum, value) => sum + value * value, 0);
-  if (
-    !(power > rate * 0.001) ||
-    !a.every((v, i) => v === b[i] && Math.abs(v) < 1) ||
-    a.subarray(Math.ceil(rate * 0.65)).some(Boolean)
-  )
-    throw Error("Playback or repeat changed at " + rate);
+  const difference = a.findIndex((value, i) => value !== b[i]);
+  if (difference >= 0)
+    throw Error(`Replay differs at ${rate} Hz, frame ${difference} (${a[difference]} vs ${b[difference]})`);
+  if (!(power > rate * 0.001) || !a.every((value) => Math.abs(value) < 1))
+    throw Error("Silent or clipped worklet output at " + rate);
+  if (a.subarray(Math.ceil(rate * 0.65)).some(Boolean))
+    throw Error("Undrained speech at " + rate);
   return rate;
 }
 
