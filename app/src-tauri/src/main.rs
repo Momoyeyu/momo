@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod guide;
 mod locale;
 mod window;
@@ -32,10 +33,11 @@ impl Desktop {
 }
 
 fn trusted(url: &tauri::Url, path: &str) -> bool {
-    let origin = matches!(
-        (url.scheme(), url.host_str()),
-        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-    );
+    let origin = if cfg!(windows) {
+        url.scheme() == "https" && url.host_str() == Some("tauri.localhost")
+    } else {
+        url.scheme() == "tauri" && url.host_str() == Some("localhost")
+    };
     origin
         && url.port().is_none()
         && url.username().is_empty()
@@ -141,8 +143,11 @@ fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime) {
             if desktop.quitting.load(Ordering::Acquire) {
                 break;
             }
+            // A clean stop outside application quit follows a WebKit content
+            // process loss. Replace the service only after its children exit.
+            let recovering = *status.borrow() == Status::Stopped;
             let text = locale::current(&app);
-            if started {
+            if started && !recovering {
                 app.dialog()
                     .message(text.reconnect)
                     .title(text.stopped)
@@ -151,16 +156,17 @@ fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime) {
                 quit(&app);
                 break;
             }
-            let retry = app
-                .dialog()
-                .message(text.help)
-                .title(text.failed)
-                .kind(MessageDialogKind::Error)
-                .buttons(MessageDialogButtons::OkCancelCustom(
-                    text.retry.into(),
-                    text.quit.into(),
-                ))
-                .blocking_show();
+            let retry = recovering
+                || app
+                    .dialog()
+                    .message(text.help)
+                    .title(text.failed)
+                    .kind(MessageDialogKind::Error)
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        text.retry.into(),
+                        text.quit.into(),
+                    ))
+                    .blocking_show();
             if !retry || desktop.quitting.load(Ordering::Acquire) {
                 quit(&app);
                 break;
@@ -196,6 +202,24 @@ fn main() {
         tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
             window::recover(app)
         }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        let app = webview.app_handle();
+        if webview.label() != "main" {
+            if let Some(guide) = app.get_webview_window("permission-guide") {
+                let _ = guide.destroy();
+            }
+            return;
+        }
+        let desktop = app.state::<Desktop>();
+        if !desktop.quitting.load(Ordering::Acquire) {
+            let runtime = desktop.runtime();
+            window::recover(app);
+            tauri::async_runtime::spawn(async move {
+                let _ = runtime.shutdown().await;
+            });
+        }
+    });
     #[cfg(feature = "native-e2e")]
     let builder = {
         assert!(
@@ -205,12 +229,39 @@ fn main() {
         builder.plugin(tauri_plugin_wdio_webdriver::init())
     };
     let app = builder
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            // The embedded WebDriver build uses synthetic tracks only.
+            if cfg!(feature = "native-e2e")
+                && matches!(
+                    kind,
+                    PermissionKind::Microphone | PermissionKind::DisplayCapture
+                )
+            {
+                return PermissionResponse::Deny;
+            }
+            if webview.label() == "main"
+                && webview.url().is_ok_and(|url| trusted(&url, "/index.html"))
+                && matches!(
+                    kind,
+                    PermissionKind::Microphone
+                        | PermissionKind::DisplayCapture
+                        | PermissionKind::Autoplay
+                )
+            {
+                PermissionResponse::Default
+            } else {
+                PermissionResponse::Deny
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             connect,
             submit,
+            backup::begin_export,
+            backup::export_chunk,
             window::control,
             guide::guide_control
         ])
@@ -224,6 +275,7 @@ fn main() {
                 stopped: false.into(),
             });
             app.manage(window::Controller::default());
+            app.manage(backup::Exports::default());
             window::create(app.handle(), &resources.data)?;
             locale::install_tray(app.handle())?;
             supervise(app.handle().clone(), resources, runtime);
@@ -256,4 +308,41 @@ fn main() {
         RunEvent::Reopen { .. } => window::recover(app),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trusted;
+    use tauri::Url;
+
+    #[test]
+    fn only_the_platform_origin_and_the_requested_document_are_trusted() {
+        let (origin, other) = if cfg!(windows) {
+            ("https://tauri.localhost", "tauri://localhost")
+        } else {
+            ("tauri://localhost", "https://tauri.localhost")
+        };
+        let check = |page: &str, path| trusted(&Url::parse(page).unwrap(), path);
+        assert!(check(&format!("{origin}/#/chat"), "/index.html"));
+        assert!(check(
+            &format!("{origin}/index.html#/settings"),
+            "/index.html"
+        ));
+        let guide = format!("{origin}/permission-guide.html");
+        assert!(check(&guide, "/permission-guide.html"));
+        assert!(!check(&guide, "/index.html"));
+        assert!(!check(&format!("{origin}/"), "/permission-guide.html"));
+        for candidate in [
+            format!("{other}/"),
+            format!("{origin}:5174/"),
+            format!("{origin}.example.com/"),
+            format!("{origin}/assets/index.html"),
+            format!("{}/", origin.replace("://", "://guest@")),
+            "http://tauri.localhost/".into(),
+            "file:///index.html".into(),
+            "https://localhost/".into(),
+        ] {
+            assert!(!check(&candidate, "/index.html"), "{candidate}");
+        }
+    }
 }

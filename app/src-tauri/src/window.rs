@@ -552,6 +552,7 @@ pub fn create(app: &AppHandle, data: &std::path::Path) -> tauri::Result<()> {
         })
         .on_page_load(|window, load| {
             if load.event() == PageLoadEvent::Started {
+                window.state::<crate::backup::Exports>().reset();
                 guide::close(&window);
                 let runtime = window.state::<Desktop>().runtime();
                 tauri::async_runtime::spawn(async move {

@@ -66,7 +66,9 @@ export default function DataTransfer() {
   return <>
     <FieldRow label={t('config.backup')} hint={t('config.backupHint')}>
       <IconButton icon="save" label={exportLabel} tip={t('config.backupTip')} sound="tap" disabled={busy !== null} onClick={() => void runTransfer('export', async () => {
-        const url = URL.createObjectURL(await exportData());
+        const zip = await exportData();
+        if (window.momoDesktop?.saveBackup) return window.momoDesktop.saveBackup(zip);
+        const url = URL.createObjectURL(zip);
         const a = document.createElement('a');
         a.href = url;
         a.download = 'momo-backup.zip';

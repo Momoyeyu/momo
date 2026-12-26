@@ -15,6 +15,7 @@ export interface PermissionGuideCopy {
  revealLabel?:string;
 }
 export interface DesktopWindowBridge {
+ saveBackup?(zip: Blob):Promise<void>;
  quit?():Promise<void>;
  chooseMinecraftInstance?(): Promise<string | null>;
  requestSystemPermission?(kind:"screen"|"input"):Promise<void>;

@@ -153,6 +153,27 @@ function install() {
     onSettingsChanged: (fn) => subscribe(settings, fn, settingsCursor),
     onMinecraftDecision: (fn) => subscribe(minecraft, fn),
     quit: () => control("quit"),
+    async saveBackup(zip) {
+      const id = await invoke<number | null>("begin_export", {
+        size: zip.size,
+      });
+      if (id === null) return;
+      const send = (data: Uint8Array) => {
+        const packet = new Uint8Array(4 + data.length);
+        new DataView(packet.buffer).setUint32(0, id);
+        packet.set(data, 4);
+        return invoke<void>("export_chunk", packet);
+      };
+      try {
+        for (let offset = 0; offset < zip.size; offset += maxChunk) {
+          const part = await zip.slice(offset, offset + maxChunk).arrayBuffer();
+          await send(new Uint8Array(part));
+        }
+      } catch (error) {
+        await send(new Uint8Array()).catch(() => {});
+        throw error;
+      }
+    },
     chooseMinecraftInstance: () => control("chooseMinecraftInstance"),
     requestSystemPermission: (kind) =>
       control("requestSystemPermission", { kind }),
