@@ -5,14 +5,23 @@ type Guide = { copy: PermissionGuideCopy; arrow: string; canDrag: boolean };
 const view = (window as Window & { momoGuide?: Guide }).momoGuide;
 if (view) {
   const { copy, arrow, canDrag } = view;
+  document.documentElement.lang =
+    copy.language === "zh" ? "zh-CN" : copy.language;
+  document.title = copy.title;
   document.querySelector("#title")!.textContent = copy.title;
-  document.querySelector("#instructions")!.textContent = copy.instructions;
-  document.querySelector("#tile-label")!.textContent = copy.dragLabel;
+  document.querySelector("#instructions")!.textContent = canDrag
+    ? copy.instructions
+    : copy.manualInstructions;
   const close = document.querySelector<HTMLButtonElement>("#close")!;
   const tile = document.querySelector<HTMLButtonElement>("#tile")!;
-  tile.setAttribute("aria-label", copy.instructions);
   close.setAttribute("aria-label", copy.closeLabel);
-  document.querySelector<HTMLImageElement>("#icon")!.src = "/app-icon.png";
+  if (canDrag) {
+    document.querySelector("#tile-label")!.textContent = copy.dragLabel;
+    document.querySelector<HTMLImageElement>("#icon")!.src = "/app-icon.png";
+    tile.title = copy.revealLabel;
+    tile.setAttribute("aria-label", `${copy.dragLabel} · ${copy.revealLabel}`);
+    tile.setAttribute("aria-describedby", "instructions");
+  }
   tile.hidden = !canDrag;
   document.body.dataset.arrow = arrow;
   document.body.hidden = false;
@@ -30,7 +39,7 @@ if (view) {
     }
   });
   tile.addEventListener("click", (event) => {
-    if (event.isTrusted && (!dragged || event.detail === 0))
+    if (canDrag && event.isTrusted && (!dragged || event.detail === 0))
       void send("reveal");
   });
   close.addEventListener("click", (event) => {

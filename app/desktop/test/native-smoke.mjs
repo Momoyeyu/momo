@@ -93,7 +93,8 @@ async function sampleProcesses(scene) {
 
 async function launch() {
   const started = performance.now();
-  instance = await connectPackaged(executable, profile);
+  // Start in a different system language than the profile restored below.
+  instance = await connectPackaged(executable, profile, { macLanguage: "en" });
   ({ child, page } = instance);
   assert.equal(
     await page.execute(() =>
@@ -258,6 +259,8 @@ try {
   if (initialPolicy.available) {
     assert.equal(initialPolicy.granted, null);
     await access.waitForDisplayed({ timeout: 30000 });
+    await expect(page.$("html")).toHaveAttribute("lang", "en");
+    await expect(page.$(".intro-guide")).not.toExist();
     const passiveStatus = await api("/api/computer/access/system");
     if (passiveStatus.ok) {
       const { screenPermission, inputPermission } = await passiveStatus.json();
@@ -266,7 +269,7 @@ try {
         inputPermission,
       });
     }
-    await access.$("aria/暂不开启").click();
+    await access.$("aria/Not now").click();
     await access.waitForExist({ reverse: true });
     assert.equal(
       (await (await api("/api/computer/access")).json()).granted,
@@ -302,6 +305,7 @@ try {
   const state = await (await api("/api/state")).json();
   state.settings ??= {};
   state.settings.general ??= {};
+  state.settings.general.lang = "zh";
   state.settings.general.musicVolume = 0;
   state.settings.general.sfxVolume = 0;
   state.settings.general.textSpeed = 100;
@@ -410,6 +414,7 @@ try {
   await quit();
   completeIntro(profile);
   await launch();
+  await expect(page.$("html")).toHaveAttribute("lang", "zh-CN");
   await expect(page.$$(".title-menu .menu-item")).toBeElementsArrayOfSize(3);
   await page.execute(async () => {
     await document.fonts.ready;

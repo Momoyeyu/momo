@@ -11,10 +11,52 @@ for (const [lang, scale] of [
 ] as const) {
   test.describe("desktop setup " + lang, () => {
     test.use({
+      locale: { en: "en-US", ja: "ja-JP", zh: "zh-CN" }[lang],
       deviceScaleFactor: scale,
       viewport: { width: 960, height: 540 },
       reducedMotion: "reduce",
     });
+    test("an empty profile keeps one language from consent to the first choice", async ({ page, baseURL }) => {
+      const copy = { zh, en, ja }[lang];
+      await page.addInitScript((baseUrl) => {
+        window.momoDesktop = {
+          getRuntime: async () => ({ baseUrl, token: "isolated-first-launch" }),
+        };
+      }, baseURL!);
+      let granted: boolean | null = null;
+      const writes: string[] = [];
+      await page.route("**/api/state", route => {
+        if (route.request().method() !== "GET") writes.push(route.request().method());
+        return route.fulfill({ json: {}, headers: { "x-momo-settings-revision": "0" } });
+      });
+      await page.route("**/api/intro", route =>
+        route.fulfill({ json: { phase: "setup", languageConfirmed: false, configurationValid: false } }),
+      );
+      await page.route("**/api/computer/access", route =>
+        route.fulfill({ json: { available: true, granted, blocked: [] } }),
+      );
+      await page.route("**/api/computer/access/system", route =>
+        route.fulfill({ json: { inputPermission: false, screenPermission: false } }),
+      );
+      await page.route("**/api/computer/access/consent", route => {
+        granted = route.request().postDataJSON().granted;
+        return route.fulfill({ json: { granted, blocked: [] } });
+      });
+      await page.goto("/");
+      const access = page.getByRole("dialog", { name: copy.desktopAccess.title });
+      const guide = page.locator(".intro-guide");
+      await expect(access).toBeVisible({ timeout: 30000 });
+      await expect(guide).toHaveCount(0);
+      await expect(page.locator("html")).toHaveAttribute("lang", lang === "zh" ? "zh-CN" : lang);
+      await access.getByRole("button", { name: copy.desktopAccess.later }).click();
+      await expect(guide).toContainText(copy.intro.settings);
+      expect(granted).toBe(false);
+      await page.locator('.title-menu [data-intro="settings"]').click();
+      await expect(guide).toContainText(copy.intro.language);
+      await expect(page.locator('[data-intro="language"] .sel-face')).toContainText(copy.settings.langs[lang]);
+      expect(writes).toEqual([]);
+    });
+
     test("only offers platform controls when the desktop reports support", async ({
       page,
       baseURL,
@@ -105,6 +147,73 @@ for (const [lang, scale] of [
       ).toBeVisible();
       await expect(area.getByRole("button")).toHaveCount(2);
       expect(systemReads).toBeGreaterThan(0);
+    });
+
+    test("the permission guide describes only actions available in this window", async ({
+      page,
+    }, info) => {
+      const strings = { zh, en, ja }[lang].desktopAccess;
+      const copy = {
+        language: lang,
+        title: strings.input,
+        instructions: strings.guideInstructions,
+        manualInstructions: strings.settingsHelp,
+        dragLabel: "momo.app",
+        revealLabel: strings.guideReveal,
+        closeLabel: strings.guideClose,
+      };
+      // The native builder injects this payload before loading the isolated page.
+      await page.addInitScript((copy) => {
+        const canDrag = location.search.includes("bundle");
+        Object.assign(window, {
+          momoGuide: { copy, canDrag, arrow: canDrag ? "left" : "up" },
+        });
+      }, copy);
+      await page.route("**/app-icon.png", (route) =>
+        route.fulfill({ path: "../desktop/assets/icon.png" }),
+      );
+      for (const canDrag of [true, false]) {
+        await page.setViewportSize({ width: canDrag ? 340 : 520, height: 132 });
+        await page.goto(
+          "/permission-guide.html?" + (canDrag ? "bundle" : "manual"),
+        );
+        await expect(page.locator("html")).toHaveAttribute(
+          "lang",
+          lang === "zh" ? "zh-CN" : lang,
+        );
+        await expect(page).toHaveTitle(strings.input);
+        await expect(page.getByRole("heading")).toHaveText(strings.input);
+        await expect(
+          page.getByRole("button", { name: strings.guideClose }),
+        ).toBeVisible();
+        const instructions = page.locator("#instructions");
+        await expect(instructions).toHaveText(
+          canDrag ? strings.guideInstructions : strings.settingsHelp,
+        );
+        await expect(instructions).toBeInViewport({ ratio: 1 });
+        const tile = page.locator("#tile");
+        if (canDrag) {
+          await expect(tile).toBeInViewport({ ratio: 1 });
+          await expect(tile).toHaveAccessibleName(
+            "momo.app · " + strings.guideReveal,
+          );
+          await expect(tile).toHaveAccessibleDescription(
+            strings.guideInstructions,
+          );
+        } else {
+          await expect(tile).toBeHidden();
+        }
+        expect(
+          await page
+            .locator("main")
+            .evaluate((el) => el.scrollHeight - el.clientHeight),
+        ).toBeLessThanOrEqual(1);
+        await page.screenshot({
+          path: info.outputPath(
+            `guide-${lang}-${canDrag ? "bundle" : "manual"}.png`,
+          ),
+        });
+      }
     });
   });
 }

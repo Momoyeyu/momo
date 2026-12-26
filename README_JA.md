@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="プロジェクトのコード：MITライセンス"></a>
 </p>
 
-デスクトップ開発版には、日本語・英語・中国語のスクロール式設定画面があります。「設定 → カスタム → MOD 一覧」で QQ や Minecraft の Fabric 拡張を導入したり、音楽や背景、[立ち絵の MOD](docs/development/portraits.md) を読み込んだりできます。デスクトップとブラウザーの権限は「操作」にあります。これらの変更は次のデスクトップリリースに含まれます。 [公式 MOD](https://github.com/Momoyeyu/momo-plugin/releases)
+メインブランチは **Rust + Tauri のデスクトップ開発版（0.4.0）** です。現在の公開版は **v0.3.2** です。以前の立ち絵の添付ファイルを残すには、更新前に旧版で[すべてのデータを ZIP に書き出して](docs/usage/ja/data.md)ください。
 
 ## 彼女の名前は、もう書いてある。ふたりの物語は、まだ白紙。
 
@@ -38,9 +38,9 @@
 
 <sub>開発版の K1 を使ったサンプル会話です。公開版 v0.3.2 とは画面が異なります。 [素材の出典と説明](site/docs/public/media/asset-notice.txt)。</sub>
 
-## いま、一緒にできること
+## 開発版で一緒にできること
 
-| 体験 | 現在の内容 |
+| 体験 | 楽しみ方 |
 | --- | --- |
 | **はじめまして** | momo が挨拶をして、あなたの呼び名を尋ねます。 |
 | **文字でも、マイクでも** | 文字を打つことも、話しかけることも。音声認識はアプリに同梱されています。 |
@@ -50,7 +50,9 @@
 | **あなたらしい過ごし方** | 開発版では「設定 → カスタム」で K1 と K2 を切り替えられます。画面と会話の言語は個別に選べます。 |
 | **Minecraft で一緒に遊ぶ** | macOS ではチャットのゲームパッドから起動中の Minecraft Java のウィンドウを選び、「前に何が見える？」と聞けます。MOD は不要です。初期設定は閲覧のみで、短い移動やジャンプ、視点操作も許可できます。 |
 
-[『Phase & Presence』を聴く](https://momoyeyu.github.io/momo/ja/#soundtrack)。全8曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
+開発版の「設定 → カスタム → MOD 一覧」では [QQ や Minecraft の Fabric 拡張](https://github.com/Momoyeyu/momo-plugin/releases)を導入したり、音楽や背景、[立ち絵の MOD](docs/development/portraits.md) を読み込んだりできます。デスクトップとブラウザーの権限は「設定 → 操作」で管理できます。
+
+[『Phase & Presence』を聴く](https://momoyeyu.github.io/momo/ja/#soundtrack)。全12曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
 
 長く一緒に過ごす時間をより自然にし、共有した経験が会話に繊細な違いを生むことは、これからも磨いていく方向です。いま体験できる内容は、リリース説明をご確認ください。
 
@@ -58,7 +60,7 @@
 
 **[macOS 版 momo v0.3.2 をダウンロード](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-Apple Silicon 搭載の Mac、Windows 11 x64、Linux Mint 22.3 x64 で動作を確認しました。Mac は macOS 14 以降が必要で、Apple の公証は受けていません。Linux 版は glibc 2.39 で検証しました。手順とチェックサムはリリース説明、ソースからの実行は[開発ガイド](docs/development/migration.md)をご覧ください。
+公開版 v0.3.2 は Apple Silicon 搭載の Mac、Windows 11 x64、Linux Mint 22.3 x64 で動作を確認しました。Mac は macOS 14 以降が必要で、Apple の公証は受けていません。Linux 版は glibc 2.39 で検証しました。手順とチェックサムはリリース説明、ソースからの実行は[開発ガイド](docs/development/migration.md)をご覧ください。
 
 デスクトップ開発版で初めて会うときは、次の手順で進めます。
 

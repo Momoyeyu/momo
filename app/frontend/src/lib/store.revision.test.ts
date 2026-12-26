@@ -27,10 +27,11 @@ function extension(name: string): McpExtension {
   };
 }
 
-async function editor(initial?: StateSnapshot, oldCache?: object) {
+async function editor(initial?: StateSnapshot, oldCache?: object, pending?: object) {
   vi.useFakeTimers();
   const storage = new Map<string, string>();
   if (oldCache) storage.set("momo-web.v1", JSON.stringify(oldCache));
+  if (pending) storage.set("momo-general.pending.v1", JSON.stringify(pending));
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => storage.set(key, value),
@@ -51,6 +52,41 @@ async function editor(initial?: StateSnapshot, oldCache?: object) {
   }
   return { store, storage, announce: (revision: number) => event({ revision }) };
 }
+
+it.each([["en-US", "en"], ["ja", "ja"], ["zh-Hant", "zh"]])(
+  "keeps the %s loading language through a blank first meeting without saving it",
+  async (language, expected) => {
+    vi.stubGlobal("navigator", { language });
+    const empty = { state: {}, revision: 0 };
+    const { store } = await editor(empty);
+    expect(store.getSettings().general).toMatchObject({ lang: expected, chatLang: "auto" });
+    vi.mocked(fetchState).mockResolvedValueOnce(empty);
+    await store.refreshSettings();
+    await store.flushPendingState();
+    expect(store.getSettings().general.lang).toBe(expected);
+    expect(patchState).not.toHaveBeenCalled();
+    expect(putState).not.toHaveBeenCalled();
+  },
+);
+
+it("gives a saved profile priority over the device and the loading cache", async () => {
+  vi.stubGlobal("navigator", { language: "en-US" });
+  const { store } = await editor(snapshot(4, { lang: "ja", chatLang: "zh" }), { settings: { general: { lang: "zh" } } });
+  expect(store.getSettings().general).toMatchObject({ lang: "ja", chatLang: "zh" });
+  expect(patchState).not.toHaveBeenCalled();
+});
+
+it("retries a pending choice even when it matches the cached loading language", async () => {
+  vi.stubGlobal("navigator", { language: "en-US" });
+  vi.mocked(patchState).mockResolvedValueOnce(1);
+  const { storage, store } = await editor(
+    { state: {}, revision: 0 }, { settings: { general: { lang: "ja" } } }, { lang: "ja" },
+  );
+  expect(store.getSettings().general.lang).toBe("ja");
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(0, { general: { lang: "ja" } });
+  expect(storage.get("momo-general.pending.v1")).toBe("{}");
+});
 
 it("a stale setup read cannot replace a newer settings revision", async () => {
   const { store } = await editor(snapshot(8, {lang:"en"}));

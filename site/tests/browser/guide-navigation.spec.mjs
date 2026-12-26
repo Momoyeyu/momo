@@ -186,6 +186,27 @@ test('desktop: a legacy guide bookmark keeps its section on redirect and languag
   await expect(heading).toBeInViewport()
 })
 
+test('mobile: the upgrade steps stay in view when switching languages from an old desktop install', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto(guidePath('data') + '#upgrade')
+  for (const code of ['zh', 'en', 'ja']) {
+    if (code !== 'zh') {
+      await page.getByTestId('language-menu').locator('summary').click()
+      await page.getByTestId('locale-' + code).click()
+    }
+    await expect(page).toHaveURL(guidePath('data', code) + '#upgrade')
+    const section = page.locator('article h2#upgrade')
+    await expect(section).toContainText('Electron')
+    await expect(section).toBeInViewport()
+    const versions = page.locator('article table').first()
+    await expect(versions).toContainText('v0.3.2')
+    await expect(versions).toContainText('0.4.0')
+    await page.evaluate(() => document.fonts.ready)
+    expect(await versions.evaluate(table => table.scrollWidth - table.clientWidth)).toBeLessThanOrEqual(1)
+    await noOverflow(page)
+  }
+})
+
 test('mobile: all translated articles fit a narrow phone, including setup and troubleshooting', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 })
   for (const code of Object.keys(headings)) {

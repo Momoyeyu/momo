@@ -24,6 +24,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 struct Desktop {
     runtime: RwLock<Runtime>,
+    locale: locale::Locale,
     quitting: AtomicBool,
     stopped: AtomicBool,
 }
@@ -126,7 +127,7 @@ fn paths(app: &AppHandle) -> Result<Resources, Box<dyn std::error::Error>> {
     Ok(Resources::new(root, data.join("data"))?)
 }
 
-fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime) {
+fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime, tray: locale::TrayLabels) {
     tauri::async_runtime::spawn(async move {
         loop {
             let mut status = runtime.status();
@@ -134,7 +135,13 @@ fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime) {
             if started {
                 let mut lang = runtime.language();
                 loop {
-                    locale::update_tray(&app, &lang.borrow_and_update());
+                    let labels = app
+                        .state::<Desktop>()
+                        .locale
+                        .resolve(&lang.borrow_and_update());
+                    if let Err(error) = tray.update(labels) {
+                        eprintln!("Could not update tray labels: {error}");
+                    }
                     tokio::select! {
                         _=status.wait_for(|s|matches!(s,Status::Failed(_)|Status::Stopped))=>break,
                         result=lang.changed()=>{if result.is_err(){break;}}
@@ -275,14 +282,15 @@ fn main() {
                 tauri::async_runtime::block_on(async { Runtime::launch(resources.clone()) });
             app.manage(Desktop {
                 runtime: RwLock::new(runtime.clone()),
+                locale: locale::Locale::new(&sys_locale::get_locale().unwrap_or_default()),
                 quitting: false.into(),
                 stopped: false.into(),
             });
             app.manage(window::Controller::default());
             app.manage(backup::Exports::default());
             window::create(app.handle(), &resources.data)?;
-            locale::install_tray(app.handle())?;
-            supervise(app.handle().clone(), resources, runtime);
+            let tray = locale::install_tray(app.handle())?;
+            supervise(app.handle().clone(), resources, runtime, tray);
             Ok(())
         })
         .build(tauri::generate_context!());

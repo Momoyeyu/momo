@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
-import {useT} from '../i18n';
+import {currentLang, useT} from '../i18n';
 import {DesktopPermissionAction} from '../features/desktop/DesktopPermissionAction';
 import {
   readDesktopAccess, readSystemAccess, requestSystemAccess, isSystemPermissionGranted, setDesktopConsent,
@@ -131,11 +131,11 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
       setFollower(entry);
       try {
         await bridge.openPermissionGuide(kind, {
+          language: currentLang(),
           title: t('desktopAccess.' + kind),
           instructions: t('desktopAccess.guideInstructions'),
+          manualInstructions: t('desktopAccess.settingsHelp'),
           dragLabel: 'momo.app',
-          doneLabel: t('desktopAccess.guideDone'),
-          grantedLabel: t('desktopAccess.guideGranted'),
           closeLabel: t('desktopAccess.guideClose'),
           revealLabel: t('desktopAccess.guideReveal'),
         });

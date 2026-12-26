@@ -323,11 +323,35 @@ async function verify() {
   await page.execute(() => {
     const canvas = document.querySelector(".portrait-canvas");
     const seen = [];
-    window.stageProbe = {
+    const animated = !matchMedia(
+      "(prefers-reduced-motion: reduce), (prefers-reduced-data: reduce)",
+    ).matches;
+    const probe = (window.stageProbe = {
       canvas,
       seen,
+      animated,
+      done: false,
       lease: sessionStorage.getItem("momo.meeting-owner.v1"),
-    };
+    });
+    // The production CSS may retain the animation name but lose all timing.
+    // Inspect the visible return journey, even on a very fast tool result.
+    if (animated) {
+      const letter = document.querySelector(".room-air .post-fold");
+      if (!letter) throw Error("Missing room letter");
+      const watch = () => {
+        if (probe.done || !letter.isConnected) return;
+        if (
+          getComputedStyle(letter).animationName === "inbound" &&
+          Number(getComputedStyle(letter.parentElement).opacity) > 0.2
+        ) {
+          const x = letter.getBoundingClientRect().x;
+          probe.startX ??= x;
+          probe.travel = probe.startX - x;
+        }
+        requestAnimationFrame(watch);
+      };
+      requestAnimationFrame(watch);
+    }
     const observer = new MutationObserver(() => {
       if (canvas.dataset.plate !== seen.at(-1)) seen.push(canvas.dataset.plate);
       if (seen.includes("happy") && seen.at(-1) === "ear")
@@ -360,11 +384,28 @@ async function verify() {
     await page.$("aria/发送").waitForDisplayed();
     if (trip.tool === "memory_search") {
       assert.deepEqual(await marks(page), []);
-      const seen = await page.execute(() => window.stageProbe.seen);
-      assert.ok(
-        seen.includes("happy") && seen.indexOf("ear") > seen.indexOf("happy"),
-        "Missing turn at full subtitle speed",
-      );
+      const { seen, animated, travel } = await page.execute(() => {
+        const probe = window.stageProbe;
+        probe.done = true;
+        return {
+          seen: probe.seen,
+          animated: probe.animated,
+          travel: probe.travel ?? 0,
+        };
+      });
+      if (animated) {
+        assert.ok(travel > 150, "Missing visible return letter: " + travel);
+        console.log("PASS return letter moved left", Math.round(travel), "px");
+        assert.ok(
+          seen.includes("happy") && seen.indexOf("ear") > seen.indexOf("happy"),
+          "Missing turn at full subtitle speed",
+        );
+      } else {
+        assert.ok(
+          seen.includes("ear"),
+          "Missing settled pose with reduced motion",
+        );
+      }
     }
     console.log("PASS", trip.tool, trip.mark ?? "read only");
   }
