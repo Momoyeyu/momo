@@ -199,6 +199,8 @@ function monitor() {
         if (!clip || context.state !== "running") return;
         if (data.type === "rms" && data.rms > 0.005) {
           clip.rate = context.sampleRate;
+          clip.sourceRate =
+            options?.processorOptions?.source ?? context.sampleRate;
           clip.first ??= Math.round(performance.now() - clip.start);
           clip.peakRms = Math.max(clip.peakRms, data.rms);
           clip.windows++;
@@ -251,12 +253,14 @@ async function play(engine, scene, action) {
   const clip = await page.evaluate(() => window.voiceClip);
   const { rate, windows, peakRms, first, end } = clip;
   assert.ok(clip.frames > 0);
-  assert.equal(rate, engines[engine].rate);
+  assert.equal(clip.sourceRate, engines[engine].rate);
+  assert.ok(rate >= clip.sourceRate);
   assert.ok(peakRms > 0.005 && peakRms <= 1 && end > first);
   console.log(
     JSON.stringify({
       engine,
       scene,
+      sourceRate: clip.sourceRate,
       rate,
       windows,
       peakRms,

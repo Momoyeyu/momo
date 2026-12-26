@@ -6,6 +6,7 @@ import { defaults } from "../src/lib/settingsSchema";
 const wav = process.env.MOMO_BARGE_IN_WAV!;
 const fixture = process.env.MOMO_ECHO_PCM!;
 const sourceRate = Number(process.env.MOMO_ECHO_RATE ?? 48000);
+const openAfter = Number(process.env.MOMO_MIC_AFTER_PLAY_MS ?? 0);
 const lag = Number(process.env.MOMO_TEST_ECHO_DELAY ?? 128);
 const gain = Number(process.env.MOMO_TEST_ECHO_GAIN ?? 0.58);
 const level = Number(process.env.MOMO_TEST_PLAYER_GAIN ?? 0.18);
@@ -105,6 +106,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
         };
         let capture: AudioContext, sink: MediaStreamAudioDestinationNode;
         let speech: AudioBufferSourceNode;
+        let speaker: MediaStreamAudioDestinationNode | undefined;
         Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
           value: async () => {
             capture = new AudioContext({ sampleRate: 48000 });
@@ -121,6 +123,8 @@ for (const mode of ["echo", "correction", "cancel"]) {
             const player = capture.createGain();
             player.gain.value = level;
             speech.connect(player).connect(sink);
+            // Opening during playback also receives the part already in flight.
+            if (speaker) capture.createMediaStreamSource(speaker.stream).connect(sink);
             return sink.stream;
           },
         });
@@ -145,6 +149,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
               else send(data);
             }) as MessagePort["postMessage"];
             this.port.addEventListener("message", (e) => {
+              if (e.data.type === "rms" && e.data.rms > 0.005) mark("audible");
               if (e.data.type === "drain") mark("drain");
               if (e.data.type !== "reference") return;
               mark("reference");
@@ -168,7 +173,8 @@ for (const mode of ["echo", "correction", "cancel"]) {
             const leakage = tts.createGain();
             leakage.gain.value = gain;
             this.connect(delay).connect(leakage).connect(line);
-            capture.createMediaStreamSource(line.stream).connect(sink);
+            speaker = line;
+            if (capture) capture.createMediaStreamSource(line.stream).connect(sink);
             // Subsequent calls are from the real player. Keep both speakers and hardware mic out of the test.
             this.connect = (() => super.connect(mute)) as AudioNode["connect"];
           }
@@ -180,13 +186,28 @@ for (const mode of ["echo", "correction", "cancel"]) {
     try {
       await bootChat(page);
       const mic = page.locator(".input-row .mic-btn");
-      await mic.click();
-      await expect
-        .poll(async () => !!(await status()).pcm, { timeout: 35000 })
-        .toBe(true);
+      const open = async () => {
+        await mic.click();
+        await expect
+          .poll(async () => !!(await status()).pcm, { timeout: 35000 })
+          .toBe(true);
+      };
+      if (!openAfter) await open();
       const input = page.locator(".input-row input");
       await input.fill("检查这个页面");
       await input.press("Enter");
+      if (openAfter) {
+        await expect
+          .poll(
+            () => page.evaluate(() => {
+              const start = (window as any).loopback.audible;
+              return start === undefined ? 0 : performance.now() - start;
+            }),
+            { timeout: 12000, intervals: [16, 32] },
+          )
+          .toBeGreaterThanOrEqual(openAfter);
+        await open();
+      }
       await expect
         .poll(async () => !!(await status()).output, { timeout: 12000 })
         .toBe(true);
@@ -243,6 +264,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
         "duplex",
         JSON.stringify({
           sourceRate,
+          openAfter,
           gain,
           level,
           lag,
