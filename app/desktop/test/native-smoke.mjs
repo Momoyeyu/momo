@@ -219,8 +219,8 @@ try {
   const intro = await (await api("/api/intro")).json();
   assert.equal(intro.phase, "setup");
   const access = page.getByRole("dialog", { name: "桌面访问", exact: true });
-  // A mounted title can still be behind the startup curtain. Desktop access
-  // is requested only once startup has released the actual game controls.
+  // The saved choice is read while the title paints. The decision dialog
+  // can take focus only after the curtain releases the game controls.
   await expect(page.locator("#startup")).toHaveCount(0, { timeout: 30000 });
   const initialAccess = await api("/api/computer/access");
   assert.equal(initialAccess.status, 200);

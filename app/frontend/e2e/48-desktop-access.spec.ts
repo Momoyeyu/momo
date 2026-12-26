@@ -144,22 +144,27 @@ test('first launch resolves local consent before highlighting settings and never
   expect(decisions).toEqual([false]);
 });
 
-test('an unresponsive local access read leaves setup and Quit usable, with no late popup or implicit consent', async ({page,baseURL}) => {
-  const {release, decisions} = await delayAccess(page, baseURL!);
-  try {
-    await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true', {timeout:8000});
-    await expect(page.locator('.title-menu [data-intro=boot]')).toHaveAttribute('inert','');
-    const quit = page.getByRole('button', {name:'退出', exact:true});
-    await expect(quit).toBeEnabled();
-    await quit.press('Enter');
-    await expect(page.locator('html')).toHaveAttribute('data-quit','requested');
-    release();
-    await page.locator('.title-menu [data-intro=settings]').click();
-    await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
-    await expect(page.locator('html')).toHaveAttribute('data-guides','intro');
-    await expect(page.getByRole('dialog', {name:'桌面访问', exact:true})).toHaveCount(0);
-    expect(decisions).toEqual([]);
-  } finally {
-    release();
-  }
-});
+for (const action of ['Quit', 'Settings']) {
+  test('an unresponsive local access read leaves ' + action + ' usable without implicit consent', async ({page,baseURL}) => {
+    const {release, decisions} = await delayAccess(page, baseURL!);
+    try {
+      await expect(page.locator('.intro-guide')).toHaveAttribute('data-ready','true', {timeout:8000});
+      await expect(page.locator('.title-menu [data-intro=boot]')).toHaveAttribute('inert','');
+      if (action === 'Quit') {
+        const quit = page.getByRole('button', {name:'退出', exact:true});
+        await expect(quit).toBeEnabled();
+        await quit.press('Enter');
+        await expect(page.locator('html')).toHaveAttribute('data-quit','requested');
+      } else {
+        release();
+        await page.locator('.title-menu [data-intro=settings]').click();
+        await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','language');
+      }
+      await expect(page.locator('html')).toHaveAttribute('data-guides','intro');
+      await expect(page.getByRole('dialog', {name:'桌面访问', exact:true})).toHaveCount(0);
+      expect(decisions).toEqual([]);
+    } finally {
+      release();
+    }
+  });
+}

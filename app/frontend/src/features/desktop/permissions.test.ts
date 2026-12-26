@@ -6,7 +6,8 @@ import {
   desktopObservationAvailable,
   syncDesktopPresence,
 } from "../../services/desktopPresence";
-import { recordDesktopConsent } from "../../services/computerClient";
+import { refreshActivities } from "../../services/extensionActivities";
+import { readComputer, recordDesktopConsent } from "../../services/computerClient";
 import {
   desktopAccessChanged,
   readDesktopAccess,
@@ -98,4 +99,33 @@ it("maps system inspection, OS prompts and consent prechecks to separate request
   for (const index of [0, 3, 4, 5]) expect(request.mock.calls[index][1]?.signal).toBe(signal);
   expect(request.mock.calls[3][1]?.body).toBe(JSON.stringify({ operation: "observe" }));
   expect(request.mock.calls[4][1]?.body).toBe(JSON.stringify({ operation: "control" }));
+});
+
+it("returns a saved choice even while optional status reads are waiting", async () => {
+  vi.mocked(apiJson).mockResolvedValueOnce({ granted: false });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  vi.mocked(readComputer).mockReturnValueOnce(held);
+  vi.mocked(refreshActivities).mockReturnValueOnce(held);
+  const result = vi.fn();
+  const pending = setDesktopConsent(false).then(result);
+  try {
+    await vi.waitFor(() => expect(result).toHaveBeenCalledWith({ granted: false }));
+    expect(readComputer).toHaveBeenCalledOnce();
+    expect(refreshActivities).toHaveBeenCalledOnce();
+  } finally {
+    release();
+    await pending;
+  }
+});
+
+it("keeps the existing permission when the write fails", async () => {
+  vi.mocked(apiJson).mockRejectedValueOnce(new Error("Cannot save"));
+  const changed = vi.fn();
+  window.addEventListener(desktopAccessChanged, changed);
+  await expect(setDesktopConsent(true)).rejects.toThrow("Cannot save");
+  expect(recordDesktopConsent).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+  expect(readComputer).not.toHaveBeenCalled();
+  expect(refreshActivities).not.toHaveBeenCalled();
 });
