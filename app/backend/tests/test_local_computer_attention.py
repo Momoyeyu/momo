@@ -1669,3 +1669,65 @@ def test_compound_ambiguous_read_cannot_be_used_to_trigger_a_second_lookup(named
     assert result["find"]["match"] == "ambiguous"
     assert result["unexpected"]["code"] == "TOOL_UNAVAILABLE"
     assert all(not images for _, images in requests)
+
+def test_cancelled_desktop_stream_behind_qq_releases_only_its_ticket(local, monkeypatch):
+    import asyncio
+    from app.api import chat
+    from app.services import delivery_ledger
+
+    runtime, native = local[:2]
+    monkeypatch.setattr(chat, "runtime", runtime)
+    monkeypatch.setattr(chat.turn, "run_turn", lambda *a, **kw: pytest.fail("Queued turn ran after stop"))
+    runtime.schema()
+
+    async def exercise():
+        response = chat.chat(chat.ChatIn(text="next", messageId="waiting", clientId="owner", leaseId="lease"))
+        run = delivery_ledger.local_run("owner", "waiting")
+
+        async def receive():
+            while run not in runtime.queue:
+                await asyncio.sleep(0.005)
+            return {"type": "http.disconnect"}
+
+        async def send(packet):
+            assert not packet.get("body")
+
+        await asyncio.wait_for(response({"type":"http", "asgi":{"spec_version":"2.3"}}, receive, send), 3)
+        assert delivery_ledger.incoming_for_run(run)["status"] == "interrupted"
+        assert runtime.active == "phone-turn" and not runtime.queue and native.target
+        assert not runtime.interrupt_hold
+
+    with runtime.run("phone-turn", source="qq"):
+        asyncio.run(exercise())
+    assert runtime.agenda.head is None
+
+
+def test_active_chat_propagates_write_failure_without_leaking_presentation(local, monkeypatch):
+    import asyncio
+    from app.api import chat
+    from starlette.requests import ClientDisconnect
+
+    runtime = local[0]
+    monkeypatch.setattr(chat, "runtime", runtime)
+    runtime.schema()
+    def text(*args, **kwargs):
+        yield {"t": "sentence", "generation": checkpoint.generation(), "text": "partial"}
+
+    monkeypatch.setattr(chat.turn, "run_turn", text)
+
+    async def exercise():
+        response = chat.chat(chat.ChatIn(text="hello", messageId="send", clientId="owner", leaseId="lease"))
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        async def send(packet):
+            if packet["type"] == "http.response.body":
+                assert packet["body"] and runtime.active and runtime.presentation
+                raise OSError("fixture disconnect")
+
+        with pytest.raises(ClientDisconnect):
+            await response({"type":"http", "asgi":{"spec_version":"2.4"}}, receive, send)
+        assert not runtime.active and not runtime.presentation and not runtime.queue
+
+    asyncio.run(exercise())

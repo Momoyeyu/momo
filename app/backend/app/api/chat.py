@@ -16,6 +16,7 @@ from ..services.dialogue_input import DialogueInput
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.requests import ClientDisconnect
 from anyio import CancelScope, create_task_group
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -38,6 +39,11 @@ async def _closing_stream(iterator):
 def _stop_desktop(run_id: str) -> None:
     from ..services.native_control import native_control
 
+    with runtime.condition:
+        # A stream can be cancelled while waiting behind a phone turn.
+        # Wake that ticket now, without revoking the current speaker.
+        if run_id in runtime.queue:
+            runtime.condition.notify_all()
     try:
         native_control.interrupt_desktop(run_id)
     except Exception:
@@ -68,6 +74,11 @@ class ChatStreamingResponse(StreamingResponse):
 
     async def __call__(self, scope, receive, send):
         try:
+            if not runtime.started:
+                # No owner or native executor. Preserve the standalone ASGI
+                # transport's disconnect and send-error behavior.
+                return await super().__call__(scope, receive, send)
+            send_failed = False
             async with create_task_group() as tasks:
                 async def watch():
                     await self.listen_for_disconnect(receive)
@@ -78,9 +89,12 @@ class ChatStreamingResponse(StreamingResponse):
                 try:
                     await self.stream_response(send)
                 except OSError:
+                    send_failed = True
                     await self._disconnect()
                 finally:
                     tasks.cancel_scope.cancel()
+            if send_failed:
+                raise ClientDisconnect()
         finally:
             with CancelScope(shield=True):
                 await self.body_iterator.aclose()
@@ -215,7 +229,8 @@ def _chat(req: ChatIn, observation=None) -> StreamingResponse:
                 validate_event(refresh=refresh)
 
         try:
-            with runtime.run(inbox["run_id"], client=req.clientId, lease=req.leaseId):
+            with runtime.run(inbox["run_id"], client=req.clientId, lease=req.leaseId,
+                             cancelled=disconnected.is_set):
                 if disconnected.is_set():
                     return
                 runtime.inbox_status(inbox["id"], "processing")
