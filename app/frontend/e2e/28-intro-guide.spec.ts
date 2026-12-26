@@ -159,13 +159,14 @@ test('small PC window keeps spotlight and language dropdown inside the stage',as
 });
 
 
-test('a failed greeting still leaves the confirmed name reachable after reload', async ({page}) => {
+test('a failed greeting still leaves the confirmed name reachable after reload', async ({page},info) => {
   await page.setViewportSize({width:800,height:450});
   await setup(page, {greetingFailure:true});
   await page.locator('[data-intro=boot]').click();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
   const input=page.locator('.input-row input');
-  await input.fill('叫我小星');
+  const nickname='小星'.repeat(20);
+  await input.fill('叫我'+nickname);
   const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/chat');
   await input.press('Enter');
   await expect.poll(async()=>JSON.parse((await meeting.call('/api/intro')).body).phase).toBe('memory');
@@ -174,7 +175,7 @@ test('a failed greeting still leaves the confirmed name reachable after reload',
   await expect(guide).toHaveAttribute('data-step','chat-settings');
   const notes = async () => JSON.parse((await meeting.call('/api/memories')).body);
   const saved = await notes();
-  expect(saved).toMatchObject([{content:expect.stringContaining('小星'),pinned:false}]);
+  expect(saved).toMatchObject([{content:expect.stringContaining(nickname),pinned:false}]);
   for(let i=0;i<6;i++) {
     const result=await meeting.call('/api/memories','POST',{content:'Other note '+i});
     expect(result.status).toBe(201);
@@ -184,7 +185,24 @@ test('a failed greeting still leaves the confirmed name reachable after reload',
   await page.locator('[data-intro=tab-data]').click();
   const pin=page.locator('[data-intro=name-pin]');
   await expect(pin).toBeInViewport();
-  await expect(page.locator('[data-intro-memory=name]')).toContainText('小星');
+  const visibleNote=page.locator('[data-intro-memory=name] .list-content');
+  await expect(visibleNote).toContainText(nickname);
+  await expect(pin).toHaveAccessibleDescription(saved[0].content);
+  await expect(guide).toHaveAttribute('data-ready','true');
+  await expect(guide).toHaveAttribute('data-step','name-pin');
+  await page.evaluate(()=>document.fonts.ready);
+  for(const width of [640,800,960,1280]){
+    await page.setViewportSize({width,height:width*9/16});
+    await expect(visibleNote).toBeInViewport({ratio:1});
+    await expect(pin).toBeInViewport({ratio:1});
+    await expect.poll(async()=>{
+      const overlay=await guide.boundingBox();
+      const text=await visibleNote.boundingBox();
+      return overlay!.y+overlay!.height <= text!.y;
+    }).toBe(true);
+    await page.screenshot({path:info.outputPath('nickname-'+width+'.png')});
+    expect(await visibleNote.evaluate(el=>Math.max(el.scrollHeight-el.clientHeight,el.scrollWidth-el.clientWidth))).toBeLessThanOrEqual(1);
+  }
   await pin.click();
   await expect(pin).toHaveAttribute('aria-pressed','true');
   await guide.getByRole('button',{name:'继续',exact:true}).click();

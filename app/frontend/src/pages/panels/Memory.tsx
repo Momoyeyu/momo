@@ -149,6 +149,7 @@ export default function MemoryPanel() {
       actions={
         <Button
           aria-label={t("memory.pin")}
+          aria-description={m.id === guidedName ? m.content : undefined}
           data-tip={m.id === guidedName ? undefined : t("memory.pinTip")}
           data-intro={m.id===guidedName?"name-pin":undefined}
           disabled={pending || !!editingId}
