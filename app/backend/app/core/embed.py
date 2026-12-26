@@ -22,6 +22,7 @@ from .e5 import DIMENSION, ERRORS, MAX_REQUEST, MODEL_ID
 
 _COLD_TIMEOUT = 45
 _WARM_TIMEOUT = 8
+_QUERY_WAIT = 1.5
 _RETRY_DELAY = 5
 _MAX_REPLY = 32 * 1024
 
@@ -65,11 +66,13 @@ def _exchange(child: subprocess.Popen, request: bytes) -> list[float]:
 class EmbeddingWorker:
     def __init__(self):
         # Admit only one request at a time, even while the child is starting.
-        # A single reusable pipe thread lets the caller bound writes and reads.
-        self._requests = threading.Lock()
+        # A caller can give up its wait without scheduling another exchange.
+        self._slot = threading.BoundedSemaphore(1)
         self._pipe = ThreadPoolExecutor(max_workers=1, thread_name_prefix="e5-pipe")
-        self._lifecycle = threading.Lock()
         self._child: subprocess.Popen | None = None
+        self._watch = threading.Condition()
+        self._deadline: float | None = None
+        self._monitor: threading.Thread | None = None
         self._root: Path | None = None
         self._retry_at = 0.0
         self.closed = False
@@ -87,15 +90,33 @@ class EmbeddingWorker:
                 child.stdin.close()
             child.stdout.close()
 
+    def _guard_pipe(self):
+        # One guard for the whole model lifetime. Indexing a large notebook
+        # must not create a thread and a timer for every paragraph.
+        with self._watch:
+            while not self.closed:
+                if self._deadline is None:
+                    self._watch.wait()
+                elif (remaining := self._deadline - time.monotonic()) > 0:
+                    self._watch.wait(remaining)
+                else:
+                    self._deadline = None
+                    if self._child is not None:
+                        self._child.kill()
+
     def close(self):
         # Do not wait behind the tokenizer or a full pipe during shutdown.
-        with self._lifecycle:
+        with self._watch:
             self.closed = True
+            self._watch.notify()
             if self._child is not None:
                 self._child.kill()
-        with self._requests:
-            self._discard()
-            self._pipe.shutdown()
+        # The single admitted exchange will release its slot, even if the
+        # caller has already fallen back to a lexical match.
+        self._pipe.shutdown()
+        if self._monitor is not None:
+            self._monitor.join()
+        self._discard()
 
     def state(self, root: Path) -> tuple[bool, str | None]:
         child = self._child
@@ -103,30 +124,63 @@ class EmbeddingWorker:
             return False, None
         return self.loaded and child is not None and child.poll() is None, self.error
 
-    def encode(self, root: Path, request: bytes) -> list[float] | None:
-        with self._requests:
-            try:
-                with self._lifecycle:
-                    if self.closed or not (root / "manifest.json").is_file():
-                        return None
-                    if root != self._root:
-                        self._discard()
-                        self._root, self._retry_at, self.error = root, 0.0, None
-                    if time.monotonic() < self._retry_at:
-                        return None
-                    if self._child is None or self._child.poll() is not None:
-                        self._discard()
-                        self._child = _launch(root)
-                    result = self._pipe.submit(_exchange, self._child, request)
-                vector = result.result(timeout=_WARM_TIMEOUT if self.loaded else _COLD_TIMEOUT)
-                self.loaded, self.error = True, None
-                return vector
-            except (OSError, ValueError, OverflowError, RecursionError, RuntimeError) as exc:
-                with self._lifecycle:
-                    self._discard()
-                    self.error = ERRORS.get(str(exc), "Local embedding worker unavailable")
-                    self._retry_at = time.monotonic() + _RETRY_DELAY
+    def encode(self, root: Path, request: bytes, *, interactive: bool) -> list[float] | None:
+        # Count time behind an index write against the same foreground budget.
+        # Never queue abandoned queries or consume their reply as the next one.
+        deadline = time.monotonic() + _QUERY_WAIT if interactive else None
+        if not self._slot.acquire(timeout=_QUERY_WAIT if interactive else None):
+            return None
+        with self._watch:
+            if self.closed or (deadline is not None and time.monotonic() >= deadline):
+                self._slot.release()
                 return None
+            try:
+                task = self._pipe.submit(self._encode_one, root, request)
+            except RuntimeError:
+                self._slot.release()
+                return None
+        try:
+            return task.result(timeout=None if deadline is None else max(0, deadline - time.monotonic()))
+        except TimeoutError:
+            # The encoder keeps warming up. Its eventual answer has no
+            # reference to a database, audience or presentation.
+            return None
+
+    def _encode_one(self, root: Path, request: bytes) -> list[float] | None:
+        try:
+            with self._watch:
+                if self.closed or not (root / "manifest.json").is_file():
+                    return None
+                if root != self._root:
+                    self._discard()
+                    self._root, self._retry_at, self.error = root, 0.0, None
+                if time.monotonic() < self._retry_at:
+                    return None
+                if self._child is None or self._child.poll() is not None:
+                    self._discard()
+                    self._child = _launch(root)
+                child = self._child
+                if self._monitor is None:
+                    guard = threading.Thread(target=self._guard_pipe, name="e5-timeout", daemon=True)
+                    guard.start()
+                    self._monitor = guard
+                self._deadline = time.monotonic() + (_WARM_TIMEOUT if self.loaded else _COLD_TIMEOUT)
+                self._watch.notify()
+            try:
+                vector = _exchange(child, request)
+            finally:
+                with self._watch:
+                    self._deadline = None
+            self.loaded, self.error = True, None
+            return vector
+        except (OSError, ValueError, OverflowError, RecursionError, RuntimeError) as exc:
+            with self._watch:
+                self._discard()
+                self.error = ERRORS.get(str(exc), "Local embedding worker unavailable")
+                self._retry_at = time.monotonic() + _RETRY_DELAY
+            return None
+        finally:
+            self._slot.release()
 
 
 _worker = EmbeddingWorker()
@@ -166,4 +220,4 @@ def embed(text: str, cfg: dict[str, Any] | None = None) -> list[float] | None:
         return None
     if len(request) > MAX_REQUEST:
         return None
-    return _worker.encode(resource_dir(), request)
+    return _worker.encode(resource_dir(), request, interactive=(cfg or {}).get("interactive") is True)

@@ -33,6 +33,8 @@ def process(monkeypatch, tmp_path):
 
     yield use_child
     embed.shutdown()
+    monitor = embed._worker._monitor
+    assert monitor is None or not monitor.is_alive()
     assert all(child.poll() is not None for child, *_ in started)
 
 
@@ -182,3 +184,69 @@ def test_model_entry_rejects_non_inference_frames(tmp_path):
         input=b'["other","data"]\n', capture_output=True, timeout=10)
     assert result.returncode != 0
     assert not result.stdout and not result.stderr
+
+
+@pytest.mark.parametrize('blocked_role', ['query', 'passage'])
+def test_slow_encoder_keeps_running_while_search_returns_visible_lexical_matches(
+    process, monkeypatch, blocked_role,
+):
+    from threading import Event
+    from app.services import memory
+
+    monkeypatch.setattr(embed, 'embed', run_embedding)
+    monkeypatch.setattr(embed, '_QUERY_WAIT', 0.08)
+    started, release = Event(), Event()
+    requests = []
+
+    def delayed(child, payload):
+        import json
+        role, text = json.loads(payload)
+        requests.append((role, text))
+        if len(requests) == 1:
+            started.set()
+            assert release.wait(timeout=8)
+        index = 1 if len(requests) == 1 else 2
+        return [float(i == index) for i in range(embed.DIMENSION)]
+
+    monkeypatch.setattr(embed, '_exchange', delayed)
+    calls = process(ECHO)
+    own = memory.add_memory('周六去看海。', pinned=True)
+    with memory.audience_scope('qq:other'):
+        memory.add_memory('周六去看海。')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            if blocked_role == 'query':
+                first = pool.submit(memory.search_memories, '周六')
+            else:
+                first = pool.submit(run_embedding, '周六去看海。', {'role': 'passage'})
+            assert started.wait(timeout=4)
+            if blocked_role == 'query':
+                assert [r['id'] for r in first.result(timeout=2)] == [own['id']]
+            second = pool.submit(memory.search_memories, '看海')
+            assert [r['id'] for r in second.result(timeout=2)] == [own['id']]
+            assert len(requests) == 1 and requests[0][0] == blocked_role
+            assert not embed.status()['error']
+            assert calls[0][0].poll() is None
+        finally:
+            release.set()
+        if blocked_role == 'passage':
+            assert first.result(timeout=2).index(1) == 1
+        assert run_embedding('next').index(1) == 2
+    assert len(calls) == 1 and len(requests) == 2
+
+
+def test_warm_deadline_replaces_a_cold_deadline_and_does_not_kill_a_replacement(process, monkeypatch):
+    monkeypatch.setattr(embed, "_WARM_TIMEOUT", 0.1)
+    monkeypatch.setattr(embed, "_RETRY_DELAY", 0)
+    calls = process(ECHO.replace("    role, text", "    if b'stall' in frame: __import__('time').sleep(10)\n    role, text"))
+    assert run_embedding("1").index(1) == 1
+    guard = embed._worker._monitor
+    started = time.monotonic()
+    assert run_embedding("stall") is None
+    assert time.monotonic() - started < 4
+    assert calls[0][0].poll() is not None
+    monkeypatch.setattr(embed, "_WARM_TIMEOUT", 5)
+    assert run_embedding("2").index(1) == 2
+    assert run_embedding("3").index(1) == 3
+    assert len(calls) == 2 and calls[1][0].poll() is None
+    assert embed._worker._monitor is guard
