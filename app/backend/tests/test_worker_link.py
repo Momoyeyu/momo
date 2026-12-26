@@ -171,7 +171,9 @@ def test_shutdown_is_exclusive_but_accepts_last_receipts(guest):
     assert not host.pending
 
 
-@pytest.mark.parametrize("outcome", ["retired", "unconfirmed", "bridge_lost"])
+@pytest.mark.parametrize("outcome", [
+    "retired", "unconfirmed", "bridge_lost", "retire_timeout", "missing_proof", "malformed_proof",
+])
 def test_probe_success_requires_host_drain_and_owned_exit(outcome):
     from app.core.mcp import McpHub
 
@@ -202,7 +204,10 @@ def test_probe_success_requires_host_drain_and_owned_exit(outcome):
                 if outcome == "bridge_lost":
                     worker_link.shutdown()
                 else:
-                    worker_link.receive({**opened, "op": "closed"})
+                    closed = {**opened, "op": "closed"}
+                    if outcome != "missing_proof":
+                        closed["retired"] = "true" if outcome == "malformed_proof" else outcome != "retire_timeout"
+                    worker_link.receive(closed)
             expected = ({"ok": True, "tools": 1} if outcome == "retired"
                         else {"ok": False, "tools": 0, "error": "unavailable"})
             assert result.result(timeout=1) == expected

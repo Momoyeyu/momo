@@ -146,7 +146,7 @@ def receive(frame: dict, *, wire_size: int | None = None):
             return
         if frame.get("op") == "closed":
             _channels.pop(channel_id)
-            channel._finish(retired=True)
+            channel._finish(retired=frame.get("retired") is True)
             return
     packet = frame.get("packet")
     if frame.get("op") == "packet" and isinstance(packet, dict):
