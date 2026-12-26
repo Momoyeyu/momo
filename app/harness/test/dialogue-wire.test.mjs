@@ -234,6 +234,42 @@ test("never repair a command, an unavailable result, a visual read or ordinary v
 });
 
 
+test("broken tool delimiters stay out of dialogue and Pi history at every chunk boundary",async()=>{
+  const fragment = "call:screen_observe{}<tool_call|><|tool_response>";
+  const quoted = "Example: `" + fragment + "`";
+  const examples = [
+    [fragment,""], ["ひとつ。\n" + fragment,"ひとつ。\n"],
+    ["<tool_call|><|tool_response>",""], ["<|tool_response>",""],
+    ["<｜tool_response｜>PRIVATE",""], ["</tool_response>",""],
+    ["call:observe{PRIVATE",""], ["call:screen_observe{PRIVATE",""],
+    [quoted,quoted], ["Please call","Please call"], ["call:observe","call:observe"],
+    ["recall:observe{}","recall:observe{}"], ["call:unknown{}","call:unknown{}"],
+    ["普通の会話。","普通の会話。"],
+  ];
+  for (const [raw, expected] of examples) {
+    for (const width of [1,7,raw.length]) {
+      const seen=[], entries=[];
+      const session=new AgentSession(start(),async(method,_packet,push)=>{
+        if(method==="prepare")return {initialMessages:true,initialCatalog:true,streamLocalOutput:true,callbackModel:true};
+        // Broken syntax must never become a tool dispatch or repair call.
+        assert.equal(method,"model");
+        for(let i=0;i<raw.length;i+=width)push({type:"text",delta:raw.slice(i,i+width)});
+        return {};
+      },event=>seen.push(event),new AbortController().signal);
+      const append=session.manager.appendMessage.bind(session.manager);
+      session.manager.appendMessage=message=>{
+        if(message.role==="assistant")entries.push(structuredClone(message));
+        return append(message);
+      };
+      assert.equal(await session.run(),"stop");
+      assert.equal(entries.length,1);
+      const stream=seen.filter(e=>e.type==="message_update").map(e=>e.assistantMessageEvent.delta).join("");
+      const saved=entries[0].content.filter(p=>p.type==="text").map(p=>p.text).join("");
+      assert.deepEqual([stream,saved],[expected,expected],JSON.stringify({raw,width}));
+    }
+  }
+});
+
 test("stream chunks and Pi history apply one public text policy, including tool-free acknowledgements",async()=>{
   for (const marker of [
     "<|vision_pad|>","</||tool_calls||>","<｜｜DSML｜｜ invoke","<|image_start|>","<parameter=x>",

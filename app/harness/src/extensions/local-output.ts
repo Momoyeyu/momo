@@ -4,20 +4,36 @@
 
 // Parse at most one partial control marker across provider chunks. Both the
 // streaming presenter and Pi's finalized entry use exactly this grammar.
-const plainTags = ["tool_code","tool_call","tool_calls","function","invoke","parameter","image",
+const toolTags = ["tool_call","tool_calls","tool_response"];
+const plainTags = ["tool_code",...toolTags,"function","invoke","parameter","image",
   "system-note","system_note","system-reminder"];
-const channels = ["tool_call","tool_calls","dsml","image_start","image_pad","image_end",
+const channels = [...toolTags,"dsml","image_start","image_pad","image_end",
   "vision_start","vision_pad","vision_end"];
+const localTools = new Set(["minecraft_action", "screen_observe", "computer_observe",
+  "computer_action", "computer_request", "computer_targets", "computer_release"]);
 const quoted = "`";
 const cap = 24;
 
-function control(value: string): "prefix" | "marker" | "text" {
+function control(value: string, calls: readonly string[]): "prefix" | "marker" | "text" {
+  // Providers can omit the opening tag. Recognize only a known name followed
+  // by the opening brace. Never parse the supplied arguments or infer a call.
+  if (value[0] === "c") {
+    for (const marker of calls) {
+      if (marker === value) return "marker";
+      if (marker.startsWith(value)) return "prefix";
+    }
+    return "text";
+  }
   let name = value.slice(1).toLowerCase().replaceAll("｜","|");
   if (name.startsWith("/")) name = name.slice(1);
   const channel = name.startsWith("|");
   if (channel) name = name.replace(/^\|+/, "");
   const labels = channel ? channels : plainTags;
   for (const tag of labels) {
+    // A mismatched pair such as <tool_call|> or <|tool_response> still
+    // identifies private protocol text, including when split across deltas.
+    if (toolTags.includes(tag) && name.startsWith(tag) &&
+        (name[tag.length] === "|" || name[tag.length] === ">")) return "marker";
     if (name.startsWith(tag) && name.length > tag.length &&
         (channel ? name[tag.length] === "|" : /[\s=>/]/.test(name[tag.length]))) return "marker";
     if (tag.startsWith(name)) return value.length < cap ? "prefix" : "marker";
@@ -26,7 +42,9 @@ function control(value: string): "prefix" | "marker" | "text" {
 }
 
 class PublicText {
+  constructor(readonly calls: readonly string[]) {}
   private part = "";
+  private word = false;
   private code = 0;
   private ticks = 0;
   private escaped = false;
@@ -36,9 +54,11 @@ class PublicText {
     if (this.blocked) return "";
     let ready = "";
     for (const ch of delta) {
+      const callStart = ch === "c" && !this.word;
+      this.word = /[A-Za-z0-9_]/.test(ch);
       if (this.part) {
         const next = this.part + ch;
-        const kind = control(next);
+        const kind = control(next, this.calls);
         if (kind === "prefix") {
           this.part = next;
           continue;
@@ -63,7 +83,7 @@ class PublicText {
         else if (this.ticks === this.code) this.code = 0;
         this.ticks = 0;
       }
-      if (ch === "<" && !this.code && !this.escaped) this.part = ch;
+      if ((ch === "<" || callStart) && !this.code && !this.escaped) this.part = ch;
       else ready += ch;
       this.escaped = !this.escaped && ch === "\\";
     }
@@ -73,12 +93,10 @@ class PublicText {
   finish() {
     const tail = this.part;
     this.part = "";
-    if (tail.length > 2) this.blocked = true;
+    if (tail.startsWith("<") && tail.length > 2) this.blocked = true;
     return this.blocked ? "" : tail;
   }
 }
-
-const localTool = /^(?:minecraft_action|screen_observe|computer_(?:observe|action|request|targets|release))$/;
 
 function safeRead(call) {
   // Only a fresh facts read can support another request without replaying
@@ -102,7 +120,10 @@ export class LocalOutput {
   // Start only after the first preflight. Older dialogue rows and quoted
   // inputs are never treated as new provider output.
   prepared(names: Set<string>, guard: boolean) {
-    if (guard || this.stream || [...names].some(name => localTool.test(name))) this.stream = new PublicText();
+    if (guard || this.stream || [...names].some(name => localTools.has(name))) {
+      const tools = new Set([...localTools, ...names]);
+      this.stream = new PublicText([...tools].map(name => "call:" + name + "{"));
+    }
     this.game = names.has("minecraft_action");
     this.correction = false;
     this.quarantined = false;
@@ -134,7 +155,7 @@ export class LocalOutput {
         if (!this.read) this.readOnly = false;
       }
       const text = message.content.filter(p => p.type === "text").map(p => p.text).join("");
-      const check = new PublicText();
+      const check = new PublicText(this.stream.calls);
       const publicText = check.push(text) + check.finish();
       if (!check.blocked) return;
       this.quarantined = !calls.length && !publicText.trim();
