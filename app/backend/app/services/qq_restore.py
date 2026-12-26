@@ -31,13 +31,23 @@ class LoginAttempt:
         return max(0, self.deadline - time.monotonic())
 
     def _request(self, current: Callable[[], bool], method="status", params=None) -> dict:
-        if not current():
+        # A delayed host response does not mean login has failed. Retry only
+        # read-only snapshots, with the original owner and deadline.
+        while current() and self.remaining():
+            try:
+                raw = self.owner.host.request(
+                    "qq.runtime." + method,
+                    params or {"restoreDetail": True},
+                    timeout=min(3, self.remaining()),
+                )
+                break
+            except HostError as error:
+                if method != "status" or str(error) != "Plugin host timed out":
+                    raise
+                if self.owner.closed.wait(min(self.poll_seconds, self.remaining())):
+                    raise CoordinationError("QQ restoration was withdrawn") from None
+        else:
             raise CoordinationError("QQ restoration was withdrawn")
-        raw = self.owner.host.request(
-            "qq.runtime." + method,
-            params or {"restoreDetail": True},
-            timeout=min(3, self.remaining()),
-        )
         if not current():
             raise CoordinationError("QQ restoration was withdrawn")
         revision = raw.get("loginRevision")
@@ -66,7 +76,7 @@ class LoginAttempt:
         except HostError as error:
             if str(error) != "Plugin host timed out":
                 raise
-            # A timeout allows one status lookup. Never repeat a login request.
+            # The request may still be executing. Never repeat the login.
             status = self._request(current)
         return status if status["loginRevision"] == revision + 1 else None
 

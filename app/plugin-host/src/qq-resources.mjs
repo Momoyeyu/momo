@@ -88,10 +88,11 @@ function parentDirectories(entries) {
   for (const path of entries.keys()) for (let parent = posix.dirname(path); parent !== '.'; parent = posix.dirname(parent)) parents.add(parent);
   return parents;
 }
-async function inventory(root, entries, uid) {
+async function inventory(root, entries, uid, signal) {
   const parents = parentDirectories(entries), files = new Map();
   async function walk(directory, prefix = '') {
     for (const name of await readdir(directory)) {
+      requireValid(!signal?.aborted);
       const path = prefix ? `${prefix}/${name}` : name;
       relativePath(path);
       const absolute = join(root, path), stat = await lstat(absolute), entry = entries.get(path);
@@ -110,11 +111,12 @@ async function inventory(root, entries, uid) {
   requireValid(files.size === entries.size);
   return files;
 }
-async function verifyLinks(root, entries, snapshots) {
+async function verifyLinks(root, entries, snapshots, signal) {
   const parents = parentDirectories(entries), links = new Map();
   const edges = new Map([...parents].map(path => [path, new Set()]));
   for (const path of parents) if (path !== '.') edges.get(posix.dirname(path)).add(path);
   for (const entry of entries.values()) {
+    requireValid(!signal?.aborted);
     if (!Object.hasOwn(entry, 'symlink')) continue;
     const absolutePath = join(root, entry.path), canonicalPath = await realpath(absolutePath);
     const canonical = relative(root, canonicalPath).split(sep).join('/');
@@ -135,7 +137,7 @@ async function verifyLinks(root, entries, snapshots) {
   visit('.');
   return links;
 }
-async function verifyFile(root, entry, expectedStat, uid, metadata) {
+async function verifyFile(root, entry, expectedStat, uid, metadata, signal) {
   const absolutePath = join(root, entry.path);
   requireValid(await realpath(absolutePath) === absolutePath);
   const handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -145,7 +147,14 @@ async function verifyFile(root, entry, expectedStat, uid, metadata) {
     requireValid(before.isFile() && before.nlink === 1 && owned(before, uid) && unchanged(expectedStat, before));
     const hash = createHash('sha256');
     if (metadata) { requireValid(before.size <= 16 * 1024); content = await handle.readFile(); hash.update(content); }
-    else for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+    else {
+      // Large native binaries would otherwise schedule thousands of tiny reads.
+      const highWaterMark = Math.max(1, Math.min(before.size, 1024 * 1024));
+      for await (const chunk of handle.createReadStream({ autoClose: false, highWaterMark })) {
+        requireValid(!signal?.aborted);
+        hash.update(chunk);
+      }
+    }
     requireValid(hash.digest('hex') === entry.sha256 && unchanged(before, await handle.stat()));
     requireValid(unchanged(before, await lstat(absolutePath)) && await realpath(absolutePath) === absolutePath);
   } finally { await handle.close(); }
@@ -162,7 +171,7 @@ async function verifyFile(root, entry, expectedStat, uid, metadata) {
  * keep the owned tree protected from modification throughout an invocation.
  * This function does not install, download, scan system QQ, or execute anything.
  */
-export async function qualifyQQResources({ root, manifest } = {}) {
+export async function qualifyQQResources({ root, manifest, signal } = {}) {
   try {
     // Snapshot trusted inputs before asynchronous IO so later caller mutation
     // cannot replace paths or hashes while qualification is in progress.
@@ -172,24 +181,36 @@ export async function qualifyQQResources({ root, manifest } = {}) {
     requireValid(typeof process.getuid === 'function');
     const uid = process.getuid(), initialRoot = await lstat(root);
     requireValid(initialRoot.isDirectory() && !initialRoot.isSymbolicLink() && initialRoot.uid === uid && (initialRoot.mode & 0o077) === 0);
-    const files = await inventory(root, entries, uid), links = await verifyLinks(root, entries, files), verified = [];
-    let metadata;
-    for (const entry of entries.values()) {
-      if (Object.hasOwn(entry, 'symlink')) { verified.push(links.get(entry.path)); continue; }
-      const result = await verifyFile(root, entry, files.get(entry.path), uid, entry.path === manifest.roles.metadata);
-      verified.push(result.verified);
-      if (result.content) metadata = JSON.parse(result.content.toString('utf8'));
+    const files = await inventory(root, entries, uid, signal), links = await verifyLinks(root, entries, files, signal);
+    const queue = [...entries.values()], verified = new Array(queue.length);
+    let next = 0, metadata, failed = false;
+    async function verifyNext() {
+      while (!failed && !signal?.aborted && next < queue.length) {
+        const index = next++, entry = queue[index];
+        if (links.has(entry.path)) {
+          verified[index] = links.get(entry.path);
+          continue;
+        }
+        const result = await verifyFile(root, entry, files.get(entry.path), uid, entry.path === manifest.roles.metadata, signal);
+        verified[index] = result.verified;
+        if (result.content) metadata = JSON.parse(result.content.toString('utf8'));
+      }
     }
+    // Keep only four files open and let every in-flight handle close before
+    // the caller can remove a rejected staging directory.
+    await Promise.all(Array.from({length: 4}, () => verifyNext().catch(() => { failed = true; })));
+    requireValid(!failed && !signal?.aborted);
     requireValid(keysAre(metadata, PIN_NAMES)); validatePins(metadata);
     for (const key of ['resourceId', 'version', 'platform', 'architecture']) requireValid(metadata[key] === manifest[key]);
     for (const key of ABI_NAMES) requireValid(metadata.nativeABI[key] === manifest.nativeABI[key]);
     for (const key of ['version', 'buildVersion']) requireValid(metadata.qq[key] === manifest.qq[key]);
     const finalRoot = await lstat(root);
     requireValid(finalRoot.isDirectory() && finalRoot.uid === uid && (finalRoot.mode & 0o077) === 0 && initialRoot.ino === finalRoot.ino && initialRoot.dev === finalRoot.dev && await realpath(root) === root);
-    const finalFiles = await inventory(root, entries, uid);
+    const finalFiles = await inventory(root, entries, uid, signal);
     for (const [path, initial] of files) requireValid(unchanged(initial, finalFiles.get(path)));
-    const finalLinks = await verifyLinks(root, entries, finalFiles);
+    const finalLinks = await verifyLinks(root, entries, finalFiles, signal);
     for (const [path, initial] of links) requireValid(initial.canonicalPath === finalLinks.get(path).canonicalPath);
+    requireValid(!signal?.aborted);
     const pins = Object.fromEntries(PIN_NAMES.map(key => [key, manifest[key]]));
     return freeze({ kind: 'qq-resource-qualification', schemaVersion: 1, ...pins, root, paths: Object.fromEntries(ROLE_NAMES.map(role => [role, join(root, manifest.roles[role])])), entries: verified });
   } catch { throw invalid(); }

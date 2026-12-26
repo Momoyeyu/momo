@@ -995,3 +995,205 @@ test('process exit diagnostics retain only the numeric cause before the attempt 
   assert.deepEqual(diagnostics.at(-1),{attemptId:attempt.attemptId,phase:'process_exit',elapsedMs:diagnostics.at(-1).elapsedMs,code:-6});
   assert.equal(runtime.status().connected,false);
 });
+
+test('cold native prepare has its own budget without extending subsequent channel requests', async t => {
+  const { runtime, children } = manager(
+    t,
+    { requestTimeoutMs: 20, prepareTimeoutMs: 500 },
+    {
+      handle(command, child) {
+        if (command.method === 'prepare') {
+          setTimeout(() => child.reply(command), 55);
+          return true;
+        }
+        if (command.method === 'connect') {
+          child.ipc({ event: 'connected', data: { attemptId: command.params.attemptId, selfId: '123456' } });
+        }
+        return command.method === 'onebot';
+      },
+    },
+  );
+  const result = await runtime.restore(restoreInput(runtime));
+  assert.equal(result.connected, true);
+  await assert.rejects(runtime.conversationNames(['456789']), { code: 'RUNTIME_TIMEOUT' });
+  assert.equal(children.length, 1);
+  assert.equal(children[0].commands.filter(c => c.method === 'prepare').length, 1);
+});
+
+test('a timed-out cached restore releases its worker and refuses late authentication without replay', async t => {
+  const { runtime, children } = manager(
+    t,
+    { requestTimeoutMs: 15, autoRetryDelayMs: 10 },
+    {
+      handle: command => command.method === 'prepare',
+    },
+  );
+  await assert.rejects(runtime.restore(restoreInput(runtime)), { code: 'RUNTIME_TIMEOUT' });
+  await eventually(() => runtime.status().executorQuiescent);
+  const old = children[0];
+  assert.equal(old.exitCode, 0);
+  assert.equal(runtime.status().error, 'RUNTIME_TIMEOUT');
+  old.ipc({ event: 'connected', data: { attemptId: old.commands[0].params.attemptId, selfId: '123456' } });
+  assert.equal(runtime.status().connected, false);
+  assert.equal(children.length, 1);
+  assert.deepEqual(
+    old.commands.map(c => c.method),
+    ['prepare', 'stop'],
+  );
+});
+
+test('an abandoned restore cleanup cannot cancel a newer owner login', async t => {
+  const { runtime, children } = manager(
+    t,
+    { requestTimeoutMs: 20 },
+    {
+      handle: (command, child) => command.method === 'prepare' && child === children[0],
+    },
+  );
+  await assert.rejects(runtime.restore(restoreInput(runtime)), { code: 'RUNTIME_TIMEOUT' });
+  const newer = await runtime.begin({ ownerAction: true });
+  await tick();
+  assert.equal(children.length, 2);
+  assert.equal(runtime.status().attemptId, newer.attemptId);
+  assert.equal(runtime.status().status, 'qr_pending');
+  assert.equal(children[1].exitCode, null);
+});
+
+test('late process-group exit clears a failed stop only after the parent and its children have actually gone', async t => {
+  const first = childTransport(),
+    second = childTransport();
+  let treeAlive = true,
+    starts = 0;
+  const { runtime } = manager(t, {
+    createTransport: () =>
+      ++starts === 1 ? { child: first, isTreeStopped: () => !treeAlive, killTree: () => {} } : second,
+  });
+  await runtime.begin({ ownerAction: true });
+  assert.equal((await runtime.stop()).executorQuiescent, false);
+  assert.equal(first.exitCode, 0);
+  assert.equal(runtime.status().executorQuiescent, false);
+  await assert.rejects(runtime.restore(restoreInput(runtime)), { code: 'RUNTIME_NOT_QUIESCENT' });
+  treeAlive = false;
+  assert.equal(runtime.status().executorQuiescent, true);
+  const next = await runtime.restore(restoreInput(runtime));
+  assert.equal(next.status, 'qr_pending');
+  assert.equal(starts, 2);
+});
+
+test('cancelling a pending resource verification cannot spawn a late worker', async t => {
+  let finish;
+  const held = new Promise(resolve => {
+    finish = resolve;
+  });
+  const { runtime, children } = manager(t, { prepareInvocation: () => held });
+  const pending = runtime.begin({ ownerAction: true });
+  const rejected = assert.rejects(pending, { code: 'ATTEMPT_CANCELLED' });
+  await runtime.cancel();
+  finish({});
+  await rejected;
+  assert.equal(children.length, 0);
+  assert.equal(runtime.status().status, 'cancelled');
+  assert.equal(runtime.status().executorQuiescent, true);
+});
+
+for (const status of ['expired', 'disconnected']) {
+  test('cached login reaps the old worker on ' + status + ' without opening another QR', async t => {
+    const { runtime, children } = manager(t, { autoRetryDelayMs: 10 });
+    const initial = await runtime.restore(restoreInput(runtime));
+    children[0].ipc({ event: 'state', data: { attemptId: initial.attemptId, status } });
+    await eventually(() => runtime.status().executorQuiescent);
+    assert.equal(runtime.status().status, status);
+    assert.equal(children[0].exitCode, 0);
+    assert.equal(children.length, 1);
+    assert.equal(runtime.status({ authenticatedDetail: true }).qr, null);
+  });
+}
+
+test('an expired restore QR detected by a clock check cannot retain the native session', async t => {
+  const { runtime, children, expire } = expiringLogin(t);
+  await runtime.restore(restoreInput(runtime));
+  expire();
+  await eventually(() => runtime.status().executorQuiescent);
+  assert.equal(runtime.status().status, 'expired');
+  assert.equal(children.length, 1);
+});
+
+test('a login issued without an intervening status read can recover a late exit', async t => {
+  let alive = true;
+  const first = childTransport(),
+    second = childTransport();
+  let attempt = 0;
+  const { runtime } = manager(t, {
+    createTransport: () => (++attempt === 1 ? { child: first, isTreeStopped: () => !alive, killTree: () => {} } : second),
+  });
+  await runtime.begin({ ownerAction: true });
+  assert.equal((await runtime.stop()).executorQuiescent, false);
+  await assert.rejects(runtime.begin({ ownerAction: true }), { code: 'RUNTIME_NOT_QUIESCENT' });
+  alive = false;
+  const current = await runtime.begin({ ownerAction: true });
+  assert.equal(current.status, 'qr_pending');
+  assert.equal(attempt, 2);
+});
+
+test('stop interrupts cold disk checks before launching the native process', async t => {
+  let started,
+    cancelled = false;
+  const waiting = new Promise(resolve => {
+    started = resolve;
+  });
+  const { runtime, children } = manager(t, {
+    stopTimeoutMs: 200,
+    prepareInvocation: signal => {
+      started();
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            cancelled = true;
+            reject(new Error('aborted while checking files'));
+          },
+          { once: true },
+        );
+      });
+    },
+  });
+  const login = runtime.restore(restoreInput(runtime));
+  const rejected = assert.rejects(login, { code: 'RUNTIME_STOPPED' });
+  await waiting;
+  const stopped = await runtime.stop();
+  assert.equal(cancelled, true);
+  assert.equal(stopped.executorQuiescent, true);
+  assert.equal(children.length, 0);
+  await rejected;
+});
+
+test('cancelling an on-screen QR reaps its idle native worker and cannot revive that QR', async t => {
+  const { runtime, children } = manager(t);
+  const first = await runtime.begin({ ownerAction: true });
+  const cancelled = await runtime.cancel();
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(cancelled.executorQuiescent, true);
+  assert.equal(children[0].exitCode, 0);
+  children[0].ipc({ event: 'connected', data: { attemptId: first.attemptId, selfId: '123456' } });
+  assert.equal(runtime.status().actualSelfId, null);
+});
+
+test('a queued pre-auth retry remains pending in settings without exposing a revoked QR', async t => {
+  const { runtime } = manager(
+    t,
+    { requestTimeoutMs: 10, autoRetryDelayMs: 500 },
+    {
+      handle: command => command.method === 'connect',
+    },
+  );
+  await assert.rejects(runtime.begin({ ownerAction: true }), { code: 'RUNTIME_TIMEOUT' });
+  const waiting = runtime.status({ authenticatedDetail: true });
+  assert.equal(waiting.status, 'preparing');
+  assert.equal(waiting.attemptId, null);
+  assert.equal(waiting.error, null);
+  assert.equal(waiting.qr, null);
+  assert.equal(runtime.status({ restoreDetail: true }).error, 'RUNTIME_TIMEOUT');
+  await runtime.cancel();
+  assert.equal(runtime.status({ authenticatedDetail: true }).status, 'cancelled');
+  assert.equal(runtime.status().executorQuiescent, true);
+});
