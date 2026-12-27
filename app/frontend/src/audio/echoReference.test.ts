@@ -532,3 +532,42 @@ it("preserves speech starting in the same frame as the first echo", () => {
   }
   expect(kept / target).toBeGreaterThan(.8);
 });
+
+it.each([44100, 48000, 96000])("rechecks a lone weak match before quiet speech at %i Hz", rate => {
+  const echo = new EchoReference();
+  const block = Math.round(rate * .016);
+  const played = sound(block * 60, 79);
+  const talk = sound(block * 28, 163);
+  const warm = sound(2 * block, 202);
+  const lead = block * 12;
+  const delay = Math.round(.128 * rate) + 1;
+  const capture = new S16leFramer(rate, 16000, 32, frame => echo.reduce(frame));
+  const clean = new S16leFramer(rate);
+  let sent = 0, target = 0, error = 0;
+  echo.start(rate);
+  try {
+    // Opening partway through a word gives one faint, imperfect match at
+    // a different lag. Silence follows, then several clean echo frames.
+    for (let n = 0; n < talk.length; n += block) {
+      const end = lead + n + block;
+      echo.append(played.subarray(sent, end), rate, undefined, sent);
+      sent = end;
+      const player = talk.subarray(n, n + block).map(x => n >= 20 * block ? .09 * x : 0);
+      const input = player.map((x, i) => {
+        if (n < 2 * block) return .008 * played[n + i] + .002 * warm[n + i];
+        if (n < 10 * block) return 0;
+        return .58 * played[lead + n + i - delay] + x;
+      });
+      const [expected] = clean.push(player);
+      const [packet] = capture.push(input, echo.isLoopback(input));
+      if (!expected || n < 20 * block) continue;
+      const voice = s16leToFloat32(expected);
+      target += power(voice);
+      error += power(s16leToFloat32(packet).map((x, i) => x - voice[i]));
+    }
+  } finally {
+    echo.stop();
+  }
+  expect(target).toBeGreaterThan(0);
+  expect(error).toBeLessThan(target * .01);
+});

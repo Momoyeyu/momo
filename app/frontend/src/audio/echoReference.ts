@@ -383,7 +383,11 @@ export class EchoReference {
         inputFrame += start + 8;
       }
     }
-    if (this.reacquiring || (this.aligned && ++this.aligned.age > 20)) {
+    // A single approximate match at mic startup can be a quiet filter
+    // transient. Give it one frame to repeat before searching the full
+    // playback history again. Confirmed paths can bridge a longer pause.
+    const pathAgeLimit = this.aligned?.count === 1 && !this.aligned.coherent ? 1 : 20;
+    if (this.reacquiring || (this.aligned && ++this.aligned.age > pathAgeLimit)) {
       this.aligned = undefined;
       this.fractional.clear();
     }
