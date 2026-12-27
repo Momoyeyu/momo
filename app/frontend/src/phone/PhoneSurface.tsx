@@ -3,7 +3,7 @@ import {Grid} from '@momoyeyu/momo-ui';
 import {getSettings, updateGeneral} from '../lib/store';
 import {ambient} from '../audio/ambient';
 import {createPortal} from 'react-dom';
-import {useEffect, useRef, useState, useSyncExternalStore} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {PhoneSnapshot} from '../services/phoneClient';
 import {phoneApps, phoneRevision, subscribePhoneApps} from './registry';
 import PhoneField from './PhoneField';
@@ -57,6 +57,19 @@ export default function PhoneSurface({
       setOpen(true);
     }
   }, [active]);
+  // Focus follows keyboard navigation only. Automated activity must never
+  // take it from the player, including when the clock or inbox refreshes.
+  const surface = useRef<HTMLElement>(null);
+  const focusNext = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const target = focusNext.current;
+    focusNext.current = null;
+    if (!target || !active || !open || !surface.current) return;
+    const destination = surface.current.querySelector<HTMLElement>(target)
+      ?? surface.current.querySelector<HTMLElement>('.phone-close');
+    destination?.focus({preventScroll: true});
+  }, [app, open, active]);
+
   const changeApp = (value: string | null) => {
     if (value !== app) setPeer(undefined);
     setApp(value);
@@ -157,6 +170,13 @@ export default function PhoneSurface({
     setOpen(session.open);
   };
   const current = apps.find((a) => a.id === app);
+  const pageControl = '.phone-app-header .phone-nav, .phone-app';
+  const goHome = () => {
+    if (app && document.activeElement?.matches('.phone-nav:focus-visible, .phone-home-bar:focus-visible')) {
+      focusNext.current = '[data-app="' + CSS.escape(app) + '"]';
+    }
+    changeApp(null);
+  };
   const appMissing = !!app && !!data && !current;
   useEffect(() => {
     if (appMissing) changeApp(null);
@@ -166,6 +186,7 @@ export default function PhoneSurface({
     <>
       {createPortal(
         <section
+          ref={surface}
           className={`phone-surface ${open ? 'is-open' : 'is-closed'}${active ? '' : ' is-suspended'}`}
           inert={!open || !active}
           aria-hidden={!open || !active}
@@ -194,7 +215,10 @@ export default function PhoneSurface({
                   className="phone-nav phone-close tip"
                   data-tip={t('phone.close')}
                   sound={false}
-                  onClick={toggle}
+                  onClick={event => {
+                    if (event.detail === 0) document.querySelector<HTMLElement>('.chat-page .phone-toggle')?.focus({preventScroll: true});
+                    toggle();
+                  }}
                   aria-label={t('phone.close')}
                 >
                   <svg
@@ -223,7 +247,7 @@ export default function PhoneSurface({
                   data,
                   peer,
                   setPeer,
-                  setApp: changeApp,
+                  setApp: value => value === null ? goHome() : changeApp(value),
                   choosePeer: setPeer,
                   messages,
                   loading,
@@ -243,7 +267,8 @@ export default function PhoneSurface({
                           className="phone-app"
                           data-app={a.id}
                           key={a.id}
-                          onClick={() => {
+                          onClick={event => {
+                            if (event.detail === 0) focusNext.current = pageControl;
                             changeApp(a.id);
                           }}
                         >
@@ -264,9 +289,7 @@ export default function PhoneSurface({
               <UiButton variant="bare"
                 className="phone-home-bar"
                 aria-label={t('phone.home')}
-                onClick={() => {
-                  changeApp(null);
-                }}
+                onClick={goHome}
               />
             </div>
           </BlurPresence>
@@ -277,7 +300,10 @@ export default function PhoneSurface({
         className={`tb phone-toggle tip${open ? ' is-active' : ''}`}
         data-tip={t('phone.title')}
         sound={false}
-        onClick={toggle}
+        onClick={event => {
+          if (!open && event.detail === 0) focusNext.current = pageControl;
+          toggle();
+        }}
         aria-label={t('phone.title')}
         aria-expanded={open}
       >

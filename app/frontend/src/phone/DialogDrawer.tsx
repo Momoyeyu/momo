@@ -7,7 +7,7 @@ export default function DialogDrawer({children}:{children:ReactNode}){
   const measure=()=>{
    const scale=el.getBoundingClientRect().height/el.clientHeight||1;
    const top=(box.getBoundingClientRect().top-el.getBoundingClientRect().top)/scale;
-   el.style.setProperty('--drawer-travel',`${Math.max(0,el.clientHeight-top-28)}px`);
+   el.style.setProperty('--drawer-travel',`${Math.max(0,el.clientHeight-top-box.clientTop-28)}px`);
   };
   let disposed=false;
   void Promise.allSettled((el.querySelector('.dialog-zone')?.getAnimations()??[]).map(a=>a.finished)).then(()=>{if(!disposed)measure();});

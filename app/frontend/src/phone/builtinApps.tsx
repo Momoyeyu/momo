@@ -62,7 +62,7 @@ function NotebookView({setApp}: BuiltinViewProps) {
 
   return <>
     <AppHeader title={t('phone.notebook')} goHome={() => setApp(null)}/>
-    <div className="phone-scroll phone-notes">
+    <div className="phone-scroll phone-notes" role="region" aria-label={t('phone.notebook')} tabIndex={0}>
       {failed ? <EmptyState className="phone-empty" role="status">
         {t('phone.notesFailed')}
         <Button variant="ghost" size="sm" onClick={() => {setFailed(false);setAttempt(value=>value+1);}}>
@@ -84,7 +84,7 @@ function ClockView({setApp, now}: BuiltinViewProps) {
   const lang = currentLang();
   const zone = usePhoneTimeZone();
   const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const systemLabel = t('phone.systemTimeZone', {zone:deviceZone});
+  const systemLabel = t('phone.systemTimeZone', {zone:deviceZone.replaceAll('_',' ')});
   const options = useMemo(() => {
     const zones = [...new Set(['UTC', deviceZone, ...Intl.supportedValuesOf('timeZone'), ...(zone ? [zone] : [])])].sort();
     return [{value:'', label:systemLabel}, ...zones.map(value => ({value, label:value.replaceAll('_',' ')}))];

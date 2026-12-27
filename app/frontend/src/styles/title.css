@@ -58,7 +58,7 @@
 .title-menu .menu-item {
   --card:var(--ink-paper);
   --copy:var(--ink-base);
-  --stub:clamp(56px,7.7cqw,104px);
+  --stub:clamp(60px,7.7cqw,104px);
   position:relative;
   isolation:isolate;
   display:flex;
@@ -146,6 +146,17 @@
   .title-menu .menu-item:lang(en) {letter-spacing:0}
   .mi-hint {letter-spacing:.02em}
   .title-boot-error {bottom:3%;left:10%;font-size:12px}
+}
+/* Keep the perforation clear of the longest "Starting…" label at zoom. */
+@container (max-width: 630px) {
+  .title-brand {top:9cqh; left:8cqw}
+  .title-brand-mark {width:8.4cqw}
+  .title-brand-wordmark {width:26cqw}
+  .title-tagline {margin-left:6.5cqw; font-size:clamp(10px,2cqw,12px)}
+  .title-menu {left:8.7cqw; width:35cqw}
+  .title-menu:has([data-intro=quit]) {top:44cqh; gap:7px}
+  .title-menu .menu-item {gap:8px; padding-right:11px}
+  .title-boot-error {left:8.7cqw; bottom:2cqh; margin:0; padding-block:4px}
 }
 @media (prefers-reduced-motion: no-preference) {
   .title-logo {animation:brand-in .53s var(--print-ease) backwards}
