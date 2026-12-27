@@ -523,7 +523,9 @@ def test_message_type_matrix_reaches_model_input(monkeypatch, request, tmp_path,
                         "jsonGrayTipElement" in payload.get("grayTipElement", {})):
             assert part["text"] == f"fixture {kind}" and part["text"] in envelope["body"]
             assert "hidden-field" not in str(envelope)
-        if not payload or kind == "payment" or payload.get("grayTipElement") == {"subElementType": 0}:
+        if kind == "forward" and not payload and (not qq_package or qq_package[1] >= (1, 1, 18)):
+            assert "contentStatus" not in part and envelope["body"] == "[QQ转发消息]"
+        elif not payload or kind == "payment" or payload.get("grayTipElement") == {"subElementType": 0}:
             assert part["nativeType"] == native_type and part["contentStatus"] == "unavailable"
         if native_type == 10 and '"detail_1"' in payload.get("arkElement", {}).get("bytesData", ""):
             assert part['url'] == "https://example.org/app"

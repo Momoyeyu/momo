@@ -864,6 +864,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const label = (merged ? labels[16] : labels[type]) || '消息类型 '+(Number.isInteger(type) ? type : '未知');
       const url = visibleLink(card?.meta?.news?.jumpUrl) || visibleLink(card?.meta?.detail_1?.url) || visibleLink(card?.meta?.music?.jumpUrl);
       const partType = merged ? 'forward' : other[type] ?? 'unknown';
+      if (merged?.id && !preview) {
+        // A title is optional. Only opening this envelope can tell us
+        // whether QQ still holds the shared chat.
+        appendPart({type:'forward', elementId:merged.id});
+        add('[QQ转发消息]',{type:'forward'});
+        continue;
+      }
       appendPart({type: partType, ...(merged?.id && {elementId:merged.id}),
                   ...(!merged && url ? {url} : {}), ...(preview ? {text:preview} : !merged && url ? {} : {contentStatus:'unavailable'})});
       add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']',
