@@ -176,11 +176,19 @@ def normalize(raw, *, max_edge=1536, qq_media=False):
                 if animated and qq_media:
                     clean = _qq_animation(image, max_edge)
                 else:
-                    image = ImageOps.exif_transpose(image).convert('RGBA')
-                    image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                    if (image.format == 'PNG' and not animated and image.mode in ('RGB', 'RGBA')
+                            and max(image.size) <= max_edge):
+                        # Native captures already fit. Avoid two full-frame copies.
+                        # An RGB PNG can still carry a transparent colour key.
+                        ImageOps.exif_transpose(image, in_place=True)
+                        if 'transparency' in image.info:
+                            image = image.convert('RGBA')
+                    else:
+                        image = ImageOps.exif_transpose(image).convert('RGBA')
+                        image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
                     # Fresh pixels strip EXIF, XMP, comments and embedded profiles.
                     clean = Image.new('RGB', image.size, 'white')
-                    clean.paste(image, mask=image.getchannel('A'))
+                    clean.paste(image, mask=image.getchannel('A') if image.mode == 'RGBA' else None)
                 out = io.BytesIO()
                 clean.save(out, 'JPEG', quality=88, optimize=True)
                 data = out.getvalue()

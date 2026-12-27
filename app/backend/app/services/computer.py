@@ -467,7 +467,7 @@ class Computer:
             if self.analyses >= 12: raise ComputerError('computer.budget')
             self.analyses += 1
         stage(require_local(runtime), frame, validate)
-        return {"source": source, "observedAt": observed}
+        return {"source": source, "observedAt": observed, "pixelsFollow": True}
 
 
 computer = Computer()

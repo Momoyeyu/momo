@@ -138,9 +138,9 @@ def test_cancelling_a_probe_also_cancels_the_pending_pi_request(monkeypatch):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('withdraw', [False, True])
+@pytest.mark.parametrize('withdraw', [None, 'new-visit', 'timer-expired'])
 def test_screen_reaction_checks_the_same_visit_after_connecting(window, local, realtime, monkeypatch, withdraw):
-    from app.services import computer_tools, turn
+    from app.services import computer_tools, observation as frames, turn
     from app.services.run_context import current_run
 
     window.native.stop()
@@ -164,8 +164,11 @@ def test_screen_reaction_checks_the_same_visit_after_connecting(window, local, r
         with screen.lock:
             screen.generation += 1
 
-    if withdraw:
+    if withdraw == 'new-visit':
         realtime.before_ready = new_visit
+    elif withdraw == 'timer-expired':
+        owner = current_run.get()
+        realtime.before_ready = lambda: frames.discard(owner)
     events = list(turn.run_turn('', run_id=current_run.get(), observation=observation))
     session, = realtime.sessions
     assert not computer_tools.observation_budget()

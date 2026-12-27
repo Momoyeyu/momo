@@ -157,6 +157,46 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
     }
 }
 
+// Each invocation owns an immutable provider snapshot. Only the two completed
+// row ranges are shared and they are published under lock in source order.
+private final class WindowTileRows: @unchecked Sendable {
+    typealias Entry = (index: Int, area: CGRect, digest: String)
+    private let snapshot: CFData
+    private let lock = NSLock()
+    private var halves: [[Entry]] = [[], []]
+
+    init(_ snapshot: CFData) { self.snapshot = snapshot }
+
+    func read(_ rect: CGRect, width: Int, stride: Int, bpp: Int) -> [Entry] {
+        let columns = (width + tileEdge - 1) / tileEdge
+        let x0 = Int(rect.minX) / tileEdge, x1 = (Int(ceil(rect.maxX)) + tileEdge - 1) / tileEdge
+        let y0 = Int(rect.minY) / tileEdge, y1 = (Int(ceil(rect.maxY)) + tileEdge - 1) / tileEdge
+        let band: @Sendable (Range<Int>) -> [Entry] = { rows in
+            guard let bytes = CFDataGetBytePtr(self.snapshot) else { fail("CAPTURE_FAILED") }
+            var result: [Entry] = []
+            result.reserveCapacity(rows.count * (x1 - x0))
+            for y in rows {
+                for x in x0..<x1 {
+                    let area = CGRect(x: x * tileEdge, y: y * tileEdge, width: tileEdge, height: tileEdge)
+                        .intersection(rect)
+                    let digest = tileDigest(bytes, stride: stride, bpp: bpp, pixels: area)
+                    result.append((y * columns + x, area, digest))
+                }
+            }
+            return result
+        }
+        // A small view should not start another worker. For larger windows,
+        // bound the work to two lanes, even on a many-core machine.
+        guard rect.width * rect.height >= 2_000_000, y1 - y0 > 1 else { return band(y0..<y1) }
+        let middle = (y0 + y1) / 2
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            let values = band(i == 0 ? y0..<middle : middle..<y1)
+            self.lock.withLock { self.halves[i] = values }
+        }
+        return halves[0] + halves[1]
+    }
+}
+
 // This code processes only an already authorized window. Hash source pixels
 // before resizing so that a one-pixel state change survives the comparison.
 func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[String:Any]?,
@@ -188,30 +228,24 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
   rect=CGRect(x:x,y:y,width:width,height:height)
  }
  var tiles=[String](), changed=CGRect.null
- let tile=tileEdge
  var partial=[String:String]()
  let detail = view=="region" || view=="locate"
  // A detail read says nothing about changes outside the selected rectangle.
  // Keep its transform for nested crops, without promoting it to a full baseline.
  if !detail || guardPointer {
-  guard let data=image.dataProvider?.data, CFDataGetLength(data)>=stride*h,
-        let bytes=CFDataGetBytePtr(data) else {fail("CAPTURE_FAILED")}
-  withExtendedLifetime(data) {
-   for y in Swift.stride(from:0,to:h,by:tile) {
-    for x in Swift.stride(from:0,to:w,by:tile) {
-     let width=min(tile,w-x), height=min(tile,h-y)
-     let pixels=CGRect(x:x,y:y,width:width,height:height).intersection(rect)
-     guard !pixels.isEmpty else {continue}
-     let hash=tileDigest(bytes,stride:stride,bpp:bpp,pixels:pixels)
-     if detail {
-      partial[String(y/tile*((w+tile-1)/tile)+x/tile)]=hash
-      continue
-     }
-     if let old, tiles.count<old.count, old[tiles.count] != hash {
-      changed=changed.union(CGRect(x:x,y:y,width:width,height:height))
-     }
-     tiles.append(hash)
+  guard !rect.isEmpty, full.contains(rect), let data=image.dataProvider?.data,
+        CFDataGetLength(data)/h >= stride else {fail("CAPTURE_FAILED")}
+  let proof = withExtendedLifetime(data) {
+   WindowTileRows(data).read(rect, width:w, stride:stride, bpp:bpp)
+  }
+  for entry in proof {
+   if detail {
+    partial[String(entry.index)] = entry.digest
+   } else {
+    if let old, entry.index < old.count, old[entry.index] != entry.digest {
+     changed = changed.union(entry.area)
     }
+    tiles.append(entry.digest)
    }
   }
  }
@@ -666,6 +700,7 @@ func windowProtocols() -> [String: Int] {
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
+        "guidePathProtocol": 1,
         "guideAckProtocol": 1,
     ]
     if #available(macOS 14.2, *) {
@@ -1237,17 +1272,34 @@ func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil, activate: Bo
   guard let current=visibleHit(point,in:window), CFEqual(current,hit) else { fail("FOCUS_CHANGED") }
  }
 }
-func showPixelGuide(_ image: CGImage) -> Never {
-    guard let guide = PixelGuide(input, window: initial),
-          let proof = input["pointerProof"] as? [String: Any],
+func showPixelGuide(_ guide: PixelGuide, image: CGImage) -> Never {
+    guard let proof = input["pointerProof"] as? [String: Any],
           pointerStillMatches(image, proof: proof, local: guide.local.origin,
                               bounds: initial, size: guide.local.size) else { fail("STALE_OBSERVATION") }
+    // A path can cross another window between its vertices. Check the full
+    // ink region before showing and on every display tick, without capturing
+    // another image or exposing the list of windows to the host.
+    func clearRoute(_ row: [String:Any]) -> Bool {
+        guard let route = guide.route else { return true }
+        guard (row[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+              let app = NSRunningApplication(processIdentifier:pid_t(pid)),
+              let bundle = input["bundleId"] as? String, app.bundleIdentifier == bundle,
+              let path = input["path"] as? String, app.bundleURL?.resolvingSymlinksInPath().path == path,
+              let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow,.excludeDesktopElements],
+                                                      CGWindowID(id)) as? [[String:Any]]
+        else { return false }
+        return route.uncovered(origin:initial.origin,above:above,helperPID:Int(getpid()))
+    }
     check()
     guard let row = selectedWindow(id, pid), let window = focusedWindow(row, initial).0,
           let geometry = input["expectedGeometry"] as? String else { fail("TARGET_WINDOW_NOT_FOCUSED") }
     // Only the owning window must be accessible. An image, canvas or other
     // custom-drawn element need not implement an AX button or have a label.
-    for point in guide.visibilityPoints { checkVisible(point, in: window) }
+    guard clearRoute(row) else { fail("TARGET_HIDDEN") }
+    for point in guide.visibilityPoints {
+        guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { fail("REVOKED") }
+        checkVisible(point, in: window)
+    }
     checkInput()
     let shown = MainActor.assumeIsolated {
         indicateControl(initial, guide: guide, onPaint: acknowledgePaint, stillCurrent: {
@@ -1255,6 +1307,7 @@ func showPixelGuide(_ image: CGImage) -> Never {
                   AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
                   let row = selectedWindow(id, pid), rect(row) == initial, liveGeometry(initial) == geometry,
+                  clearRoute(row),
                   let focused = focusedWindow(row, initial).0, CFEqual(focused, window),
                   let now = request.desktopProof(initial), now.failure(inputProof, keyboard: false) == nil
             else { return false }
@@ -1322,8 +1375,6 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
 }
 
 func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
-    // Showing a guide never even creates an input event source.
-    if action == "guide" { showPixelGuide(image) }
     guard action == "click" || action == "scroll" else { fail("ACTION_DENIED") }
     let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
     guard let proof = input["pointerProof"] as? [String: Any],
@@ -1372,7 +1423,11 @@ func legacyWindowImage() -> CGImage? {
 
 let isGesture = PointerGesture.Kind(rawValue:action) != nil
 if action=="click" || action=="scroll" || action=="guide" || isGesture {
- let p=point()
+ // Validate artwork before image capture. No guide, including a malformed
+ // route, can ever become an input command or acquire a pointer position.
+ let guide = action == "guide" ? PixelGuide(input,window:initial) : nil
+ if action == "guide" && guide == nil { fail("INVALID_COORDINATE") }
+ let p = action == "guide" ? nil : point()
  check()
  Task { @MainActor in
   let capture: () async -> CGImage?
@@ -1386,6 +1441,8 @@ if action=="click" || action=="scroll" || action=="guide" || isGesture {
   }
   checkInput()
   guard let image = await capture() else { fail("CAPTURE_FAILED") }
+  if let guide { showPixelGuide(guide,image:image) }
+  guard let p else { fail("ACTION_DENIED") }
   if isGesture { await performGesture(p,image:image,capture:capture) }
   performPixelAction(p,image:image)
  }

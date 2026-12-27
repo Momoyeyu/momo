@@ -9,7 +9,7 @@ import { ExtensionRunner } from "./extensions.ts";
 import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
 import { hasForwardReference, isForwardRead, qqPageContext } from "./extensions/qq.ts";
-import { LocalOutput } from "./extensions/local-output.ts";
+import { LocalOutput, oneUseObservation } from "./extensions/local-output.ts";
 import { RealtimeTurn } from "./realtime.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
 import { ToolCallIds } from "./tool-call-ids.ts";
@@ -77,6 +77,7 @@ export class AgentSession extends SessionHooks {
   private prepared;
   private round = 0;
   private stopped = false;
+  private usedObservation = false;
   private reader = false;
   private readOffers = new Map();
   private admittedReads = new Set<string>();
@@ -232,10 +233,13 @@ export class AgentSession extends SessionHooks {
         return { context: { ...context, messages: projection, tools: this.agent.state.tools }, model: modelFor(this.prepared.config) };
       },
       finishTurn: ({ message }) => {
-        const repair = output?.finish(message, params.retryEmpty === true);
+        // The host consumes a frame on its first projection. A retry would
+        // carry its still-actionable receipt without the corresponding image.
+        const retry = params.retryEmpty === true && !this.usedObservation;
+        const repair = output?.finish(message, retry);
         if (repair) return repair;
         if (
-          params.retryEmpty &&
+          retry &&
           message.stopReason === "stop" &&
           !message.content.some((p) => p.type === "toolCall" || (p.type === "text" && p.text.trim()))
         )
@@ -362,6 +366,7 @@ export class AgentSession extends SessionHooks {
           });
           if (message?.role !== "tool" || message.tool_call_id !== callId || typeof message.content !== "string")
             throw new Error("Invalid domain tool response");
+          this.usedObservation ||= oneUseObservation(name, message.content);
           if (id === "momo.qq") this.resultContexts.set(callId, qqPageContext(name, message.content, args));
           return { content: [{ type: "text", text: message.content }], details: {} };
         },

@@ -12,10 +12,36 @@ const fields = {
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
 
-// The helper never accepts freehand paths, text, colour, timing or a screen
-// position. The host sees logical points relative to the approved window.
-function guideCommand(command) {
+// A single open polyline. Copy the strict wire fields before any asynchronous
+// check so the caller cannot change a later vertex or insert a drawing opcode.
+function guidePath(command) {
+  if (!Array.isArray(command.points) || command.points.length < 2 || command.points.length > 6 ||
+      Object.keys(command).length !== 3 || !['action','shape','points'].every(k=>Object.hasOwn(command,k)))
+    throw Error('ACTION_DENIED');
+  const points = Array.from(command.points, point => {
+    if (!point || typeof point !== 'object' || Array.isArray(point) || Object.keys(point).length !== 2 ||
+        !Object.hasOwn(point,'x') || !Object.hasOwn(point,'y')) throw Error('ACTION_DENIED');
+    const {x,y} = point;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) throw Error('INVALID_COORDINATE');
+    return {x,y};
+  });
+  let length = 0;
+  for (let i = 1; i < points.length; i++) {
+    const step = Math.hypot(points[i].x-points[i-1].x, points[i].y-points[i-1].y);
+    length += step;
+    if (step < 18 || length > 480) throw Error('INVALID_COORDINATE');
+  }
+  return {action:'guide',shape:'path',points};
+}
+
+// No custom paths, text, colour, timing or screen positions. The host sees
+// logical points relative to the approved window.
+function guideCommand(command, canGuidePath) {
   const {shape, x, y, width, height} = command;
+  if (shape === 'path') {
+    if (!canGuidePath) throw Error('ACTION_DENIED');
+    return guidePath(command);
+  }
   const box = shape === 'box';
   const keys = box ? ['action','shape','x','y','width','height'] : ['action','shape','x','y'];
   if (!['circle','arrow','box'].includes(shape) || Object.keys(command).length !== keys.length ||
@@ -26,11 +52,11 @@ function guideCommand(command) {
   return command;
 }
 
-export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect) {
+export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect, canGuidePath) {
   const action = command?.action;
   if (action === 'guide') {
     if (!canGuide || reference) throw Error('ACTION_DENIED');
-    return guideCommand(command);
+    return guideCommand(command, canGuidePath);
   }
   if (typeof action !== 'string' || !Object.hasOwn(fields, action) ||
       Object.keys(command).some(key => key !== 'action' && !fields[action].includes(key)) ||

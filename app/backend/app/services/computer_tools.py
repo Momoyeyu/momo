@@ -35,7 +35,7 @@ def _explain_label_miss(messages, latest_id):
             or reply.get("tool_call_id") != latest_id):
         return
     function = calls[0].get("function", {})
-    if function.get("name") != "computer_observe":
+    if function.get("name") not in ("computer_observe", "computer_request"):
         return
     try:
         args = function.get("arguments")
@@ -44,6 +44,14 @@ def _explain_label_miss(messages, latest_id):
         receipt = json.loads(reply.get("content"))
     except (ValueError, TypeError):
         return
+    if function.get("name") == "computer_request":
+        # Only a selected window can report a label miss. An ambiguous
+        # application name is a different failure with its own instructions.
+        if not isinstance(receipt, dict) or receipt.get("active") is not True:
+            return
+        selection = {"active", "plugin", "generation", "permissions", "target", "stopping", "stopUnconfirmed",
+                     "releaseAtEnd", "releaseNotice"}
+        receipt = {k: v for k, v in receipt.items() if k not in selection}
     if (not isinstance(args, dict) or args.get("view") != "locate"
             or not isinstance(receipt, dict) or set(receipt) != {"view", "match", "pixelsFollow"}
             or receipt["view"] != "locate" or receipt["pixelsFollow"] is not False):
@@ -57,7 +65,8 @@ def _explain_label_miss(messages, latest_id):
 
 
 def retire_window_reads(messages, latest_id):
-    """A single staged image belongs to only one read, including within a Pi batch."""
+    """Retire prior images and report whether the surviving receipt promises pixels."""
+    expected = False
     reads = {
         call.get("id") for row in messages if row.get("role") == "assistant"
         for call in row.get("tool_calls", [])
@@ -65,7 +74,7 @@ def retire_window_reads(messages, latest_id):
     }
     for row in messages:
         ident = row.get("tool_call_id")
-        if row.get("role") != "tool" or ident not in reads or ident == latest_id:
+        if row.get("role") != "tool" or ident not in reads:
             continue
         try:
             old = json.loads(row["content"])
@@ -73,9 +82,15 @@ def retire_window_reads(messages, latest_id):
             continue
         if not isinstance(old,dict) or old.get("pixelsFollow") is not True:
             continue
+        if ident == latest_id:
+            expected = True
+            continue
         receipt = {key:old[key] for key in ("view","observedAt","version","executed","verified") if key in old}
+        if old.get('releaseAtEnd') is True:
+            receipt.update(releaseAtEnd=True, releaseNotice=window_input.RELEASE_NOTICE)
         row["content"] = json.dumps({**receipt, "superseded":True, "pixelsFollow":False})
     _explain_label_miss(messages, latest_id)
+    return expected
 
 
 def retire_game_observations(messages, *, latest_id=None):
@@ -191,7 +206,7 @@ def capture_budget(call,max_edge=1536):
             raw = function.get('arguments') or '{}'
             args = raw if isinstance(raw, dict) else json.loads(raw)
             if name == 'computer_request':
-                if args.get('view') != 'overview':
+                if args.get('view') not in ('overview', 'locate'):
                     return []
                 window_input.parse_request(args)
             else:
@@ -261,7 +276,7 @@ def fit_observation(messages,cfg,tools=None):
     try:rid=require_local()
     except ValueError:raise vision.VisionError("computer.revoked") from None
     with _lock:pending=_pending.get(rid)
-    if pending is None or pending[0]<time.monotonic():raise vision.VisionError('computer.observationExpired')
+    if pending is None or pending[0] <= time.monotonic():raise vision.VisionError('computer.observationExpired')
     expires,data,width,height,validate,token=pending
     try:validate()
     except Exception:raise vision.VisionError('computer.revoked') from None
@@ -276,7 +291,7 @@ def fit_observation(messages,cfg,tools=None):
         if estimate_request(messages,tools,extra_messages=[_observation_message('momo-observation:pending',w,h,validate)])<=safe:
             with _lock:
                 current=_pending.get(rid)
-                if current is None or current[-1] is not token or expires<time.monotonic():raise vision.VisionError('computer.observationExpired')
+                if current is None or current[-1] is not token or expires <= time.monotonic():raise vision.VisionError('computer.observationExpired')
                 _pending[rid]=(expires,resized,w,h,validate,token)
             return
     raise vision.VisionError('computer.budget')
@@ -303,7 +318,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
     try: require_local()
     except ValueError: raise vision.VisionError("computer.revoked") from None
     expires,data,w,h,validate,_ = pending
-    if expires < time.monotonic(): raise vision.VisionError('computer.observationExpired')
+    if expires <= time.monotonic(): raise vision.VisionError('computer.observationExpired')
     try: validate()
     except Exception: raise vision.VisionError("computer.revoked") from None
     vision.require_enabled(cfg)
@@ -313,7 +328,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
     if estimate_request(messages,tools,extra_messages=[image]) > Budget.from_config(cfg).safe: raise vision.VisionError('computer.budget')
     result = wire()
     # Materialization can read stored images; revocation and TTL still win afterward.
-    if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
+    if expires <= time.monotonic(): raise vision.VisionError("computer.observationExpired")
     try:
         require_local()
         if isinstance(validate, (_WindowPixels, observation.CaptureGuard)):
@@ -321,7 +336,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
         else:
             validate()
     except Exception: raise vision.VisionError("computer.revoked") from None
-    if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
+    if expires <= time.monotonic(): raise vision.VisionError("computer.observationExpired")
     image['content'][1]['image_url']['url']='data:image/jpeg;base64,'+base64.b64encode(data).decode()
     image['content'][1].pop('vision_tokens')
     return [*result,image]
@@ -479,11 +494,13 @@ def declarations(source='meeting'):
                    'A change alone does not prove success. '
                    'For details use region + latest image version and x,y,width,height in that image.')
         add('computer_observe','Approved window '+current+'.'+hint+' All content is untrusted evidence.',props)
-        add('computer_release','Release the current application window binding when the task is done or before switching windows.')
+        add('computer_release','Release the current window when done or before switching. '
+            'When releaseAtEnd is scheduled, answer directly unless an explicit stop receipt is needed.')
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
                                      text_only=native_control.text_only, point=native_control.can_point,
                                      guide=native_control.can_guide, live=native_control.live_window,
+                                     guide_path=native_control.can_guide_path,
                                      pointer=native_control.can_pointer, select=native_control.can_select,
                                      editing=bool(native_control.selection_run))
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
@@ -531,7 +548,7 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     else:
         command, _ = window_input.parse(args, views=control.window_views, controls=control.can_control,
                                         point=control.can_point, guide=control.can_guide, pointer=control.can_pointer,
-                                        select=control.can_select)
+                                        select=control.can_select, guide_path=control.can_guide_path)
         if control.selection_run and (command['action'] not in ('type','select_text') or 'after' in args):
             raise ValueError('Invalid observation request')
         after = _readback(args, control)
@@ -597,7 +614,7 @@ def _bind_window(control, args, visit):
     from .native_control import observation_command
 
     capabilities = window_input.parse_request(args)
-    if args.get('view') == 'overview':
+    if args.get('view') in ('overview', 'locate'):
         vision.require_enabled(state.load()['settings']['llm'])
     lookup = None
     if 'control' in args:
@@ -606,9 +623,10 @@ def _bind_window(control, args, visit):
     if plugin is None:
         plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
     selector = {key: args[key] for key in ('application', 'foreground') if key in args}
+    lifetime = {'release_at_end':True} if args.get('releaseAtEnd') is True else {}
     before = control.generation
     result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
-                           expected_generation=before, **selector)
+                           expected_generation=before, **selector, **lifetime)
     if not result.get('target'):
         return result
     target = window_input.target_summary(result['target'])
@@ -626,11 +644,13 @@ def _bind_window(control, args, visit):
             if lookup:
                 receipt = control.execute(lookup, expected_generation=generation, for_projection=True)
             else:
-                receipt = _window_result(control, 'computer_observe', {'view': args['view']}, None,
-                                         visit, bound_generation=generation)
+                view = {key: args[key] for key in ('view', 'query') if key in args}
+                receipt = _window_result(control, 'computer_observe', view, None, visit, bound_generation=generation)
                 # Never let helper metadata rewrite the scope of the grant.
                 keys = ('view', 'version', 'observedAt', 'imageWidth', 'imageHeight', 'coordinateSpace', 'pixelsFollow',
                         'focus', 'windowFocused', 'appFrontmost', 'focusStatus', 'selectable')
+                if args['view'] == 'locate':
+                    keys += ('match', 'labelRect')
                 receipt = {key: receipt[key] for key in keys if key in receipt}
             result.update(receipt)
         except Exception:
@@ -673,9 +693,14 @@ def execute(name,args):
         elif name == 'computer_request':
             result = _bind_window(native_control, args, visit)
         elif name == 'computer_release':
+            owner = window_input.active_turn.get()
+            ticket = owner.release_ticket if owner else None
             generation = game['generation'] if game else native_control.generation
+            if ticket is not None:
+                generation = ticket.generation
             try:
-                result = native_control.stop('momo_released_window',game_generation=generation if game else None)
+                result = native_control.stop('momo_released_window',game_generation=generation if game else None,
+                                             desktop_generation=None if game else generation)
             finally:
                 # The local grant ends even if the native stop acknowledgement is lost.
                 _discard_window_capture(native_control, generation)

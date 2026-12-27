@@ -49,6 +49,14 @@ precondition(!pointerStillMatches(modified,proof:previous,local:point,bounds:log
 precondition(pointerStillMatches(modified,proof:previous,local:CGPoint(x:15,y:5),bounds:logical))
 precondition(!pointerStillMatches(original,proof:previous,local:CGPoint(x:512,y:0),bounds:logical))
 precondition(!pointerStillMatches(original,proof:[:],local:point,bounds:logical))
+// A horizontal route from (285,105) to (390,105), plus its ten-point
+// marker margin. Neither endpoint touches the changed tile in the middle.
+for p in [CGPoint(x:285,y:105),CGPoint(x:390,y:105)] {
+ precondition(pointerStillMatches(modified,proof:previous,local:p,bounds:logical))
+}
+let route=CGRect(x:275,y:95,width:125,height:20)
+precondition(pointerStillMatches(original,proof:previous,local:route.origin,bounds:logical,size:route.size))
+precondition(!pointerStillMatches(modified,proof:previous,local:route.origin,bounds:logical,size:route.size))
 // The top-left and middle do not intersect the changed tile. A box crossing
 // into that tile must re-check the end as well. Bounds are half-open at 2x.
 let start = CGPoint(x:230,y:50)
@@ -113,6 +121,52 @@ precondition(!pointerStillMatches(modified,proof:manyProof,local:start,bounds:lo
 let partial=region["signature"] as! [String:Any]
 let (afterDetail,snapshot)=windowEvidence(modified,view:"changes",geometry:"a",previous:partial,region:nil)
 precondition(afterDetail["baselineReset"] as? Bool == true && afterDetail["changed"]==nil && snapshot!.width==512)
+
+// Odd tile counts, a one-row tail and non-pixel padding exercise the two
+// independent bands. Compare each absolute tile with the serial reference.
+func checkLargeWindow() {
+ let w = 2051, h = 1025, pitch = 8256, columns = 17
+ func frame(padding:UInt8, last:UInt8)->CGImage {
+  var bytes = [UInt8](repeating:255,count:h*pitch)
+  for y in 0..<h { bytes[y*pitch+w*4] = padding }
+  for y in stride(from:0,to:h,by:128) {
+   for x in stride(from:0,to:w,by:128) {
+    bytes[y*pitch+4*x]=UInt8(y/128*columns + x/128)
+   }
+  }
+  bytes[(h-1)*pitch+4*(w-1)] = last
+  let provider = CGDataProvider(data:Data(bytes) as CFData)!
+  return CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:pitch,
+                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
+                 provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent)!
+ }
+ let first = frame(padding:0,last:255)
+ let (base,_) = windowEvidence(first,view:"overview",geometry:"odd",previous:nil,region:nil)
+ let proof = base["signature"] as! [String:Any], tiles = proof["tiles"] as! [String]
+ precondition(tiles.count == columns*9)
+ let src = first.dataProvider!.data!
+ withExtendedLifetime(src) {
+  let pixels = CFDataGetBytePtr(src)!
+  for i in tiles.indices {
+   let x = i%columns*128, y = i/columns*128
+   let tile = CGRect(x:x,y:y,width:min(w-x,128),height:min(h-y,128))
+   precondition(tiles[i] == tileDigest(pixels,stride:pitch,bpp:4,pixels:tile))
+  }
+ }
+ let (same,empty) = windowEvidence(frame(padding:1,last:255),view:"changes",geometry:"odd",previous:proof,region:nil)
+ precondition(same["changed"] as? Bool == false && empty == nil)
+ let altered = frame(padding:2,last:254)
+ let (change,_) = windowEvidence(altered,view:"changes",geometry:"odd",previous:proof,region:nil)
+ precondition(change["changedRect"] as? [String:Int] == ["x":2048,"y":1024,"width":3,"height":1])
+ let crop = ["x":1,"y":1,"width":w-1,"height":h-1]
+ let (patch,_) = windowEvidence(first,view:"region",geometry:"odd",previous:proof,region:crop,guardPointer:true)
+ let clipped = patch["signature"] as! [String:Any]
+ let local = CGPoint(x:w-1,y:h-1), bounds = CGRect(x:0,y:0,width:w,height:h)
+ precondition(pointerStillMatches(first,proof:clipped,local:local,bounds:bounds))
+ precondition(!pointerStillMatches(first,proof:clipped,local:.zero,bounds:bounds))
+ precondition(!pointerStillMatches(altered,proof:clipped,local:local,bounds:bounds))
+}
+checkLargeWindow()
 print("synthetic-window-ok")
 `;
   const root=mkdtempSync(join(tmpdir(),'momo-bitmap-test-'));

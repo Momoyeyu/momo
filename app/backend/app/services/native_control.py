@@ -2,8 +2,8 @@
 import threading
 import math
 import time
-import unicodedata
 import uuid
+from dataclasses import dataclass
 from .coordinator import runtime
 from .run_context import current_run
 from . import vision, activities
@@ -45,11 +45,9 @@ def observation_command(args, *, game=None):
     if view in ('locate', 'control'):
         if game:
             raise ValueError('Invalid observation request')
-        query = args.get('query')
-        if (set(args) != {'view', 'query'} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 64
-                or any(unicodedata.category(ch) in {'Cc','Cf','Cs','Zl','Zp'} for ch in query)):
+        if set(args) != {'view', 'query'}:
             raise ValueError('Invalid observation request')
-        return {'action':'observe', 'view':view, 'query':query.strip()}
+        return {'action':'observe', 'view':view, 'query':window_input.label_query(args['query'])}
     if view not in WINDOW_VIEWS or set(args) - keys:
         raise ValueError('Invalid observation request')
     return {'action': 'observe', **args}
@@ -132,6 +130,18 @@ def _map_label(observed, label, image_width, image_height):
     return {"x":x0,"y":y0,"width":x1-x0,"height":y1-y0}
 
 
+@dataclass(frozen=True, eq=False, repr=False)
+class _TurnWindow:
+    """Local evidence for retiring one binding. Never placed in the model result."""
+    run_id: str
+    generation: int
+    binding_id: str
+    lease: str
+    host: object
+    epoch: int
+    visit: object
+
+
 class NativeControl:
     def __init__(self):
         self.lock=threading.RLock()
@@ -152,6 +162,7 @@ class NativeControl:
         self.can_control=False
         self.can_point=False
         self.can_guide=False
+        self.can_guide_path=False
         self.can_pointer=False
         self.can_select=False
         self.selection_run=None
@@ -164,6 +175,7 @@ class NativeControl:
         self.game_owner=None
         self.blocked_run=None
         self.desktop_run=None
+        self.turn_window=None
         self.handoff_run=None
         self.desktop_visit=None
         self.last_input = None
@@ -200,6 +212,8 @@ class NativeControl:
             return
         with self.lock:
             if expected_generation is not None and expected_generation != self.generation:
+                return
+            if self.turn_window and (self.turn_window.run_id != run_id or not self._owns_turn_window(self.turn_window)):
                 return
             if self.purpose or not runtime.can_interrupt_local_reply(run_id):
                 return
@@ -329,8 +343,13 @@ class NativeControl:
                     'stopUnconfirmed': self.stop_unconfirmed, 'stopping': self.stopping}
 
     def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,
-              application=None, expected_generation=None, foreground=False):
+              application=None, expected_generation=None, foreground=False, release_at_end=False):
         game=purpose==game_window.PURPOSE
+        owner = window_input.active_turn.get()
+        if type(release_at_end) is not bool or (release_at_end and (
+                client is not None or lease is not None or game or owner is None
+                or not owner.run_id or owner.run_id != current_run.get())):
+            raise ValueError('Invalid application scope')
         if foreground is not False and (foreground is not True or game or application is not None
                 or any(v is not None for v in (window, pid, client, lease)) or capabilities != ['observe']):
             raise ValueError('Invalid application scope')
@@ -350,6 +369,14 @@ class NativeControl:
             # A model may bind without also reading a control. Its first
             # cancellation must retire that grant even before an observation.
             run = current_run.get() if client is None and not game else None
+            if release_at_end:
+                if self.target or not runtime.owns_local_run(run):
+                    raise ValueError('Application grant changed')
+                meeting = runtime.active_meeting_id()
+                if not meeting:
+                    raise ValueError('Application grant changed')
+            if self.turn_window is not None and (owner is None or owner.release_ticket is not self.turn_window):
+                raise ValueError('Application grant changed')
             if (not game and not self.purpose and self.target and not self.stop_unconfirmed and not self.stopping
                     and plugin == self.plugin and window == self.target['windowId']
                     and pid == self.target['ownerPid']
@@ -386,16 +413,8 @@ class NativeControl:
                 # infer foreground from z-order, titles or the first allowed row.
                 result = runtime.host.request('native.targets', scope)
                 permissions.before_action(version=version, plugin=plugin)
-                require_system_permissions('control', result)  # AX focus + screen. No input is granted.
-                rows = result.get('targets')
-                if (not _foreground_protocol(result) or not isinstance(rows, list) or len(rows) != 1
-                        or not isinstance(rows[0], dict)):
-                    raise ValueError('Application grant changed')
-                target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
-                          if key in rows[0]}
-                window, pid = target.get('windowId'), target.get('ownerPid')
-                if any(type(v) is not int or not 1 <= v <= 0xffffffff for v in (window, pid)):
-                    raise ValueError('Application grant changed')
+                target = _foreground_target(result)
+                window, pid = target['windowId'], target['ownerPid']
             elif application is not None:
                 # Exact selection stays inside the host boundary. Only this
                 # one window will reach Pi, and native.start rechecks identity.
@@ -426,7 +445,8 @@ class NativeControl:
                         and visit.epoch == runtime.epoch and visit.lease == runtime.active_meeting_id())
             live = bool(opted_in and visit.live_window and not text_only)
             speed = visit.action_speed if opted_in and 'interact' in capabilities else 'balanced'
-            started=runtime.host.request('native.start',{
+            host, epoch = runtime.host, runtime.epoch
+            started=host.request('native.start',{
                 **scope,
                 **({'liveWindow': True} if live else {}),
                 **({'textSelection': True} if not game and not text_only and 'interact' in capabilities else {}),
@@ -441,6 +461,10 @@ class NativeControl:
                         or (foreground and not _foreground_protocol(started))):
                     raise ValueError('Game window unavailable' if game else 'Application grant changed')
                 self.gate(client, lease, allow_text=text_only)
+                if release_at_end and (not isinstance(started['bindingId'],str) or not started['bindingId'].strip()
+                                       or runtime.host is not host or runtime.epoch != epoch
+                                       or runtime.active_meeting_id() != meeting or not runtime.owns_local_run(run)):
+                    raise ValueError('Application grant changed')
                 permissions.before_action(target, version, plugin=plugin)
                 if game:
                     if runtime.active_meeting_id()!=lease or activity_lifecycle.occupied('computer','browser'):
@@ -449,7 +473,8 @@ class NativeControl:
                     raise ValueError('Application grant changed')
             except Exception:
                 self.stop_unconfirmed=True
-                self.stop()
+                if runtime.host is host:
+                    self.stop()
                 raise
             self.desktop_visit = visit
             self.desktop_run = run
@@ -466,6 +491,8 @@ class NativeControl:
                               and started['pointProtocol'] == 1)
             self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
+            self.can_guide_path = (self.can_guide and type(started.get('guidePathProtocol')) is int
+                                   and started['guidePathProtocol'] == 1)
             self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
                                 and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
             self.can_select = (not game and not text_only and self.window_views and 'interact' in capabilities
@@ -477,10 +504,40 @@ class NativeControl:
                                 and started['changeWaitProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
+            if foreground:
+                self.grant['foreground'] = (window, pid, target['bundleId'], target['path'])
             self.epoch=runtime.epoch
             self.fingerprint=vision.fingerprint(state.load()['settings']['llm'])
             self.generation+=1
-            return self.status()
+            result = self.status()
+            if owner and owner.run_id == run:
+                # Register before the first read. A failed read, explicit
+                # release or handoff can then consume only this exact grant.
+                owner.release_ticket = None
+                if release_at_end:
+                    self.turn_window = owner.release_ticket = _TurnWindow(
+                        run, self.generation, self.session_id, meeting, host, epoch, visit)
+                    result.update(releaseAtEnd=True, releaseNotice=window_input.RELEASE_NOTICE)
+            return result
+
+    def _owns_turn_window(self, ticket):
+        """Called under self.lock. The native stop command has no target of its own."""
+        return (ticket is not None and ticket is self.turn_window and self.target is not None and not self.purpose
+                and self.desktop_run == ticket.run_id and self.generation == ticket.generation
+                and self.session_id == ticket.binding_id and self.desktop_visit is ticket.visit
+                and self.epoch == ticket.epoch == runtime.epoch and runtime.host is ticket.host
+                and runtime.active in (None, ticket.run_id) and runtime.active_meeting_id() == ticket.lease)
+
+    def finish_turn(self, owner):
+        ticket = owner.release_ticket
+        if ticket is None or owner.run_id != ticket.run_id:
+            return
+        try:
+            self.stop('turn-ended', desktop_generation=ticket.generation, ticket=ticket)
+        except Exception:
+            # The stop latch prevents re-entry without masking a provider
+            # failure or converting a scheduled release into confirmation.
+            pass
 
     def finish_selection(self, run_id):
         """A pending replacement belongs only to the turn that selected the field."""
@@ -515,6 +572,9 @@ class NativeControl:
 
     def validate(self,generation,client=None,lease=None):
         self.gate(client,lease,allow_busy=True,allow_text=self.text_only)
+        if self.turn_window and (current_run.get() != self.turn_window.run_id
+                                or not self._owns_turn_window(self.turn_window)):
+            raise ValueError('Application grant changed')
         if not self.target or generation!=self.generation or self.epoch!=runtime.epoch or self.fingerprint!=vision.fingerprint(state.load()['settings']['llm']):
             raise ValueError('Application grant changed')
         if not self.purpose and self.current_visit() is not self.desktop_visit:
@@ -523,12 +583,14 @@ class NativeControl:
             raise ValueError('Application grant changed')
         if self.purpose and (self.game_owner != runtime.active_meeting_id() or lease is not None and lease!=self.game_owner):
             raise ValueError('Application grant changed')
-        permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
+        return permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
 
-    def _fresh(self,item,version):
+    def _same_observation(self, item, version):
         return (item is not None and type(version) is int and version>0 and item['version']==version
-                and item['generation']==self.generation and item['run']==current_run.get()
-                and 0<=time.monotonic()-item['observed']<=15)
+                and item['generation']==self.generation and item['run']==current_run.get())
+
+    def _fresh(self, item, version):
+        return self._same_observation(item, version) and 0 <= time.monotonic() - item['observed'] <= 15
 
     def retire_input(self, *, desktop=False):
         """An explicit model read displaces old input, even when that read fails."""
@@ -544,23 +606,70 @@ class NativeControl:
         """A text-only observation becomes actionable only on the next model step."""
         with self.lock:
             item = self.observation
-            if not self._fresh(item, version) or not item['pending']:
+            # Ignore unrelated receipts. A pending foreground receipt must pass
+            # the publication TTL check even if it expired while waiting for Pi.
+            matches = self._same_observation if self.grant and self.grant.get('foreground') else self._fresh
+            if not matches(item, version) or not item['pending']:
                 return
-            if item['view'] in ('status', 'control') or item['unchanged']:
-                self.validate(self.generation)
-                item['pending'] = False
+            if item['view'] not in ('status', 'control') and not item['unchanged']:
+                return
+            generation = self.generation
+        self.validate_projection(generation, item, publish=True)
+
+    def _projection_authority(self, generation, observed):
+        policy = self.validate(generation)
+        if self.observation is not observed:
+            raise ValueError('Observation mapping unavailable')
+        if observed is not None and not self._fresh(observed, observed['version']):
+            raise ValueError('Observation mapping unavailable')
+        return policy
+
+    def _publish_observation(self, observed):
+        observed['pending'] = False
+        if observed['view'] not in ('status', 'control'):
+            self.baseline = observed
 
     def validate_projection(self,generation,observed,*,publish=False):
-        with self.lock:
-            self.validate(generation)
-            if self.observation is not observed:
-                raise ValueError('Observation mapping unavailable')
-            if observed is not None:
-                if not self._fresh(observed,observed['version']):
-                    raise ValueError('Observation mapping unavailable')
-                if publish:
-                    observed['pending']=False
-                    self.baseline=observed
+        expected = None
+        try:
+            with self.lock:
+                if self.grant and self.generation == generation:
+                    expected = self.grant.get('foreground')
+                policy = self._projection_authority(generation, observed)
+                if not publish or observed is None:
+                    return
+                if not expected:
+                    self._publish_observation(observed)
+                    return
+                host = runtime.host
+            # A screenshot may wait for Pi's next step after the native helper
+            # finished. Recheck only the original foreground window, outside the
+            # stop lock. No input, fresh pixels, title inventory or permission UI.
+            result = host.request('native.targets', {
+                'foreground': True, 'blocked': policy[1],
+                'windowId': expected[0], 'ownerPid': expected[1],
+            })
+            target = _foreground_target(result)
+            identity = (target['windowId'], target['ownerPid'], target['bundleId'], target['path'])
+            if identity != expected or target['bounds'] != observed['bounds']:
+                raise ValueError('Application grant changed')
+            with self.lock:
+                self._projection_authority(generation, observed)
+                if runtime.host is not host:
+                    raise ValueError('Application grant changed')
+                self._publish_observation(observed)
+        except Exception:
+            if not expected:
+                raise
+            with self.lock:
+                current = self.generation == generation and self.observation is observed
+            if current:
+                try:
+                    self.interrupt_desktop(current_run.get(), expected_generation=generation)
+                except Exception:
+                    # A failed stop records stop_unconfirmed and denies re-entry.
+                    pass
+            raise vision.VisionError('computer.revoked') from None
 
     def bind_observation(self,generation,version,dimensions):
         """Bind provider image coordinates to this exact authorized window observation."""
@@ -606,14 +715,30 @@ class NativeControl:
         projection=self.projection
         if not self._fresh(projection,version):
             raise ValueError('Observation mapping unavailable')
-        x,y=command.get('x'),command.get('y')
-        if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y))
-                or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
-            raise ValueError('Invalid observation coordinate')
         left,top,width,height=_source_rect(projection)
         iw, ih = projection['imageWidth'], projection['imageHeight']
         sx = projection['bounds']['width'] / projection['sourceWidth']
         sy = projection['bounds']['height'] / projection['sourceHeight']
+        if command['action'] == 'guide' and command.get('shape') == 'path':
+            if not self.can_guide_path or set(command) != {'action','shape','points'}:
+                raise ValueError('Invalid observation request')
+            points = [{'x':(left + p['x']*width/iw)*sx, 'y':(top + p['y']*height/ih)*sy}
+                      for p in window_input.path_points(command['points'],iw,ih)]
+            # Reserve the entire ink region, including both endpoint markers
+            # and the dark outline. The selected crop can be much smaller
+            # than the window that supplied the original change baseline.
+            x0,y0 = (math.floor(min(p[k] for p in points))-10 for k in ('x','y'))
+            x1,y1 = (math.ceil(max(p[k] for p in points))+10 for k in ('x','y'))
+            spans = [math.hypot(b['x']-a['x'],b['y']-a['y']) for a,b in zip(points,points[1:])]
+            if (x0 < left*sx or y0 < top*sy or x1 > (left+width)*sx or y1 > (top+height)*sy
+                    or max(x1-x0,y1-y0) > 320 or (x1-x0)*(y1-y0) > 49152
+                    or min(spans) < 18 or sum(spans) > 480):
+                raise ValueError('Invalid observation coordinate')
+            return {**command, 'points':points}
+        x,y=command.get('x'),command.get('y')
+        if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y))
+                or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
+            raise ValueError('Invalid observation coordinate')
         mapped = {**command, 'x': (left + x*width/iw)*sx, 'y': (top + y*height/ih)*sy}
         if command['action'] == 'drag':
             dest_x, dest_y = command['toX'], command['toY']
@@ -852,21 +977,35 @@ class NativeControl:
             raise ValueError('Application attention unavailable')
         return computer.desktop_frame()
 
-    def stop(self,reason='stopped',*,game_generation=None,desktop_generation=None):
-        host=runtime.host
+    def stop(self,reason='stopped',*,game_generation=None,desktop_generation=None,ticket=None):
         with self.lock:
+            host=runtime.host
+            if reason == 'turn-ended' and not self._owns_turn_window(ticket):
+                return self.status()
+            if reason in ('momo_released_window', 'first-view-failed'):
+                owner = window_input.active_turn.get()
+                requested = owner.release_ticket if owner else None
+                if (self.turn_window or requested) and (not self._owns_turn_window(requested)
+                        or requested.run_id != current_run.get()):
+                    if reason == 'first-view-failed':
+                        return self.status()
+                    raise ValueError('Application grant changed')
             if desktop_generation is not None and (desktop_generation != self.generation or self.purpose):
+                if reason == 'momo_released_window':
+                    raise ValueError('Application grant changed')
                 return self.status()
             if game_generation is not None and (game_generation != self.generation or not self.purpose):
                 raise ValueError('Application grant changed')
             # A tool release can precede the first sentence. Preserve only the
             # current turn's bounded receipt, never the grant or observation.
-            own_release = (reason == 'momo_released_window' and not self.purpose
+            own_release = (reason in ('momo_released_window','turn-ended') and not self.purpose
                            and self.last_input is not None
-                           and self.last_input.run_id == current_run.get() == self.desktop_run)
+                           and self.last_input.run_id == (ticket.run_id if ticket else current_run.get()) == self.desktop_run)
             if reason != 'desktop-handoff' and not own_release:
                 self.last_input = None
             if self.stopping:return self.status()
+            scoped = self.turn_window is not None
+            self.turn_window = None
             self.game_tickets.clear()
             self.purpose=self.blocked_run=self.game_owner=self.desktop_run=self.desktop_visit=None
             had_binding=self.target is not None or self.stop_unconfirmed
@@ -877,13 +1016,17 @@ class NativeControl:
             self.live_window=False
             self.change_wait=False
             self.can_pointer=False
+            self.can_guide_path=False
             self.can_select=False
             self.selection_run=None
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True
         try:
-            if host and had_binding:host.request('native.stop')
+            if had_binding:
+                reply = host.request('native.stop') if host else None
+                if scoped and (not isinstance(reply,dict) or reply.get('stopped') is not True):
+                    raise ValueError('Window stop unconfirmed')
         except Exception:
             with self.lock:
                 self.stop_unconfirmed = True
@@ -894,6 +1037,26 @@ class NativeControl:
         finally:
             with self.lock:self.stopping=False
         return self.status()
+
+def _foreground_target(reply):
+    # The read-only helper needs screen and AX focus evidence, not an input grant.
+    require_system_permissions('control', reply)
+    rows = reply.get('targets')
+    if (not _foreground_protocol(reply) or not isinstance(rows, list) or len(rows) != 1
+            or not isinstance(rows[0], dict)):
+        raise ValueError('Application grant changed')
+    target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
+              if key in rows[0]}
+    box = target.get('bounds')
+    if (any(type(target.get(k)) is not int or not 1 <= target[k] <= 0xffffffff
+            for k in ('windowId', 'ownerPid'))
+            or any(not isinstance(target.get(k), str) or not target[k] for k in ('bundleId', 'path'))
+            or not isinstance(box, dict) or set(box) != {'x', 'y', 'width', 'height'}
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in box.values())
+            or min(box['width'], box['height']) <= 0):
+        raise ValueError('Application grant changed')
+    return target
+
 
 def _foreground_protocol(reply):
     return all(type(reply.get(key)) is int and reply[key] == 1

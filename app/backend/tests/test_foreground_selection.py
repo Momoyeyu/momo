@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import computer_tools, window_input
+from app.services import computer_tools, vision, window_input
 from app.services.app_permissions import BROWSER_BUNDLES
 from app.core.plugin_host import HostError
 from test_local_computer_attention import local, window, _window_call, _window_turn
@@ -19,7 +19,8 @@ def front(window, local, monkeypatch):
     seen = []
     probe = SimpleNamespace(requests=seen, protocol=1, start_protocol=1, helper=1, count=1,
                             bundle='test.app', screen=True, ax=True, window=window,
-                            permissions=permissions, native=native, read_error=None)
+                            permissions=permissions, native=native, read_error=None,
+                            proof={}, verify=None, bounds=dict(x=40, y=-120, width=1024, height=768))
     original = core.host.request
 
     def host(method, params=None):
@@ -28,9 +29,14 @@ def front(window, local, monkeypatch):
             raise HostError(probe.read_error)
         answer = original(method, params)
         if method == 'native.targets':
+            verifying = params.get('foreground') and 'windowId' in params
+            if verifying and probe.verify:
+                probe.verify()
+            fields = probe.proof if verifying else {}
             return dict(answer, foregroundProtocol=probe.protocol, observationProtocol=probe.helper,
                         screenPermission=probe.screen, inputPermission=probe.ax, targets=[
-                            dict(answer['targets'][0], title='PRIVATE', bundleId=probe.bundle, windowId=1+i)
+                            dict(answer['targets'][0], title='PRIVATE', bundleId=probe.bundle,
+                                 windowId=1+i, bounds=probe.bounds) | fields
                             for i in range(probe.count)])
         if method == 'native.start':
             return dict(answer, observationProtocol=probe.helper, foregroundProtocol=probe.start_protocol)
@@ -63,12 +69,182 @@ def test_no_inventory_and_no_input_even_if_the_user_has_control_permissions(fron
     assert receipt['view'] == view and receipt['pixelsFollow'] is (view == 'overview')
     assert requests[1][1] == ([(512,384)] if view == 'overview' else [])
     assert 'PRIVATE' not in str(requests) and '/Applications/' not in str(requests)
-    assert [m for m,_ in front.requests] == ['native.targets','native.start','native.observe']
+    assert [m for m,_ in front.requests] == ['native.targets','native.start','native.observe','native.targets']
     first, second = (p for _,p in front.requests[:2])
     assert first == {'foreground':True,'blocked':sorted(BROWSER_BUNDLES | {'excluded.app'})}
     assert second['foreground'] is True and second['blocked'] == first['blocked']
+    assert front.requests[-1][1] == {**first, 'windowId': 1, 'ownerPid': 12}
     assert front.window.act(receipt['version'], action='click', x=2, y=2)['ok'] is False
     assert not any(m == 'native.action' for m,_ in front.requests)
+
+
+def publish(front, receipt):
+    if receipt['view'] == 'status':
+        return front.native.publish_status(receipt['version'])
+    return front.window.project()
+
+
+@pytest.mark.parametrize('view', ['status', 'overview'])
+@pytest.mark.parametrize('loss', [
+    'foreground', 'screen', 'ax', 'ambiguous', 'missing', 'legacy', 'window', 'pid', 'bundle',
+    'path', 'move', 'resize', 'bad-bounds',
+])
+def test_publication_requires_the_same_focused_window_after_capture(front, view, loss):
+    receipt = front.choose(view=view)
+    assert receipt['view'] == view
+    assert [m for m, _ in front.requests] == ['native.targets','native.start','native.observe']
+    if loss == 'foreground':
+        def lost():
+            raise HostError('TARGET_NOT_FOREGROUND')
+        front.verify = lost
+    elif loss in ('screen', 'ax'):
+        setattr(front, loss, False)
+    elif loss in ('missing', 'ambiguous'):
+        front.count = 0 if loss == 'missing' else 2
+    elif loss == 'legacy':
+        front.protocol = True
+    else:
+        front.proof = {
+            'window': {'windowId': 10}, 'pid': {'ownerPid': 18},
+            'bundle': {'bundleId': 'other.app'}, 'path': {'path': '/PRIVATE/replacement'},
+            'move': {'bounds': dict(front.bounds, x=41)}, 'resize': {'bounds': dict(front.bounds, height=777)},
+            'bad-bounds': {'bounds': dict(front.bounds, width=float('nan'))},
+        }[loss]
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert front.native.handed_back() and not front.native.target
+    assert front.native.observation is front.native.projection is front.native.baseline is None
+    assert front.requests[-1] == ('native.stop', None)
+    assert sum(m == 'native.observe' for m,_ in front.requests) == 1
+    assert not computer_tools.observation_budget()
+
+
+def test_policy_change_during_confirmation_still_wins(front):
+    receipt = front.choose()
+    front.verify = lambda: front.permissions.block('test.app', 'Fixture', True)
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert front.native.handed_back() and not front.native.target
+
+
+@pytest.mark.parametrize('view', ['status', 'overview'])
+def test_locally_revoked_scope_retires_without_another_system_query(front, view):
+    receipt = front.choose(view=view)
+    front.permissions.block('test.app', 'Fixture', True)
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert front.native.handed_back() and not front.native.target
+    assert [m for m, _ in front.requests] == ['native.targets','native.start','native.observe','native.stop']
+
+
+def test_focus_lost_while_materializing_other_images_cannot_reach_the_provider(front, monkeypatch):
+    from app.core import state
+    assert front.choose()['pixelsFollow']
+
+    def materialize(*_):
+        front.proof = {'windowId': 99}
+        return []
+
+    monkeypatch.setattr(vision, 'materialize', materialize)
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        computer_tools.project([], state.load()['settings']['llm'], materialize=True, require_observation=True)
+    assert not front.native.target and not computer_tools.observation_budget()
+    assert not any(m == 'native.action' for m,_ in front.requests)
+
+
+def test_expired_pending_status_stops_before_any_foreground_probe(front):
+    receipt = front.choose(view='status')
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    for version in (True, receipt['version'] + 1):
+        front.native.publish_status(version)
+    assert len(front.requests) == before and front.native.target
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert front.native.handed_back() and not front.native.target
+    assert front.requests[before:] == [('native.stop', None)]
+
+
+def test_replayed_status_is_not_a_new_foreground_publication(front):
+    receipt = front.choose(view='status')
+    publish(front, receipt)
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    publish(front, receipt)
+    assert len(front.requests) == before and front.native.target
+    assert not front.native.handed_back()
+
+
+def test_expired_status_on_a_named_window_neither_unlocks_input_nor_revokes(front):
+    front.native.start(1, 12, ['observe', 'interact'], None, None)
+    receipt = front.window.read(view='status')
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    publish(front, receipt)
+    assert front.native.observation['pending'] and front.native.target
+    assert len(front.requests) == before and not front.native.handed_back()
+
+
+@pytest.mark.parametrize('view', ['status', 'overview'])
+def test_expiry_during_foreground_confirmation_is_not_a_fresh_frame(front, view):
+    receipt = front.choose(view=view)
+    def expire():
+        front.native.observation['observed'] -= 16
+    front.verify = expire
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert not front.native.target and not front.native.projection
+
+
+def test_a_newer_read_of_the_same_window_survives_a_late_proof(front):
+    first = front.choose()
+    latest = {}
+    def replace():
+        front.verify = None
+        latest.update(front.window.read(view='overview'))
+    front.verify = replace
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, first)
+    assert latest['version'] != first['version']
+    assert not front.native.handed_back() and front.native.target
+    assert publish(front, latest) == (512, 384)
+    assert not any(m == 'native.stop' for m, _ in front.requests)
+
+
+@pytest.mark.parametrize('lost', [True, False])
+def test_late_confirmation_cannot_stop_a_replacement_binding(front, lost):
+    from concurrent.futures import ThreadPoolExecutor
+
+    receipt = front.choose()
+    native = front.native
+    first = native.generation
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def replace():
+            # The scoped query must not hold the lock used by emergency stop.
+            worker.submit(native.stop).result(timeout=2)
+            native.start(1, 12, ['observe'], None, None)
+            if lost:
+                raise HostError('TARGET_NOT_FOREGROUND')
+        front.verify = replace
+        with pytest.raises(vision.VisionError, match='computer.revoked'):
+            publish(front, receipt)
+    assert native.generation > first and native.target and not native.handed_back()
+    assert sum(m == 'native.stop' for m,_ in front.requests) == 1
+
+
+def test_only_the_actual_projection_checks_focus_and_no_normal_read_is_widened(front):
+    receipt = front.choose()
+    for _ in range(3):
+        assert computer_tools.observation_budget()
+    assert len(front.requests) == 3
+    assert publish(front, receipt) == (512, 384)
+    assert front.requests[-1][1] == dict(foreground=True, blocked=sorted(BROWSER_BUNDLES), windowId=1, ownerPid=12)
+    front.native.stop()
+    front.native.start(1, 12, ['observe'], None, None)
+    front.requests.clear()
+    assert front.window.read(view='overview')['pixelsFollow']
+    assert front.window.project() == (512,384)
+    assert [m for m,_ in front.requests] == ['native.observe']
 
 
 @pytest.mark.parametrize('extra', [

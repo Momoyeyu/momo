@@ -93,8 +93,7 @@ class Form:
             self.blocked.set()
             assert self.proceed.wait(20), boundary  # deadlock guard, not a simulated delay
 
-    def observe(self, view):
-        self.version += 1
+    def paint(self):
         w, h = int(512 * self.scale), int(320 * self.scale)
         image = Image.new("RGB", (w, h), "#343434")
 
@@ -116,6 +115,12 @@ class Form:
                 if self.saved == (self.target, self.code):
                     flag = "#20b749"
                 draw(x + 7, y + 6, 38, 38, flag)
+        return image
+
+    def observe(self, view):
+        self.version += 1
+        image = self.paint()
+        w, h = image.size
         self.timeline.setdefault("visible", clock())
         payload = io.BytesIO()
         image.save(payload, "PNG")
@@ -200,9 +205,8 @@ def results():
         }}))
 
 
-async def run(form):
+async def run(form, text="Read the Test form, click the red field, copy the binary strip, press Enter and verify."):
     message = dict(**OWNER, messageId="form")
-    text = "Read the Test form, click the red field, copy the binary strip, press Enter and verify."
     form.timeline["request"] = clock()
     response = chat.chat(chat.ChatIn(**message, text=text))
 
