@@ -12,6 +12,10 @@ from . import activity_lifecycle, game_window, window_input
 from ..core import state
 
 WINDOW_VIEWS = ('status', 'overview', 'changes', 'region', 'window')
+LIVE_HANDOFF = frozenset({
+    'REVOKED', 'TARGET_NOT_FOREGROUND', 'TARGET_WINDOW_NOT_FOCUSED', 'TARGET_HIDDEN', 'TARGET_GONE',
+    'APP_IDENTITY_CHANGED', 'TARGET_DENIED', 'SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED',
+})
 
 
 def observation_command(args, *, game=None):
@@ -181,11 +185,13 @@ class NativeControl:
         with self.lock:
             return bool(rid and self.handoff_run == rid)
 
-    def interrupt_desktop(self, run_id):
+    def interrupt_desktop(self, run_id, *, expected_generation=None):
         """Retire the exact local reply's binding, even during subtitle playback."""
         if not run_id or not runtime.can_interrupt_local_reply(run_id):
             return
         with self.lock:
+            if expected_generation is not None and expected_generation != self.generation:
+                return
             if self.purpose or not runtime.can_interrupt_local_reply(run_id):
                 return
             self.handoff_run = run_id
@@ -709,9 +715,12 @@ class NativeControl:
                     # A failed stop latches stop_unconfirmed. Preserve the
                     # reason for the refusal and never replay this action.
                     pass
-            if not game and str(error) in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
+            # A revoked live feed must not be reopened through the next tool or
+            # widened to a desktop capture. A late refusal belongs to its old window.
+            lost_live = 'liveReadId' in params and str(error) in LIVE_HANDOFF
+            if not game and (lost_live or str(error) in ('USER_TAKEOVER', 'FOCUS_CHANGED')):
                 try:
-                    self.interrupt_desktop(current_run.get())
+                    self.interrupt_desktop(current_run.get(), expected_generation=generation)
                 except Exception:
                     # Stop marks its acknowledgement as unknown. Preserve the
                     # original handoff signal, which prevents any further input.

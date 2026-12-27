@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.api.computer import DesktopPresence
+from app.core.plugin_host import HostError
 from app.services import app_permissions, computer, computer_tools
 from app.services.run_context import current_run
 from test_local_computer_attention import local, window, _window_call, _window_turn
@@ -223,3 +224,51 @@ def test_presence_rejects_unknown_action_speeds(value):
     with pytest.raises(ValidationError):
         DesktopPresence(clientId='owner', leaseId='lease', mode='pet', observation=True, revision=4,
                         actionSpeed=value)
+
+
+@pytest.mark.parametrize('reason', ['REVOKED', 'TARGET_NOT_FOREGROUND', 'APP_IDENTITY_CHANGED',
+                                    'TARGET_HIDDEN', 'SCREEN_PERMISSION_REQUIRED', 'USER_TAKEOVER'])
+def test_live_capture_loses_authority_for_the_rest_of_the_turn(live, monkeypatch, reason):
+    live.enter()
+    live.start()
+    host = live.host
+    before = host.request
+    attempted = []
+
+    def deny(method, params=None):
+        attempted.append(method)
+        if method == 'native.observe':
+            assert params.get('liveReadId')
+            raise HostError(reason)
+        return before(method, params)
+
+    monkeypatch.setattr(host, 'request', deny)
+    assert live.window.read(view='overview')['ok'] is False
+    assert live.native.handed_back() and not live.native.handed_back('next')
+    assert not live.native.target and not live.native.live_read
+    assert live.window.read(view='overview')['ok'] is False
+    for name, args in [('screen_observe', {}), ('computer_request', {
+        'application':'Test', 'permissions':['observe'], 'view':'overview',
+    })]:
+        assert json.loads(computer_tools.execute(name, args))['ok'] is False
+    assert attempted == ['native.observe', 'native.stop']
+
+
+@pytest.mark.parametrize('reason', ['REVOKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
+def test_retired_window_failure_cannot_revoke_a_new_binding(live, monkeypatch, reason):
+    live.enter()
+    live.start()
+    previous = live.native.generation
+    original = live.host.request
+
+    def replace(method, params=None):
+        if method == 'native.observe':
+            live.native.stop('replaced')
+            live.start()
+            raise HostError(reason)
+        return original(method, params)
+
+    monkeypatch.setattr(live.host, 'request', replace)
+    assert live.window.read(view='overview')['ok'] is False
+    assert live.native.generation > previous and live.native.target
+    assert not live.native.handed_back()
