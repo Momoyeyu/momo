@@ -250,6 +250,8 @@ for (const lang of ['zh','en','ja'] as const) {
       const toggle = area.getByRole('switch', {name:copy.chat.proactive, exact:true});
       const retry = area.getByRole('button', {name:copy.meeting.retry, exact:true});
       await expect(area.getByRole('alert')).toHaveText(copy.config.unavailable);
+      await expect(area.getByRole('alert')).toBeInViewport({ratio:1});
+      await expect(retry).toBeInViewport({ratio:1});
       await expect(toggle).toBeDisabled();
       unavailable = false;
       await retry.press('Enter');

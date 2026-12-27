@@ -6,6 +6,14 @@
   min-height: 50px;
 }
 .config-card .desktop-config-column > .opt-row + .opt-row {border-top: 1px solid var(--line-soft);}
+.desktop-config-column > p[role="alert"] {margin: 0; padding-bottom: 6px;}
+.desktop-config-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+}
 .desktop-permission-action {
   width: var(--action-width, 112px);
   min-height: 34px;

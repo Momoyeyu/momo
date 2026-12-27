@@ -56,7 +56,7 @@ export const zh = {
     "nativeOnly": "请在桌面版中设置。",
     "ready": "已就绪",
     "loading": "读取中…",
-    "unavailable": "读取失败，请重试。",
+    "unavailable": "读取失败",
     "timeout": "连接超时。请检查地址后重试。",
     "unreachable": "无法连接。请检查服务地址和网络。",
     "invalidResponse": "服务返回的数据无效，请检查模型与接口。",

@@ -56,7 +56,7 @@ export const en: Dict = {
     "nativeOnly": "Use the desktop app to change this setting.",
     "ready": "Ready",
     "loading": "Loading…",
-    "unavailable": "Couldn’t read status. Try again.",
+    "unavailable": "Load failed",
     "timeout": "Connection timed out. Check the URL and try again.",
     "unreachable": "Can’t connect. Check the service URL and your network.",
     "invalidResponse": "Invalid service response. Check the model and endpoint.",

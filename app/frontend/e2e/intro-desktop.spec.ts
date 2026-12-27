@@ -96,6 +96,53 @@ for (const [lang, scale] of [
       expect(systemActions).toEqual([]);
     });
 
+    test("one failed permission read has one retry and does not grant access", async ({page, baseURL}) => {
+      const copy = {zh, en, ja}[lang];
+      await page.setViewportSize({width:640, height:360});
+      await page.addInitScript((baseUrl) => {
+        window.momoDesktop = {getRuntime:async () => ({baseUrl, token:"isolated-settings"})};
+      }, baseURL!);
+      let unavailable: "system" | "policy" | null = "system";
+      const changes: string[] = [];
+      await page.route("**/api/state", route => route.fulfill({json:{settings:{general:{lang}}}}));
+      await page.route("**/api/intro", route => route.fulfill({json:{phase:"completed",configurationValid:true}}));
+      await page.route("**/api/computer/access", route => route.fulfill(unavailable === "policy"
+        ? {status:503,json:{}} : {json:{available:true,granted:false,browserGranted:false}}));
+      await page.route("**/api/computer/access/system**", route => {
+        if (route.request().method() !== "GET") changes.push("system");
+        return route.fulfill(unavailable === "system" ? {status:503,json:{}}
+          : {json:{screenPermission:true,inputPermission:false}});
+      });
+      await page.route("**/api/computer/access/consent", route => {
+        changes.push("save");
+        return route.fulfill({status:503,json:{}});
+      });
+      await page.goto("/#/settings");
+      await expect(page.locator("#startup")).toHaveCount(0, {timeout:30000});
+      await page.locator("[data-intro=tab-operations]").click();
+      const area = page.locator("#config-operations");
+      const retry = area.getByRole("button", {name:copy.meeting.retry, exact:true});
+      const alert = area.getByRole("alert");
+      await expect(alert).toHaveText(copy.desktopAccess.checkError);
+      await expect(retry).toBeInViewport({ratio:1});
+      await expect(area.getByRole("status")).toHaveCount(0);
+      unavailable = "policy";
+      await retry.click();
+      await expect(alert).toHaveText(copy.config.unavailable);
+      await expect(area.getByRole("switch").first()).toBeDisabled();
+      unavailable = null;
+      await retry.press("Enter");
+      await expect(area.locator(".desktop-permission-action")).toHaveCount(2);
+      await expect(alert).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+      expect(changes).toEqual([]);
+      await area.getByRole("switch").first().click();
+      await expect(alert).toHaveText(copy.desktopAccess.choiceError);
+      await expect(alert).toBeInViewport({ratio:1});
+      await expect(area.getByRole("switch").first()).toHaveAttribute("aria-checked","false");
+      expect(changes).toEqual(["save"]);
+    });
+
     test("only offers platform controls when the desktop reports support", async ({
       page,
       baseURL,

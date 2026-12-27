@@ -6,6 +6,7 @@ import {
 } from '../../features/desktop/permissions';
 import {DesktopPermissionAction} from '../../features/desktop/DesktopPermissionAction';
 import FieldRow from '../../ui/FieldRow';
+import IconButton from '../../ui/IconButton';
 import Switch from '../../ui/Switch';
 
 export default function DesktopSettings() {
@@ -14,8 +15,9 @@ export default function DesktopSettings() {
   const [policy, setPolicy] = useState<Awaited<ReturnType<typeof readDesktopAccess>>>();
   const [system, setSystem] = useState<SystemAccess | 'error'>();
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<'desktopAccess.choiceError' | 'desktopAccess.settingsHelp' | 'permissions.error'>();
   const [policyFailed, setPolicyFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!native) return;
@@ -51,16 +53,22 @@ export default function DesktopSettings() {
       window.removeEventListener('focus', refresh);
       window.removeEventListener(desktopAccessChanged, refresh);
     };
-  }, [native]);
+  }, [native, attempt]);
+
+  function retry() {
+    setPolicyFailed(false);
+    setSystem(undefined);
+    setAttempt(value => value + 1);
+  }
 
   async function changeAccess(plugin: ApplicationScope, granted: boolean) {
     setSaving(true);
-    setFailed(false);
+    setError(undefined);
     try {
       const updated = await setDesktopConsent(granted, plugin);
       setPolicy(previous => previous && {...previous, ...updated});
-      if (updated.stopUnconfirmed) setFailed(true);
-    } catch { setFailed(true); }
+      if (updated.stopUnconfirmed) setError('permissions.error');
+    } catch { setError('desktopAccess.choiceError'); }
     finally { setSaving(false); }
   }
 
@@ -69,6 +77,12 @@ export default function DesktopSettings() {
   const disabled = !native || !policy?.available || saving;
   const unavailable = native && policy?.available === false;
   const showSystem = native && policy?.available;
+  const readError = policyFailed ? t('config.unavailable')
+    : system === 'error' ? t('desktopAccess.checkError') : null;
+  const retryRead = readError && <div className="desktop-config-status">
+    <span className="config-read-error" role="alert">{readError}</span>
+    <IconButton icon="retry" label={t('meeting.retry')} tip={t('meeting.retry')} onClick={retry}/>
+  </div>;
   return <div className="desktop-config">
     <div className={showSystem ? 'config-split config-split-stack' : undefined}>
       <div className="desktop-config-column" role="group" aria-label={t('desktopAccess.accessGroup')}>
@@ -78,19 +92,20 @@ export default function DesktopSettings() {
         <FieldRow label={browser} hint={t(native ? 'desktopAccess.browserHint' : 'config.nativeOnly')}>
           <Switch title={browser} on={policy?.browserGranted === true} disabled={disabled} onChange={on => void changeAccess('browser', on)}/>
         </FieldRow>
+        {policyFailed && retryRead}
+        {error && <p className="config-read-error" role="alert">{t(error)}</p>}
       </div>
       {showSystem && <div className="desktop-config-column" role="group" aria-label={t('desktopAccess.system')}>
-        {(['screen', 'input'] as const).map(kind => <FieldRow key={kind} label={t('desktopAccess.' + kind)}>
-          {!system || system === 'error'
-            ? <span className="config-value" role="status">{t(system === 'error' ? 'config.unavailable' : 'config.loading')}</span>
-            : <DesktopPermissionAction kind={kind} granted={isSystemPermissionGranted(system, kind)} onClick={() => {
-              setFailed(false);
-              authorizeSystemPermission(kind, () => setFailed(true));
-            }}/>}
-        </FieldRow>)}
+        {system === 'error' ? retryRead : !system
+          ? <span className="config-value" role="status">{t('config.loading')}</span>
+          : (['screen', 'input'] as const).map(kind => <FieldRow key={kind} label={t('desktopAccess.' + kind)}>
+              <DesktopPermissionAction kind={kind} granted={isSystemPermissionGranted(system, kind)} onClick={() => {
+                setError(undefined);
+                authorizeSystemPermission(kind, () => setError('desktopAccess.settingsHelp'));
+              }}/>
+            </FieldRow>)}
       </div>}
     </div>
     {unavailable && <p className="config-value" role="status">{t('activities.platformUnsupported')}</p>}
-    {(failed || policyFailed) && <p role="alert">{t('permissions.error')}</p>}
   </div>;
 }

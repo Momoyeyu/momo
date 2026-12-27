@@ -56,7 +56,7 @@ export const ja: Dict = {
     "nativeOnly": "デスクトップ版で設定してください。",
     "ready": "準備完了",
     "loading": "読み込み中…",
-    "unavailable": "状態を確認できません。再度お試しください。",
+    "unavailable": "読み込み失敗",
     "timeout": "接続がタイムアウトしました。URL を確認して再度お試しください。",
     "unreachable": "接続できません。接続先の URL とネットワークを確認してください。",
     "invalidResponse": "応答が無効です。モデルと接続先を確認してください。",

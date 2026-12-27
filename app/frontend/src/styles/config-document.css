@@ -172,7 +172,9 @@
 }
 .config-card .dialogue-switches {align-items: start;}
 .config-card .dialogue-switches .opt-row {grid-template-columns: minmax(0, 1fr) auto; gap: 8px;}
-.proactive-setting [role="alert"] {margin: 0; padding-bottom: 4px; color: var(--danger-text); font-size: 13px; line-height: 1.5;}
+.proactive-setting > [role="alert"] {margin: 0; padding-bottom: 4px; color: var(--danger-text); font-size: 13px; line-height: 1.5;}
+.config-read-error {color: var(--danger-text); font-size: 13px; line-height: 1.4; letter-spacing: normal;}
+.proactive-setting .opt-ctl:has(.config-read-error) {gap: 5px;}
 .language-pair {--select-width: 144px; gap: clamp(16px, 2.5cqw, 32px);}
 .config-card .language-pair .opt-row {grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 10px; min-height: 48px;}
 .language-pair .opt-ctl {justify-content: flex-end;}
