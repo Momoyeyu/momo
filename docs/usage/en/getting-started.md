@@ -50,6 +50,8 @@ Manage desktop and browser permissions under **App access**. On macOS, move momo
 
 With app control enabled, try “Show me where Show Grid is, without clicking” or “Turn on Show Grid.” If the app exposes one matching control, momo can briefly highlight it or check whether it is already on. If several windows or controls match, she can ask you to choose.
 
+On Mac, press Command-D while the desktop pet has focus during an approved visit to switch between voice and typing. Returning to typing opens the text field and keeps your draft.
+
 Select the eye icon beside momo to open **Window controls**. Slow down clicks and typing, or enable **Follow changes** on macOS 14.2 or later. During collaboration, momo can watch the approved foreground window in short bursts and send frames to your chosen vision model as needed. Returning to chat resets these choices.
 
 You can change your mind mid-task. Recover unsent instructions beside the text field. Select **Take over** or press Esc twice within a second in momo to end assistance. Detecting Esc while another app has focus requires macOS permission. Completed actions stay in effect. Check the target before sending, ordering or deleting, and finish the step yourself if prompted.
