@@ -55,9 +55,11 @@ it("updates the effective key in the same store notification and preserves an in
     const second = current();
     expect(second).not.toBe(first);
     select("first");
+    const fixed = current();
+    expect(fixed).not.toBe(first);
     update({ avatarId: "momo-k1" });
     update({ avatarId: "momo-k2" });
-    expect(observed).toEqual([first, second, first, first, first]);
+    expect(observed).toEqual([first, second, fixed, fixed, fixed]);
     select("custom");
     expect(getSettings().tts).toMatchObject(imported);
     expect(voiceSource(getSettings().tts)).toBe("custom:first.wav");

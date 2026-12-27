@@ -23,7 +23,7 @@ import {Microphone} from "./microphone";
 import {dwellMs, sentencePauseMs} from "./pacing";
 import {HistoryReplay} from "./replay";
 import {SpokenLines} from "./spokenLines";
-import {voiceKey} from "../lib/asr";
+import {subscribeReferenceChanged, voiceKey} from "../lib/asr";
 import {SpeechQueue} from "./speech";
 import {advanceSubtitle, appendSubtitle, revealFrame, seenText} from "./subtitles";
 import {consumeTurn, type TurnRequest} from "./turnStream";
@@ -66,6 +66,8 @@ interface Turn extends TurnRequest, DisplayedTurn {
   presentationToken: string | null;
   speech: SpeechQueue;
   audioUnavailable: boolean;
+  /** Once the voice changes, even a later undo cannot authorize the rest of this reply. */
+  voiceRetired: boolean;
   receipts: DisplayReceipts;
   clock: DisplayClock;
   retry?: ReturnType<typeof setTimeout>;
@@ -213,19 +215,25 @@ export class ChatEngine {
     this.applyVisibility();
     this.applyVolume();
     let voice = voiceKey(getSettings().tts);
-    this.unsubscribe = subscribe(() => {
-      const {tts, general} = getSettings();
-      const next = voiceKey(tts);
-      if (voice !== next) {
-        this.recordings.clear();
-        voice = next;
-        if (this.turn) this.stopSpeech(this.turn);
-        else void this.stopReplay();
+    const syncVoice = () => {
+      const next = voiceKey(getSettings().tts);
+      if (voice === next) return;
+      voice = next;
+      this.recordings.clear();
+      if (this.turn) {
+        this.turn.voiceRetired = true;
+        this.stopSpeech(this.turn);
       }
-      this.setMuted(general.voiceMuted === true);
+      void this.stopReplay();
+    };
+    const unwatchReference = subscribeReferenceChanged(syncVoice);
+    const unwatchSettings = subscribe(() => {
+      syncVoice();
+      this.setMuted(getSettings().general.voiceMuted === true);
       this.applyVolume();
       if (this.turn) this.wake(this.turn);
     });
+    this.unsubscribe = () => { unwatchReference(); unwatchSettings(); };
   }
 
   get status(): ChatStatus {
@@ -503,6 +511,7 @@ export class ChatEngine {
       speech: new SpeechQueue(this.player, () => this.wake(turn), report, this.recordings),
       clock: new DisplayClock(first => this.displayTick(turn, first)),
       audioUnavailable: false,
+      voiceRetired: false,
       resuming: false,
       llmDone: false,
       finished: false,
@@ -574,7 +583,7 @@ export class ChatEngine {
         if (index === 0 && turn.userMessage && event.text) turn.clock.firstPaint();
         else if (index === turn.disp.idx) turn.clock.schedule();
       }
-      if (!turn.silentGame && !turn.audioUnavailable && !this.voiceMuted) {
+      if (!turn.silentGame && !turn.voiceRetired && !turn.audioUnavailable && !this.voiceMuted) {
         turn.speech.enqueue(index, event.text, event.cues, turn.opening, event);
       }
     } else if (event.suppressed && typeof turn.screenGeneration === "object") {
