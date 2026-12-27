@@ -198,23 +198,26 @@ export default function TooltipLayer() {
     const position = () => positionTooltip(el, anchor, !!detail);
     position();
     if (!anchor.closest(".desktop-pet")) return;
-    // A pet rail can reflow after the drawer, the grant or the available
-    // tools change, even if the viewport itself hasn't resized.
-    // Observe the layout inputs. The callback changes the card's width,
-    // so observing the card itself can start a resize loop in WebKit.
-    const size = new ResizeObserver(position);
-    size.observe(anchor);
-    for (const node of document.querySelectorAll(".desktop-pet-controls, .pet-interrupt, [data-pet-interactive][role=dialog]")) {
-      size.observe(node);
-    }
+    // DesktopPetControls sizes the rail from the drawer in a resize callback.
+    // Read its committed placement instead of observing the keys it just
+    // resized, which would start another resize delivery in the same frame.
     const rail = document.querySelector(".desktop-pet-controls");
     const layout = new MutationObserver(position);
-    if (rail) layout.observe(rail, {childList:true, attributes:true, attributeFilter:["style", "data-stack", "data-columns"]});
+    if (rail) {
+      layout.observe(rail, {childList:true, attributes:true, attributeFilter:["style", "data-stack", "data-columns"]});
+      const keys = rail.querySelector(".tb-side");
+      if (keys) layout.observe(keys, {childList:true});
+    }
+    const panel = anchor.closest('[data-pet-interactive][role="dialog"]');
+    const size = panel && new ResizeObserver(position);
+    if (panel && size) size.observe(panel);
     window.addEventListener("resize", position);
+    document.fonts.addEventListener("loadingdone", position);
     return () => {
-      size.disconnect();
+      size?.disconnect();
       layout.disconnect();
       window.removeEventListener("resize", position);
+      document.fonts.removeEventListener("loadingdone", position);
     };
   }, [anchor, expanded, tip, detail]);
   return anchor?.isConnected && tip ? createPortal(
