@@ -16,13 +16,13 @@ Capitalization is handled locally. The optional correction step makes at most 12
 
 ## Connect a voice service
 
-Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key.
+Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key. Changing the protocol, host or port clears the old key for that engine. Enter the key for the new service.
 
 For [momo-tts](https://github.com/Momoyeyu/momo-tts), copy the address from the connection panel, including the final `/gpt` or `/index`. Keep the admin key private. If you already use a compatible service, keep its existing address.
 
 ## Choose a voice
 
-If your build includes voices, open **Settings → Sound** and play the sample beside the voice name. Samples play locally without a service URL. **Match portrait** uses the recommendation for the current portrait. Choose a name to keep the same voice across portraits. Browsing or changing portraits does not synthesize speech.
+If your build includes voices, open **Settings → Sound** and play the sample beside the voice name. Samples play locally without a service URL. **Match portrait** uses the recommendation for the current portrait. Choose a name to keep the same voice across portraits. Browsing or changing portraits does not synthesize speech. If you switch voices during a reply, the remaining lines appear as text. The new voice starts with the next reply.
 
 Your existing recording and transcript stay intact. Select **Custom reference clip** under **Settings → Models → Speech synthesis** to use them again. If a preset is missing, select another source. Builds without presets show the import controls directly.
 
