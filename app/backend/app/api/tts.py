@@ -4,18 +4,36 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
+from fastapi.routing import APIRoute
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..contracts.portraits import PortraitId
-from ..core import state
-from .state import parse_revision
-from ..services import tts, tts_sessions, voice_catalog
+from ..services import state, tts, tts_sessions, voice_catalog
 from ..services.prompt import conversation_lang
 from ..services.tts_text import SpeechTooLong
+from .state import parse_revision
 
-router = APIRouter()
+
+class VoiceRoute(APIRoute):
+    """Pin older clients before multipart/JSON parsing can suspend the request."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        if "POST" not in self.methods:
+            return handle
+
+        async def bound(request: Request):
+            if "if-match" not in request.headers:
+                headers = [*request.scope["headers"], (b"if-match", str(state.revision()).encode("ascii"))]
+                request = Request({**request.scope, "headers": headers}, request.receive)
+            return await handle(request)
+
+        return bound
+
+
+router = APIRouter(route_class=VoiceRoute)
 
 
 class SpeechIntent(BaseModel):

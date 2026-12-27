@@ -496,7 +496,8 @@ def test_native_view_can_read_audio_rate_and_interrupt_generation(monkeypatch, o
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
 
-    async def synthesize(*args):
+    async def synthesize(*args, expected_revision):
+        assert isinstance(expected_revision, int)
         async def chunks():
             yield b"\x01\x00" * 16
 

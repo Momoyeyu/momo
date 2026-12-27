@@ -113,11 +113,14 @@ def _restore(stream: BinaryIO):
 
 @router.post("/api/data/import")
 async def import_data(request: Request):
+    from ..services.tts_protocol import clear_connections
     from ..services.tts_sessions import sessions
     try:
         return await _upload(request, _restore)
     finally:
-        # Both a committed swap and a rollback must re-evaluate the reference.
+        # Drop the old profile's credentials, registration handles and script.
+        # The session manager drains the outgoing lease on its own connection.
+        clear_connections()
         sessions.wake()
 
 

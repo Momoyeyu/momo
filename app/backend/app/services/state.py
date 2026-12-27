@@ -8,6 +8,10 @@ from ..core import db, state as config
 from ..core.state import RevisionConflict
 
 
+def revision() -> int:
+    return config.revision()
+
+
 def read() -> dict[str, Any]:
     return config.get_state()
 

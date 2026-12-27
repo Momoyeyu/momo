@@ -180,3 +180,84 @@ def test_changed_digest_with_same_filename_is_not_accepted(recording):
     ref = tts.reference(tts._cfg())
     with pytest.raises(tts.TtsError, match="speech.reference_missing"):
         asyncio.run(ref.encoded())
+
+
+@pytest.mark.parametrize("mode", ["ref", "speech"])
+def test_legacy_streams_pin_the_initial_revision_before_body_parsing(recording, mode, monkeypatch):
+    fake_service(monkeypatch, lambda _: pytest.fail("Old speech must not reach the replacement provider"))
+
+    async def run():
+        if mode == "ref":
+            content_type = "multipart/form-data; boundary=fake"
+            data = (b'--fake\r\nContent-Disposition: form-data; name="file"; filename="old.wav"\r\n'
+                    b'Content-Type: audio/wav\r\n\r\nold-wave\r\n--fake--\r\n')
+        else:
+            content_type = "application/json"
+            data = b'{"input":"previous sentence","lang":"en"}'
+
+        async def chunks():
+            yield data[:-9]
+            tts.save_ref("replacement.wav", NEW)
+            edit(url="https://other.invalid")
+            yield data[-9:]
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+            res = await client.post("/api/tts/" + mode, headers={"content-type":content_type}, content=chunks())
+            assert res.status_code == 409
+            assert state.section("tts")["voice"] == "replacement.wav"
+            assert (tts.REF_DIR / "replacement.wav").read_bytes() == NEW
+            assert not (tts.REF_DIR / "old.wav").exists()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("engine", ["gpt-sovits", "index-tts"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_first_frame_from_a_retired_voice_cannot_start_playback(recording, monkeypatch, engine, legacy):
+    import io
+    import wave
+
+    edit(engine=engine)
+    def provider(req):
+        if req.url.path == "/v1/capabilities":
+            if legacy:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"protocol":"momo-tts/v1","engine":"index" if engine == "index-tts" else "gpt"})
+        if req.url.path == "/v1/references":
+            return httpx.Response(200, json={"reference_id":"one"})
+        if req.method == "DELETE":
+            return httpx.Response(204)
+        edit(voiceChoice="follow")
+        if not legacy:
+            return httpx.Response(200, headers={"content-type":"audio/pcm","x-sample-rate":"24000",
+                                                 "x-momo-protocol":"momo-tts/v1"}, content=b"ab" * 10)
+        data = io.BytesIO()
+        with wave.open(data, "wb") as stream:
+            stream.setparams((1,2,24000,0,"NONE","none"))
+            stream.writeframes(b"ab" * 10)
+        return httpx.Response(200, content=data.getvalue())
+
+    fake_service(monkeypatch,provider)
+    res = TestClient(app).post("/api/tts/speech",json={"input":"晚安。","expectedVoice":{**selection(),"engine":engine}})
+    assert res.status_code == 503
+    assert res.json() == {"detail":"speech.cancelled"}
+
+
+def test_import_drops_previous_profile_registrations_even_at_the_same_url(recording, monkeypatch):
+    from app.api import archive as transfer
+    from app.services.tts_protocol import Registration, connection
+
+    class Upload:
+        async def stream(self):
+            yield b"synthetic-backup"
+
+    async def run():
+        target = tts.provider(tts._cfg())
+        before = connection(target)
+        before.registration = Registration(("clip", OLD_SCRIPT), "private-id")
+        monkeypatch.setattr(transfer, "_restore", lambda _: None)
+        await transfer.import_data(Upload())
+        assert connection(target) is not before
+        assert connection(target).registration is None
+
+    asyncio.run(run())

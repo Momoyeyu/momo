@@ -206,7 +206,13 @@ async def synthesize(
     if ref is None:
         raise TtsError("未上传参考音频" if voice_catalog.choice(cfg) == "custom" else "speech.reference_missing")
     source = _stream(target, ref, text, spoken, language, intent, pronunciations)
-    rate = await anext(source)
+    try:
+        rate = await anext(source)
+        # Discovery and synthesis can both outlive a reference change.
+        ref.validate()
+    except BaseException:
+        await source.aclose()
+        raise
     return rate, source
 
 
