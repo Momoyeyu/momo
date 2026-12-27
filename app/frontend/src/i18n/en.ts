@@ -692,6 +692,7 @@ export const en: Dict = {
     test: "Test",
     probe: {running: "Testing", passed: "Test passed", failed: "Test failed", unavailable: "Enter the service URL and model first", latency: "Test passed · {ms} ms", http: "Test failed · {code}"},
     testNeedUrl: "Check the URL and required fields.",
+    testNeedModel: "Enter a model name.",
     testFail: "Test failed",
     extHint:
       "Connect an MCP server to let momo use its tools in chat.",

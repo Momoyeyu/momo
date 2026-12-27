@@ -8,11 +8,12 @@ export type ProbeState = 'idle' | 'running' | 'passed' | 'failed' | 'unavailable
 
 const icons = {running: 'progress', passed: 'check', failed: 'close', unavailable: 'warning'} as const;
 
-export default function ProbeButton({label, idleIcon, state, detail, onClick}: {
+export default function ProbeButton({label, idleIcon, state, detail, showFeedback, onClick}: {
   label: string;
   idleIcon: IconName;
   state: ProbeState;
   detail?: string;
+  showFeedback?: boolean;
   onClick: () => void;
 }) {
   const t = useT();
@@ -22,6 +23,7 @@ export default function ProbeButton({label, idleIcon, state, detail, onClick}: {
 
   return <>
     <Button className="icon-btn probe-btn tip tip-r" data-probe-state={state} data-tip={result || label}
+      data-tip-on-activate={showFeedback || undefined}
       aria-label={label} aria-describedby={result ? statusId : undefined}
       aria-disabled={blocked || undefined} aria-busy={state === 'running' || undefined}
       sound={false} onClick={event => {if (!blocked) onClick(); else event.preventDefault();}}>

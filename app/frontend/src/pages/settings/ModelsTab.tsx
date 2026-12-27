@@ -48,6 +48,8 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   const [draft, setDraft] = useState(saved.llm);
   const firstSetup = section === "llm" && intro.data?.phase === "setup";
   const settings = firstSetup ? {...saved, llm: draft} : saved;
+  // A probe without a model checks only the provider's model directory.
+  const missingModel = section === "llm" && !settings.llm.model.trim();
 
   const endpoint = {llm: settings.llm, tts: ttsEndpoint(settings.tts)};
   const indexTts = settings.tts.engine === "index-tts";
@@ -71,7 +73,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   }, [route, signature]);
 
   async function runProbe() {
-    if (request.current) return;
+    if (request.current || missingModel) return;
     const controller = new AbortController();
     request.current = controller;
     setProbe({signature, result: "running"});
@@ -154,8 +156,11 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     // 测试按钮直接变成警示图标（悬停有原因），信息密度交给图标。
     const badUrl = !disabled && urlError(sec, endpoint[sec].url);
     const missing = !disabled && required && !endpoint[sec].url.trim();
-    const warn = badUrl || missing;
+    const urlInvalid = badUrl || missing;
     const missingPreset = sec === "tts" && !customReference && !voiceSource(settings.tts);
+    const warning = missingPreset ? t("settings.voiceReselect")
+      : urlInvalid ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl")
+      : missingModel ? t("settings.testNeedModel") : undefined;
     return (
       <FieldRow
         label={sec === "llm" ? t("settings.apiUrl") : t("settings.svcUrl")}
@@ -164,9 +169,9 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
         <input
           aria-label={sec === "llm" ? t("settings.apiUrl") : t("settings.svcUrl")}
           aria-required={required}
-          aria-invalid={warn}
+          aria-invalid={urlInvalid}
           spellCheck={false}
-          className={warn ? "invalid" : undefined}
+          className={urlInvalid ? "invalid" : undefined}
           value={endpoint[sec].url}
           placeholder={disabled ? "—" : t(phKey)}
           disabled={disabled || (firstSetup && running)}
@@ -174,8 +179,9 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
         />
         <ProbeButton label={t(sec === "tts" ? "settings.audition" : "settings.test")}
           idleIcon={sec === "tts" ? "play" : "focus"}
-          state={warn || disabled || missingPreset ? "unavailable" : running ? "running" : result ? result.ok ? "passed" : "failed" : "idle"}
-          detail={missingPreset ? t("settings.voiceReselect") : warn ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl") : resultDetail()}
+          state={warning || disabled ? "unavailable" : running ? "running" : result ? result.ok ? "passed" : "failed" : "idle"}
+          showFeedback={sec === "llm" && (!!warning || !introRestricted())}
+          detail={warning ?? resultDetail()}
           onClick={() => void runProbe()}/>
       </FieldRow>
     );
@@ -227,9 +233,9 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   <FieldRow label={t("settings.model")} required>
     <input
       aria-label={t("settings.model")} aria-required spellCheck={false}
-      className={
-        settings.llm.model.trim() ? undefined : "invalid"
-      }
+      className={missingModel ? "invalid" : undefined}
+      aria-invalid={missingModel}
+      aria-description={missingModel ? t("settings.testNeedModel") : undefined}
       disabled={firstSetup && running}
       value={settings.llm.model}
       placeholder={t("settings.llmModelPh")}

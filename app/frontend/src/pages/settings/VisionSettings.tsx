@@ -69,7 +69,7 @@ export default function VisionSettings() {
         const settings = getState().settings;
         if (fingerprint(settings.llm) === signature) update({settings: {...settings, llm: {...settings.llm, vision}}});
       }}/>
-      <ProbeButton idleIcon="focus" label={verifyLabel}
+      <ProbeButton idleIcon="focus" label={verifyLabel} showFeedback
         state={!configured ? 'unavailable' : current.running ? 'running'
           : (current.attempted ?? current.verified) ? 'passed' : current.attempted === false ? 'failed' : 'idle'}
         detail={status} onClick={() => void verify()}/>

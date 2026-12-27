@@ -8,7 +8,10 @@ const languages = {zh, en, ja};
 type Language = keyof typeof languages;
 
 async function openSettings(page: Page, lang: Language) {
-  const state = {settings:{general:{lang, musicMuted:false, musicVolume:20, voiceMuted:true, sfxMuted:true, asrCorrection:false}}};
+  const state = {settings:{
+    general:{lang, musicMuted:false, musicVolume:20, voiceMuted:true, sfxMuted:true, asrCorrection:false},
+    llm:{url:'https://fixture.test', key:'', model:'fixture'},
+  }};
   await page.route('**/api/state', route => route.fulfill({json:state, headers:{'x-momo-settings-revision':'0'}}));
   await page.route('**/api/intro', route => route.fulfill({
     json:{phase:'completed',configurationValid:true,languageConfirmed:true},
@@ -155,6 +158,43 @@ for (const lang of ['zh','en','ja'] as const) {
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await expect(entry).toBeFocused();
+    });
+
+    test('empty names stay local and a touch test reports the result without hover', async ({page}) => {
+      const tested: string[] = [];
+      await page.route('**/api/probe/llm', route => {
+        tested.push(route.request().postDataJSON().model);
+        return route.fulfill({json: {ok:false, detail:'HTTP 503'}});
+      });
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-models]').click();
+      await page.locator('[data-model=LLM]').click();
+      const settings = page.locator('[data-intro=llm]');
+      const name = settings.getByRole('textbox', {name:copy.settings.model, exact:true});
+      const url = settings.getByRole('textbox', {name:copy.settings.apiUrl, exact:true});
+      const probe = settings.getByRole('button', {name:copy.settings.test, exact:true});
+      const message = page.getByRole('tooltip');
+      for (const blank of ['', '  ']) {
+        await name.fill(blank);
+        await expect(name).toHaveAttribute('aria-invalid', 'true');
+        await expect(url).toHaveAttribute('aria-invalid', 'false');
+        await expect(probe).toBeDisabled();
+        await expect(probe).toHaveAccessibleDescription(copy.settings.testNeedModel);
+        await probe.press('Enter');
+        await expect(message).toHaveText(copy.settings.testNeedModel);
+        await page.keyboard.press('Escape');
+        await expect(message).toHaveCount(0);
+        await expect(settings).toBeVisible();
+      }
+      expect(tested).toEqual([]);
+      await name.fill('synthetic-model');
+      await expect(probe).toBeEnabled();
+      await probe.tap();
+      await expect(message).toContainText('HTTP 503');
+      expect(tested).toEqual(['synthetic-model']);
+      await name.fill('different-model');
+      await expect(message).toHaveCount(0);
+      await expect(probe).toHaveAttribute('data-probe-state','idle');
     });
   });
 }

@@ -693,6 +693,7 @@ export const zh = {
     test: "测试",
     probe: {running: "测试中", passed: "测试通过", failed: "测试失败", unavailable: "请先填写地址和模型", latency: "测试通过 · {ms} ms", http: "测试失败 · {code}"},
     testNeedUrl: "请检查地址和必填项。",
+    testNeedModel: "请填写模型名称。",
     testFail: "测试失败",
     extHint:
       "连接 MCP 服务后，momo 可以在对话中使用它的工具。",

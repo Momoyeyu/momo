@@ -5,6 +5,7 @@ import { t } from "../i18n";
 import "../styles/controls.css";
 
 const hintSelector = "button.hint[data-tip]";
+const feedbackSelector = "[data-tip-on-activate]";
 const trigger = (target: EventTarget | null) => target instanceof Element
   ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
 
@@ -117,6 +118,11 @@ export default function TooltipLayer() {
     const click = (event: MouseEvent) => {
       if (inBubble(event.target)) return;
       const next = trigger(event.target);
+      // An activated probe updates its text in place, even without a new hover.
+      if (next?.matches(feedbackSelector)) {
+        show(next);
+        return;
+      }
       if (!next?.matches(hintSelector) || pinned.current === next) {
         hide();
         return;
@@ -141,7 +147,7 @@ export default function TooltipLayer() {
       }
       if (event.key !== "Escape") return;
       // Dismiss the innermost explanation without also closing its dialog.
-      if (card.id === id || inBubble(event.target)) event.preventDefault();
+      if (card.id === id || source.matches(feedbackSelector) || inBubble(event.target)) event.preventDefault();
       if (inBubble(event.target)) source.focus({preventScroll:true});
       hide();
     };

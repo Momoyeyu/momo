@@ -692,6 +692,7 @@ export const ja: Dict = {
     test: "テスト",
     probe: {running: "テスト中", passed: "テスト成功", failed: "テスト失敗", unavailable: "先に URL とモデルを入力してください", latency: "テスト成功 · {ms} ms", http: "テスト失敗 · {code}"},
     testNeedUrl: "URL と必須項目を確認してください。",
+    testNeedModel: "モデル名を入力してください。",
     testFail: "テスト失敗",
     extHint:
       "MCP サーバーに接続すると、momo が会話中にそのツールを使えます。",
