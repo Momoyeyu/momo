@@ -142,7 +142,11 @@ for (const code of ['zh', 'en', 'ja']) {
       await page.setViewportSize({width:320,height})
       await expect.poll(() => voice.locator('.chapter-stage').evaluate(el =>
         getComputedStyle(el).position)).toBe(height === 755 ? 'sticky' : 'relative')
-      await note.scrollIntoViewIfNeeded()
+      // A short screen returns to normal flow. Center the text there rather
+      // than leaving the last line on a fractional viewport boundary.
+      if (height === 740) {
+        await note.evaluate(el => el.scrollIntoView({block:'center', behavior:'instant'}))
+      }
       await expect(note).toBeInViewport({ratio:1})
       expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
