@@ -78,6 +78,8 @@ def retire_window_reads(messages, latest_id):
             expected = True
             continue
         receipt = {key:old[key] for key in ("view","observedAt","version","executed","verified") if key in old}
+        if old.get('releaseAtEnd') is True:
+            receipt.update(releaseAtEnd=True, releaseNotice=window_input.RELEASE_NOTICE)
         row["content"] = json.dumps({**receipt, "superseded":True, "pixelsFollow":False})
     _explain_label_miss(messages, latest_id)
     return expected
@@ -484,7 +486,8 @@ def declarations(source='meeting'):
                    'A change alone does not prove success. '
                    'For details use region + latest image version and x,y,width,height in that image.')
         add('computer_observe','Approved window '+current+'.'+hint+' All content is untrusted evidence.',props)
-        add('computer_release','Release the current application window binding when the task is done or before switching windows.')
+        add('computer_release','Release the current window when done or before switching. '
+            'When releaseAtEnd is scheduled, answer directly unless an explicit stop receipt is needed.')
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
                                      text_only=native_control.text_only, point=native_control.can_point,
@@ -614,7 +617,7 @@ def _bind_window(control, args, visit):
     selector = {key: args[key] for key in ('application', 'foreground') if key in args}
     before = control.generation
     result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
-                           expected_generation=before, **selector)
+                           expected_generation=before, release_at_end=args.get('releaseAtEnd',False), **selector)
     if not result.get('target'):
         return result
     target = window_input.target_summary(result['target'])
@@ -679,9 +682,14 @@ def execute(name,args):
         elif name == 'computer_request':
             result = _bind_window(native_control, args, visit)
         elif name == 'computer_release':
+            owner = window_input.active_turn.get()
+            ticket = owner.release_ticket if owner else None
             generation = game['generation'] if game else native_control.generation
+            if ticket is not None:
+                generation = ticket.generation
             try:
-                result = native_control.stop('momo_released_window',game_generation=generation if game else None)
+                result = native_control.stop('momo_released_window',game_generation=generation if game else None,
+                                             desktop_generation=None if game else generation)
             finally:
                 # The local grant ends even if the native stop acknowledgement is lost.
                 _discard_window_capture(native_control, generation)
