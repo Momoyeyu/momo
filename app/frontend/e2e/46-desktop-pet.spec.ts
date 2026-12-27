@@ -264,6 +264,8 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
    await handoff.click({trial:true,timeout:3000});
   }
   await expect(through).toHaveAttribute('aria-pressed','false');
+  await card.locator('.tooltip-help').click();
+  await expect(card.locator('.tooltip-detail')).toHaveCount(0);
   await handoff.hover();
   const shortcut = page.getByRole('tooltip',{name:'Esc × 2'});
   await expect(shortcut).toBeVisible();

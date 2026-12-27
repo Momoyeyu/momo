@@ -63,7 +63,8 @@ export function positionTooltip(el: HTMLElement, anchor: HTMLElement, interactiv
   const field = anchor.matches("button.hint, [data-tip-on-activate]");
   const preferred = panel ?? (field && row ? row : a);
   const hasSpace = preferred.top - bounds.top >= height + 16 || bounds.bottom - preferred.bottom >= height + 16;
-  const gap = hasSpace ? preferred : a;
+  const gap = panel && row && preferred.top < height + margin * 2
+    ? row : hasSpace ? preferred : a;
   const above = gap.top - height - margin, below = gap.bottom + margin;
   const preferBelow = anchor.classList.contains("tip-b");
   const top = preferBelow

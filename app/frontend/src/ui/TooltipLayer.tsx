@@ -154,7 +154,12 @@ export default function TooltipLayer() {
       hide();
     };
     const scroll = (event: Event) => {
-      if (bubble.current && !inBubble(event.target)) hide();
+      if (!bubble.current || inBubble(event.target)) return;
+      const source = active.current;
+      // Reflowing the chat transcript can scroll it while the pet shrinks.
+      // That scroll never moved the rail or its detached controls.
+      if (source?.closest(".desktop-pet") && event.target instanceof Element && !event.target.contains(source)) return;
+      hide();
     };
     document.addEventListener("mouseover", over);
     document.addEventListener("mouseout", out);
@@ -216,7 +221,12 @@ export default function TooltipLayer() {
       role={detail ? "dialog" : "tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
       <span>{tip}</span>
       {detail && <UiButton variant="bare" type="button" className="tooltip-help" aria-expanded={expanded}
-        aria-label={t("common.detailsName", {name:tip})} onClick={() => setExpanded(value => !value)}>?</UiButton>}
+        aria-label={t("common.detailsName", {name:tip})} onClick={() => {
+          // Expanding may move this card away from the pointer. Keep its
+          // owner until dismissal instead of hovering a key underneath.
+          pinned.current = expanded ? null : anchor;
+          setExpanded(!expanded);
+        }}>?</UiButton>}
       {expanded && detail && <p className="tooltip-detail">{detail}</p>}
     </div>, document.body,
   ) : null;
