@@ -18,6 +18,20 @@ CONTROL_RECEIPTS = (*NAMED_FIELDS, 'guide')
 GUIDE_SHAPES = ('circle', 'arrow', 'box')
 READBACK = ('status', 'changes')
 
+# Only a typed, local helper refusal can trigger a handoff. Never interpolate
+# a web page label, payee, editor contents or a model-authored instruction.
+PLAYER_REVIEWS = {
+    'REVIEW_SEND': 'sending or publishing',
+    'REVIEW_DELETE': 'deleting an item',
+    'REVIEW_PAYMENT': 'a payment or order',
+}
+
+
+def review_notice(code):
+    return (f'Stopped before {PLAYER_REVIEWS[code]}. This final input was not sent. '
+            'Ask the player to review and complete it directly in the application. '
+            'Do not claim completion or try a different action.')
+
 
 def request_declaration(add, scope, *, images):
     first = ('Use view=overview for the first image, status for focus without pixels.'
@@ -315,6 +329,10 @@ class TurnGuard:
         return True
 
     def record(self, name, args, receipt):
+        if (name == 'computer_action' and receipt.get('ok') is False and receipt.get('executed') is False
+                and isinstance(receipt.get('code'), str) and receipt['code'] in PLAYER_REVIEWS):
+            self.finish = review_notice(receipt['code'])
+            return
         if name == 'computer_action' and args.get('action') == 'type' and receipt.get('ok') is False:
             # An editor may take focus or ignore one chunk after a prefix was
             # already posted. Neither replay nor appending a guessed suffix is safe.

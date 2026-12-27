@@ -1127,6 +1127,11 @@ if writingControl {
  }
  let receipt=applyControl(operation,token:token,read:currentControl,press:{
   guard let item=reference, CFEqual(controls.window,namedControls().window) else {return false}
+  if action=="press" {
+   if let review=ActionReview(pid:pid_t(pid),window:controls.window).activation(item) { fail(review.rawValue) }
+   guard let current=controls.readback(item,path:route,available:{inputLease.open()}),
+         current.enabled, current.token==token else { return false }
+  }
   // AppKit may run the press animation synchronously. A timeout can arrive
   // even after the target has changed. Never issue a second AXPress.
   _ = AXUIElementSetMessagingTimeout(item,0.6)
@@ -1161,7 +1166,7 @@ if action=="focus" {
  output(["ok":true]);exit(0)
 }
 func check() { let now=target(true);if now != initial { fail("TARGET_MOVED") } }
-func checkKeyboard() {
+func checkKeyboard(key: String? = nil) {
  guard target(false)==initial, let row=selectedWindow(id,pid), rect(row)==initial,
        NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid) else {fail("TARGET_NOT_FOREGROUND")}
  // A field can be busy applying a text chunk. Wait for the read only.
@@ -1169,6 +1174,13 @@ func checkKeyboard() {
  let (window,reason)=focusedWindow(row,initial,timeout:0.18)
  guard let window else {fail(reason)}
  checkInput(in:window)
+ if let key, ["enter","delete","backspace"].contains(key) {
+  if let review=ActionReview(pid:pid_t(pid),window:window).key(key) { fail(review.rawValue) }
+  // The AX probe must never make a changed focus or a takeover acceptable.
+  guard let fresh=selectedWindow(id,pid), rect(fresh)==initial,
+        let current=focusedWindow(fresh,initial).0, CFEqual(current,window) else { fail("FOCUS_CHANGED") }
+  checkInput(in:current)
+ }
 }
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
 func visibleHit(_ point: CGPoint, in approved: AXUIElement? = nil) -> AXUIElement? {
@@ -1191,9 +1203,14 @@ func visibleHit(_ point: CGPoint, in approved: AXUIElement? = nil) -> AXUIElemen
  return hit
 }
 
-func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil) {
+func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil, activate: Bool = false) {
  if approved == nil { check() }
- guard visibleHit(point,in:approved) != nil else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+ guard let hit=visibleHit(point,in:approved) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+ if activate {
+  guard let row=selectedWindow(id,pid), let window=focusedWindow(row,initial).0 else { fail("FOCUS_CHANGED") }
+  if let review=ActionReview(pid:pid_t(pid),window:window).activation(hit) { fail(review.rawValue) }
+  guard let current=visibleHit(point,in:window), CFEqual(current,hit) else { fail("FOCUS_CHANGED") }
+ }
 }
 func showPixelGuide(_ image: CGImage) -> Never {
     guard let guide = PixelGuide(input, window: initial),
@@ -1235,6 +1252,12 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
           let app = NSRunningApplication(processIdentifier:pid_t(pid)),
           let row = selectedWindow(id,pid), let window = focusedWindow(row,initial).0,
           let first = visibleHit(p,in:window) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+    let review = ActionReview(pid:pid_t(pid), window:window)
+    let dropPoint = gesture.destination.map { CGPoint(x:initial.minX+$0.x, y:initial.minY+$0.y) }
+    if let destination = dropPoint {
+        guard let drop = visibleHit(destination,in:window) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+        if let reason = review.activation(drop) { fail(reason.rawValue) }
+    }
     // These checks return a reason instead of exiting the process. Once a
     // drag has started, runPointer must post its prepared release on any exit.
     let driver = WindowPointerDriver(app:app, window:id, origin:initial.origin, validate:{ point in
@@ -1245,6 +1268,8 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
               let hit = visibleHit(point,in:window),
               gesture.kind != .doubleClick || CFEqual(hit,first),
               let current = request.desktopProof(initial) else { return "FOCUS_CHANGED" }
+        if gesture.kind == .doubleClick || point == dropPoint,
+           let reason = review.activation(hit) { return reason.rawValue }
         if let reason = current.failure(inputProof,keyboard:false) { return reason }
         guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return "REVOKED" }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) else { return "FOCUS_CHANGED" }
@@ -1285,7 +1310,7 @@ func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
         else { fail("EVENT_FAILED") }
         down.setIntegerValueField(.mouseEventClickState, value: 1)
         up.setIntegerValueField(.mouseEventClickState, value: 1)
-        checkVisible(p)
+        checkVisible(p,activate:true)
         checkInput()
         down.post(tap: .cghidEventTap)
         usleep(useconds_t(actionSpeed.clickDelay*1_000_000))
@@ -1350,7 +1375,7 @@ else if action=="key" {
  guard let key=input["key"] as? String else {fail("INVALID_TEXT")}
  let keys:[String:CGKeyCode]=["enter":36,"tab":48,"escape":53,"backspace":51,"delete":117,"left":123,"right":124,"up":126,"down":125,"home":115,"end":119,"pageUp":116,"pageDown":121,"address":37,"back":33,"forward":30,"reload":15]
  guard let code=keys[key] else {fail("INVALID_TEXT")}
- checkKeyboard()
+ checkKeyboard(key:key)
  for pressed in [true,false] {
   guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:pressed) else {fail("EVENT_FAILED")}
   if ["address","back","forward","reload"].contains(key) {event.flags = .maskCommand}

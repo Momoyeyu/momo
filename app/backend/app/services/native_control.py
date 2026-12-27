@@ -176,7 +176,7 @@ class NativeControl:
         self.stop('desktop-mode', desktop_generation=generation)
 
     def handed_back(self, run_id=None):
-        """A physical takeover suspends desktop tools until the next player turn."""
+        """Physical takeover or a final-step review retires this turn's tools."""
         rid = run_id or current_run.get()
         with self.lock:
             return bool(rid and self.handoff_run == rid)
@@ -676,6 +676,19 @@ class NativeControl:
             if game and not reading and result.get('executed') is not True:
                 raise ValueError('Game input interrupted')
         except Exception as error:
+            if not game and method == 'native.action' and str(error) in window_input.PLAYER_REVIEWS:
+                # A review is a terminal refusal, not an input attempt. A
+                # future interaction must start from a fresh binding and image.
+                with self.lock:
+                    if generation == self.generation:
+                        self.last_input = None
+                        self.handoff_run = current_run.get()
+                try:
+                    self.stop('player-review', desktop_generation=generation)
+                except Exception:
+                    # A failed stop latches stop_unconfirmed. Preserve the
+                    # reason for the refusal and never replay this action.
+                    pass
             if not game and str(error) in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
                 try:
                     self.interrupt_desktop(current_run.get())
