@@ -241,8 +241,7 @@ def observation_budget():
 
 def discard_observation():
     """Retire only this run's captured pixels; recapture requires a new grant check."""
-    with _lock:
-        _pending.pop(current_run.get(),None)
+    observation.discard(current_run.get())
 
 
 def _discard_window_capture(control, generation):

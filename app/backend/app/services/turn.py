@@ -11,6 +11,7 @@ from ..core.state import load as load_state
 from ..models import ChatMessage, ErrorEvent, State, TurnEvent
 from ..contracts.portraits import on_stage
 from . import checkpoint, intro, llm, memory, onboarding, pi_transport, prompt_projection, stage_activity, vision
+from . import observation as observations
 from .capability import TOOLS, builtin_names, run_call
 from .reply_presentation import ReplyPresenter
 from .run_context import CoordinationError, current_run
@@ -51,6 +52,7 @@ def run_turn(
         image_note=image_note, speech=speech, observation=observation, validate_event=validate_event, stage_proof=stage_proof,
     )
     sticker_previews = {}
+    frame_owner = current_run.get() if source == "meeting" and audience == "owner" else None
     try:
         while True:
             with checkpoint.audience_scope(audience, exclude_run=retry_of), memory.audience_scope(audience), vision.sticker_preview_scope(sticker_previews):
@@ -60,6 +62,10 @@ def run_turn(
                     return
             yield event
     finally:
+        # A cancelled handshake or a failed budget check can leave a frame
+        # unconsumed. Drop this turn's pixels even on early return or close.
+        if frame_owner and (run_id is None or run_id == frame_owner):
+            observations.discard(frame_owner)
         with checkpoint.audience_scope(audience, exclude_run=retry_of), memory.audience_scope(audience):
             iterator.close()
 

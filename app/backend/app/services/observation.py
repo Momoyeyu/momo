@@ -14,6 +14,12 @@ _pending = {}
 _lock = threading.RLock()
 
 
+def discard(run_id):
+    """A suspended turn may be closed from a different request context."""
+    with _lock:
+        _pending.pop(run_id, None)
+
+
 def require_local(runtime, *, allow_focus=False):
     # interrupt_hold reserves attention for this local run; it only blocks phone work.
     rid = current_run.get()

@@ -8,6 +8,29 @@ from app.services import checkpoint, turn
 from app.services.computer import Computer
 
 
+def test_closing_a_suspended_turn_retires_its_own_frame_in_another_context(monkeypatch):
+    from app.services import observation
+    from app.services.run_context import current_run
+
+    def suspended(*args, **kwargs):
+        yield {'t': 'error', 'message': 'frame revoked'}
+
+    monkeypatch.setattr(turn, '_run_turn', suspended)
+    expires = time.monotonic() + 15
+    for key in ('cancelled-frame', 'other-frame'):
+        monkeypatch.setitem(observation._pending, key, (expires, b'fixture', 1, 1, None, object()))
+    token = current_run.set('cancelled-frame')
+    try:
+        pending = turn.run_turn('', run_id='cancelled-frame')
+        assert next(pending)['t'] == 'error'
+        current_run.set('other-frame')
+        pending.close()
+        assert 'cancelled-frame' not in observation._pending
+        assert 'other-frame' in observation._pending
+    finally:
+        current_run.reset(token)
+
+
 def test_reaction_uses_shared_sentence_ack_and_no_player_message(monkeypatch):
     seen = []
     def provider(_cfg, messages, tools=None, **kwargs):
