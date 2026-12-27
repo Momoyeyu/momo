@@ -305,7 +305,7 @@ test("shrinking a result page keeps real bytes and a cursor into the original re
   assert.throws(()=>m.readResult(id),/Unknown tool result/);
 });
 
-test("turn-only quotes remain pageable without leaking into summaries, page edits or a reopened journal", t=>{
+test("turn-only quotes remain pageable without leaking into summaries, page edits or a reopened journal", async t=>{
   const {open,db}=setup(t), m=open();
   const plain = '{"momoRunLocal":true,"content":"user literal"}';
   m.appendMessage({role:"user",content:plain});
@@ -324,9 +324,22 @@ test("turn-only quotes remain pageable without leaking into summaries, page edit
   const live=m.buildSessionContext().messages;
   assert(live.at(-1).content[0].text.includes("private attachment"));
   assert.equal(m.readResult(original,2000).text, secret.slice(2000));
-  const sensitive = /private attachment|private input|private-card|forwardElementId|forwardPath/;
+  const sensitive = /private attachment|private input|private-card|forwardElementId|forwardPath|observedForwards/;
   assert.match(JSON.stringify(live),/private-card/);
-  for (const rows of [durableValue(live),open().buildSessionContext().messages]) {
+  m.appendMessage(call("history"));
+  m.appendMessage({...result("history",0), toolName:"history_read", momoRunLocal:true,
+    content:[{type:"text",text:JSON.stringify({observedForwards:[{forwardElementId:"private-card"}]})}]});
+  m.appendMessage(call("finish"));
+  m.appendMessage(result("finish",60));
+  const batches = [];
+  const compaction = new ActiveCompaction({manager:m,store:m.store,windowTokens:4096,reserveTokens:512,
+    requestBudgetGuard:true, summarize:async rows => {batches.push(rows); return "Opened a scoped record.";}});
+  t.after(()=>compaction.close());
+  await compaction.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(batches.length,1);
+  assert.equal(batches[0].at(-1).toolCallId,"history");
+  for (const rows of [durableValue(live),open().buildSessionContext().messages,batches[0]]) {
     assert.equal(rows[0].content,plain);
     assert.doesNotMatch(JSON.stringify(rows),sensitive);
     assert.deepEqual(rows[2].content,[{type:"toolCall",name:"qq_read",id:"original",arguments:{}}]);
