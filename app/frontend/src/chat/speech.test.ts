@@ -458,3 +458,38 @@ it.each([
   expect(vi.mocked(probeTts).mock.calls[0][1]?.aborted).toBe(true);
   finish();
 });
+
+it("retires a silent caption without a grace wait or a clip and plays the next sentence once", async () => {
+  const recordings = new SpokenLines();
+  const silent = {runId: "turn", eventId: "marks"};
+  const next = {runId: "turn", eventId: "reply"};
+  const title = "小夏——明天 08:05 见。";
+  const queue = new SpeechQueue(output, changed, error, recordings);
+  const finishSilent = holdNextStream();
+  const finishNext = holdNextStream();
+  queue.enqueue(0, "……", [], false, silent);
+  queue.enqueue(1, title, [], false, next);
+  expect(speech).toHaveBeenCalledOnce();
+
+  finishSilent();
+  await Promise.resolve();
+  expect(speech.mock.calls.map(([text]) => text)).toEqual(["……", title]);
+  expect(queue.state(0)).toBe("silent");
+  expect(recordings.find(silent, "……", "zh")).toBeUndefined();
+
+  const audio = speech.mock.calls[1][1];
+  audio.onSampleRate?.(24000);
+  audio.onChunk(Uint8Array.of(1, 0));
+  finishNext();
+  await Promise.resolve();
+  expect(output.sampleRate).not.toHaveBeenCalled();
+  expect(output.push).not.toHaveBeenCalled();
+
+  queue.advance(1);
+  expect(queue.state(0)).toBe("drained");
+  expect(output.sampleRate).toHaveBeenCalledWith(24000);
+  expect(output.push).toHaveBeenCalledOnce();
+  expect(recordings.find(next, title, "zh")?.pcm).toEqual(Uint8Array.of(1, 0));
+  expect(recordings.find(next, "小夏，明天 8点零5分 见。", "zh")).toBeUndefined();
+  expect(error).not.toHaveBeenCalled();
+});
