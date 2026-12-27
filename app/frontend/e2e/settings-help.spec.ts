@@ -191,6 +191,10 @@ for (const lang of ['zh','en','ja'] as const) {
       await expect(probe).toBeEnabled();
       await probe.tap();
       await expect(message).toContainText('HTTP 503');
+      // A synthesized mouseout after a tap must not hide a delayed response.
+      await page.mouse.move(0, 0);
+      await page.waitForTimeout(400);
+      await expect(message).toContainText('HTTP 503');
       expect(tested).toEqual(['synthetic-model']);
       await name.fill('different-model');
       await expect(message).toHaveCount(0);

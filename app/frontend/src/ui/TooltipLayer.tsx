@@ -110,7 +110,7 @@ export default function TooltipLayer() {
     const outside = (event: PointerEvent) => {
       if (inBubble(event.target)) {
         // A tap on the text must not blur the anchor or operate a covered slider.
-        if (active.current?.matches(hintSelector)) event.preventDefault();
+        if (!active.current?.dataset.tipDetail) event.preventDefault();
         return;
       }
       if (pinned.current && trigger(event.target) !== pinned.current) hide();
@@ -120,6 +120,7 @@ export default function TooltipLayer() {
       const next = trigger(event.target);
       // An activated probe updates its text in place, even without a new hover.
       if (next?.matches(feedbackSelector)) {
+        pinned.current = next;
         show(next);
         return;
       }
@@ -192,7 +193,7 @@ export default function TooltipLayer() {
     const b = el.getBoundingClientRect();
     // Prefer leaving the entire setting accessible, including the taller
     // switch or slider alongside its label. Fall back to the icon on short screens.
-    const row = anchor.matches(hintSelector) && anchor.closest(".opt-row");
+    const row = anchor.matches(hintSelector + "," + feedbackSelector) && anchor.closest(".opt-row");
     const rect = row ? row.getBoundingClientRect() : a;
     const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
     const gap = fitsRow ? rect : a;
@@ -211,7 +212,7 @@ export default function TooltipLayer() {
     el.style.visibility = "visible";
   }, [anchor, expanded, tip, detail]);
   return anchor?.isConnected && tip ? createPortal(
-    <div id={anchor.matches(hintSelector) ? id : undefined} key={tip} ref={bubble}
+    <div id={anchor.matches(hintSelector) ? id : undefined} data-feedback={anchor.matches(feedbackSelector) || undefined} ref={bubble}
       role={detail ? "dialog" : "tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
       <span>{tip}</span>
       {detail && <UiButton variant="bare" type="button" className="tooltip-help" aria-expanded={expanded}

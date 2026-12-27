@@ -445,7 +445,7 @@ button.hint:active {transform: none;}
   padding: 4px 12px;
 }
 
-.tooltip-bubble[id], .tooltip-bubble:has(.tooltip-help) {pointer-events:auto;}
+.tooltip-bubble:is([id], [data-feedback], :has(.tooltip-help)) {pointer-events:auto;}
 /* Invisible hit area bridges the 8/12px visual gap; no need to rush the cursor. */
 .tooltip-bubble:has(.tooltip-help)::before{content:"";position:absolute}
 .tooltip-bubble[data-side="left"]:has(.tooltip-help)::before{left:100%;top:0;width:14px;height:100%}
