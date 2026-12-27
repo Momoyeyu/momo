@@ -148,6 +148,7 @@ export class ChatEngine {
   private unwatchPhone?: () => void;
   private advancing = false;
   private session = 0;
+  private stoppedMicLease?: string;
   private disposed = false;
   private openingScheduled = false;
   private voiceMuted = getSettings().general.voiceMuted === true;
@@ -210,10 +211,14 @@ export class ChatEngine {
     withStage(stage => stage.setScene("listening", false));
   }
 
-  async startListening() { if (!this.disposed) await this.microphone.start(); }
+  async startListening() {
+    this.stoppedMicLease = undefined;
+    if (!this.disposed) await this.microphone.start();
+  }
   stopListening() { this.microphone.stop(); }
   suspendMic() { this.microphone.suspend(); }
   resumeMic() {
+    if (this.stoppedMicLease && this.stoppedMicLease === meetingIdentity()?.leaseId) return;
     if (!this.disposed) this.microphone.resume(!!getSettings().general.microphoneEnabled);
   }
 
@@ -331,15 +336,17 @@ export class ChatEngine {
     const current = () => session === this.session && this.canStart(input) &&
       (speechRevision === undefined || (speechRevision === this.speechRevision &&
         lease === meetingIdentity()?.leaseId && !this.paused));
+    const discard = () => { if (input.kind === "message") input.imageResult?.(false); };
     // Never submit a new request ahead of the previous turn's interrupt receipt.
     this.sendQueue = this.sendQueue.then(async () => {
-      if (!current()) return;
+      if (!current()) return discard();
       await this.stopReplay();
-      if (!current()) return;
+      if (!current()) return discard();
       if (this.turn) await this.interruptNow(true);
       if (current()) this.begin(input);
+      else discard();
     }).catch(reason => {
-      if (input.kind === "message") input.imageResult?.(false);
+      discard();
       this.events.onError(toError(reason));
     });
   }
@@ -558,6 +565,15 @@ export class ChatEngine {
   interrupt() {
     this.clearFollowUps();
     this.interruptCurrent();
+  }
+
+  /** Emergency stop also retires unsent work and pending microphone starts.
+   * Keep the meeting, visible draft and saved microphone preference intact. */
+  handBackDesktop() {
+    this.session++;
+    this.stoppedMicLease = meetingIdentity()?.leaseId;
+    this.stopListening();
+    this.interrupt();
   }
 
   private interruptCurrent() {

@@ -1,4 +1,5 @@
 import { command } from "../../../contracts/commands";
+import type { DesktopHandoff } from "../../../contracts/runtime";
 import { readAccessPolicy } from "./desktopPermissionGate";
 import { apiFetch, jsonBody } from "./http";
 import { meetingIdentity, meetingSnapshot } from "./meetingClient";
@@ -17,6 +18,24 @@ let pending: Promise<void> | undefined;
 // An unacknowledged grant may already be active. Only the newest confirmed
 // denial can retire the need for a final revocation on pagehide or lease loss.
 let possiblyObserving: Owner | undefined;
+let visit: DesktopHandoff | undefined;
+const listeners = new Set<() => void>();
+
+export const currentDesktopVisit = () => visit;
+export function subscribeDesktopVisit(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function claimDesktopHandoff(expected: DesktopHandoff) {
+  if (!visit || expected.leaseId !== visit.leaseId || expected.revision !== visit.revision ||
+      meetingIdentity()?.leaseId !== visit.leaseId) return false;
+  observationLease = undefined;
+  // Also deny on the public presence path. A physical stop already revoked
+  // this exact revision, but the on-screen button uses this path directly.
+  void syncDesktopPresence().catch(() => {});
+  return true;
+}
 
 function send(value: Presence) {
   // A reload may resume the same lease while the preceding pagehide is still in flight.
@@ -27,6 +46,10 @@ function send(value: Presence) {
     /* No restored lease without storage. */
   }
   revision = Math.max(Date.now() * 1000, previous + 1, revision + 1);
+  if (value.observation || visit) {
+    visit = value.observation ? { leaseId: value.leaseId, revision } : undefined;
+    listeners.forEach(fn => fn());
+  }
   try {
     sessionStorage.setItem(revisionKey, String(revision));
   } catch {
@@ -77,6 +100,7 @@ export function releaseDesktopPresence(): Promise<void> {
 export function desktopObservationAvailable(value: boolean) {
   available = value;
   if (available) void syncDesktopPresence().catch(() => {});
+  else void releaseDesktopPresence().catch(() => {});
 }
 
 export function nativeWindowModeChanged(value: Mode) {

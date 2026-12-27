@@ -62,6 +62,7 @@ export const ja: Dict = {
     "pending": "未検証",
     "grantedOff": "未許可"
   },
+  desktopHandoff: {stop: "操作を停止", hint: "画面の確認、操作、マイク入力を終了します。momo 内で Esc を 2 回押しても停止できます。"},
   petObservation: {"title": "momo に画面を見せますか？", "description": "デスクトップでは、必要に応じて momo がスクリーンショットをモデルに送ります。会話画面に戻ると許可は切れます。", "allow": "今回だけ許可", "companion": "一緒にいるだけ", "error": "今は画面を確認できません。"},
   desktop: {"startObservation": "観察を開始", "stopObservation": "観察を停止", "observe": "デスクトップを見る", "observing": "画面観察オン", "otherActivities": "ブラウザーとゲーム", "halfBody": "上半身", "controls": "デスクトップモードのツールバー", "expandDialog": "会話欄を開く", "collapseDialog": "会話欄を閉じる", "enter": "デスクトップへ", "return": "会話に戻る", "enterHint": "デスクトップで momo と過ごせます。クリックや入力には、画面を見る許可とは別に操作の許可が必要です。", "drag": "momo をドラッグして移動できます。", "clickThrough": "クリック透過", "clickThroughHint": "momo と余白へのクリックは背後に届きます。ツールバーと開いた会話欄は操作できます。", "error": "切り替えに失敗しました。全画面表示中なら解除して再度お試しください。", "operate": "アプリ操作", "operateHint": "デスクトップへのアクセスを許可すると、必要に応じてアプリを確認・操作できます。", "observeHint": "今あなたに見えている画面を momo が確認できます。クリックで一時停止・再開します。操作の許可は含みません。", "observationPaused": "画面観察オフ", "observationUnavailable": "画面確認を利用できません", "screenPermissionHint": "macOS の画面収録の許可が必要です。初回にシステム設定が開きます。許可後にクリックして再試行してください。", "observationLoading": "状態を確認中", "pauseObservationHint": "クリックすると画面の観察を禁止します。アプリ操作の許可は変わりません。", "resumeObservationHint": "クリックすると画面の観察を許可します。クリック・入力には別途アプリ操作の許可が必要です。", "retryObservationHint": "画面を読み取れませんでした。クリックして再試行できます。アプリ操作の許可は求めません。"},
   activities: {
