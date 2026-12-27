@@ -9,7 +9,7 @@
 - 收回 staging 后在本机运行 `node scripts/sign-local-macos.cjs /path/to/momo.app`。它签署 OS 交互 helper 和 Rust 主程序并封印资源，执行 deep/strict 验证，并用已安装版本的 designated requirement 验证候选。资源中的第三方依赖保留其现有签名，受外层资源封印保护。
 - Tauri 沿用 `dev.momo.electron` 和固定证书来保持原有身份。拒绝 cdhash-only 或 identifier-only requirement。证书丢失或更换不能静默退回 ad-hoc。
 - 首次从旧 ad-hoc 身份迁移需要显式 `--migrate-identity`。这只允许记录一次身份迁移，不授予任何系统权限。之后升级不使用该参数。
-- 不直接重签 `/Applications` 中运行的应用。先签 staging、跑隔离 smoke，再退出旧进程，备份当前 profile，集中替换唯一安装版。
+- 只签暂存副本，用隔离资料做启动验证。仅交付候选包时无需备份玩家资料。实际安装时，按[升级与回退](migration.md#升级与回退)核对恢复点，退出旧进程后再集中替换。不要直接重签 `/Applications` 中运行的应用。
 
 ## 首次迁移与验证边界
 
