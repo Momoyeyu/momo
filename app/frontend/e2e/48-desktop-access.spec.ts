@@ -136,7 +136,11 @@ for (const slow of ['retry', 'grant', 'denial', 'error'] as const) {
       }
       const stale = page.waitForResponse(system);
       release.resolve();
-      await (await stale).finished();
+      const response = await stale;
+      // apiFetch cancels unread error bodies. For a 503 the status is the
+      // final input to the app, so waiting for the body can hang Chromium.
+      expect(response.status()).toBe(slow === 'error' ? 503 : 200);
+      if (response.ok()) await response.finished();
       await page.evaluate(() => new Promise<void>(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
       if (slow === 'retry') {
         await expect(dialog).toHaveCount(0);
