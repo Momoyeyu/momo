@@ -49,6 +49,14 @@ precondition(!pointerStillMatches(modified,proof:previous,local:point,bounds:log
 precondition(pointerStillMatches(modified,proof:previous,local:CGPoint(x:15,y:5),bounds:logical))
 precondition(!pointerStillMatches(original,proof:previous,local:CGPoint(x:512,y:0),bounds:logical))
 precondition(!pointerStillMatches(original,proof:[:],local:point,bounds:logical))
+// A horizontal route from (285,105) to (390,105), plus its ten-point
+// marker margin. Neither endpoint touches the changed tile in the middle.
+for p in [CGPoint(x:285,y:105),CGPoint(x:390,y:105)] {
+ precondition(pointerStillMatches(modified,proof:previous,local:p,bounds:logical))
+}
+let route=CGRect(x:275,y:95,width:125,height:20)
+precondition(pointerStillMatches(original,proof:previous,local:route.origin,bounds:logical,size:route.size))
+precondition(!pointerStillMatches(modified,proof:previous,local:route.origin,bounds:logical,size:route.size))
 // The top-left and middle do not intersect the changed tile. A box crossing
 // into that tile must re-check the end as well. Bounds are half-open at 2x.
 let start = CGPoint(x:230,y:50)

@@ -666,6 +666,7 @@ func windowProtocols() -> [String: Int] {
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
+        "guidePathProtocol": 1,
         "guideAckProtocol": 1,
     ]
     if #available(macOS 14.2, *) {
@@ -1237,17 +1238,34 @@ func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil, activate: Bo
   guard let current=visibleHit(point,in:window), CFEqual(current,hit) else { fail("FOCUS_CHANGED") }
  }
 }
-func showPixelGuide(_ image: CGImage) -> Never {
-    guard let guide = PixelGuide(input, window: initial),
-          let proof = input["pointerProof"] as? [String: Any],
+func showPixelGuide(_ guide: PixelGuide, image: CGImage) -> Never {
+    guard let proof = input["pointerProof"] as? [String: Any],
           pointerStillMatches(image, proof: proof, local: guide.local.origin,
                               bounds: initial, size: guide.local.size) else { fail("STALE_OBSERVATION") }
+    // A path can cross another window between its vertices. Check the full
+    // ink region before showing and on every display tick, without capturing
+    // another image or exposing the list of windows to the host.
+    func clearRoute(_ row: [String:Any]) -> Bool {
+        guard let route = guide.route else { return true }
+        guard (row[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+              let app = NSRunningApplication(processIdentifier:pid_t(pid)),
+              let bundle = input["bundleId"] as? String, app.bundleIdentifier == bundle,
+              let path = input["path"] as? String, app.bundleURL?.resolvingSymlinksInPath().path == path,
+              let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow,.excludeDesktopElements],
+                                                      CGWindowID(id)) as? [[String:Any]]
+        else { return false }
+        return route.uncovered(origin:initial.origin,above:above,helperPID:Int(getpid()))
+    }
     check()
     guard let row = selectedWindow(id, pid), let window = focusedWindow(row, initial).0,
           let geometry = input["expectedGeometry"] as? String else { fail("TARGET_WINDOW_NOT_FOCUSED") }
     // Only the owning window must be accessible. An image, canvas or other
     // custom-drawn element need not implement an AX button or have a label.
-    for point in guide.visibilityPoints { checkVisible(point, in: window) }
+    guard clearRoute(row) else { fail("TARGET_HIDDEN") }
+    for point in guide.visibilityPoints {
+        guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { fail("REVOKED") }
+        checkVisible(point, in: window)
+    }
     checkInput()
     let shown = MainActor.assumeIsolated {
         indicateControl(initial, guide: guide, onPaint: acknowledgePaint, stillCurrent: {
@@ -1255,6 +1273,7 @@ func showPixelGuide(_ image: CGImage) -> Never {
                   AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
                   let row = selectedWindow(id, pid), rect(row) == initial, liveGeometry(initial) == geometry,
+                  clearRoute(row),
                   let focused = focusedWindow(row, initial).0, CFEqual(focused, window),
                   let now = request.desktopProof(initial), now.failure(inputProof, keyboard: false) == nil
             else { return false }
@@ -1322,8 +1341,6 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
 }
 
 func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
-    // Showing a guide never even creates an input event source.
-    if action == "guide" { showPixelGuide(image) }
     guard action == "click" || action == "scroll" else { fail("ACTION_DENIED") }
     let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
     guard let proof = input["pointerProof"] as? [String: Any],
@@ -1372,7 +1389,11 @@ func legacyWindowImage() -> CGImage? {
 
 let isGesture = PointerGesture.Kind(rawValue:action) != nil
 if action=="click" || action=="scroll" || action=="guide" || isGesture {
- let p=point()
+ // Validate artwork before image capture. No guide, including a malformed
+ // route, can ever become an input command or acquire a pointer position.
+ let guide = action == "guide" ? PixelGuide(input,window:initial) : nil
+ if action == "guide" && guide == nil { fail("INVALID_COORDINATE") }
+ let p = action == "guide" ? nil : point()
  check()
  Task { @MainActor in
   let capture: () async -> CGImage?
@@ -1386,6 +1407,8 @@ if action=="click" || action=="scroll" || action=="guide" || isGesture {
   }
   checkInput()
   guard let image = await capture() else { fail("CAPTURE_FAILED") }
+  if let guide { showPixelGuide(guide,image:image) }
+  guard let p else { fail("ACTION_DENIED") }
   if isGesture { await performGesture(p,image:image,capture:capture) }
   performPixelAction(p,image:image)
  }

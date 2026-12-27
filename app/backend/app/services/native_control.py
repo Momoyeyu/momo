@@ -152,6 +152,7 @@ class NativeControl:
         self.can_control=False
         self.can_point=False
         self.can_guide=False
+        self.can_guide_path=False
         self.can_pointer=False
         self.can_select=False
         self.selection_run=None
@@ -466,6 +467,8 @@ class NativeControl:
                               and started['pointProtocol'] == 1)
             self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
+            self.can_guide_path = (self.can_guide and type(started.get('guidePathProtocol')) is int
+                                   and started['guidePathProtocol'] == 1)
             self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
                                 and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
             self.can_select = (not game and not text_only and self.window_views and 'interact' in capabilities
@@ -606,14 +609,30 @@ class NativeControl:
         projection=self.projection
         if not self._fresh(projection,version):
             raise ValueError('Observation mapping unavailable')
-        x,y=command.get('x'),command.get('y')
-        if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y))
-                or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
-            raise ValueError('Invalid observation coordinate')
         left,top,width,height=_source_rect(projection)
         iw, ih = projection['imageWidth'], projection['imageHeight']
         sx = projection['bounds']['width'] / projection['sourceWidth']
         sy = projection['bounds']['height'] / projection['sourceHeight']
+        if command['action'] == 'guide' and command.get('shape') == 'path':
+            if not self.can_guide_path or set(command) != {'action','shape','points'}:
+                raise ValueError('Invalid observation request')
+            points = [{'x':(left + p['x']*width/iw)*sx, 'y':(top + p['y']*height/ih)*sy}
+                      for p in window_input.path_points(command['points'],iw,ih)]
+            # Reserve the entire ink region, including both endpoint markers
+            # and the dark outline. The selected crop can be much smaller
+            # than the window that supplied the original change baseline.
+            x0,y0 = (math.floor(min(p[k] for p in points))-10 for k in ('x','y'))
+            x1,y1 = (math.ceil(max(p[k] for p in points))+10 for k in ('x','y'))
+            spans = [math.hypot(b['x']-a['x'],b['y']-a['y']) for a,b in zip(points,points[1:])]
+            if (x0 < left*sx or y0 < top*sy or x1 > (left+width)*sx or y1 > (top+height)*sy
+                    or max(x1-x0,y1-y0) > 320 or (x1-x0)*(y1-y0) > 49152
+                    or min(spans) < 18 or sum(spans) > 480):
+                raise ValueError('Invalid observation coordinate')
+            return {**command, 'points':points}
+        x,y=command.get('x'),command.get('y')
+        if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y))
+                or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
+            raise ValueError('Invalid observation coordinate')
         mapped = {**command, 'x': (left + x*width/iw)*sx, 'y': (top + y*height/ih)*sy}
         if command['action'] == 'drag':
             dest_x, dest_y = command['toX'], command['toY']
@@ -877,6 +896,7 @@ class NativeControl:
             self.live_window=False
             self.change_wait=False
             self.can_pointer=False
+            self.can_guide_path=False
             self.can_select=False
             self.selection_run=None
             self.live_read=None
