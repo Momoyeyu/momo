@@ -28,6 +28,26 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 const sent = () => vi.mocked(mock.post).mock.calls.map((call) => JSON.parse(call[1].body as string));
 
+it.each(["vision","system"])("an unavailable %s disables live following without dropping speed controls", async issue => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  mock.post.mockImplementationOnce(async (_,request) => new Response(JSON.stringify({
+    ...JSON.parse(request.body as string),liveWindowIssue:issue,
+  })));
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  const before = sent().length;
+  expect(p.currentFollowIssue()).toBe(issue);
+  await expect(p.setWindowPreferences({ liveWindow:true, actionSpeed:"fast" })).rejects.toThrow();
+  expect(sent()).toHaveLength(before);
+  mock.post.mockImplementationOnce(async (_,request)=>new Response(request.body));
+  await p.setWindowPreferences({ liveWindow:false, actionSpeed:"fast" });
+  expect(p.currentWindowPreferences().actionSpeed).toBe("fast");
+  await p.nativeWindowModeChanged("chat");
+  expect(p.currentFollowIssue()).toBeUndefined();
+});
+
 async function petSession() {
   const p = await import("./desktopPresence");
   p.desktopObservationAvailable(true);

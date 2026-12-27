@@ -15,6 +15,7 @@ const defaults: WindowPreferences = { liveWindow: false, actionSpeed: "balanced"
 // These are choices for this visit only. Never restore them from a profile or session storage.
 let requested: WindowPreferences | undefined;
 let confirmed = defaults;
+let followIssue: "system" | "vision" | undefined;
 const revisionKey = "momo.desktop-presence-revision";
 let revision = 0;
 let available: boolean | undefined;
@@ -33,6 +34,7 @@ const listeners = new Set<() => void>();
 export const currentDesktopVisit = () => visit && sameOwner(meetingIdentity(), possiblyObserving) ? visit : undefined;
 export const desktopCompanionOnly = () => available === true && mode === "pet" && !currentDesktopVisit();
 export const currentWindowPreferences = () => confirmed;
+export const currentFollowIssue = () => followIssue;
 
 function sameOwner(owner?: Owner, expected?: Owner) {
   return !!owner && !!expected && owner.clientId === expected.clientId && owner.leaseId === expected.leaseId;
@@ -43,6 +45,7 @@ export async function setWindowPreferences(choice: WindowPreferences) {
   // A visible stop is available during grant delivery. A setting may only
   // amend the visit once the server has accepted that grant.
   if (granting) await pending;
+  if (choice.liveWindow && followIssue) throw Error("Live window following is unavailable");
   const owner = meetingIdentity();
   if (!available || granting || !visit || visit !== scope || mode !== "pet" || !sameOwner(owner, observationOwner) ||
       owner?.leaseId !== visit.leaseId || meetingSnapshot().attention.focus) throw Error("No active desktop visit");
@@ -94,6 +97,7 @@ function send(value: Presence) {
     granting = false;
   }
   if (value.visitRevision === undefined && (value.observation || visit)) {
+    followIssue = undefined;
     granting = value.observation;
     visit = value.observation ? { leaseId: value.leaseId, revision } : undefined;
     listeners.forEach(fn => fn());
@@ -107,7 +111,16 @@ function send(value: Presence) {
     ...jsonBody({ ...value, revision }),
     keepalive: true,
   }).then(async response => {
-    if (value.liveWindow === undefined || last !== value) return;
+    if (last !== value || !value.observation) return;
+    if (value.visitRevision === undefined) {
+      const receipt = response.body ? await response.json() : undefined;
+      const issue = receipt?.liveWindowIssue;
+      if (last === value && receipt?.revision === sentRevision && (issue === "system" || issue === "vision")) {
+        followIssue = issue;
+        listeners.forEach(fn => fn());
+      }
+      return;
+    }
     const reply = await response.json();
     if (reply?.revision !== sentRevision || reply.visitRevision !== value.visitRevision ||
         reply.mode !== "pet" || reply.observation !== true ||

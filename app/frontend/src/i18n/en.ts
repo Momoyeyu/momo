@@ -64,6 +64,8 @@ export const en: Dict = {
   },
   windowSession: {
     off: "Window controls are off for this visit",
+    system: "Following changes requires macOS 14.2 or later.",
+    vision: "Test and enable vision in Models, then move momo to the desktop again.",
     title: "Window controls", live: "Follow changes", speed: "Action speed",
     liveHint: "Watch the approved foreground window in short bursts and send frames to your vision model as needed. Ends when you return to chat.",
     deliberate: "Slow", balanced: "Steady", fast: "Fast",

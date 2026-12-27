@@ -1,3 +1,4 @@
+import platform
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Request
@@ -71,14 +72,31 @@ class DesktopPresence(DesktopFrame):
     actionSpeed: Literal['deliberate', 'balanced', 'fast'] = 'balanced'
 
 
+def _follow_issue():
+    """Availability hint only. No native window discovery and no provider probe."""
+    from ..services import vision
+    try:
+        version = tuple(int(part) for part in platform.mac_ver()[0].split('.')[:2])
+    except ValueError:
+        return 'system'
+    if version < (14, 2):
+        return 'system'
+    return None if vision.enabled() else 'vision'
+
+
 @router.post('/desktop/presence')
 def desktop_presence(body: DesktopPresence, request: Request):
     require_desktop(request)
     # Explicit false/balanced is also a preference request. It must not
     # accidentally become an ordinary initial grant after a stop.
     provided = body.model_dump(exclude_unset=True)
-    return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation,
-                  provided.get('liveWindow'), provided.get('actionSpeed'), body.visitRevision)
+    receipt = invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation,
+                     provided.get('liveWindow'), provided.get('actionSpeed'), body.visitRevision)
+    if receipt.get('observation') and body.visitRevision is None:
+        issue = _follow_issue()
+        if issue:
+            receipt['liveWindowIssue'] = issue
+    return receipt
 
 
 class DesktopObservation(DesktopFrame):
