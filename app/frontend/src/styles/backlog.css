@@ -209,6 +209,8 @@
 .bl-name small:empty {display: none;}
 
 .bl-replay {
+  display: inline-grid;
+  place-items: center;
   min-width: 5.2em;
   min-height: 30px;
   padding: 3px 12px;
@@ -221,6 +223,12 @@
   letter-spacing: .06em;
 }
 
+/* Reserve the translated label under the busy mark so the line never reflows. */
+.bl-replay > span {grid-area: 1 / 1;}
+.bl-replay-label {display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;}
+.bl-replay[aria-busy=true] {cursor: wait;}
+.bl-replay[aria-busy=true] .bl-replay-label {visibility: hidden;}
+.bl-replay:focus-visible {outline: 2px dashed var(--ink-base); outline-offset: -4px;}
 .bl-replay:lang(en) {min-width: 6.8em;}
 .bl-replay:is(:hover, :focus-visible):not(:disabled),
 .bl-replay[aria-busy=true] {
