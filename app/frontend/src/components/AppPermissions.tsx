@@ -12,6 +12,7 @@ import {
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import IconButton from '../ui/IconButton';
 import '../styles/desktop-permissions.css';
 
 type PermissionProgress = {request: PermissionRequest; shown: PermissionKind[]; missing: PermissionKind[]};
@@ -263,7 +264,12 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
         </div>;
       })}
     </section>
-    {error && <p role="alert" className="desktop-permission-error">{t(request ? 'permissions.error' : error)}</p>}
+    {error && <div className="desktop-permission-error">
+      <span role="alert">{t(request ? 'permissions.error' : error)}</span>
+      {!request && error === 'desktopAccess.checkError' && <IconButton icon="retry"
+        label={t('meeting.retry')} tip={t('meeting.retry')} disabled={busy}
+        onClick={() => void run(async () => {await refreshSystem();}, 'desktopAccess.checkError')}/>}
+    </div>}
     <footer className="desktop-permission-footer">
       {request ? <>
         <div className="desktop-permission-buttons">

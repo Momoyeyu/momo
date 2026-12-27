@@ -65,13 +65,15 @@ for (const [lang, scale] of [
       }, baseURL!);
       const decisions: boolean[] = [];
       const systemActions: string[] = [];
+      let unavailable = true;
       await page.route("**/api/state", route => route.fulfill({json: {settings: {general: {lang}}}}));
       await page.route("**/api/intro", route => route.fulfill({json: {phase: "setup", languageConfirmed: false}}));
       await page.route("**/api/computer/access", route =>
         route.fulfill({json: {available: true, granted: null, blocked: []}}));
       await page.route("**/api/computer/access/system**", route => {
         if (route.request().method() !== 'GET') systemActions.push(route.request().method());
-        return route.fulfill({json: {screenPermission: false, inputPermission: false}});
+        return route.fulfill(unavailable ? {status: 503, json: {}}
+          : {json: {screenPermission: true, inputPermission: true}});
       });
       await page.route("**/api/computer/access/consent", route => {
         decisions.push(route.request().postDataJSON().granted);
@@ -83,9 +85,19 @@ for (const [lang, scale] of [
       const access = page.getByRole("dialog", {name: copy.desktopAccess.title});
       await expect(access).toBeVisible({timeout: 30000});
       const later = access.getByRole("button", {name: copy.desktopAccess.later, exact: true});
-      await later.click();
       const alert = access.getByRole("alert");
+      await expect(alert).toHaveText(copy.desktopAccess.checkError);
+      const retry = access.getByRole("button", {name: copy.meeting.retry, exact: true});
+      await expect(later).toBeEnabled();
+      await expect(retry).toBeInViewport({ratio: 1});
+      unavailable = false;
+      await retry.click();
+      await expect(access.getByRole("button", {name: copy.desktopAccess.enable, exact: true})).toBeEnabled();
+      await expect(alert).toHaveCount(0);
+      expect(decisions).toEqual([]);
+      await later.click();
       await expect(alert).toHaveText(copy.desktopAccess.choiceError);
+      await expect(retry).toHaveCount(0);
       await expect(alert).toBeInViewport({ratio: 1});
       await expect(later).toBeEnabled();
       await expect(page.locator(".intro-guide")).toHaveCount(0);
