@@ -97,6 +97,104 @@ it("subscribes a new player while capture is already running", () => {
   }
 });
 
+it("matches a speaker tail after a fast mic restart without muting fresh speech", () => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(100);
+  const port = {postMessage:vi.fn()} as unknown as MessagePort;
+  const release = observeOutput(port);
+  const a = new EchoReference(), b = new EchoReference();
+  const played = sound(48000, 3);
+  const tail = played.slice(-4800);
+  try {
+    a.start(48000);
+    playedVoice(port, played, 48000, 0);
+    a.stop();
+    expect(a.isLoopback(tail)).toBe(false);
+    now.mockReturnValue(170);
+    b.start(48000);
+    expect(b.isLoopback(played.slice(0,768))).toBe(false);
+    expect(b.isLoopback(tail.map(v => .58 * v))).toBe(true);
+    const quiet = sound(tail.length, 11).map(x => x * .12);
+    expect(b.isLoopback(tail.map((x,i) => x * .58 + quiet[i]))).toBe(false);
+    const user = sound(512, 8);
+    const frame = user.slice();
+    b.reduce(frame);
+    expect(frame).toEqual(user);
+    b.stop();
+    now.mockReturnValue(560);
+    a.start(48000);
+    expect(a.isLoopback(tail)).toBe(false);
+  } finally {
+    a.stop();
+    b.stop();
+    release();
+  }
+});
+
+it.each(["expiry", "disposal", "rate"])("drops the restart reference on %s", reason => {
+  vi.useFakeTimers();
+  const port = {postMessage:vi.fn()} as unknown as MessagePort;
+  const release = observeOutput(port);
+  const mic = new EchoReference();
+  const played = sound(4096, 93);
+  try {
+    mic.start(48000);
+    playedVoice(port, played, 48000, 0);
+    mic.stop();
+    if (reason === "expiry") vi.advanceTimersByTime(451);
+    if (reason === "disposal") release();
+    mic.start(reason === "rate" ? 44100 : 48000);
+    expect(mic.isLoopback(played)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    mic.stop();
+    release();
+    vi.useRealTimers();
+  }
+});
+
+it.each([384, 992])("reacquires an echo starting %i samples into a reopened device frame", offset => {
+  const port = {postMessage:vi.fn()} as unknown as MessagePort;
+  const release = observeOutput(port);
+  const before = new EchoReference(), after = new EchoReference();
+  const source = sound(27000, 43);
+  try {
+    before.start(48000);
+    playedVoice(port, source, 48000, 0);
+    before.stop();
+    after.start(48000);
+    // The new capture clock begins in silence. Its first echo starts partway
+    // through a played word, with a small fractional-device-phase error.
+    const input = Float32Array.from({length: 4608}, (_, i) => {
+      if (i < offset) return 0;
+      const at = 19993 + i - offset;
+      return .58 * source[at] + .00001 * source[at - 1];
+    });
+    const mic = new S16leFramer(48000, 16000, 32, frame => after.reduce(frame));
+    const frames = mic.push(input).map(s16leToFloat32);
+    expect(frames).toHaveLength(3);
+    expect(power(frames[0].subarray(Math.ceil(offset / 3) + 9))).toBe(0);
+    expect(power(frames[1])).toBe(0);
+    expect(power(frames[2])).toBe(0);
+  } finally {
+    release();
+    before.stop();
+    after.stop();
+  }
+});
+
+it("takes an independent chronological suffix across the loopback ring boundary", () => {
+  const loop = new DigitalLoopback(16);
+  const samples = Float32Array.from({length: 29}, (_, i) => i + 1);
+  loop.append(samples.subarray(0, 14));
+  loop.append(samples.subarray(14));
+  const all = loop.recent(80);
+  const part = loop.recent(14);
+  loop.clear();
+  expect(all).toEqual(samples.slice(-16));
+  expect(part).toEqual(samples.slice(-14));
+  expect(loop.recent(16)).toHaveLength(0);
+});
+
 
 // Vowel-like harmonics, sibilants and silence exercise alignment across
 // many frames. Intentionally generate fresh input in the test process.

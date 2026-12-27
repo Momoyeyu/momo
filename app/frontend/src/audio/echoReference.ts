@@ -11,6 +11,24 @@ const MIN_ENERGY = .00000008;
 const listeners = new Set<EchoReference>();
 const outputs = new Set<MessagePort>();
 
+// Closing a mic does not recall sound already travelling to the device.
+// Bridge a rapid reopen with output alone. Never retain input or ASR state.
+let tail: {
+  source: MessagePort;
+  samples: Float32Array;
+  rate: number;
+  last: number;
+  nextFrame: number;
+  timer: ReturnType<typeof setTimeout>;
+} | undefined;
+
+function forgetTail() {
+  if (!tail) return;
+  clearTimeout(tail.timer);
+  tail.samples.fill(0);
+  tail = undefined;
+}
+
 export function captureRate() {
   return listeners.values().next().value?.captureRate;
 }
@@ -23,7 +41,10 @@ function request(port: MessagePort, enabled: boolean) {
 export function observeOutput(port: MessagePort) {
   outputs.add(port);
   if (listeners.size) request(port, true);
-  return () => outputs.delete(port);
+  return () => {
+    if (tail?.source === port) forgetTail();
+    outputs.delete(port);
+  };
 }
 
 export function playedVoice(port: MessagePort, samples: Float32Array, rate: number, firstFrame?: number) {
@@ -240,12 +261,24 @@ export class EchoReference {
   private resampler?: Resampler;
   private clock?: OutputClock;
   private direct?: DigitalLoopback;
+  private reacquiring = false;
 
   captureRate?: number;
 
   start(rate?: number) {
     this.captureRate = rate;
     this.inputFrame = 0;
+    if (tail) {
+      const {samples, source, nextFrame, last} = tail;
+      const remaining = last + EXPIRES_MS - performance.now();
+      if (rate === tail.rate && remaining > 0) {
+        const recent = samples.subarray(-Math.ceil(remaining * rate / 1000));
+        this.append(recent, rate, source, nextFrame - recent.length);
+        this.last = last; // Reopening must not renew the original timestamp.
+        this.reacquiring = true;
+      }
+      forgetTail();
+    }
     if (!listeners.size) for (const port of outputs) request(port, true);
     listeners.add(this);
   }
@@ -253,6 +286,14 @@ export class EchoReference {
   stop() {
     if (listeners.delete(this) && !listeners.size) {
       for (const port of outputs) request(port, false);
+      const remaining = this.last + EXPIRES_MS - performance.now();
+      if (remaining > 0 && this.direct && this.source && outputs.has(this.source) && this.nextFrame !== undefined) {
+        tail = {
+          samples: this.direct.recent(Math.ceil(remaining * this.rate / 1000)),
+          source: this.source, rate: this.rate, nextFrame: this.nextFrame, last: this.last,
+          timer: setTimeout(forgetTail, remaining),
+        };
+      }
     }
     this.reset();
   }
@@ -274,6 +315,7 @@ export class EchoReference {
   }
 
   append(input: Float32Array, rate: number, source?: MessagePort, firstFrame?: number) {
+    this.reacquiring = false;
     const now = performance.now();
     // A main-thread stall delays both ports. Only the render clock can
     // distinguish a real pause in the waveform from delayed callbacks.
@@ -320,16 +362,28 @@ export class EchoReference {
   }
 
   reduce(frame: Float32Array) {
-    const inputFrame = this.inputFrame;
+    let inputFrame = this.inputFrame;
     this.inputFrame += frame.length;
-    const base = this.captured - this.written + this.used;
+    let base = this.captured - this.written + this.used;
     this.captured += frame.length;
     if (!this.used || frame.length < 160) return;
     if (performance.now() - this.last > EXPIRES_MS) {
       this.reset();
       return;
     }
-    if (this.aligned && ++this.aligned.age > 20) {
+    if (this.reacquiring) {
+      // The device may start halfway through a syllable. Skip only the
+      // leading zeros and filter transient when fitting the new clock.
+      // Keep those samples in the result, including any quiet player onset.
+      const start = frame.findIndex(x => x !== 0);
+      if (start < 0) return;
+      if (start > 0 && start + 8 + 160 <= frame.length) {
+        frame = frame.subarray(start + 8);
+        base += start + 8;
+        inputFrame += start + 8;
+      }
+    }
+    if (this.reacquiring || (this.aligned && ++this.aligned.age > 20)) {
       this.aligned = undefined;
       this.fractional.clear();
     }
@@ -355,6 +409,7 @@ export class EchoReference {
     let center = coarse ?? end;
     const exact = this.clock?.match(frame, power, center + this.written - this.used, inputFrame, locked);
     if (exact) {
+      this.reacquiring = false;
       this.aligned = {
         delay: base - center - exact.shift, gain: exact.gain, age: 0, error: 0,
         count: (this.aligned?.count ?? 0) + 1, coherent: (this.aligned?.coherent ?? 0) + 1,

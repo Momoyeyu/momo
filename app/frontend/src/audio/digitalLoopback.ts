@@ -34,6 +34,18 @@ export class DigitalLoopback {
     this.written += input.length;
   }
 
+  /** Copy only rendered output, in playback order. No matcher state or mic samples. */
+  recent(limit: number) {
+    const size = this.history.length;
+    const length = Math.min(this.written, size, limit);
+    const start = (this.written - length) % size;
+    const tail = new Float32Array(length);
+    const first = Math.min(length, size - start);
+    tail.set(this.history.subarray(start, start + first));
+    if (first < length) tail.set(this.history.subarray(0, length - first), first);
+    return tail;
+  }
+
   clear() {
     this.history.fill(0);
     this.written = 0;
