@@ -87,6 +87,13 @@ for (const copy of [zh, en, ja]) {
     await expect(restore).toHaveAttribute("aria-label", copy.chat.restoreDraft.replace("{count}", "2"));
     await expect(restore).toBeInViewport({ratio:1});
     await page.screenshot({path:info.outputPath("held-drafts.png")});
+    const fold = page.getByRole("button",{name:copy.desktop.collapseDialog,exact:true});
+    const expand = page.getByRole("button",{name:copy.desktop.expandDialog,exact:true});
+    await fold.click();
+    await expect(expand).toHaveClass(/has-warning/);
+    await expect(expand).toHaveAttribute("aria-description", copy.chat.restoreDraft.replace("{count}", "2"));
+    await expand.click();
+    await expect(input).toHaveValue("still editing");
     for (const item of ["held keyboard command", "held voice command", "still editing"]) {
       await restore.click();
       await expect(input).toHaveValue(item);
@@ -94,6 +101,9 @@ for (const copy of [zh, en, ja]) {
       await input.fill("");
     }
     await expect(restore).toHaveCount(0);
+    await fold.click();
+    await expect(expand).not.toHaveClass(/has-warning/);
+    await expand.click();
     await emit({type:"speech_started"});
     await emit({type:"transcript",text:"取消操作。",sequence:3});
     await expect.poll(() => revision).toBe(0);

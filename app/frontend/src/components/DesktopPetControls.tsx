@@ -13,8 +13,8 @@ import MinecraftPetActivity from '../features/minecraft/MinecraftPetActivity';
 import ProactiveResponseToggle from './ProactiveResponseToggle';
 import WindowCollaboration from '../features/desktop/WindowCollaboration';
 
-type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void};
-export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt}:Props){
+type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void;draftNotice?:string};
+export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt,draftNotice}:Props){
  const t=useT(),state=useDesktopWindow(),enabled=useActivities();
  const visit=useSyncExternalStore(subscribeDesktopVisit,currentDesktopVisit);
  const gameGeneration=useMinecraftControlGeneration(),playing=enabled.minecraft&&gameGeneration!==null;
@@ -61,7 +61,9 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
        <Button className="tb tip" disabled aria-label={t('windowSession.off')}><Icon name="eyeOff"/></Button>)}
     <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
     <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')} data-tip={t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
-    <Button className={`tb tip${!collapsed?' is-active':''}`} aria-expanded={!collapsed} aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} data-tip={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} onClick={onDialog}><Icon name="message"/></Button>
+    <Button className={`tb tip${!collapsed?' is-active':draftNotice?' has-warning':''}`} aria-expanded={!collapsed}
+      aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} aria-description={collapsed?draftNotice:undefined}
+      data-tip-detail={collapsed?draftNotice:undefined} onClick={onDialog}><Icon name="message"/></Button>
     <Button className={`tb tip${state.clickThrough?' is-active':''}`} aria-pressed={state.clickThrough} aria-label={t('desktop.clickThrough')} data-tip={t('desktop.clickThrough')} data-tip-detail={t('desktop.clickThroughHint')} disabled={busy} onClick={()=>void run(()=>setDesktopClickThrough(!state.clickThrough))}><Icon name="pointer"/></Button>
     <Button className="tb tip" aria-label={t('desktop.return')} data-tip={t('desktop.return')} disabled={busy} onClick={()=>void run(()=>setDesktopMode('chat'))}><Icon name="home"/></Button>
    </div>
