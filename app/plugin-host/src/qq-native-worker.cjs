@@ -101,14 +101,60 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   const reply = (echo, result, failed = false) => wire({ echo, status: failed ? 'failed' : 'ok', retcode: failed ? 1 : 0, data: result });
   const fail = code => { state('error', code); active = false; connected = false; if (connectResolve) { connectResolve({ attemptId }); connectResolve = null; } };
 
+  // A card identifies a record *inside* a QQ conversation. Its URL, title
+  // and quoted accounts are never valid arguments to a native operation.
+  function xmlRecordHeader(xml) {
+    if (typeof xml !== 'string' || xml.length > 65536) return;
+    // Scan complete attribute values so text inside another attribute
+    // cannot supply a service number or a resource reference.
+    const root = /^\s*(?:<\?xml[^>]*\?>\s*)?<msg(?=\s)/i.exec(xml);
+    if (!root) return;
+    const attrs = Object.create(null);
+    const attr = /\s+([\w:.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+    const end = /\s*\/?>/y;
+    let offset = root[0].length;
+    while (offset <= 4096) {
+      end.lastIndex = offset;
+      if (end.test(xml)) return attrs;
+      attr.lastIndex = offset;
+      const match = attr.exec(xml);
+      if (!match) return;
+      const key = match[1].toLowerCase();
+      if (Object.hasOwn(attrs, key)) return;
+      attrs[key] = match[2] ?? match[3];
+      offset = attr.lastIndex;
+    }
+  }
+
+  function mergedCard(item, card) {
+    const type = item?.elementType;
+    let resource;
+    if (type === 10 && card?.app === 'com.tencent.multimsg') {
+      const meta = card.meta?.detail ?? card.meta?.detail_1;
+      resource = meta?.resid ?? meta?.resId;
+    } else if (type === 16 || type === 13) {
+      const data = type === 16 ? item.multiForwardMsgElement : item.structLongMsgElement;
+      const xml = data?.xmlContent;
+      // Only read attributes on the root. A normal long message, a link
+      // or literal XML typed by a player is not a merged chat record.
+      const attrs = xmlRecordHeader(xml);
+      if (type === 13 && attrs?.serviceid !== '35') return;
+      resource = data?.resId || data?.resid || attrs?.m_resid;
+    } else return;
+    const key = typeof resource === 'string' && resource.length <= 2048 && !/[\s\x00-\x1f]/.test(resource)
+      ? resource : '';
+    if (type === 13 && !key) return;
+    // Some QQNT callbacks have a resource but no element ID. Recompute
+    // its handle on the exact message at read time, even if QQ added an ID.
+    const handle = key ? 'merge_' + require('node:crypto').createHash('sha256').update(key).digest('hex') : '';
+    const id = typeof item.elementId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(item.elementId) && item.elementId !== '0'
+      ? item.elementId : handle;
+    return {id, handle, key};
+  }
   function forwardResource(elements) {
     for (const item of elements ?? []) {
-      if (item?.elementType===16 && typeof item.multiForwardMsgElement?.resId==='string') return item.multiForwardMsgElement.resId;
-      if (item?.elementType!==10 || typeof item.arkElement?.bytesData!=='string' || item.arkElement.bytesData.length>65536) continue;
-      try {
-        const card=JSON.parse(item.arkElement.bytesData);
-        if (card?.app==='com.tencent.multimsg' && typeof card.meta?.detail?.resid==='string') return card.meta.detail.resid;
-      } catch { /* This record is not a native merged chat card. */ }
+      const ref = mergedCard(item, item?.elementType === 10 ? arkContent(item.arkElement) : null);
+      if (ref?.key) return ref.key;
     }
     return '';
   }
@@ -242,6 +288,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       nickname: trimText(record.sendNickName, 160),
       remark: isFriend(record.senderUid) ? trimText(record.sendRemarkName, 160) || undefined : undefined,
       ...(record.chatType === 2 ? { groupCard: trimText(record.sendMemberName, 160), groupName: trimText(record.peerName, 160) } : {}),
+      messageSequence: messageNumber(record.msgSeq),
       replyMessageId: messageNumber(quote?.replayMsgId) ?? messageNumber(quote?.sourceMsgIdInRecords),
       quotedSequence: messageNumber(quote?.replayMsgSeq),
       quotedUid: isUid(quote?.senderUidStr) ? quote.senderUidStr : undefined,
@@ -365,7 +412,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       mentioned_self:details.mentionedSelf, reply_message_id:details.replyMessageId,
       reply_sequence:details.replySequence, quoted_sequence:details.quotedSequence,
       quoted_sender_id:details.quotedSenderId ?? (isId(quoted) ? quoted : undefined),
-      message_id:msgId, raw_message:text, message, message_parts:parts,
+      message_id:msgId, provider_sequence:details.messageSequence, raw_message:text, message, message_parts:parts,
     });
     diagnostic('inbound_accepted');
   }
@@ -374,6 +421,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const current = () => incomingCurrent(batch[0]);
     const buddy = session.getBuddyService();
     const required = new Set(), cold = new Set(), names = new Set(), quoted = new Set();
+    const knownFriends = new Set();
     let hasGroups = false;
     for (const item of batch) {
       const {senderUid, senderUin, peerUin, details} = item;
@@ -383,8 +431,27 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       if (!group && !friend) cold.add(senderUid);
       item.needsId = group || !friend || !isId(senderUin) || !isId(peerUin);
       if (item.needsId) required.add(senderUid);
+      else knownFriends.add(senderUid);
       if (details.quotedUid && details.quotedUid !== self.uid) quoted.add(details.quotedUid);
       if (!details.remark && (friend || !group) && typeof buddy.getBuddyRemark === 'function') names.add(senderUid);
+    }
+    // Equal numeric fields can both be stale. Verify the UID even for
+    // warm friends before their message can enter the owner's audience.
+    // Keep the synchronous native index fast path for complete callbacks.
+    let verified;
+    if (knownFriends.size) {
+      try {
+        const mapping = session.getProfileService().getUinByUid([...knownFriends]);
+        verified = mapping instanceof Map ? mapping : await lookupWithDeadline(() => mapping, 1000);
+      } catch { /* A cold profile must resolve through the converter below. */ }
+      if (!current()) return;
+      for (const item of batch) {
+        if (item.needsId) continue;
+        if (!(verified instanceof Map) || missingUin(verified.get(item.senderUid))) {
+          item.needsId = true;
+          required.add(item.senderUid);
+        }
+      }
     }
     const ids = new Map(), roster = new Set();
     // A missing optional quote author or remark must never suppress a valid message.
@@ -434,7 +501,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     for (const item of batch) {
       if (!current()) return;
       const {senderUid, senderUin, peerUin, details} = item;
-      const sender = item.needsId ? ids.get(senderUid) : senderUin;
+      const sender = item.needsId ? ids.get(senderUid) : verified.get(senderUid);
       if (!isId(sender) || (isId(senderUin) && sender !== senderUin)) {
         diagnostic('inbound_rejected', 11);
         continue;
@@ -668,8 +735,9 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   }
   function arkContent(element) {
     const raw = element?.bytesData;
-    if (typeof raw !== 'string' || raw.length > 65536) return null;
-    try { return JSON.parse(raw); } catch { return null; }
+    const text = raw instanceof Uint8Array && raw.byteLength <= 65536 ? Buffer.from(raw).toString('utf8') : raw;
+    if (typeof text !== 'string' || text.length > 65536) return null;
+    try { return JSON.parse(text); } catch { return null; }
   }
   function xmlPreview(raw) {
     if (typeof raw !== 'string' || raw.length > 65536) return '';
@@ -727,7 +795,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const appendPart = part => {
         part.partIndex = startIndex + index;
         if (Number.isSafeInteger(item?.elementType) && item.elementType >= 0) part.nativeType = item.elementType;
-        if (typeof item?.elementId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)) part.elementId = item.elementId;
+        if (part.type !== 'forward' && typeof item?.elementId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)) part.elementId = item.elementId;
         parts.push(part);
       };
       const type=item?.elementType;
@@ -798,13 +866,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         16:'forward',17:'interactive',18:'gift',19:'calendar',20:'game',21:'call',22:'feed',
         23:'online_file',24:'bubble',25:'activity',26:'online_file',28:'location',29:'task',30:'folder',43:'recommended',44:'action'};
       const card = type === 10 ? arkContent(item.arkElement) : null;
-      const isForwardCard = card?.app === 'com.tencent.multimsg';
-      const preview = visibleElementText(item, card);
-      const label = (isForwardCard ? labels[16] : labels[type]) || '消息类型 '+(Number.isInteger(type) ? type : '未知');
+      const merged = mergedCard(item, card);
+      const preview = visibleElementText(item, card) || (merged && trimText(card?.meta?.detail?.title, 600));
+      const label = (merged ? labels[16] : labels[type]) || '消息类型 '+(Number.isInteger(type) ? type : '未知');
       const url = visibleLink(card?.meta?.news?.jumpUrl) || visibleLink(card?.meta?.detail_1?.url) || visibleLink(card?.meta?.music?.jumpUrl);
-      const partType = isForwardCard ? 'forward' : other[type] ?? 'unknown';
-      appendPart({type: partType,
-                  ...(url ? {url} : {}), ...(preview ? {text:preview} : url ? {} : {contentStatus:'unavailable'})});
+      const partType = merged ? 'forward' : other[type] ?? 'unknown';
+      appendPart({type: partType, ...(merged?.id && {elementId:merged.id}),
+                  ...(!merged && url ? {url} : {}), ...(preview ? {text:preview} : !merged && url ? {} : {contentStatus:'unavailable'})});
       add('[QQ'+label+'：'+(preview || '内容暂无法读取')+']',
           {type:partType, ...(preview && {detail:preview}),
            ...(partType === 'unknown' && Number.isSafeInteger(type) && {id:String(type)})});
@@ -819,7 +887,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
     return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
   }
-  async function normalizedHistory(rows,peer,requireConnection,partOffset=0){
+  async function normalizedHistory(rows,peer,requireConnection,partOffset=0,expandNames=true){
     if(!Array.isArray(rows)||rows.length>1000)throw issue('INPUT');const out=[];
     for(const row of rows){
       if(row?.chatType!==peer.chatType||row.peerUid!==peer.peerUid||typeof row.msgId!=='string')continue;
@@ -832,7 +900,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       const content = normalizedElements(elements.slice(partOffset, end), partOffset);
       if (elements.length > end) content.nextPartOffset = end;
       const details = messageDetails(row);
-      await enrichIdentity(details, row.senderUid);
+      if (expandNames) await enrichIdentity(details, row.senderUid);
       requireConnection();
       const {nickname, remark, groupCard, groupName, replyMessageId, quotedSequence, quotedSenderId} = details;
       const ownStatus = row.senderUid === self.uid && [0,1,2,3].includes(row.sendStatus)
@@ -842,30 +910,31 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     }
     return out;
   }
-  async function assertGroupSenderAllowed(record, peer, scope, requireConnection) {
-    if (!scope || peer.chatType !== 2) return;
+  async function assertGroupSenderAllowed(record, peer, scope, requireConnection, verify=false) {
+    if (peer.chatType !== 2 || !scope && !verify) return;
     if (record.senderUid === self.uid && (!isId(record.senderUin) || record.senderUin === self.uin)) return;
     if (!isUid(record.senderUid)) throw issue('FORBIDDEN');
     const resolved = await session.getUixConvertService().getUin([record.senderUid]);
     requireConnection();
     const sender = resolved?.uinInfo?.get(record.senderUid);
-    if (!isId(sender) || (isId(record.senderUin) && record.senderUin !== sender) || !scope.has(sender)) throw issue('FORBIDDEN');
+    if (!isId(sender) || sender === self.uin || (!missingUin(record.senderUin) && record.senderUin !== sender) ||
+        scope && !scope.has(sender)) throw issue('FORBIDDEN');
+    return sender;
   }
-  async function forwardRecords(peer, ids, scope, requireConnection) {
+  async function forwardRecords(peer, ids, scope, requireConnection, verify=false) {
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || new Set(ids).size !== ids.length ||
         ids.some(id => !messageNumber(id))) throw issue('INPUT');
     const service = session.getMsgService();
-    const result = sdkResult(await service.getMsgsByMsgId(peerArgument(peer), ids));
+    const result = checkedRecordList(await service.getMsgsByMsgId(peerArgument(peer), ids));
     requireConnection();
-    if (!Array.isArray(result.msgList)) throw issue('PROVIDER_REJECTED');
     const records = [];
     for (const id of ids) {
       const matches = result.msgList.filter(row => row?.msgId === id && row.peerUid === peer.peerUid && row.chatType === peer.chatType);
       if (matches.length !== 1) throw issue('PEER_UNVERIFIED');
       const row = matches[0];
       if (peer.chatType === 1 && row.senderUid !== self.uid && row.senderUid !== peer.peerUid) throw issue('PEER_UNVERIFIED');
-      await assertGroupSenderAllowed(row, peer, scope, requireConnection);
-      records.push(row);
+      const sender = await assertGroupSenderAllowed(row, peer, scope, requireConnection, verify);
+      records.push(sender ? {...row, senderUin:sender} : row);
     }
     return records;
   }
@@ -897,38 +966,162 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     return {forwardRows:rows.map(row=>({msgId:row.msgId,
       senderShowName:trimText(row.sendMemberName || row.sendNickName || row.sendRemarkName || row.senderUin,160)}))};
   }
-  async function readForwarded(peer, p, scope, requireConnection) {
-    if (!messageNumber(p.messageId) || typeof p.forwardElementId !== 'string' ||
-        !/^[A-Za-z0-9_-]{1,160}$/.test(p.forwardElementId)) throw issue('INPUT');
-    const [envelope] = await forwardRecords(peer, [p.messageId], scope, requireConnection);
-    const bundles = (envelope.elements ?? []).filter(item => {
-      if (item?.elementType === 16) return true;
-      if (item?.elementType !== 10 || typeof item.arkElement?.bytesData !== 'string' || item.arkElement.bytesData.length > 65536) return false;
-      try { return JSON.parse(item.arkElement.bytesData)?.app === 'com.tencent.multimsg'; }
-      catch { return false; }
+  // A path contains zero-based positions in *this* record, never native
+  // message IDs. Resolve it afresh from a checked outer envelope on every
+  // page or media request. A quoted sender is not a member of this chat.
+  function onlyBundle(record) {
+    if (!Array.isArray(record?.elements) || record.elements.length > 256) return;
+    let bundle;
+    for (const element of record.elements) {
+      const ref = mergedCard(element, element?.elementType === 10 ? arkContent(element.arkElement) : null);
+      if (!ref) continue;
+      if (bundle) return; // getMultiMsg cannot distinguish two cards in one parent.
+      bundle = ref;
+    }
+    return bundle;
+  }
+
+  function checkedRecordList(page) {
+    if (!page || (page.result ?? page.errCode) !== 0 ||
+        (page.errCode !== undefined && page.errCode !== 0) ||
+        (page.result !== undefined && page.result !== 0) || !Array.isArray(page.msgList)) throw issue('PROVIDER_REJECTED');
+    return page;
+  }
+
+  const maxRows = 10000, maxDepth = 3;
+  const validPosition = n => Number.isInteger(n) && n >= 0 && n < maxRows;
+
+  async function mergedRows(peer, p, scope, requireConnection, media = false) {
+    let expired = false, timer;
+    const current = () => {
+      if (expired) throw issue('PROVIDER_REJECTED');
+      requireConnection();
+    };
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => { expired = true; reject(issue('PROVIDER_REJECTED')); }, 3500);
+      timer.unref?.();
     });
-    // QQNT addresses the bundle by its enclosing message, not by individual element.
-    if (bundles.length !== 1 || bundles[0].elementId !== p.forwardElementId) throw issue('PEER_UNVERIFIED');
+    try {
+      return await Promise.race([walkMerge(peer, p, scope, current, media), deadline]);
+    } catch (error) {
+      if (['PEER_UNVERIFIED', 'INPUT', 'FORBIDDEN', 'ATTEMPT_CANCELLED'].includes(error?.code)) throw error;
+      throw issue('PROVIDER_REJECTED');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function walkMerge(peer, p, scope, requireConnection, media) {
+    const path = p.forwardPath === undefined ? [] : p.forwardPath;
+    if (!messageNumber(p.messageId) || typeof p.forwardElementId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,160}$/.test(p.forwardElementId) ||
+        !Array.isArray(path) || path.length > maxDepth + Number(media) ||
+        !path.every(validPosition) || (media || p.forwardPath !== undefined) && !path.length) throw issue('INPUT');
+
+    const [envelope] = await forwardRecords(peer, [p.messageId], scope, requireConnection, true);
+    const own = envelope.senderUid === self.uid;
+    const other = peer.chatType === 1 ? p.peerId : peer.peerUid;
+    if (!isUid(envelope.senderUid) ||
+        (!missingUin(envelope.peerUin) && envelope.peerUin !== other) ||
+        (!missingUin(envelope.senderUin) && (!isId(envelope.senderUin) ||
+          (own !== (envelope.senderUin === self.uin)) ||
+          (peer.chatType === 1 && !own && envelope.senderUin !== other)))) throw issue('PEER_UNVERIFIED');
+    const root = onlyBundle(envelope);
+    if (!root || (root.id !== p.forwardElementId && root.handle !== p.forwardElementId)) throw issue('PEER_UNVERIFIED');
     const service = session.getMsgService();
     if (typeof service.getMultiMsg !== 'function') throw issue('PROVIDER_REJECTED');
-    const result = sdkResult(await service.getMultiMsg(peerArgument(peer), p.messageId, p.messageId));
-    requireConnection();
-    if (!Array.isArray(result.msgList)) throw issue('PROVIDER_REJECTED');
-    const start = p.forwardOffset ?? 0, limit = pageLimit(p.limit,50);
-    if (!Number.isSafeInteger(start) || start < 0 || start > 10000) throw issue('INPUT');
-    let budget = 24000;
-    const items = [];
-    for (const row of result.msgList.slice(start, start + limit)) {
-      const text = normalizedElements(row?.elements).text.slice(0,Math.min(3000,budget));
-      items.push({name:trimText(row?.sendMemberName || row?.sendNickName || row?.sendRemarkName,160),text});
-      budget -= text.length;
-      if (!budget) break;
+    const seen = new Set();
+    let parent = envelope;
+    for (let depth = 0; ; depth++) {
+      const ref = onlyBundle(parent);
+      if (!ref || !messageNumber(parent.msgId) || seen.has(parent.msgId) ||
+          (ref.key && seen.has('res:' + ref.key))) throw issue('PEER_UNVERIFIED');
+      seen.add(parent.msgId);
+      if (ref.key) seen.add('res:' + ref.key);
+      requireConnection();
+      const page = await service.getMultiMsg(peerArgument(peer), envelope.msgId, parent.msgId);
+      requireConnection();
+      const rows = checkedRecordList(page).msgList;
+      if (!rows.length) throw issue('PROVIDER_REJECTED');
+      // A cached parent/ancestor echoed instead of its children is not
+      // another page. Do not turn it into recursive evidence.
+      const positions = new Map();
+      for (let i = 0; i < Math.min(maxRows, rows.length); i++) {
+        const id = rows[i]?.msgId;
+        if (seen.has(id)) throw issue('PEER_UNVERIFIED');
+        if (messageNumber(id)) positions.set(id, positions.has(id) ? -1 : i);
+      }
+      if (rows.length > maxRows) positions.clear();
+      if (depth === path.length) return {envelope, rows, positions, seen};
+      const next = rows[path[depth]];
+      if (positions.get(next?.msgId) !== path[depth]) throw issue('PEER_UNVERIFIED');
+      if (media && depth === path.length - 1) return {envelope, mediaRecord:next};
+      parent = next;
     }
-    const messages = await normalizedHistory([envelope],peer,requireConnection);
+  }
+
+  function quotedRow(row, path, addressable, seen) {
+    const name = trimText(row?.sendMemberName || row?.sendNickName, 160);
+    const {text, parts} = normalizedElements(row?.elements);
+    const item = {name, text};
+    const nested = addressable && path.length <= maxDepth && onlyBundle(row);
+    // The outer message supplies all routing. Strip quoted QQ numbers,
+    // native message IDs, local remarks, paths, and raw provider payloads.
+    for (const part of parts) {
+      if (part.type === 'text' && !part.urls && !part.contentStatus) continue;
+      if ((item.parts?.length ?? 0) >= 16) { item.truncated = true; break; }
+      const detail = {type:part.type, partIndex:part.partIndex};
+      if (part.name) detail.name = part.name;
+      if (part.faceId !== undefined) detail.faceId = part.faceId;
+      if (part.url) detail.url = part.url;
+      if (part.urls) detail.urls = part.urls;
+      if (part.type === 'forward') {
+        if (nested && !seen.has('res:' + nested.key)) detail.forwardPath = path;
+        else detail.contentStatus = 'unavailable';
+      } else if (part.size !== undefined && addressable && row.elements.filter(e => e?.elementId === part.elementId).length === 1) {
+        detail.elementId = part.elementId;
+        detail.size = part.size;
+        detail.forwardPath = path;
+      } else if (part.contentStatus || part.size !== undefined) detail.contentStatus = 'unavailable';
+      if (part.type === 'truncated') item.truncated = true;
+      (item.parts ??= []).push(detail);
+    }
+    return item;
+  }
+
+  async function readForwarded(peer, p, scope, requireConnection) {
+    const start = p.forwardOffset === undefined ? 0 : p.forwardOffset, limit = pageLimit(p.limit, 50);
+    if (!validPosition(start)) throw issue('INPUT');
+    const {envelope, rows, positions, seen} = await mergedRows(peer, p, scope, requireConnection);
+    if (start >= rows.length) throw issue('INPUT');
+    const items = [];
+    let bytes = 0;
+    for (let i = start; i < Math.min(start + limit, rows.length, maxRows); i++) {
+      const item = quotedRow(rows[i], [...(p.forwardPath ?? []), i], positions.get(rows[i]?.msgId) === i, seen);
+      const size = Buffer.byteLength(JSON.stringify(item));
+      if (items.length && bytes + size > 24000) break;
+      if (size > 96000) {
+        // A pathological row cannot make the next one unreachable.
+        item.text = trimText(item.text, 15000);
+        delete item.parts;
+        item.truncated = true;
+      }
+      items.push(item);
+      bytes += size;
+    }
+    // The sender was verified before getMultiMsg. Optional remark and
+    // quoted-user lookups must not delay or change that verified result.
+    // Only include the selected card in a forward read. Repeating an
+    // unrelated long caption here can push the quoted text out of context.
+    const source = {...envelope,
+      senderUin:peer.chatType === 1 && envelope.senderUid !== self.uid ? p.peerId : envelope.senderUin,
+      elements:envelope.elements.filter(item => mergedCard(item, item?.elementType === 10 ? arkContent(item.arkElement) : null))};
+    const messages = await normalizedHistory([source], peer, requireConnection, 0, false);
     if (messages.length !== 1) throw issue('PEER_UNVERIFIED');
     const next = start + items.length;
     messages[0].forwarded = {elementId:p.forwardElementId, items,
-      ...(next < result.msgList.length && next <= 10000 ? {nextOffset:next} : {})};
+      ...(p.forwardPath?.length && {forwardPath:p.forwardPath}),
+      ...(next < rows.length && (next < maxRows ? {nextOffset:next} : {truncated:true}))};
     return messages;
   }
   async function friendRequests(requireConnection){
@@ -1409,11 +1602,17 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value);
     if (!safeId(p.messageId) || !safeId(p.elementId)) throw issue('INPUT');
     const service=session.getMsgService();
-    const lookup=sdkResult(await service.getMsgsByMsgId(peerArgument(peer),[p.messageId]));
-    requireConnection();
-    const record=lookup.msgList?.find(row=>row.chatType===peer.chatType&&row.peerUid===peer.peerUid&&row.msgId===p.messageId);
-    if (record) await assertGroupSenderAllowed(record, peer, scope, requireConnection);
-    const element=record?.elements?.find(item=>item.elementId===p.elementId);
+    let record;
+    if (p.forwardElementId !== undefined || p.forwardPath !== undefined) {
+      ({mediaRecord:record} = await mergedRows(peer, p, scope, requireConnection, true));
+    } else {
+      const lookup=sdkResult(await service.getMsgsByMsgId(peerArgument(peer),[p.messageId]));
+      requireConnection();
+      record=lookup.msgList?.find(row=>row.chatType===peer.chatType&&row.peerUid===peer.peerUid&&row.msgId===p.messageId);
+      if (record) await assertGroupSenderAllowed(record, peer, scope, requireConnection);
+    }
+    const matches=record?.elements?.filter(item=>item?.elementId===p.elementId);
+    const element=matches?.length===1 ? matches[0] : null;
     const metadata=element && normalizedElements([element]).attachments[0];
     if (!metadata) throw issue('PEER_UNVERIFIED');
     if (metadata.size>maxBytes || allowedKinds && !allowedKinds.includes(metadata.kind)) throw issue('INPUT');
@@ -1444,10 +1643,10 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     activeDownloads.add(output);
     try {
       const complete=await nativeWait(downloadWaiters,()=>service.downloadRichMedia({
-        fileModelId:'0',downSourceType:0,downloadSourceType:0,triggerType:1,msgId:p.messageId,
+        fileModelId:'0',downSourceType:0,downloadSourceType:0,triggerType:1,msgId:record.msgId,
         chatType:peer.chatType,peerUid:peer.peerUid,elementId:p.elementId,thumbSize:0,downloadType:1,filePath:output
       }),value=>{
-        if (value?.msgId !== p.messageId || value?.msgElementId !== p.elementId) return false;
+        if (value?.msgId !== record.msgId || value?.msgElementId !== p.elementId) return false;
         if (value.peerUid && value.peerUid !== peer.peerUid) return false;
         if (value.chatType !== undefined && value.chatType !== peer.chatType) return false;
         // Other concurrent or already timed-out downloads may use the same
@@ -1467,6 +1666,11 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
   }
 
   async function fullAction(action,p,echo,requireConnection,admission){
+    if (p.forwardElementId !== undefined || p.forwardPath !== undefined || p.forwardOffset !== undefined) {
+      if (!['history.list','media.fetch'].includes(action) || !p.forwardElementId ||
+          p.messageSequence !== undefined || p.beforeMessageId !== undefined || p.partOffset !== undefined ||
+          action === 'media.fetch' && p.forwardOffset !== undefined) throw issue('INPUT');
+    }
     await verifyLiveIdentity();requireConnection();
     const scope=p.scopePeerIds===undefined?null:Array.isArray(p.scopePeerIds)&&p.scopePeerIds.length<=200&&p.scopePeerIds.every(id=>action==='groups.list'?!!groupCode(id):isId(id))?new Set(p.scopePeerIds):(()=>{throw issue('INPUT');})();
     if (action === 'stickers.preview') {

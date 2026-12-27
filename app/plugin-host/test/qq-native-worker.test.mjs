@@ -1081,6 +1081,362 @@ test('merged forwarding reads only the selected native envelope and merges actua
   await expectNativeRejected(f,{action:'message.send',echo:'bad-forward',params:{peerId:'654321',parts:[{type:'forward',messageIds:['999']}]}},'PEER_UNVERIFIED');
 });
 
+const mergedPeer = {chatType:2, peerUid:'30003', guildId:''};
+const mergedCard = (resId='synthetic-root', elementId='401') =>
+  ({elementType:16, elementId, multiForwardMsgElement:{resId}});
+const mergedText = content => ({elementType:1, textElement:{content}});
+const mergedRow = (msgId,...elements) => ({msgId,elements});
+const drainMerged = () => new Promise(resolve=>setImmediate(resolve));
+async function mergedFixture(t) {
+  const fs = require('node:fs');
+  const dataRoot = fs.realpathSync(fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'momo-merge-')));
+  t.after(() => fs.rmSync(dataRoot,{recursive:true,force:true}));
+  const f = fixture({dataRoot});
+  await f.auth();
+  let listener, serial = 0;
+  f.groups = [{groupCode:mergedPeer.peerUid}];
+  f.nativeSession.getGroupService = () => ({
+    addKernelGroupListener: value => {listener=value;},
+    getGroupList: () => queueMicrotask(() => listener.onGroupListUpdate(0,f.groups)),
+  });
+  f.envelope = inboundRecord({...mergedPeer,senderUin:'654321',elements:[mergedCard()]});
+  f.msg.getMsgsByMsgId = (_peer,ids) => ({result:0,msgList:ids.includes(f.envelope.msgId) ? [f.envelope] : []});
+  f.reads = [];
+  f.rows = [mergedRow('501',mergedText('first line')),mergedRow('502',mergedCard('child'))];
+  f.children = {'502':[mergedRow('503',mergedText('nested line'))]};
+  f.msg.getMultiMsg = (peer,root,parent) => {
+    f.reads.push([peer,root,parent]);
+    return {result:0,msgList:root===parent ? f.rows : f.children[parent]};
+  };
+  f.params = {peerId:'group:30003',scopePeerIds:['654321'],messageId:f.envelope.msgId,forwardElementId:'401'};
+  f.read = async (extra={}, errorCode) => {
+    const echo = 'merged-' + ++serial;
+    const action = extra.elementId === undefined ? 'history.list' : 'media.fetch';
+    await f.worker.request('onebot',{action,params:{...f.params,...extra},echo});
+    const replies = f.frames.filter(frame=>frame.event==='onebot' && frame.data?.echo===echo);
+    assert.equal(replies.length,1,echo);
+    const {status,data} = replies[0].data;
+    assert.equal(status,errorCode ? 'failed' : 'ok',echo);
+    if (Array.isArray(errorCode)) return assert.ok(errorCode.includes(data.errorCode),echo);
+    if (errorCode) return assert.deepEqual(data,{errorCode});
+    if (action === 'media.fetch') return data;
+    assert.equal(data.messages.length,1);
+    assert.equal(data.messages[0].senderId,f.envelope.senderUin);
+    return data.messages[0].forwarded;
+  };
+  return f;
+}
+
+test('merged record private callbacks with empty profile mappings retry the converter and reject conflicting IDs', async t=>{
+  const f = await mergedFixture(t);
+  const direct = inboundRecord({senderUin:'654321',peerUin:'654321',elements:[mergedCard()]});
+  const lookups = t.mock.method(f.uix,'getUin');
+  for (const [i,value] of ['', '0', undefined, '50005'].entries()) {
+    f.profile.getUinByUid = ()=>new Map([['u_peer',value]]);
+    f.messages().onRecvMsg([{...direct,msgId:String(100+i)}]);
+    await drainMerged();
+  }
+  assert.deepEqual(inboundEvents(f).map(frame=>frame.data.message_id),['100','101','102']);
+  assert.equal(lookups.mock.callCount(),3);
+});
+
+test('merged record rejects lookalike XML attributes, other Ark apps and literal card text', async t=>{
+  const f = await mergedFixture(t);
+  const invalid = [
+    '<msg serviceID="1" m_resid="hidden"><title>serviceID="35"</title></msg>',
+    '<msg brief="chat serviceID=\'35\'" m_resid="hidden"></msg>',
+    '<msg serviceID="35" brief="chat m_resid=\'hidden\'"></msg>',
+    '<msg><msg serviceID="35" m_resid="hidden"/></msg>',
+    '<msg-other serviceID="35" m_resid="hidden"/>',
+    '<msg serviceID="1" serviceID="35" m_resid="hidden"/>',
+    '<msg serviceID="35" m_resid="invalid value"/>',
+  ];
+  const rows = invalid.map((xmlContent,i)=>({...f.envelope,msgId:String(600+i),
+    elements:[{elementType:13,elementId:'401',structLongMsgElement:{xmlContent}}]}));
+  const lookalike = JSON.stringify({app:'com.tencent.multimsg.other',meta:{detail:{resid:'hidden'}}});
+  rows.push({...f.envelope,msgId:'610',elements:[{elementType:10,elementId:'401',arkElement:{bytesData:lookalike}}]},
+    {...f.envelope,msgId:'611',elements:[mergedText('<msg serviceID="35" m_resid="hidden"/>')]});
+  f.messages().onRecvMsg(rows);
+  await drainMerged();
+  assert.deepEqual(inboundEvents(f).map(event=>event.data.message_parts[0].type),
+    [...invalid.map(()=>'long_message'),'card','text']);
+  for (const row of rows) {
+    f.envelope = row;
+    await f.read({messageId:row.msgId},'PEER_UNVERIFIED');
+  }
+  assert.deepEqual(f.reads,[]);
+});
+
+test('merged record requires consistent native status at both lookups and drops late responses', async t=>{
+  const f = await mergedFixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const method of ['getMsgsByMsgId','getMultiMsg']) {
+    const original = f.msg[method];
+    for (const status of [{result:1,errCode:0},{result:0,errCode:1}]) {
+      f.msg[method] = (...args)=>({...original(...args),...status});
+      await f.read({},'PROVIDER_REJECTED');
+    }
+    let finish;
+    f.msg[method] = (...args)=>new Promise(resolve=>{finish=()=>resolve(original(...args));});
+    const pending = f.read({},'PROVIDER_REJECTED');
+    await drainMerged();
+    assert.equal(typeof finish,'function',method);
+    t.mock.timers.tick(3500);
+    await pending;
+    finish();
+    await drainMerged();
+    f.msg[method] = original;
+  }
+  assert.equal(f.frames.filter(frame=>frame.event==='onebot').length,6);
+  assert.equal(f.reads.length,3,'two failed pages and one late page, never a descent from a failed envelope');
+  assert.doesNotMatch(JSON.stringify(f.frames),/first line/);
+  assert.equal((await f.read()).items[0].text,'first line');
+});
+
+test('merged record still opens if an optional friend remark hangs and its late result stays private', async t=>{
+  const f = await mergedFixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  let finish;
+  f.buddy.getBuddyRemark = ()=>new Promise(resolve=>{finish=resolve;});
+  const pending = f.read();
+  await drainMerged();
+  t.mock.timers.tick(3500);
+  await drainMerged();
+  const replies = () => f.frames.filter(frame=>frame.event==='onebot');
+  const delivered = replies().length;
+  finish?.(new Map([['u_peer','late private remark']]));
+  assert.equal((await pending).items[0].text,'first line');
+  await drainMerged();
+  assert.equal(delivered,1,'optional metadata must not delay the page');
+  assert.equal(replies().length,1);
+  assert.doesNotMatch(JSON.stringify(f.frames),/late private remark/);
+});
+
+test('merged record ingress recognizes Ark bytes, XML and QQNT cards, deduplicates callbacks and rechecks private references', async t=>{
+  const f = await mergedFixture(t);
+  const ark = detail => JSON.stringify({app:'com.tencent.multimsg',meta:detail,prompt:'chat preview'});
+  const cards = [
+    {elementType:10,arkElement:{bytesData:ark({detail:{resid:'hidden-ark'}})}},
+    {elementType:10,elementId:'0',arkElement:{bytesData:new TextEncoder().encode(ark({detail_1:{resId:'hidden-bytes'}}))}},
+    {elementType:13,structLongMsgElement:{xmlContent:'<?xml version="1.0"?>\n<msg m_resid="hidden-xml" serviceID = \'35\'><title>chat &amp; more</title></msg>'}},
+    {elementType:13,structLongMsgElement:{resId:'hidden-field',xmlContent:'<msg serviceID="35"/>'}},
+    mergedCard('hidden-native',''),
+  ];
+  const rows = cards.map((card,i)=>({...f.envelope,msgId:String(700+i),elements:[card]}));
+  f.messages().onRecvMsg(rows);
+  f.messages().onRecvMsg([...rows].reverse());
+  await drainMerged();
+  f.messages().onRecvMsg(rows);
+  await drainMerged();
+  const events = inboundEvents(f).map(frame=>frame.data);
+  assert.deepEqual(events.map(event=>event.message_id),rows.map(row=>row.msgId));
+  assert.deepEqual(f.reads,[],'ingress alone must never read history');
+  const handles = events.map(event=>{
+    const [part] = event.message_parts;
+    assert.equal(part.type,'forward');
+    assert.match(part.elementId,/^[A-Za-z0-9_-]{1,160}$/);
+    assert.notEqual(part.elementId,'0');
+    return part.elementId;
+  });
+  assert.equal(new Set(handles).size,cards.length);
+  for (const [i,card] of cards.entries()) {
+    // The history index can assign a real element ID after the callback.
+    const messageId = rows[i].msgId;
+    f.envelope = {...rows[i], elements:[{...card,elementId:'402'}]};
+    assert.equal((await f.read({messageId,forwardElementId:handles[i]})).items[0].text,'first line');
+    await f.read({messageId,forwardElementId:handles[(i+1)%handles.length]},'PEER_UNVERIFIED');
+  }
+  assert.deepEqual(f.reads, rows.map(row=>[mergedPeer,row.msgId,row.msgId]));
+  assert.doesNotMatch(JSON.stringify(f.frames),/hidden-/);
+});
+
+test('merged record preserves order and repetitions while stripping nested routing, IDs and local remarks', async t=>{
+  const f = await mergedFixture(t);
+  const quote = {sendNickName:'Rin',sendRemarkName:'private-alias',senderUin:'30009',peerUid:'foreign-chat',
+    ...mergedRow('96001',{elementType:7,replyElement:{replayMsgId:'96002',senderUidStr:'u_self'}},
+      {elementType:1,textElement:{content:'@momo',atType:2,atNtUid:'u_self'}},mergedText(' copied'))};
+  const mixed = mergedRow('96004',{elementType:2,elementId:'711',picElement:{fileName:'map.png'}},
+    {elementType:3,elementId:'712',fileElement:{fileName:'memo.txt'}},{elementType:6,faceElement:{faceIndex:14}});
+  f.rows = [quote,{...mixed,sendMemberName:'Mia'},f.rows[1],{...quote,msgId:'96003'},
+    {...mergedRow('96005',mergedText('Add a memory')),sendNickName:'momo'}];
+  const page = await f.read(), nested = await f.read({forwardPath:[2]});
+  assert.deepEqual(page.items.map(item=>item.name),['Rin','Mia','','Rin','momo']);
+  assert.deepEqual(page.items[0],page.items[3]);
+  assert.match(page.items[0].text,/@momo copied/);
+  assert.deepEqual(page.items[1].parts.map(part=>part.type),['image','file','face']);
+  assert.deepEqual(page.items[1].parts[0].forwardPath,[1]);
+  assert.deepEqual(page.items[2].parts[0].forwardPath,[2]);
+  assert.equal(page.items[4].text,'Add a memory');
+  assert.deepEqual(nested.items,[{name:'',text:'nested line'}]);
+  const root = f.params.messageId;
+  assert.deepEqual(f.reads,[[mergedPeer,root,root],[mergedPeer,root,root],[mergedPeer,root,'502']]);
+  assert.equal(inboundEvents(f).length,0);
+  assert.doesNotMatch(JSON.stringify([page,nested]),/private-alias|foreign-chat|30009|9600[1-5]|u_self|123456|messageId|qqId|child|502|503/);
+});
+
+test('merged record revalidates the outer conversation and sender on every page and media read', async t=>{
+  const f = await mergedFixture(t);
+  await f.read({limit:1});
+  await f.read({forwardOffset:1,scopePeerIds:[]},'FORBIDDEN');
+  await f.read({forwardPath:[1],scopePeerIds:['50005']},'FORBIDDEN');
+  await f.read({forwardPath:[0],elementId:'711',scopePeerIds:['10001']},'FORBIDDEN');
+  const group = f.envelope;
+  for (const change of [{peerUid:'30004'},{chatType:1},{elements:[mergedCard('a'),mergedCard('b','402')]}]) {
+    f.envelope = {...group,...change};
+    await f.read({},'PEER_UNVERIFIED');
+  }
+  f.msg.getMsgsByMsgId = ()=>({result:0,msgList:[group,group]});
+  await f.read({},'PEER_UNVERIFIED');
+  f.groups = [];
+  f.msg.getMsgsByMsgId = ()=>assert.fail('an unjoined group must not be queried');
+  await f.read({},'PEER_UNVERIFIED');
+  assert.equal(f.reads.length,1);
+});
+
+test('merged record rejects conflicting private and group identities even with no sender allowlist', async t=>{
+  const f = await mergedFixture(t);
+  const group = f.envelope;
+  const direct = {...group,chatType:1,peerUid:'u_peer',peerUin:'654321'};
+  for (const [base,scopePeerIds] of [[direct,undefined],[group,['654321']],[group,undefined]]) {
+    const params = {peerId:base===direct ? '654321' : 'group:30003',scopePeerIds};
+    f.envelope = base;
+    assert.equal((await f.read(params)).items[0].text,'first line');
+    f.reads.length = 0;
+    for (const conflict of [{peerUin:'50005'},{senderUid:'u_self'},{senderUin:'123456'},{senderUin:'50005'}]) {
+      f.envelope = {...base,...conflict};
+      await f.read(params,['PEER_UNVERIFIED','FORBIDDEN']);
+    }
+    assert.deepEqual(f.reads,[],'check the sender before opening the card');
+  }
+});
+
+test('merged record rejects unbound paths, incompatible offsets and excess depth at the worker boundary', async t=>{
+  const f = await mergedFixture(t);
+  const invalid = [
+    {forwardPath:[]},{forwardPath:[-1]},{forwardPath:[1.5]},{forwardPath:[10000]},{forwardPath:[0,1,2,3]},
+    {partOffset:0},{beforeMessageId:'100'},{messageSequence:'99'},{forwardOffset:10000},
+    {forwardElementId:undefined,forwardPath:[2]},{forwardElementId:undefined,forwardOffset:1},
+    {elementId:'70002'},{elementId:'70002',forwardPath:[0,1,2,3,4]},
+  ];
+  for (const params of invalid) await f.read(params,'INPUT');
+  await expectNativeRejected(f,{action:'media.incoming',echo:'not-an-incoming-media',
+    params:{...f.params,forwardPath:[1],elementId:'70002'}},'INPUT');
+  assert.deepEqual(f.reads,[]);
+});
+
+test('merged record never advertises or opens missing, ambiguous, duplicate or cyclic row references', async t=>{
+  const f = await mergedFixture(t);
+  const child = f.rows[1];
+  for (const rows of [[{...child,msgId:undefined}],[child,child],[mergedRow('700',mergedCard())],
+      [mergedRow('701',mergedCard('a'),mergedCard('b'))]]) {
+    f.rows = rows;
+    const {items} = await f.read();
+    for (const item of items) for (const part of item.parts) {
+      assert.equal(part.contentStatus,'unavailable');
+      assert.equal(part.forwardPath,undefined);
+    }
+    await f.read({forwardPath:[0]},'PEER_UNVERIFIED');
+  }
+  f.rows = [null,mergedRow('702',mergedText('plain'))];
+  for (const index of [0,1,99]) await f.read({forwardPath:[index]},'PEER_UNVERIFIED');
+  assert.ok(f.reads.every(([,root,parent])=>root===parent));
+});
+
+test('merged record rejects expired data, missing methods and ancestor echoes without leaking provider errors', async t=>{
+  const f = await mergedFixture(t);
+  const page = f.msg.getMultiMsg;
+  for (const method of [undefined,()=>({result:0,msgList:[]}),()=>({result:0,msgList:{}}),
+      ()=>({result:4,msgList:[{elements:[mergedText('stale reply')]}]}),
+      ()=>{ throw new Error('private failure'); }, async()=>{ throw new Error('private failure'); }]) {
+    f.msg.getMultiMsg = method;
+    await f.read({},'PROVIDER_REJECTED');
+  }
+  f.msg.getMultiMsg = page;
+  f.children['502'] = f.rows;
+  await f.read({forwardPath:[1]},'PEER_UNVERIFIED');
+  f.rows = [f.envelope];
+  await f.read({},'PEER_UNVERIFIED');
+  assert.doesNotMatch(JSON.stringify(f.frames),/private failure|stale reply|first line/);
+});
+
+test('merged record cancellation stops traversal before the next nested lookup', async t=>{
+  const f = await mergedFixture(t);
+  let finish;
+  const page = f.msg.getMultiMsg;
+  f.msg.getMultiMsg = (...args)=>new Promise(resolve=>{finish=()=>resolve(page(...args));});
+  const pending = f.read({forwardPath:[1]},'ATTEMPT_CANCELLED');
+  await drainMerged();
+  assert.equal(typeof finish,'function');
+  await f.worker.request('cancelChannel',{attemptId:'a',echo:'merged-1'});
+  finish();
+  await pending;
+  assert.equal(f.reads.length,1);
+  assert.doesNotMatch(JSON.stringify(f.frames),/first line|nested line/);
+});
+
+test('merged record paginates across oversized UTF-8 text without dropping the following row or exceeding the row cap', async t=>{
+  const f = await mergedFixture(t);
+  f.rows = [mergedRow('801',mergedText('界'.repeat(14999)+'😀tail')),mergedRow('802',mergedText('next')),f.rows[1]];
+  const first = await f.read();
+  assert.equal(first.items[0].truncated,true);
+  assert.equal(first.items[0].text.isWellFormed(),true);
+  assert.equal(first.nextOffset,1);
+  const second = await f.read({forwardOffset:first.nextOffset,limit:1});
+  assert.equal(second.items[0].text,'next');
+  assert.equal(second.nextOffset,2);
+  const last = await f.read({forwardOffset:second.nextOffset});
+  assert.deepEqual(last.items[0].parts[0].forwardPath,[2]);
+  assert.equal(last.nextOffset,undefined);
+  await f.read({forwardOffset:3},'INPUT');
+  f.rows = Array(10001).fill(f.rows[1]);
+  const capped = await f.read({forwardOffset:9999});
+  assert.equal(capped.items.length,1);
+  assert.equal(capped.truncated,true);
+  assert.equal(capped.nextOffset,undefined);
+});
+
+test('merged record media verifies every parent, selected row, element and exact download callback at maximum depth', async t=>{
+  const f = await mergedFixture(t);
+  const fs = require('node:fs');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jhb8AAAAASUVORK5CYII=','base64');
+  const image = {elementType:2,elementId:'711',picElement:{fileName:'map.png',fileSize:String(png.length)}};
+  const media = {msgId:'914',chatType:1,peerUid:'u_quoted',elements:[image]};
+  const root = f.params.messageId, parents = [root,'911','912','913'], downloads = [];
+  f.rows = [mergedRow('911',mergedCard('a'))];
+  f.children = {'911':[mergedRow('912',mergedCard('b'))],'912':[mergedRow('913',mergedCard('c'))],
+    '913':[mergedRow('915',mergedCard('too-deep')),media]};
+  const path = [0,0,0];
+  f.msg.downloadRichMedia = args=>{
+    downloads.push(args);
+    fs.writeFileSync(args.filePath,png,{mode:0o600});
+    const complete = {...mergedPeer,msgId:args.msgId,msgElementId:args.elementId,filePath:args.filePath,fileErrCode:'0'};
+    for (const mismatch of [{msgId:root},{msgElementId:'712'},{chatType:1},{peerUid:'u_quoted'}]) {
+      f.messages().onRichMediaDownloadComplete({...complete,...mismatch,fileErrCode:'1'});
+    }
+    f.messages().onRichMediaDownloadComplete(complete);
+  };
+  const {items} = await f.read({forwardPath:path});
+  assert.equal(items[0].parts[0].contentStatus,'unavailable');
+  assert.equal(items[0].parts[0].forwardPath,undefined);
+  const {forwardPath,elementId} = items[1].parts[0];
+  assert.deepEqual(forwardPath,[...path,1]);
+  assert.equal(elementId,image.elementId);
+  await f.read({forwardPath:[...path,0],elementId},'PEER_UNVERIFIED');
+  await f.read({forwardPath,elementId:'712'},'PEER_UNVERIFIED');
+  media.elements.push(image);
+  await f.read({forwardPath,elementId},'PEER_UNVERIFIED');
+  media.elements.pop();
+  assert.equal(downloads.length,0);
+  f.reads.length = 0;
+  const result = await f.read({forwardPath,elementId});
+  assert.deepEqual(f.reads,parents.map(parent=>[mergedPeer,root,parent]));
+  assert.equal(downloads.length,1);
+  const [download] = downloads;
+  assert.deepEqual([download.peerUid,download.chatType,download.msgId,download.elementId],['30003',2,'914','711']);
+  assert.equal(result.dataBase64,png.toString('base64'));
+  assert.equal(fs.existsSync(download.filePath),false);
+});
+
 test('native QQ video uses a video element with its scoped file and actual cover, both released on receipt', async t=>{
   const fs=await import('node:fs'), os=await import('node:os'), path=await import('node:path');
   const dataRoot=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'momo-video-test-')));

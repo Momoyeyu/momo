@@ -13,9 +13,9 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  const accepted={
   get_login_info:[],'names.lookup':['peerIds'],send_private_msg:['user_id','message'],
   'stickers.preview':['stickerId','peerId'],'stickers.list':['limit','cursor','peerId'],'stickers.collect':['peerId','messageId','elementId','scopePeerIds'],
-  'contacts.list':['limit','cursor','scopePeerIds'],'contacts.get':['peerId'],'contacts.remark':['peerId','remark'],'history.list':['peerId','forwardElementId','forwardOffset','scopePeerIds','limit','beforeMessageId','messageId','messageSequence','partOffset'],
+  'contacts.list':['limit','cursor','scopePeerIds'],'contacts.get':['peerId'],'contacts.remark':['peerId','remark'],'history.list':['peerId','forwardElementId','forwardOffset','forwardPath','scopePeerIds','limit','beforeMessageId','messageId','messageSequence','partOffset'],
   'private.send':['peerId','text'],'group.send':['peerId','text'],
-  'media.send':['peerId','name','mime','dataBase64'],'message.send':['peerId','parts','scopePeerIds'],'media.fetch':['peerId','messageId','elementId','scopePeerIds'],'media.incoming':['peerId','messageId','elementId','scopePeerIds'],
+  'media.send':['peerId','name','mime','dataBase64'],'message.send':['peerId','parts','scopePeerIds'],'media.fetch':['peerId','messageId','elementId','scopePeerIds','forwardElementId','forwardPath'],'media.incoming':['peerId','messageId','elementId','scopePeerIds'],
   'friends.listRequests':['limit','cursor','scopePeerIds'],'friends.respond':['peerId','requestId','approve','reason'],
   'groups.list':['limit','cursor','scopePeerIds'],'groups.members':['peerId','limit','cursor','memberId','scopePeerIds'],
   'groups.manage':['peerId','operation','name','memberId','durationSeconds','enabled'],
@@ -37,8 +37,15 @@ export function qqOperationParams(operation,input,{packed=false}={}){
  if(p.partOffset!==undefined&&(!Number.isSafeInteger(p.partOffset)||p.partOffset<0||p.partOffset>2147483647||(p.messageId===undefined&&p.messageSequence===undefined)))return bad();
  if(operation==='history.list'&&p.messageSequence!==undefined&&(typeof p.messageSequence!=='string'||!/^[1-9][0-9]{0,24}$/.test(p.messageSequence)||p.messageId!==undefined||p.beforeMessageId!==undefined))return bad();
  if(operation==='history.list'&&p.messageId!==undefined&&(!str(p.messageId,160)||p.beforeMessageId!==undefined))return bad();
- if(operation==='history.list'&&p.forwardElementId!==undefined&&(!/^\d{1,20}$/.test(p.messageId??'')||!str(p.forwardElementId,160)||p.messageSequence!==undefined||p.beforeMessageId!==undefined))return bad();
- if(operation==='history.list'&&p.forwardOffset!==undefined&&(!p.forwardElementId||!Number.isSafeInteger(p.forwardOffset)||p.forwardOffset<0||p.forwardOffset>10000))return bad();
+ if(p.forwardElementId!==undefined||p.forwardPath!==undefined||p.forwardOffset!==undefined){
+  if(!str(p.messageId,25)||!/^[1-9]\d*$/.test(p.messageId)||!str(p.forwardElementId,160)||!/^[A-Za-z0-9_-]+$/.test(p.forwardElementId)||
+     p.messageSequence!==undefined||p.beforeMessageId!==undefined||p.partOffset!==undefined)return bad();
+  if(p.forwardOffset!==undefined&&(!Number.isInteger(p.forwardOffset)||p.forwardOffset<0||p.forwardOffset>=10000))return bad();
+  if(p.forwardPath!==undefined||operation==='media.fetch'){
+   if(!Array.isArray(p.forwardPath)||!p.forwardPath.length||p.forwardPath.length>(operation==='media.fetch'?4:3)||
+      p.forwardPath.some(i=>!Number.isInteger(i)||i<0||i>=10000))return bad();
+  }
+ }
  if(operation==='groups.members'&&p.memberId!==undefined&&(!id(p.memberId)||p.cursor!==undefined))return bad();
  if(p.beforeMessageId!==undefined&&!str(p.beforeMessageId,200))return bad();
  if(operation==='message.send'){
