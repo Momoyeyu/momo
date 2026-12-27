@@ -2,6 +2,34 @@ import AppKit
 import CoreGraphics
 import ScreenCaptureKit
 
+// Scoped to one --window-reads process. Cache only how to address the
+// window, never its pixels, permission, input evidence or lookup results.
+struct WindowSourceKey: Equatable {
+    let window: Int
+    let pid: Int
+    let bundle: String
+    let geometry: String
+}
+
+@MainActor
+final class WindowSourceCache<Source> {
+    private var cached: (key: WindowSourceKey, opened: UInt64, source: Source)?
+
+    func invalidate() { cached = nil }
+
+    func source(for key: WindowSourceKey?, at now: UInt64,
+                open: () async throws -> Source) async rethrows -> Source {
+        if let key, let cached, cached.key == key, now >= cached.opened,
+            now - cached.opened < 2_000_000_000 {
+            return cached.source
+        }
+        invalidate()
+        let source = try await open()
+        if let key { cached = (key, now, source) }
+        return source
+    }
+}
+
 // Follow an admitted input only. This never schedules a background stream.
 // Stop once we see a response, even if an app is animating indefinitely.
 struct ChangeWait {
@@ -24,11 +52,11 @@ func captureSize(_ bounds: CGRect, scale: CGFloat) -> (Int, Int)? {
 
 // No temporary full-size PNG is needed for an overview, OCR hit or delta.
 // Never substitute a display capture if a selected window cannot be resolved.
-@available(macOS 14.2, *)
 struct WindowCapture {
     let filter: SCContentFilter
     let config: SCStreamConfiguration
 
+    @available(macOS 14.2, *)
     @MainActor
     static func open(id: Int, pid: pid_t, bundle: String, bounds: CGRect) async throws -> WindowCapture {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -51,6 +79,7 @@ struct WindowCapture {
         return WindowCapture(filter: filter, config: config)
     }
 
+    @available(macOS 14.2, *)
     @MainActor
     func image() async throws -> CGImage {
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
