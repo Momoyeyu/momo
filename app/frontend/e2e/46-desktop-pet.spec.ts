@@ -143,6 +143,25 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await expect(sheet).toHaveClass(/is-beside/);
  await expect(sheet).toBeInViewport({ratio:1});
  const follow=sheet.getByRole('switch',{name:copy.windowSession.live,exact:true});
+ const mark=sheet.getByRole('button',{name:copy.common.detailsName.replace('{name}',copy.windowSession.live),exact:true});
+ const explanation=page.getByRole('tooltip',{name:copy.windowSession.liveHint,exact:true});
+ async function checkFollowHelp() {
+  const sent=presence.length;
+  await mark.click();
+  await expect(explanation).toBeInViewport({ratio:1});
+  const card=(await sheet.boundingBox())!,tip=(await explanation.boundingBox())!;
+  expect(tip.x).toBeGreaterThanOrEqual(card.x-1);
+  expect(tip.x+tip.width).toBeLessThanOrEqual(card.x+card.width+1);
+  const toggle=(await follow.boundingBox())!;
+  expect(tip.y+tip.height<=toggle.y || tip.y>=toggle.y+toggle.height).toBe(true);
+  await explanation.click();
+  await expect(mark).toHaveAttribute('aria-expanded','true');
+  await page.getByRole('button',{name:copy.desktopHandoff.stop,exact:true}).click({trial:true});
+  await mark.click();
+  await expect(explanation).toHaveCount(0);
+  expect(presence.length).toBe(sent);
+ }
+ await checkFollowHelp();
  await expect(follow).toHaveAttribute('aria-checked','false');
  await follow.click();
  await expect(follow).toHaveAttribute('aria-checked','true');
@@ -210,6 +229,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   await page.evaluate(()=>{(window as any).__smallDisplay=true;});
   await options.click();
   await expect(sheet).toBeInViewport({ratio:1});
+  await checkFollowHelp();
   await expect(follow).toHaveAttribute('aria-checked','true');
   await expect(sheet.getByRole('button',{name:copy.windowSession.fast,exact:true})).toHaveAttribute('aria-pressed','true');
   const menu=await sheet.boundingBox(), emergency=await handoff.boundingBox();

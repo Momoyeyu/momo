@@ -8,7 +8,7 @@ import {currentFollowIssue, currentWindowPreferences, setWindowPreferences, subs
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
 import Switch from "../../ui/Switch";
-import Hint from "../../ui/Hint";
+import Hint, {ownsHelp} from "../../ui/Hint";
 import "../../styles/window-collaboration.css";
 
 const speeds = ["deliberate", "balanced", "fast"] as const;
@@ -32,7 +32,8 @@ export default function WindowCollaboration({onError}: {onError: () => void}) {
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
-      if (!(e.target instanceof Node) || panel.current?.contains(e.target) || trigger.current?.contains(e.target)) return;
+      if (!(e.target instanceof Node) || panel.current?.contains(e.target) ||
+          trigger.current?.contains(e.target) || ownsHelp(panel.current, e.target)) return;
       setOpen(false);
     };
     const escape = (e: KeyboardEvent) => {
@@ -74,7 +75,7 @@ export default function WindowCollaboration({onError}: {onError: () => void}) {
         <Button className="pet-icon" aria-label={t("common.close")} onClick={close}><Icon name="close"/></Button>
       </header>
       <div className="pet-window-follow">
-        <span>{live}<Hint text={t("windowSession." + (issue ?? "liveHint"))} side="down"/></span>
+        <span>{live}<Hint label={live} text={t("windowSession." + (issue ?? "liveHint"))}/></span>
         <Switch title={live} on={value.liveWindow} disabled={saving || !!issue}
           onChange={liveWindow => void update({liveWindow})}/>
       </div>

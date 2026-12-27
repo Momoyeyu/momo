@@ -14,6 +14,12 @@ export function HelpButton({className, ...props}: Omit<ComponentProps<typeof UiB
   </UiButton>;
 }
 
+/** Non-modal panels must treat their own portaled explanation as inside. */
+export function ownsHelp(panel: Element | null, target: EventTarget | null) {
+  const id = target instanceof Element && target.closest('[role="tooltip"]')?.id;
+  return !!id && !!panel?.querySelector(`button.hint[aria-controls="${CSS.escape(id)}"]`);
+}
+
 /** Longer explanations can contain links. Keep them in the tab order and
  * dismiss the open explanation before letting Escape close its dialog. */
 export function useHelpDisclosure() {

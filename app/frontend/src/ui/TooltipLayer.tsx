@@ -6,6 +6,7 @@ import "../styles/controls.css";
 
 const hintSelector = "button.hint[data-tip]";
 const feedbackSelector = "[data-tip-on-activate]";
+const fieldSelector = `${hintSelector},${feedbackSelector}`;
 const trigger = (target: EventTarget | null) => target instanceof Element
   ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
 
@@ -186,15 +187,19 @@ export default function TooltipLayer() {
   useLayoutEffect(() => {
     const el = bubble.current;
     if (!anchor || !el) return;
+    // In pet mode the controls can occupy a separate column outside the
+    // portrait stage, or sit inside the rail on a narrow display.
+    const panel = anchor.closest('[data-pet-interactive][role="dialog"]')?.getBoundingClientRect();
     const stage = document.querySelector(".app-stage")?.getBoundingClientRect();
-    const bounds = stage ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth };
+    const viewport = {left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth};
+    const bounds = panel ? {...viewport, left: panel.left, right: panel.right, width: panel.width} : stage ?? viewport;
     const a = anchor.getBoundingClientRect();
-    el.style.maxWidth = `${Math.min(262, bounds.width - 16)}px`;
+    el.style.maxWidth = `${Math.min(262, bounds.width - (panel ? 0 : 16))}px`;
     const b = el.getBoundingClientRect();
     // Prefer leaving the entire setting accessible, including the taller
     // switch or slider alongside its label. Fall back to the icon on short screens.
-    const row = anchor.matches(hintSelector + "," + feedbackSelector) && anchor.closest(".opt-row");
-    const rect = row ? row.getBoundingClientRect() : a;
+    const row = anchor.matches(fieldSelector) ? anchor.closest(".opt-row") : null;
+    const rect = panel ?? row?.getBoundingClientRect() ?? a;
     const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
     const gap = fitsRow ? rect : a;
     const above = gap.top - b.height - 8, below = gap.bottom + 8;
@@ -202,11 +207,12 @@ export default function TooltipLayer() {
     const top = preferBelow
       ? (below + b.height <= bounds.bottom - 8 ? below : above)
       : (above >= bounds.top + 8 ? above : below);
-    const sideRail = !!anchor.closest(".chat-toolbar");
+    const sideRail = !panel && !!anchor.closest(".chat-toolbar");
     const railTop = a.top + (a.height - b.height) / 2;
     const left = sideRail ? a.left - b.width - 12 : anchor.classList.contains("tip-l") ? a.left
       : anchor.classList.contains("tip-r") ? a.right - b.width : a.left + (a.width - b.width) / 2;
-    el.style.left = `${Math.max(bounds.left + 8, Math.min(left, bounds.right - b.width - 8))}px`;
+    el.style.left = `${panel ? panel.left + (panel.width - b.width) / 2
+      : Math.max(bounds.left + 8, Math.min(left, bounds.right - b.width - 8))}px`;
     el.style.top = `${Math.max(bounds.top + 8, Math.min(sideRail ? railTop : top, bounds.bottom - b.height - 8))}px`;
     el.dataset.side = sideRail ? "left" : top >= a.bottom ? "bottom" : "top";
     el.style.visibility = "visible";
