@@ -83,8 +83,22 @@ export function verifyOverlap(result) {
   );
 }
 
-// Keep WebKit's mediaDevices object alive. The WebView still runs the production
-// worklet, microphone channel, VAD, recognizer, turn and interrupt transport.
+// Install before chat can restore a previous microphone preference. Keep
+// WebKit on this synthetic device for the entire lifetime of the test page.
+export function guardMicrophone() {
+  window.unexpectedCapture = false;
+  Object.defineProperty(navigator, "mediaDevices", {
+    value: {
+      async getUserMedia() {
+        if (window.captureCorrection) return window.captureCorrection();
+        window.unexpectedCapture = true;
+        throw Error("Unexpected microphone request outside a voice test");
+      },
+    },
+  });
+}
+
+// The WebView runs the production worklet, VAD, recognizer and interrupt transport.
 export async function installProbe({ encoded, expected, echo }) {
   const marks = (window.cuaTiming = {
     stops: 0,
@@ -215,18 +229,13 @@ export async function installProbe({ encoded, expected, echo }) {
   silent.offset.value = 0;
   silent.connect(sink);
   silent.start();
-  const devices = {
-    async getUserMedia() {
-      marks.captures++;
-      await audio.resume();
-      return sink.stream;
-    },
+  window.captureCorrection = async () => {
+    marks.captures++;
+    await audio.resume();
+    return sink.stream;
   };
-  Object.defineProperty(navigator, "mediaDevices", {
-    value: devices,
-    configurable: true,
-  });
   window.startCorrection = async () => {
+    if (marks.captures !== 1) throw Error("Expected one synthetic capture");
     await audio.resume();
     marks.sourceRate = audio.sampleRate;
     marks.startAt = performance.now();
@@ -236,7 +245,7 @@ export async function installProbe({ encoded, expected, echo }) {
   window.stopProbe = async () => {
     detach();
     window.AudioWorkletNode = NativeWorklet;
-    delete navigator.mediaDevices;
+    delete window.captureCorrection;
     await audio.close();
   };
 }

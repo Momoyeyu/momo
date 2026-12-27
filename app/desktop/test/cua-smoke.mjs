@@ -19,6 +19,7 @@ import { buildWindow } from "./fixtures/controlled-window.mjs";
 import { followUp, narration, scenario } from "./fixtures/window-scenario.mjs";
 import {
   echoCases,
+  guardMicrophone,
   installProbe,
   replyWithAudio,
   verifyOverlap,
@@ -55,6 +56,7 @@ let instance, current, failure;
 async function open() {
   const start = performance.now();
   instance = await connectPackaged(executable, profile);
+  await instance.page.execute(guardMicrophone);
   console.log("title ready ms", Math.round(performance.now() - start));
   return instance.page;
 }
@@ -280,7 +282,20 @@ async function exercise(program, kind) {
     assert.ifError(failure);
   };
   const marks = () => page.execute(() => window.cuaTiming);
+  const micOff = async () => {
+    const { settings } = await (await request(page, "/api/state")).json();
+    return (
+      settings.general.microphoneEnabled === false &&
+      (await page.execute(() => {
+        const pending = JSON.parse(
+          localStorage.getItem("momo-general.pending.v1") ?? "{}",
+        );
+        return !Object.hasOwn(pending, "microphoneEnabled");
+      }))
+    );
+  };
   try {
+    assert(await micOff(), "Previous microphone choice was not committed");
     const vision = await (await request(page, "/api/vision/status")).json();
     assert.equal(vision.enabled, true);
     const consent = async (granted) => {
@@ -383,7 +398,17 @@ async function exercise(program, kind) {
       );
       await mic.click();
     }
+    if (current.voice) {
+      await wait(
+        async () =>
+          !(await mic.getAttribute("class")).includes("mic-on") &&
+          (await micOff()),
+        "Microphone off was not committed before closing",
+      );
+      result.micOff = true;
+    }
     await page.execute(() => window.stopProbe());
+    assert.equal(await page.execute(() => window.unexpectedCapture), false);
     const status = await (
       await request(page, "/api/computer/native/status")
     ).json();
