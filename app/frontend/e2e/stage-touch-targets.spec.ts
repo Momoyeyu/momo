@@ -15,20 +15,22 @@ type Locale = keyof typeof languages;
 
 // Exercise actual controls inside the desktop matte. A partially visible button
 // still passes toBeVisible(), and a transparent sibling can intercept its hit.
-async function expectHits(controls: Locator, bounds = '.app-stage') {
-  const missed = await controls.evaluateAll((buttons, selector) => {
-    const region = document.querySelector(selector)!.getBoundingClientRect();
+async function expectHits(controls: Locator, count?: number) {
+  if (count != null) await expect(controls).toHaveCount(count);
+  const missed = await controls.evaluateAll(buttons => {
+    if (!buttons.length) return ['missing controls'];
+    const region = document.querySelector('.app-stage')!.getBoundingClientRect();
     return buttons.flatMap(el => {
-      if (!el.checkVisibility({visibilityProperty: true, opacityProperty: true}) || el.closest('[inert]')) return [];
+      const visible = el.checkVisibility({visibilityProperty: true, opacityProperty: true}) && !el.closest('[inert]');
       const r = el.getBoundingClientRect();
       const inside = r.left >= region.left - .5 && r.right <= region.right + .5 &&
         r.top >= region.top - .5 && r.bottom <= region.bottom + .5;
       const hit = [[.5, .5], [.25, .25], [.75, .75]].every(([x,y]) =>
         el.contains(document.elementFromPoint(r.x + r.width * x, r.y + r.height * y)));
-      if (inside && hit) return [];
-      return [{name: el.getAttribute('aria-label') || el.textContent, bounds: [r.x, r.y, r.width, r.height], inside, hit}];
+      if (visible && inside && hit) return [];
+      return [{name: el.getAttribute('aria-label') || el.textContent, bounds: [r.x, r.y, r.width, r.height], visible, inside, hit}];
     });
-  }, bounds);
+  });
   expect(missed).toEqual([]);
 }
 
@@ -65,7 +67,7 @@ async function isolatedStage(page: Page, lang: Locale, baseUrl: string, {visit=f
     if (r.request().method() !== 'GET') return r.fulfill({status:204});
     const data = await (await r.fetch()).json();
     Object.assign(data.settings.general, {
-      lang, textSpeed, sentenceSpeed:100, voiceMuted:true, microphoneEnabled:false, sfxMuted:true, musicMuted:true,
+      lang, textSpeed, sentenceSpeed:100, showStatus:true, voiceMuted:true, microphoneEnabled:false, sfxMuted:true, musicMuted:true,
       chatCloseUp:true, phonePresentation:'closed', petDialogCollapsed:false, petClickThrough:false,
     });
     data.settings.llm.vision = true;
@@ -132,8 +134,8 @@ for (const lang of ['en','zh','ja'] as const) {
     await expect(page.locator('.image-draft-error')).toBeVisible();
     for (const size of sizes) {
       await page.setViewportSize(size);
-      await expectHits(rail.locator('button'));
-      await expectHits(page.locator('.image-draft button, .input-row button, .input-row input'));
+      await expectHits(rail.locator('.tb-side > .tb'), 11);
+      await expectHits(page.locator('.image-draft button, .input-row button, .input-row input'), 11);
       const geometry = await page.evaluate(() => {
         const el = (s: string) => document.querySelector<HTMLElement>(s)!;
         const r = (s: string) => el(s).getBoundingClientRect();
@@ -153,6 +155,7 @@ for (const lang of ['en','zh','ja'] as const) {
       expect(geometry.scrolls).toBe(true);
       expect(geometry.line).toBeGreaterThan(.98);
     }
+    await page.route('**/api/meeting/control', r => r.fulfill({json:{focus:true}}));
     await page.route('**/api/meeting/control', r => r.fulfill({status:503}), {times:1});
     await rail.locator('.tb-focus').click();
     const notice = page.locator('.chat-error');
@@ -160,7 +163,8 @@ for (const lang of ['en','zh','ja'] as const) {
     const warning = (await notice.boundingBox())!;
     expect(warning.y + warning.height).toBeLessThan((await page.locator('.dialog-box').boundingBox())!.y);
     await rail.locator('.tb-focus').click();
-    await expect(notice).toHaveCount(0);
+    await expect(rail.locator('.tb-focus')).toHaveAttribute('aria-pressed','true');
+    await expect(notice).toHaveCount(0, {timeout:500});
     await rail.locator('.tb-framing').click();
     await rail.locator('.phone-toggle').click();
     await expect(page.locator('.chat-page')).toHaveClass(/has-phone/);
@@ -215,7 +219,7 @@ test('the pet rail fits a full draft and a changing set of tools without falling
       return Math.min(tools.y, dialog.y - tools.y - tools.height);
     }).toBeGreaterThanOrEqual(7);
     await expectHits(keys);
-    await expectHits(page.locator('.image-drafts button, .input-row input, .input-row button'));
+    await expectHits(page.locator('.image-drafts button, .input-row input, .input-row button'), 11);
     const targets = await page.locator('.image-draft, .desktop-pet-controls .tb').evaluateAll(nodes =>
       nodes.map(el => ({top:el.getBoundingClientRect().top, width: el.clientWidth, height:el.clientHeight})));
     expect(new Set(targets.slice(0,4).map(t => t.top)).size).toBe(1);
@@ -260,8 +264,9 @@ for (const lang of ['en','zh','ja'] as const) {
       await eye.click();
       await expect(menu).toBeInViewport({ratio:1});
       await expect(stop).toBeInViewport({ratio:1});
-      await expectHits(rail.locator('button'));
-      await expectHits(menu.locator('[role=switch], button'));
+      await expectHits(rail.locator('.tb-side > .tb'), 7);
+      await expectHits(stop, 1);
+      await expectHits(menu.locator('[role=switch], button'), 6);
       await stop.click({trial:true});
       const follow = menu.getByRole('switch');
       await follow.click();
@@ -276,7 +281,7 @@ for (const lang of ['en','zh','ja'] as const) {
       await menu.getByRole('button',{name:copy.common.close,exact:true}).click();
       await expect(eye).toBeFocused();
       await expect(page.locator('.image-retry:visible')).toHaveCount(4);
-      await expectHits(page.locator('.image-drafts button, .input-row input, .input-row button'));
+      await expectHits(page.locator('.image-drafts button, .input-row input, .input-row button'), 11);
     }
     await eye.click();
     await stop.click();
@@ -310,11 +315,13 @@ test('a long line follows the typewriter until scrolled back, then yields to the
   await input.press('Enter');
   await expect(line).toContainText('The night ferry');
   await expect.poll(atTail).toBe(true);
-  await line.evaluate(el=>el.scrollTop=0);
-  const length = (await line.textContent())!.length;
-  await expect.poll(async () => (await line.textContent())!.length).toBeGreaterThan(length+45);
-  await expect.poll(scroll).toBe(0);
-  await line.evaluate(el=>el.scrollTop=el.scrollHeight);
+  const height = () => line.evaluate(el => el.scrollHeight);
+  const rewind = await line.evaluate(el => {el.scrollTop = 0; return el.scrollHeight;});
+  await expect.poll(height).toBeGreaterThan(rewind);
+  expect(await scroll()).toBe(0);
+  const resume = await line.evaluate(el => {el.scrollTop = el.scrollHeight; return el.scrollHeight;});
+  await expect.poll(height).toBeGreaterThan(resume);
+  await expect.poll(atTail).toBe(true);
   await expect(page.locator('.chat-page')).toHaveAttribute('data-channel','idle',{timeout:16_000});
   expect(await atTail()).toBe(true);
   await input.fill('One more line.');

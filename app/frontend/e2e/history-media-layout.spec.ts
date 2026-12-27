@@ -137,8 +137,11 @@ test('earlier pages keep the reader at the same row across live transcript updat
     source:'meeting', text:'Note '+seq+'. '+(seq % 5 ? 'The ferry is leaving.' : 'Look at the water. '.repeat(8)),
   });
   const recent = Array.from({length:24}, (_, i) => makeLine(i+101));
+  const cursors: string[] = [];
   await page.route('**/api/life/history**', route => {
-    const older = new URL(route.request().url()).searchParams.has('before');
+    const cursor = new URL(route.request().url()).searchParams.get('before');
+    if (cursor != null) cursors.push(cursor);
+    const older = cursor === '101';
     return route.fulfill({json:{
       messages:older ? Array.from({length:100}, (_,i) => makeLine(i+1)) : recent,
       hasMore:!older, nextBefore:older ? null : 101,
@@ -176,4 +179,5 @@ test('earlier pages keep the reader at the same row across live transcript updat
   recent.push(makeLine(126));
   await publish();
   await expect(list.locator('[data-run-id=p126]')).toBeInViewport({ratio:0.95});
+  expect(cursors).toEqual(['101']);
 });
