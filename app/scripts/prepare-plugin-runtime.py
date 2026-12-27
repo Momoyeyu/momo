@@ -45,6 +45,7 @@ def build_native_control(source: Path, output: Path, arch: str):
     sdk = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
     sources = [source, *(source.with_name(name) for name in (
         'WindowControls.swift', 'DesktopInput.swift', 'WindowCapture.swift', 'ControlGuide.swift', 'WindowRequest.swift',
+        'ForegroundSelection.swift',
     ))]
     args = ['-O', '-whole-module-optimization', '-target', f'{arch}-apple-macos14.0', *map(str, sources), '-o', str(output)]
     build = subprocess.run(['swiftc', '-sdk', sdk, *args], stderr=subprocess.PIPE, text=True)

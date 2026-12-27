@@ -670,6 +670,17 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--window-reads"]) {
 }
 let (input,openInputChannel)=readNativeRequest()
 guard let action=input["action"] as? String else { fail("INVALID_INPUT") }
+if action == "foreground" {
+    guard !openInputChannel, let query = ForegroundQuery(input) else { fail("ACTION_DENIED") }
+    Task { @MainActor in
+        do {
+            output(try await foregroundSelection(query))
+            exit(0)
+        } catch { fail("FOCUSED_WINDOW_UNAVAILABLE") }
+    }
+    dispatchMain()
+}
+if input["foreground"] != nil && action != "observe" { fail("ACTION_DENIED") }
 let gamePurpose=input["purpose"] as? String=="minecraft"
 if input["purpose"] != nil && (!gamePurpose || !gameAllows(action:action,view:input["view"] as? String)) {fail("ACTION_DENIED")}
 if gamePurpose && input["view"] != nil && !(input["view"] is String) {fail("ACTION_DENIED")}
