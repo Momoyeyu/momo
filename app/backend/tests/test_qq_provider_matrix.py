@@ -20,6 +20,20 @@ from test_qq_actions_integration import (
 )
 from test_vision import configured
 
+QQ_BY_UID = {"u_peer": "20002", "u_request": "40004"}
+UID_BY_QQ = {qq: uid for uid, qq in QQ_BY_UID.items()}
+
+
+def _batch_ready(rows, records, account):
+    # A native ID is local to its conversation. The synthetic SDK can also
+    # resolve senders whose numeric fields are missing in the original callback.
+    expected = [(account["accountId"], account["expectedSelfId"],
+                 "group:" + r["peerUid"] if r["chatType"] == 2 else QQ_BY_UID[r["peerUid"]],
+                 QQ_BY_UID[r["senderUid"]], r["msgId"]) for r in records]
+    actual = [(r["account_id"], r["self_id"], r["peer_id"], r["sender_id"],
+               json.loads(r["qq_metadata"])["providerMessageId"]) for r in rows]
+    return actual == expected
+
 
 @pytest.fixture
 def qq_provider(request, monkeypatch, tmp_path, qq_package):
@@ -35,19 +49,21 @@ def qq_provider(request, monkeypatch, tmp_path, qq_package):
     monkeypatch.setattr(dialogue_input, "transcribe", lambda *_: pytest.fail("Unexpected ASR"))
     core, trace = request.getfixturevalue("full_chain")
 
-    def receive(*records):
+    def receive(*records, admitted=None):
         calls.clear()
+        account = social._account("qq")
+        expected = records if admitted is None else admitted
         start = db.query("SELECT coalesce(max(seq),0) AS seq FROM inbox")[0]["seq"]
         sdk_incoming_record(tmp_path, records)
         query = "SELECT * FROM inbox WHERE source='qq' AND seq>? ORDER BY seq"
-        deadline = time.monotonic() + 5
-        # A valid final callback acts as a barrier even when earlier malformed records are rejected.
-        while True:
+
+        def committed():
             rows = db.query(query, (start,))
-            if rows and json.loads(rows[-1]["qq_metadata"])["providerMessageId"] == records[-1]["msgId"]:
-                break
-            assert time.monotonic() < deadline, [row["raw_external_id"] for row in rows]
-            time.sleep(.02)
+            return rows if _batch_ready(rows, expected, account) else None
+
+        with core.condition:
+            rows = core.condition.wait_for(committed, timeout=5)
+            assert rows, [row["raw_external_id"] for row in db.query(query, (start,))]
         # Run the production channel handler serially, surfacing exceptions in the test.
         for row in rows:
             if row["status"] == "queued":
@@ -63,11 +79,24 @@ def qq_provider(request, monkeypatch, tmp_path, qq_package):
 
 
 def event(mid, sender, elements, *, group=False):
-    uid = {"20002": "u_peer", "40004": "u_request"}[sender]
+    uid = UID_BY_QQ[sender]
     return dict(chatType=2 if group else 1, peerUid="30003" if group else uid,
                 peerUin="30003" if group else sender, senderUid=uid, senderUin=sender,
                 msgId=str(mid), msgTime=str(int(time.time())), peerName="Sample group",
                 sendNickName="Player", sendMemberName="Player", elements=elements)
+
+
+def test_qq_batch_barrier_waits_for_private_record_after_same_number_in_group():
+    records = [event(90001, "20002", [], group=True), event(90011, "20002", []), event(90001, "20002", [])]
+    account = dict(accountId="qq-main", expectedSelfId="10001")
+    group = dict(account_id="qq-main", self_id="10001", peer_id="group:30003",
+                 sender_id="20002", qq_metadata='{"providerMessageId":"90001"}')
+    private = dict(group, peer_id="20002")
+    sticker = dict(private, qq_metadata='{"providerMessageId":"90011"}')
+    assert not _batch_ready([group], records, account)
+    assert not _batch_ready([group, sticker], records, account)
+    assert not _batch_ready([group, sticker, group], records, account)
+    assert _batch_ready([group, sticker, private], records, account)
 
 
 def text(content, **fields):
@@ -412,7 +441,7 @@ def test_qq_conflicting_sender_fields_never_establish_owner_identity_at_provider
     valid.pop("peerUin")
     stale_group = event(70303, "40004", [mention(), text("stale identity")], group=True)
     stale_group["senderUin"] = "20002"
-    rows, calls = receive(stale, stale_group, valid)
+    rows, calls = receive(stale, stale_group, valid, admitted=[valid])
     deliveries = [projection(call)[0] for call in calls]
     assert [(d["messageId"], d["sender"]["identity"]) for d in deliveries] == [("70302", "contact")]
     assert len(rows) == 1 and rows[0]["audience"] != "owner"
@@ -442,7 +471,7 @@ def test_qq_missing_sender_map_cannot_inherit_a_peer_but_optional_quote_may_be_u
     rows, calls = receive(
         unmapped(70401), unmapped(70402, numbers=False),
         unmapped(70403, group=True), unmapped(70404, group=True, numbers=False),
-        known,
+        known, admitted=[known],
     )
     assert [(row["sender_id"], row["peer_id"]) for row in rows] == [("40004", "40004")]
     (call,) = calls
