@@ -1,8 +1,12 @@
 import { test, expect } from "./fixtures";
-import { bootChat, readState, writeState } from "./helpers";
+import { bootChat, readState, useStateRestore, writeState } from "./helpers";
 import { zh } from "../src/i18n/zh";
 import { en } from "../src/i18n/en";
 import { ja } from "../src/i18n/ja";
+
+// A handoff stops capture for this meeting but keeps the saved microphone
+// preference. Do not pass this fixture's simulated opt-in to the next test.
+test.afterEach(useStateRestore());
 
 for (const copy of [zh, en, ja]) {
   const lang = copy === zh ? "zh" : copy === en ? "en" : "ja";
