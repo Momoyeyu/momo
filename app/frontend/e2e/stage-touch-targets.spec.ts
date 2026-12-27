@@ -1,4 +1,5 @@
-import {expect, test, type Page, type Locator} from './fixtures';
+import {expect, test, type Page} from './fixtures';
+import type {Locator} from '@playwright/test';
 import {waitForChatReady} from './helpers';
 import {en} from '../src/i18n/en';
 import {zh} from '../src/i18n/zh';

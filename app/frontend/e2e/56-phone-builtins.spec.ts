@@ -113,3 +113,51 @@ test('phone shows system time by default and persists its selected zone',async({
  await page.locator('.phone-close').click();
  await expect.poll(async()=>((await readState(request)).settings as {general:{phonePresentation?:string}}).general.phonePresentation).toBe('closed');
 });
+
+test('keyboard navigation keeps focus through long notes, app changes and reopening the clock',async({page,request})=>{
+ const state=await readState(request);
+ const {general}=state.settings as {general:Record<string,unknown>};
+ general.phonePresentation='closed';
+ await writeState(request,state);
+ await page.route('**/api/phone?**',r=>r.fulfill({json:{
+  apps:[],accountKey:'',pending:0,conversations:[],messages:[],operations:[],hasMore:false,nextBefore:null,activity:null,
+ }}));
+ await page.route('**/api/memories',r=>r.fulfill({json:[{
+  id:'long-note',createdAt:'2026-11-22T12:00:00Z',pinned:false,content:'海边的日记。\n'.repeat(48),
+ }]}));
+ await page.setViewportSize({width:800,height:450});
+ await bootChat(page);
+
+ const toggle=page.locator('.chat-toolbar .phone-toggle'),phone=page.locator('.phone-surface');
+ const phase=phone.locator('.blur-presence');
+ const button=(name:string)=>phone.getByRole('button',{name,exact:true});
+ const clock=phone.getByRole('heading',{name:'时钟',exact:true});
+ const notes=phone.getByRole('region',{name:'记事本'});
+ // Only seed focus once. Locator.press would mask a broken focus handoff.
+ const pressTo=async(key:string,target:typeof toggle)=>{
+  await page.keyboard.press(key);
+  await expect(target).toBeFocused();
+ };
+ await toggle.focus();
+ await pressTo('Enter',button('记事本'));
+ await expect(phase).toHaveAttribute('data-phase','visible');
+ await pressTo('Enter',button('返回'));
+ await expect(notes).toContainText('海边的日记');
+ await pressTo('Tab',notes);
+ const before=await notes.evaluate(el=>el.scrollTop);
+ await page.keyboard.press('PageDown');
+ await expect.poll(()=>notes.evaluate(el=>el.scrollTop)).toBeGreaterThan(before);
+ await pressTo('Shift+Tab',button('返回'));
+ await pressTo('Enter',button('记事本'));
+ await pressTo('Tab',button('时钟'));
+ await pressTo('Space',button('返回'));
+ await expect(clock).toBeVisible();
+ await pressTo('Shift+Tab',button('收起手机'));
+ await pressTo('Enter',toggle);
+ await expect(phone).toHaveAttribute('inert','');
+ await expect(phase).toHaveAttribute('data-phase','hidden');
+ await pressTo('Enter',button('返回'));
+ await expect(phase).toHaveAttribute('data-phase','visible');
+ await expect(clock).toBeVisible();
+ await pressTo('Enter',button('时钟'));
+});
