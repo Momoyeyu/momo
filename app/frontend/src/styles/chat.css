@@ -95,7 +95,7 @@
 .chat-page.has-phone .chat-error {max-width: min(560px, 36cqw);}
 @container (max-height: 425px) {
   .chat-error {padding: 5px 10px; font-size: 12px;}
-  html:not(.desktop-pet) .chat-page:has(> .chat-error) .dialog-box {max-height: calc(100cqh - 76px);}
+  html:not(.desktop-pet) .chat-page:has(> .chat-error) .dialog-box {max-height: calc(100cqh - 62px);}
   html:not(.desktop-pet) .chat-page:has(> .chat-error) .subtitle {min-height: 1lh;}
 }
 
@@ -404,6 +404,11 @@ html:not(.desktop-pet) .chat-page .subtitle {
   :where(html:not(.desktop-pet)) .chat-page .chat-toolbar {padding-block: 1px; max-height: calc(100cqh - 14px);}
   :where(html:not(.desktop-pet)) .chat-page .tb-side {gap: 0;}
   :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb {min-height: 24px;}
+  html:not(.desktop-pet) .chat-page:has(> .chat-error) .dialog-box {
+    --dialog-padding-top: 7px;
+    padding-block: var(--dialog-padding-top) 6px;
+  }
+  html:not(.desktop-pet) .chat-page:has(> .chat-error) .input-row {padding-top: 4px;}
 }
 
 .chat-toolbar .tb:hover:where(:enabled:not([aria-disabled="true"])) {
