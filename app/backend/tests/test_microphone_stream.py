@@ -8,6 +8,288 @@ from app.services import dictation
 from app.services.microphone_stream import TranscriptDelivery
 
 
+@pytest.mark.parametrize("active, authorized", [(True, True), (True, False), (False, True)])
+def test_local_dictionary_preparation_is_opt_in_and_never_delays_takeover(monkeypatch, active, authorized):
+    import threading
+    from types import SimpleNamespace
+
+    started, release = threading.Event(), threading.Event()
+    events = []
+
+    def warm():
+        events.append("dictionary")
+        started.set()
+        release.wait(3)
+
+    async def send(event):
+        events.append(event["type"])
+
+    async def exercise():
+        visit = SimpleNamespace(revision=4) if authorized else None
+        delivery = TranscriptDelivery(send, active, desktop_visit=lambda: visit)
+        monkeypatch.setattr(dictation, "prewarm", warm)
+        try:
+            await delivery.events([{"type": "speech_started"}])
+            if active and authorized:
+                assert await asyncio.to_thread(started.wait, 2)
+            await delivery.events([{"type": "speech_started"}])
+            await asyncio.sleep(0)
+            assert events == (["speech_started", "dictionary", "speech_started"]
+                              if active and authorized else ["speech_started", "speech_started"])
+            await asyncio.wait_for(delivery.close(), .5)
+        finally:
+            release.set()
+
+    asyncio.run(exercise())
+
+
+def test_empty_desktop_endpoint_unlocks_typing_without_fabricating_a_transcript():
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    async def exercise():
+        visit, sent = SimpleNamespace(revision=15), []
+        async def send(event):
+            sent.append(event)
+        delivery = TranscriptDelivery(send, False, desktop_visit=lambda: visit)
+        voice = SimpleNamespace(_transcribe=lambda audio: "。")
+        await delivery.events([{"type":"speech_started"}, SpeechSegment(voice, b"noise")])
+        await delivery.drain()
+        assert sent == [{"type":"speech_started"}, {"type":"speech_discarded", "revision":15}]
+        await delivery.close()
+
+    asyncio.run(exercise())
+
+
+def test_audio_already_at_the_port_has_priority_over_a_simultaneous_desktop_result():
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    async def exercise():
+        visit, sent = SimpleNamespace(revision=8), []
+        voice = SimpleNamespace(_transcribe=lambda audio: audio)
+
+        async def send(event):
+            sent.append(event)
+
+        async def read():
+            return {"bytes": b"new speech"}
+
+        delivery = TranscriptDelivery(send, False, desktop_visit=lambda: visit)
+        onset = {"type":"speech_started"}
+        try:
+            await delivery.events([onset, SpeechSegment(voice, "old")])
+            await asyncio.wait_for(delivery.pending, 2)
+            assert (await delivery.receive(read))["bytes"]
+            assert sent == [onset]
+            await delivery.events([onset, SpeechSegment(voice, "current")])
+            await delivery.drain()
+            assert sent == [
+                onset, onset,
+                {"type": "speech_draft", "sequence": 1, "text": "old", "revision": 8},
+                {"type": "transcript", "sequence": 2, "text": "current"},
+            ]
+        finally:
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
+def test_a_preview_never_waits_in_the_shared_recognizer_queue(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import asr
+
+    def busy(*, blocking):
+        assert not blocking
+        return False
+
+    calls = []
+    monkeypatch.setattr(asr, "_rec_lock", SimpleNamespace(acquire=busy))
+    voice = SimpleNamespace(_transcribe=lambda audio: calls.append(audio) or "confirmed")
+    with pytest.raises(asr.AsrError):
+        asr.SpeechSegment(voice, b"stale", preview=True).recognize()
+    assert not calls
+    assert asr.SpeechSegment(voice, b"latest").recognize() == "confirmed"
+    assert calls == [b"latest"]
+
+
+def test_a_batched_final_never_competes_with_its_own_stale_preview():
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    async def exercise():
+        sent, decoded = [], []
+
+        async def send(event):
+            sent.append(event)
+
+        voice = SimpleNamespace(_transcribe=lambda audio: decoded.append(audio) or "whole phrase")
+        delivery = TranscriptDelivery(send, False)
+        try:
+            await delivery.events([
+                SpeechSegment(voice, b"early", preview=True),
+                SpeechSegment(voice, b"final"),
+            ])
+            assert delivery._preview is None
+            await delivery.drain()
+            assert decoded == [b"final"]
+            assert sent == [{"type":"transcript", "text":"whole phrase", "sequence":1}]
+        finally:
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("stage", ["recognizing", "correcting", "ready"])
+def test_desktop_correction_cannot_race_an_older_command_into_chat(monkeypatch, stage):
+    import threading
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+
+    monkeypatch.setattr(dictation, "prewarm", lambda: None)
+
+    gate = threading.Event()
+    if stage != "recognizing":
+        gate.set()
+    corrected = []
+
+    def decode(text):
+        assert gate.wait(5)
+        return text
+
+    async def correct(text):
+        corrected.append(text)
+        if text == "click" and stage == "correcting":
+            await asyncio.Event().wait()
+        return text
+
+    async def exercise():
+        visit, sent = SimpleNamespace(revision=12), []
+
+        async def send(event):
+            sent.append(event)
+
+        voice = SimpleNamespace(_transcribe=decode)
+        delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit)
+        onset = {"type": "speech_started"}
+        monkeypatch.setattr(dictation, "correct", correct)
+        try:
+            await delivery.events([onset, SpeechSegment(voice, "click")])
+            if stage == "correcting":
+                while not corrected:
+                    await asyncio.sleep(.001)
+            if stage == "ready":
+                await asyncio.wait_for(delivery.pending, 3)
+            await asyncio.wait_for(delivery.events([onset]), .5)
+            assert sent[:2] == [onset, onset]
+            await delivery.events([SpeechSegment(voice, "do not click")])
+            gate.set()
+            await delivery.drain()
+            assert sent == [
+                onset, onset, {"type": "speech_draft", "text": "click", "sequence": 1, "revision": 12},
+                {"type": "transcript", "text": "do not click", "sequence": 2},
+            ]
+            if stage == "recognizing":
+                assert corrected == ["do not click"]
+        finally:
+            gate.set()
+            await delivery.close()
+
+    asyncio.run(asyncio.wait_for(exercise(), 6))
+
+
+def test_new_visit_cannot_restore_a_draft_from_the_previous_desktop(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(dictation, "prewarm", lambda: None)
+
+    async def slow(text):
+        await asyncio.Event().wait()
+
+    async def exercise():
+        visit, sent = SimpleNamespace(revision=12), []
+
+        async def send(event):
+            sent.append(event)
+
+        monkeypatch.setattr(dictation, "correct", slow)
+        delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit)
+        onset = {"type": "speech_started"}
+        try:
+            await delivery.events([onset, {"type": "transcript", "text": "private draft"}])
+            visit = SimpleNamespace(revision=13)
+            await delivery.events([onset])
+            assert sent == [onset, onset]
+        finally:
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
+def test_revocation_during_local_decode_never_opens_a_spelling_request(monkeypatch):
+    from types import SimpleNamespace
+    from app.services.asr import SpeechSegment
+    import threading
+
+    async def exercise():
+        visit, sent, requests = SimpleNamespace(revision=13), [], []
+        started, resume = threading.Event(), threading.Event()
+
+        def decode(_):
+            started.set()
+            assert resume.wait(4)
+            return "earlier visit"
+
+        async def send(event):
+            sent.append(event)
+
+        async def correct(text):
+            requests.append(text)
+            return text
+
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        monkeypatch.setattr(dictation, "correct", correct)
+        delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit)
+        onset = {"type":"speech_started"}
+        try:
+            await delivery.events([onset, SpeechSegment(SimpleNamespace(_transcribe=decode), b"old")])
+            assert await asyncio.to_thread(started.wait, 2)
+            visit = None
+            resume.set()
+            await delivery.drain()
+            assert not requests and sent == [onset]
+        finally:
+            resume.set()
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
+def test_a_phone_turn_does_not_convert_an_ordinary_follow_up_to_a_desktop_draft(monkeypatch):
+    from types import SimpleNamespace
+
+    async def exercise():
+        visit, sent = SimpleNamespace(revision=5), []
+
+        async def send(event):
+            sent.append(event)
+
+        async def slow(_):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(dictation, "correct", slow)
+        monkeypatch.setattr(dictation, "prewarm", lambda: pytest.fail("unexpected warmup"))
+        delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit, phone_busy=lambda: True)
+        onset = {"type":"speech_started"}
+        try:
+            await delivery.events([onset, {"type":"transcript", "text":"first"}, onset])
+            assert sent == [onset, {"type":"transcript", "text":"first", "sequence":1}, onset]
+            assert delivery._warm is None
+        finally:
+            await delivery.close()
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("outcome", ["error", "blank"])
 def test_failed_or_blank_correction_delivers_original_exactly_once(monkeypatch, outcome):
     original = "先别开 b g m。"

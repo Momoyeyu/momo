@@ -211,7 +211,16 @@ class SpeechSegment:
     preview: bool = False
 
     def recognize(self) -> str:
-        return self.session._transcribe(self.audio)
+        if not self.preview:
+            return self.session._transcribe(self.audio)
+        # Do not queue speculation ahead of a confirmed segment while
+        # warming the model or finishing a cancelled native inference.
+        if not _rec_lock.acquire(blocking=False):
+            raise AsrError("Preview skipped while the recognizer is busy")
+        try:
+            return self.session._transcribe(self.audio)
+        finally:
+            _rec_lock.release()
 
 
 class AsrSession:
@@ -238,6 +247,7 @@ class AsrSession:
         self._lang = _LANG.get(lang, "auto")
         self._microphone = microphone
         self._speaking = False
+        self._awaiting_segment = False
         self._quiet = 0
         self._early = None
         with _verify_lock:
@@ -358,6 +368,9 @@ class AsrSession:
         if self._audio is not None:
             events.extend(self._drain_segments())
             self._audio.finish()
+        if self._awaiting_segment:
+            events.append({"type": "speech_discarded"})
+            self._awaiting_segment = False
         self._speaking = False
         return events
 
@@ -384,6 +397,7 @@ class AsrSession:
                 # interruption can still start immediately after that impulse.
                 if self._audio.confirms_onset():
                     self._speaking = True
+                    self._awaiting_segment = self._microphone
                     events.append({"type": "speech_started"})
             elif not now:
                 self._speaking = False
@@ -394,13 +408,18 @@ class AsrSession:
                     # Skip partial words, noisy pauses and speculative work
                     # on long speech. A missed preview only costs latency.
                     draft = self._early.front
-                    if self._speaking and self._quiet >= 6 and len(draft.samples) <= 7 * SAMPLE_RATE:
+                    if self._speaking:
                         audio = self._audio.take(draft, preview=True)
-                        if audio.size:
+                        if self._quiet >= 6 and 0 < audio.size <= 7 * SAMPLE_RATE:
                             events.append(SpeechSegment(self, audio.copy(), preview=True))
                     self._early.pop()
             if not self._vad.empty():
                 events.extend(self._drain_segments())
+            if self._awaiting_segment and not now:
+                # A retracted onset has no transcript. Do not leave typing
+                # suspended or commit an old command on a silence timeout.
+                self._awaiting_segment = False
+                events.append({"type": "speech_discarded"})
         if n > usable:
             self._carry = samples[usable:].copy()
         return events
@@ -414,6 +433,7 @@ class AsrSession:
                 continue
             # The recording ring is immediately reusable by the next frame.
             out.append(SpeechSegment(self, samples.copy()))
+            self._awaiting_segment = False
         return out
 
     def _transcribe(self, samples: np.ndarray) -> str:

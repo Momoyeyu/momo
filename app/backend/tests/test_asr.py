@@ -42,6 +42,29 @@ class _StubSession:
         self.closed = True
 
 
+def test_a_retracted_vad_onset_can_release_pending_desktop_typing(stub_models, monkeypatch):
+    class Detector:
+        count = 0
+
+        def accept_waveform(self, chunk):
+            self.count += 1
+
+        def is_speech_detected(self):
+            return self.count == 1
+
+        def empty(self):
+            return True
+
+    monkeypatch.setattr(asr, "_vad", lambda **kwargs: Detector())
+    session = asr.AsrSession("zh", microphone=True)
+    try:
+        assert session.feed(b"\x00\x40" * 512) == [{"type":"speech_started"}]
+        assert session.feed(bytes(1024)) == [{"type":"speech_discarded"}]
+        assert session.feed(bytes(1024)) == []
+    finally:
+        session.close()
+
+
 def test_status_shape():
     c = TestClient(app)
     body = c.get("/api/asr/status").json()

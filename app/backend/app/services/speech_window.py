@@ -28,6 +28,7 @@ class SpeechWindow:
         self._audio = np.empty(capacity, dtype=np.float32)
         self._count = 0
         self._used = 0
+        self._preview_start: int | None = None
 
     def push(self, frame) -> None:
         offset = self._count % self._audio.size
@@ -57,6 +58,8 @@ class SpeechWindow:
     def take(self, segment, *, preview=False):
         import numpy as np
 
+        if not preview:
+            self._preview_start = None
         # Older VAD bindings can provide samples without an absolute position.
         start = getattr(segment, "start", None)
         audio = segment.samples
@@ -67,7 +70,15 @@ class SpeechWindow:
         # the lead must not validate a later glitch or claim the next onset.
         if self._microphone and not _has_signal(self._slice(start, len(audio))):
             return self._audio[:0]
-        lo = max(0, self._used, self._count - self._audio.size, start - self.LEAD)
+        # The early detector can split a brief pause that the authoritative
+        # endpoint keeps. Remember only the first valid offset. Reconstruct
+        # the whole candidate from the existing ring, including the pause.
+        origin = start
+        if preview:
+            if self._preview_start is None:
+                self._preview_start = start
+            origin = self._preview_start
+        lo = max(0, self._used, self._count - self._audio.size, origin - self.LEAD)
         hi = min(self._count, start + len(audio) + self.TAIL)
         if not preview:
             self._used = max(self._used, hi)
@@ -77,3 +88,4 @@ class SpeechWindow:
 
     def finish(self) -> None:
         self._used = self._count
+        self._preview_start = None
