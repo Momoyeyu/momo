@@ -34,7 +34,7 @@ async function fake(t, mode='normal') {
     if (!['targets','observe','screen'].includes(input.action)) return originalInvoke(input);
     appendFileSync(binary+'.log',input.action+'\n');
     if (input.action==='targets') return {targets:[target],observationProtocol:1,inputProtocol:1,
-      controlProtocol:1,pointProtocol:1,guideProtocol:1,guideAckProtocol:mode==='old'?0:1};
+      controlProtocol:1,pointProtocol:1,guideProtocol:1,guidePathProtocol:1,guideAckProtocol:mode==='old'?0:1};
     const base={bounds:target.bounds,geometry:'fixed',inputProof:{ready:true}};
     if (input.view==='control') return {...base,view:'control',match:'unique',
       role:'AXButton',enabled:true,controlToken:'a'.repeat(64)};
@@ -89,6 +89,8 @@ process.stdin.on('end',()=>{
   const send = async (action='guide') => {
     const control = action==='point'||action==='press';
     const {version} = await read(control?'control':'overview');
+    if (action==='route') return host.action({action:'guide',shape:'path',
+      points:[{x:30,y:45},{x:105,y:45},{x:105,y:125}]},permit(),version,bindingId);
     const args = control ? {action} : {action,shape:'circle',x:34,y:18};
     return host.action(args,permit(),version,bindingId);
   };
@@ -96,7 +98,7 @@ process.stdin.on('end',()=>{
 }
 
 const isolated = {skip:process.platform!=='darwin',timeout:15000};
-for (const action of ['point','guide']) {
+for (const action of ['point','guide','route']) {
   test(action+' returns on draw and stop waits for the real helper exit',isolated,async t=>{
     const {host,send,log}=await fake(t);
     assert.deepEqual(await send(action),result);

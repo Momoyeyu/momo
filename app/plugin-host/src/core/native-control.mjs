@@ -57,6 +57,16 @@ function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
   const top = area.y * bounds.height / h;
   const right = (area.x + area.width) * bounds.width / w;
   const bottom = (area.y + area.height) * bounds.height / h;
+  if (command.action === 'guide' && command.shape === 'path') {
+    // The margin covers the start ring, rounded stroke and arrowhead.
+    // A change read can contain hashes outside the actual display crop.
+    const xs = command.points.map(p=>p.x), ys = command.points.map(p=>p.y);
+    const l = Math.floor(Math.min(...xs))-10, r = Math.ceil(Math.max(...xs))+10;
+    const t = Math.floor(Math.min(...ys))-10, b = Math.ceil(Math.max(...ys))+10;
+    if (l < left || t < top || r > right || b > bottom || Math.max(r-l,b-t)>320 ||
+        (r-l)*(b-t)>49152) throw Error('INVALID_COORDINATE');
+    return {x:left,y:top,width:right-left,height:bottom-top};
+  }
   const contains = (px,py) => px >= left && py >= top && px < right && py < bottom;
   if (!contains(x,y) || x + width > right || y + height > bottom ||
       (command.action === 'drag' && !contains(command.toX,command.toY)))
@@ -213,7 +223,7 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,
+         guidePathProtocol,guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,
          gameInputProtocol,readSessionProtocol,liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
@@ -236,6 +246,7 @@ export class NativeControl {
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
+  this.canGuidePath=this.canGuide&&guidePathProtocol===1;
   this.canPointer=this.guardInput&&pointerProtocol===1;
   this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1 ? new WindowSelection() : undefined;
   this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
@@ -246,6 +257,7 @@ export class NativeControl {
           ...(this.liveWindow&&{liveWindowProtocol:1}),
           ...(this.changeWait&&{changeWaitProtocol:1}),
           ...(this.canPointer&&{pointerProtocol:1}),
+          ...(this.canGuidePath&&{guidePathProtocol:1}),
           ...(this.selection&&{textSelectionProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
@@ -318,7 +330,8 @@ export class NativeControl {
   if(this.liveHandoff&&this.binding?.bindingId===bindingId)throw Error('USER_TAKEOVER');
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection,
+                              this.canGuidePath);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -421,6 +434,10 @@ export class NativeControl {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
       if(guide||gesture) {
        const area=checkPixelCoverage(command,this.baseline);
+       if(guide&&command.shape==='path') {
+        input.guideClip=area;
+        input.guidePathProtocol=1;
+       }
        if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
       }
       input.pointerProof=this.baseline.signature;
@@ -594,6 +611,7 @@ export class NativeControl {
   this.liveReadId=undefined;
   this.earlyGuide=false;
   this.canPointer=false;
+  this.canGuidePath=false;
   this.selection=undefined;
   this.actionSpeed=undefined;
   const closing=this.reader?.close();

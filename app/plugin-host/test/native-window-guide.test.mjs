@@ -135,6 +135,88 @@ test('superseded in-flight guide and malformed receipts cannot manufacture a suc
   }
 });
 
+const routePoints = (...pairs) => pairs.map(([x,y])=>({x,y}));
+const route = {action:'guide',shape:'path',points:routePoints([110,70],[200,70],[200,188],[306,188])};
+const routeProtocol = {guidePathProtocol:1,guideAckProtocol:1};
+
+test('paths are gated separately and never fall back to another gesture',async t=>{
+  for (const protocol of [
+    {},{guidePathProtocol:0},{guidePathProtocol:true},{guidePathProtocol:'1'},
+    {guidePathProtocol:2},{...routeProtocol,guideProtocol:0},{...routeProtocol,inputProtocol:0},
+  ]) {
+    const {binding,observe,calls,act}=await fixture(t,{protocol});
+    assert.equal(binding.guidePathProtocol,undefined);
+    const row=await observe();
+    await assert.rejects(act(row.version,route),/ACTION_DENIED/);
+    await assert.rejects(act(row.version,{...route,shape:'circle',x:120,y:90}),/ACTION_DENIED/);
+    assert.equal(calls.length,1);
+    if(binding.guideProtocol===1) {
+      assert.deepEqual(await act(row.version,guide),{...indicated,verified:false});
+      assert.equal(calls.at(-1).guidePathProtocol,undefined);
+    }
+  }
+});
+
+test('a route is one non-input receipt with a frozen list and a host-owned change crop',async t=>{
+  const sourceRect={x:200,y:120,width:480,height:320};
+  const {host,binding,observe,calls,act}=await fixture(t,{
+    protocol:routeProtocol,observation:{sourceRect,changed:true},
+  });
+  assert.equal(binding.guidePathProtocol,1);
+  const row=await observe('changes');
+  const command=structuredClone(route);
+  const pending=act(row.version,command);
+  command.points[1].x=44;
+  assert.deepEqual(await pending,{...indicated,verified:false});
+  assert.deepEqual(calls.map(c=>c.action),['observe','guide']);
+  const sent=calls.at(-1);
+  assert.deepEqual(sent.points,route.points);
+  assert.deepEqual(sent.guideClip,{x:100,y:60,width:240,height:160});
+  assert.deepEqual(sent.pointerProof,signature);
+  assert.deepEqual(sent.inputProof,proof);
+  assert.equal(sent.guidePathProtocol,1);
+  assert.equal(sent.guideAckProtocol,1);
+  assert.equal(sent.inputLease,true);
+  assert.ok(!['x','y','text','output','key','controlToken'].some(k=>k in sent));
+  await assert.rejects(act(row.version,route),/STALE/);
+  await assert.rejects(act(host.version,{action:'click',x:110,y:70}),/STALE/);
+  await host.stop();
+  assert.equal(host.canGuidePath,false);
+});
+
+test('strict point schema, lengths and full ink margins are checked before invoking the helper',async t=>{
+  const sourceRect={x:200,y:120,width:480,height:320};
+  const {observe,calls,act}=await fixture(t,{protocol:routeProtocol,observation:{sourceRect}});
+  const row=await observe();
+  for (const points of [
+    [],{},[route.points[0]],new Array(3),[[140,80],[180,80]],null,
+    Array.from({length:7},(_,i)=>({x:110+30*i,y:120})),
+    [{x:120,y:100},{x:190,y:100,text:'fake'}],
+    routePoints([110,80],[110,80]),routePoints([110,80],[127.9,80]),
+    ...[109.99,330.01,'210',Infinity,NaN,true,null].map(x=>routePoints([140,110],[x,160],[210,170])),
+    ...[69.99,210.01,-1].map(y=>routePoints([140,110],[210,y],[290,170])),
+    routePoints([110,80],[320,80],[320,180],[110,180]),
+  ]) await assert.rejects(act(row.version,{...route,points}),/DENIED|COORDINATE/);
+  for (const k of ['x','y','width','height','key','text','path','guideClip','guidePathProtocol','pointerProof']) {
+    await assert.rejects(act(row.version,{...route,[k]:'untrusted'}),/DENIED/);
+  }
+  assert.equal(calls.length,1);
+  assert.deepEqual(await act(row.version,route),{...indicated,verified:false});
+});
+
+test('an unavailable pixel frame, human input and revocation suppress a path',async t=>{
+  for (const observation of [{inputProof:{ready:false}}, {inputProof:undefined}]) {
+    const {calls,observe,act}=await fixture(t,{protocol:routeProtocol,observation});
+    await assert.rejects(act((await observe()).version,route),/STALE|TAKEOVER/);
+    assert.equal(calls.length,1);
+  }
+  const revoked=await fixture(t,{protocol:routeProtocol,dispatch:async()=>{
+    await revoked.host.stop();
+    return indicated;
+  }});
+  await assert.rejects(revoked.act((await revoked.observe()).version,route),/REVOKED/);
+});
+
 test('Swift outlines stay inside the approved window on negative-origin and scaled displays', {
   skip:process.platform!=='darwin', timeout:90000,
 }, t=>{
@@ -191,6 +273,97 @@ precondition(mark("box",3,3,["width":true,"height":40])==nil)
 precondition(mark("box",635,3,["width":8,"height":8])==nil)
 precondition(mark("box",5,5,["width":40,"height":321])==nil)
 precondition(mark("arrow",5,5,["x":true])==nil)
+// The native protocol accepts only the already-mapped logical points. The
+// model cannot control the ink margin, clipping rectangle or route styling.
+func route(_ vertices:[(Double,Double)], _ extra:[String:Any] = [:], in bounds:CGRect=window) -> PixelGuide? {
+    let fields:[String:Any] = [
+        "action":"guide","shape":"path","guidePathProtocol":1,
+        "points":vertices.map { ["x":$0.0,"y":$0.1] },
+        "guideClip":["x":0,"y":0,"width":bounds.width,"height":bounds.height],
+    ]
+    let wire = try! JSONSerialization.data(withJSONObject:fields)
+    let payload = try! JSONSerialization.jsonObject(with:wire) as! [String:Any]
+    return PixelGuide(payload.merging(extra){_,new in new},window:bounds)
+}
+let line:[(Double,Double)] = [(110,70),(200,70),(200,188),(306,188)]
+let marker=route(line)!
+precondition(marker.local==CGRect(x:100,y:60,width:216,height:138))
+precondition(marker.panelBounds(primaryHeight:900)==CGRect(x:-940,y:982,width:216,height:138))
+// The last wing follows the final segment. Reversing the order also reverses
+// the arrow while preserving the same approved region and start-ring margin.
+precondition(marker.outline().currentPoint==CGPoint(x:194,y:133))
+let back=route(Array(line.reversed()))!
+precondition(back.local==marker.local && back.outline().currentPoint==CGPoint(x:22,y:5))
+precondition(marker.visibilityPoints.count==7)
+precondition(marker.visibilityPoints[0]==CGPoint(x:-930,y:-210))
+precondition(marker.visibilityPoints[3]==CGPoint(x:-734,y:-92))
+precondition(marker.visibilityPoints[4]==CGPoint(x:-885,y:-210))
+for n in 2...6 {
+    for dx in [-1.0,1.0] {
+        for dy in [-1.0,1.0] {
+            var v:[(Double,Double)]=[]
+            for i in 0..<n {
+                let x=300.25+dx*Double(i)*32, y=200.75+dy*Double(i%2)*35
+                v.append((x,y))
+            }
+            let guide=route(v)!
+            let path=guide.outline()
+            precondition(!path.isEmpty && guide.visibilityPoints.count==2*n-1)
+            let canvas=CGRect(origin:.zero,size:guide.local.size)
+            precondition(canvas.contains(path.bounds.insetBy(dx:-2.25,dy:-2.25)))
+        }
+    }
+}
+let valid:[[(Double,Double)]] = [
+    [(10.0,10.0),(28,10)], [(10,10),(10,28)], [(310,40),(10,40)], [(30,30),(266,202)],
+]
+for v in valid { precondition(route(v) != nil) }
+let edge=[(10.0,10.0),(28.0,10.0)]
+precondition(route(edge,in:CGRect(x:0,y:0,width:38,height:20)) != nil)
+precondition(route(edge,in:CGRect(x:0,y:0,width:37,height:20)) == nil)
+let invalid:[[(Double,Double)]] = [
+    [],[(50,50)],[(20,20),(20,20)],[(20,20),(37.999,20)],[(9.99,30),(60,30)],
+    [(20,6),(70,20)],[(600,440),(630.1,440)],[(20,440),(80,470.1)],
+    [(30,30),(266.01,202)],[(10,20),(310.01,20)],[(30,20),(300,20),(300,95),(20,95)],
+    [(30,30),(120,30),(40,30)],[(30,30),(180,150),(180,30),(30,150)],
+    [(30,30),(120,30),(120,150),(30,30)],[(30,30),(130,30),(30,39)],
+    [(10,10),(40,10),(70,10),(100,10),(130,10),(160,10),(190,10)],
+]
+for v in invalid { precondition(route(v)==nil) }
+for key in ["text","x","y","width","height","key","fill","color","after","duration","query"] {
+    precondition(route(line,[key:"untrusted"])==nil)
+}
+for value in [true,0,"1",2,NSNull()] as [Any] {
+    precondition(route(line,["guidePathProtocol":value])==nil)
+}
+for value in [true,"30",Double.infinity,Double.nan,NSNull()] as [Any] {
+    precondition(route(line,["points":[["x":30,"y":80],["x":value,"y":30]]])==nil)
+}
+precondition(route(line,["points":[["x":30,"y":80],["x":80,"y":30,"z":1]]])==nil)
+precondition(route(line,["guideClip":["x":101,"y":60,"width":236,"height":160]])==nil)
+precondition(route(line,["guideClip":["x":100,"y":60,"width":216,"height":138]]) != nil)
+precondition(mark("circle",50,50,["points":[["x":2,"y":3]]])==nil)
+
+let ink=marker.route!
+func unobscured(_ pid:Int, _ alpha:CGFloat, _ left:CGFloat) -> Bool {
+    let cover=CGRect(x:left,y:-210,width:1,height:1)
+    let item:[String:Any]=[kCGWindowOwnerPID as String:pid,kCGWindowAlpha as String:alpha,
+                          kCGWindowBounds as String:cover.dictionaryRepresentation]
+    return ink.uncovered(origin:window.origin,above:[item],helperPID:321)
+}
+precondition(ink.uncovered(origin:window.origin,above:[],helperPID:321))
+precondition(!ink.uncovered(origin:window.origin,above:[[:]],helperPID:321))
+precondition(!unobscured(999,1,-901)) // a 1-point obstruction between samples
+precondition(unobscured(999,1,-950))
+precondition(unobscured(321,1,-901)) // the helper's own click-through marker
+precondition(unobscured(999,0,-901))
+for blockAt in [0,1,2,11] {
+    var tick=0, receipts=0
+    let shown=maintainGuide(now:{Double(tick)*0.04},stillCurrent:{
+        unobscured(999,1,tick < blockAt ? -950 : -901)
+    },painted:{ tick>=1 },onPaint:{ receipts+=1; return true },advance:{ _ in tick+=1 })
+    precondition(tick==blockAt && shown==(blockAt>1) && receipts==(shown ? 1 : 0))
+}
 // Drawing starts at 80 ms. Real input or occlusion before then must not
 // produce a success, and there is no second receipt when the panel closes.
 func simulate(stop:Int=100, paint:Int=2, accept:Bool=true) -> [Int] {

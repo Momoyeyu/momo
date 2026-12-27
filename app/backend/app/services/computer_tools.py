@@ -489,6 +489,7 @@ def declarations(source='meeting'):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
                                      text_only=native_control.text_only, point=native_control.can_point,
                                      guide=native_control.can_guide, live=native_control.live_window,
+                                     guide_path=native_control.can_guide_path,
                                      pointer=native_control.can_pointer, select=native_control.can_select,
                                      editing=bool(native_control.selection_run))
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
@@ -536,7 +537,7 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     else:
         command, _ = window_input.parse(args, views=control.window_views, controls=control.can_control,
                                         point=control.can_point, guide=control.can_guide, pointer=control.can_pointer,
-                                        select=control.can_select)
+                                        select=control.can_select, guide_path=control.can_guide_path)
         if control.selection_run and (command['action'] not in ('type','select_text') or 'after' in args):
             raise ValueError('Invalid observation request')
         after = _readback(args, control)
