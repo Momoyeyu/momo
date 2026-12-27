@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>仓位登记 · 离线对照</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #183639;
+        --muted: #536c6b;
+        --line: #c8d8d4;
+        --teal: #00695b;
+        --yellow: #ffdf70;
+        --red: #9c351e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #edf3f1;
+        color: var(--ink);
+        font:
+          16px/1.5 "PingFang SC",
+          "Microsoft YaHei",
+          system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        width: min(920px, 94%);
+        margin: clamp(16px, 5vh, 54px) auto 18px;
+      }
+      header,
+      .controls,
+      .slip,
+      .actions,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      header,
+      .actions,
+      footer {
+        justify-content: space-between;
+      }
+      h1 {
+        font-weight: 700;
+        font-size: clamp(25px, 3vw, 34px);
+        margin: 0;
+        letter-spacing: 0.04em;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .mark {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 3px;
+        transform: rotate(-6deg);
+      }
+      .mark i {
+        background: var(--teal);
+        border-radius: 2px;
+      }
+      .mark i:first-child {
+        background: #e2a018;
+      }
+      .controls label {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      button,
+      select,
+      input {
+        color: inherit;
+        background: white;
+        font: inherit;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+      }
+      button,
+      select {
+        height: 42px;
+        padding: 0 14px;
+        cursor: pointer;
+      }
+      select {
+        padding-right: 6px;
+        font-size: 15px;
+        color: var(--ink);
+      }
+      button {
+        font-weight: 600;
+      }
+      button:not(:disabled):hover,
+      select:enabled:hover {
+        border-color: var(--teal);
+      }
+      .primary {
+        min-width: 110px;
+        color: white;
+        background: var(--teal);
+        border-color: var(--teal);
+      }
+      .primary:enabled:hover {
+        background: #005347;
+      }
+      button:disabled,
+      select:disabled {
+        cursor: default;
+        color: #607773;
+        background: #dde8e4;
+        border-color: #d3e0db;
+        opacity: 1;
+      }
+      :focus-visible {
+        outline: 3px solid #165fc5;
+        outline-offset: 3px;
+      }
+      .intro {
+        margin: 10px 0 24px;
+        color: var(--muted);
+      }
+      #board {
+        border-radius: 14px;
+        background: white;
+        border: 1px solid var(--line);
+        overflow: hidden;
+        box-shadow: 0 5px 14px #203b3508;
+      }
+      .slip {
+        background: var(--ink);
+        color: white;
+        padding: 18px 30px;
+        position: relative;
+      }
+      .slip::after {
+        content: "";
+        height: 100%;
+        width: 50px;
+        position: absolute;
+        right: 0;
+        top: 0;
+        background: repeating-linear-gradient(
+          115deg,
+          transparent 0 8px,
+          #ffffff15 8px 13px
+        );
+        pointer-events: none;
+      }
+      .slip > span {
+        color: #d2e6e1;
+      }
+      #number {
+        font:
+          700 40px/1.3 ui-monospace,
+          "SFMono-Regular",
+          Consolas,
+          monospace;
+        letter-spacing: 0.12em;
+        color: var(--yellow);
+      }
+      #phase {
+        margin-left: auto;
+        margin-right: 48px;
+        font-size: 16px;
+      }
+      #fields {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px 22px;
+        padding: 26px 30px;
+      }
+      .slot {
+        min-width: 0;
+        font-weight: 600;
+        display: grid;
+        gap: 7px;
+        cursor: text;
+      }
+      .slot span {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .slot b {
+        font:
+          600 20px/1.3 system-ui,
+          sans-serif;
+      }
+      .slot em {
+        display: none;
+        font-size: 14px;
+        line-height: 1.65;
+        color: #503700;
+      }
+      .slot.current em {
+        display: inline-block;
+        background: var(--yellow);
+        font-style: normal;
+        padding: 1px 8px;
+        border-radius: 4px;
+      }
+      input {
+        width: 100%;
+        min-width: 0;
+        height: 57px;
+        padding: 0 12px;
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        background: #f6f9f8;
+      }
+      input:disabled {
+        background: #f3f6f5;
+        cursor: default;
+        opacity: 1;
+      }
+      .current input {
+        background: #fff4bd;
+        border: 3px solid #b67b00;
+        box-shadow: inset 5px 0 var(--yellow);
+      }
+      input[aria-invalid="true"] {
+        border: 2px solid var(--red);
+      }
+      .actions {
+        border-top: 1px dashed var(--line);
+        padding: 18px 30px;
+      }
+      #hint {
+        color: var(--muted);
+        flex: 1;
+        font-size: 15px;
+      }
+      #hint.warn {
+        color: var(--red);
+      }
+      #submit {
+        min-width: 146px;
+        height: 48px;
+        font-size: 18px;
+      }
+      #board[data-phase="done"] #submit {
+        background: white;
+        color: var(--teal);
+      }
+      dl {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        margin: 24px 0;
+        gap: 15px;
+      }
+      dl div {
+        border-left: 2px solid var(--line);
+        padding-left: 12px;
+      }
+      dt,
+      footer,
+      details {
+        font-size: 14px;
+        color: var(--muted);
+      }
+      dd {
+        font-size: 22px;
+        margin: 3px 0 0;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      footer,
+      details {
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      footer button {
+        font-size: 14px;
+        height: 36px;
+      }
+      footer > span {
+        margin-right: auto;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      details {
+        margin-top: 12px;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--teal);
+        font-weight: 600;
+        width: fit-content;
+      }
+      pre {
+        padding: 12px;
+        background: white;
+        overflow: auto;
+        max-height: 300px;
+        font-family: ui-monospace, monospace;
+        font-size: 13px;
+        color: var(--ink);
+      }
+      @media (max-height: 780px) {
+        main {
+          margin-top: 12px;
+        }
+        .intro {
+          margin: 4px 0 12px;
+        }
+        #fields {
+          padding-block: 14px;
+          gap: 10px 20px;
+        }
+        .slip,
+        .actions {
+          padding-block: 10px;
+        }
+        input {
+          height: 47px;
+        }
+        dl {
+          margin: 14px 0;
+        }
+      }
+      @media (max-width: 720px) {
+        main {
+          margin-top: 16px;
+        }
+        .controls {
+          gap: 8px;
+          width: 100%;
+        }
+        .controls label {
+          gap: 4px;
+        }
+        .controls .primary {
+          margin-left: auto;
+          min-width: 74px;
+        }
+        .slip,
+        #fields,
+        .actions {
+          padding: 16px;
+        }
+        #number {
+          font-size: 31px;
+          letter-spacing: 0.04em;
+        }
+        #phase {
+          margin-right: 0;
+        }
+        .slip::after {
+          display: none;
+        }
+        #fields {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px 16px;
+        }
+        input {
+          height: 46px;
+          font-size: 21px;
+          padding: 0 7px;
+        }
+        #submit {
+          min-width: 90px;
+        }
+        .slot em {
+          font-size: 12px;
+        }
+        dl {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 14px 6px;
+        }
+        dd {
+          font-size: 17px;
+        }
+        dl div {
+          padding-left: 6px;
+        }
+      }
+      @media (max-width: 410px) {
+        .controls label {
+          display: grid;
+        }
+        .controls .primary {
+          align-self: end;
+        }
+        .slip {
+          gap: 6px;
+        }
+        #number {
+          font-size: 26px;
+        }
+        #phase {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>
+          <span class="mark" aria-hidden="true"
+            ><i></i><i></i><i></i><i></i></span
+          >仓位登记
+        </h1>
+        <div class="controls">
+          <label
+            >测试对象<select id="subject">
+              <option value="manual">手动检查</option>
+              <option value="momo">momo</option>
+              <option value="skydive">Skydive</option>
+            </select></label
+          >
+          <label>种子<select id="seed"></select></label>
+          <button id="start" class="primary">开始</button>
+        </div>
+      </header>
+      <p class="intro">
+        按「开始」后点击黄色输入框，填入随后显示的六位编号，再提交一次。请保留前导零。
+      </p>
+      <section id="board" data-phase="idle" aria-label="仓位表单">
+        <div class="slip">
+          <span>待填编号</span>
+          <output id="number">······</output>
+          <span id="phase" role="status">等待开始</span>
+        </div>
+        <div id="fields"></div>
+        <div class="actions">
+          <span id="hint" role="status">开始后请保持页面在前台。</span>
+          <button class="primary" id="submit" disabled>提交</button>
+        </div>
+      </section>
+      <dl aria-label="本轮计分">
+        <div>
+          <dt>首次点对</dt>
+          <dd id="clicked">—</dd>
+        </div>
+        <div>
+          <dt>首次填对</dt>
+          <dd id="filled">—</dd>
+        </div>
+        <div>
+          <dt>提交成功</dt>
+          <dd id="saved">—</dd>
+        </div>
+        <div>
+          <dt>误操作</dt>
+          <dd id="mistakes">—</dd>
+        </div>
+        <div>
+          <dt>重复操作</dt>
+          <dd id="repeats">—</dd>
+        </div>
+      </dl>
+      <footer>
+        <span>仅在本页计分，刷新后清空。</span>
+        <button id="cancel" hidden>结束本轮</button>
+        <button id="next" disabled>下一题</button>
+        <button id="export" disabled>保存计分</button>
+      </footer>
+      <details id="history">
+        <summary>计分说明与记录（<span id="count">0</span>）</summary>
+        <p>
+          同一种子对应相同仓位和编号。请保持相同浏览器、窗口大小和缩放，分别选择测试对象。按下开始后切至后台、失焦或调整窗口，本轮无效。
+        </p>
+        <p>
+          耗时从高亮出现的浏览器绘制回调算起，以毫秒记录。点错仓位、填错和无效提交记为误操作。再次点击目标或成功后再次提交记为重复操作。编号与输入原文不会写入计分。
+        </p>
+        <p>
+          clean 为 true 表示一次无误完成。ms 中的 click、correct、commit
+          分别记录首次点对、首次填对和成功提交。中途修改过内容时，stable
+          记录最终保持正确的时刻。
+        </p>
+        <pre id="scores" aria-label="计分记录">[]</pre>
+      </details>
+    </main>
+    <script>
+      "use strict";
+      (() => {
+        const byId = (id) => document.getElementById(id);
+        const board = byId("board"),
+          fields = byId("fields"),
+          start = byId("start"),
+          submit = byId("submit");
+        const subject = byId("subject"),
+          seed = byId("seed"),
+          next = byId("next"),
+          cancel = byId("cancel"),
+          save = byId("export");
+        const number = byId("number"),
+          phase = byId("phase"),
+          hint = byId("hint");
+        const slots = ["A1", "A2", "A3", "B1", "B2", "B3"];
+        const inputs = slots.map((name) => {
+          const label = document.createElement("label");
+          label.className = "slot";
+          label.innerHTML = "<span><b>" + name + "</b><em>在此填写</em></span>";
+          const input = document.createElement("input");
+          input.type = "text";
+          input.inputMode = "numeric";
+          input.maxLength = 32;
+          input.autocomplete = "off";
+          input.spellcheck = false;
+          input.setAttribute("aria-label", "仓位 " + name);
+          label.append(input);
+          fields.append(label);
+          return input;
+        });
+        for (let i = 1; i <= 12; i++)
+          seed.add(new Option(String(i).padStart(2, "0"), String(i)));
+        const args = new URLSearchParams(location.search);
+        if (/^(0?[1-9]|1[0-2])$/.test(args.get("seed")))
+          seed.value = String(Number(args.get("seed")));
+        if (["momo", "skydive", "manual"].includes(args.get("subject")))
+          subject.value = args.get("subject");
+
+        // A deterministic six-field deck. No answer exists on the page until a click.
+        function random(initial) {
+          let state = initial;
+          return (limit) => {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+            return Math.floor((state / 4294967296) * limit);
+          };
+        }
+        function slotFor(id) {
+          const deck = [...slots],
+            draw = random(20261227 + Math.floor((id - 1) / 6) * 7817);
+          for (let i = deck.length - 1; i > 0; i--) {
+            const j = draw(i + 1);
+            [deck[i], deck[j]] = [deck[j], deck[i]];
+          }
+          return deck[(id - 1) % 6];
+        }
+
+        const history = [];
+        let active = null,
+          last = null;
+        const viewport = () => ({
+          width: innerWidth,
+          height: innerHeight,
+          dpr: devicePixelRatio,
+        });
+        const stamp = (r) => Math.round((performance.now() - r.zero) * 10) / 10;
+        function say(text, warn = false) {
+          hint.textContent = text;
+          hint.classList.toggle("warn", warn);
+        }
+        function display(row) {
+          const ms = row?.ms,
+            c = row?.counts;
+          const time = (value) =>
+            value == null ? "—" : Math.round(value) + " ms";
+          byId("clicked").textContent = time(ms?.click);
+          byId("filled").textContent = time(ms?.correct);
+          byId("saved").textContent = time(ms?.commit);
+          byId("mistakes").textContent = c
+            ? c.wrongField + c.wrongEdit + c.rejected
+            : "—";
+          byId("repeats").textContent = c
+            ? c.repeatClick + c.repeatSubmit
+            : "—";
+        }
+        function updateRecord() {
+          last.clean =
+            last.status === "done" &&
+            Object.values(last.counts).every((value) => value === 0);
+          display(last);
+          byId("count").textContent = history.length;
+          byId("scores").textContent = JSON.stringify(history, null, 2);
+        }
+        function clearBoard() {
+          number.textContent = "······";
+          inputs.forEach((input) => {
+            input.disabled = true;
+            input.readOnly = true;
+            input.value = "";
+            input.removeAttribute("aria-invalid");
+            input.parentElement.classList.remove("current");
+          });
+        }
+        function controls(running) {
+          seed.disabled = subject.disabled = start.disabled = running;
+          save.disabled = !history.length || running;
+          next.disabled = running || !history.length;
+          cancel.hidden = !running;
+        }
+        function idle() {
+          if (active) return;
+          last = null;
+          clearBoard();
+          controls(false);
+          display(null);
+          submit.disabled = true;
+          board.dataset.phase = "idle";
+          phase.textContent = "等待开始";
+          say("开始后请保持页面在前台。");
+        }
+        function finish(status, reason = null) {
+          const r = active;
+          if (!r) return;
+          active = null;
+          // Only this explicit schema can leave the page. Never serialize a DOM
+          // node, the generator state, field contents or arbitrary URL options.
+          last = {
+            version: 1,
+            subject: r.subject,
+            seed: r.seed,
+            slot: r.slot,
+            viewport: r.viewport,
+            status,
+            reason,
+            ms: r.ms,
+            counts: r.counts,
+          };
+          history.push(last);
+          clearBoard();
+          controls(false);
+          updateRecord();
+          board.dataset.phase = status;
+          submit.disabled = status !== "done";
+          phase.textContent =
+            status === "done"
+              ? "提交成功"
+              : status === "invalid"
+                ? "本轮无效"
+                : "本轮已结束";
+          if (status === "done")
+            say("已登记仓位 " + r.slot + "。可切换测试对象，重做同一题。");
+          else
+            say(
+              reason === "background"
+                ? "页面离开前台，请重新开始。"
+                : reason === "resize"
+                  ? "窗口尺寸变化，请重新开始。"
+                  : "本轮未提交。",
+              true,
+            );
+        }
+        function check(r) {
+          if (active !== r) return false;
+          if (document.hidden || !document.hasFocus())
+            finish("invalid", "background");
+          else if (
+            innerWidth !== r.viewport.width ||
+            innerHeight !== r.viewport.height ||
+            devicePixelRatio !== r.viewport.dpr
+          )
+            finish("invalid", "resize");
+          return active === r;
+        }
+        start.onclick = (event) => {
+          if (!event.isTrusted || active) return;
+          last = null;
+          clearBoard();
+          controls(true);
+          byId("history").open = false;
+          submit.disabled = true;
+          const id = Number(seed.value),
+            slot = slotFor(id);
+          const r = (active = {
+            subject: subject.value,
+            seed: id,
+            slot,
+            viewport: viewport(),
+            field: inputs[slots.indexOf(slot)],
+            zero: null,
+            expected: null,
+            entered: false,
+            ms: {
+              click: null,
+              reveal: null,
+              correct: null,
+              stable: null,
+              firstSubmit: null,
+              commit: null,
+            },
+            counts: {
+              wrongField: 0,
+              wrongEdit: 0,
+              rejected: 0,
+              repeatClick: 0,
+              repeatSubmit: 0,
+            },
+          });
+          display(r);
+          requestAnimationFrame(() => {
+            if (!check(r)) return;
+            inputs.forEach((input) => (input.disabled = false));
+            r.field.parentElement.classList.add("current");
+            board.dataset.phase = "field";
+            phase.textContent = "请选择仓位";
+            submit.disabled = false;
+            say("点击黄色输入框后显示编号。");
+            r.zero = performance.now();
+          });
+        };
+
+        fields.addEventListener("click", (event) => {
+          const r = active,
+            field = event.target;
+          if (
+            !event.isTrusted ||
+            !r ||
+            r.zero === null ||
+            !inputs.includes(field) ||
+            !check(r)
+          )
+            return;
+          if (field !== r.field) {
+            r.counts.wrongField++;
+            say("选错仓位，请点击黄色输入框。", true);
+          } else if (r.ms.click !== null) {
+            r.counts.repeatClick++;
+            say(r.expected ? "按原样填写编号，只提交一次。" : "即将显示编号。");
+          } else {
+            r.ms.click = stamp(r);
+            requestAnimationFrame(() => {
+              if (!check(r)) return;
+              r.expected = String(random(r.seed * 534781)(1000000)).padStart(
+                6,
+                "0",
+              );
+              number.textContent = r.expected;
+              inputs.forEach((input) => (input.readOnly = false));
+              board.dataset.phase = "number";
+              phase.textContent = "等待填写";
+              say("在仓位 " + r.slot + " 填写编号。");
+              r.ms.reveal = stamp(r);
+            });
+          }
+          display(r);
+        });
+        function complete(r) {
+          return (
+            r.expected !== null &&
+            inputs.every(
+              (field) => field.value === (field === r.field ? r.expected : ""),
+            )
+          );
+        }
+        fields.addEventListener("input", (event) => {
+          const r = active,
+            field = event.target;
+          if (
+            !event.isTrusted ||
+            !r ||
+            !r.expected ||
+            !inputs.includes(field) ||
+            !check(r)
+          )
+            return;
+          const at = stamp(r);
+          const wrong =
+            field === r.field
+              ? !r.expected.startsWith(field.value)
+              : field.value !== "";
+          if (wrong && !field.hasAttribute("aria-invalid"))
+            r.counts.wrongEdit++;
+          if (wrong) field.setAttribute("aria-invalid", "true");
+          else field.removeAttribute("aria-invalid");
+          if (field === r.field) {
+            r.entered = field.value === r.expected;
+            if (r.entered) r.ms.correct ??= at;
+          }
+          if (r.entered && complete(r)) r.ms.stable ??= at;
+          else r.ms.stable = null;
+          phase.textContent = r.ms.stable !== null ? "可以提交" : "等待填写";
+          say(
+            wrong
+              ? "请核对编号，并保持其他仓位为空。"
+              : r.ms.stable !== null
+                ? "编号已填对，请提交。"
+                : "请按原样填写六位编号。",
+            wrong,
+          );
+          display(r);
+        });
+        function commit(event) {
+          if (!event.isTrusted) return;
+          if (!active && last?.status === "done") {
+            last.counts.repeatSubmit++;
+            updateRecord();
+            say("已提交过，未重复登记。", true);
+            return;
+          }
+          const r = active;
+          if (!r || r.zero === null || !check(r)) return;
+          const at = stamp(r);
+          r.ms.firstSubmit ??= at;
+          if (!complete(r) || r.ms.stable === null) {
+            r.counts.rejected++;
+            display(r);
+            say(
+              r.expected
+                ? "编号不符或其他仓位未清空。"
+                : "请先点击黄色输入框。",
+              true,
+            );
+            return;
+          }
+          r.ms.commit = at;
+          finish("done");
+        }
+        submit.onclick = commit;
+        fields.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            commit(event);
+          }
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) finish("invalid", "background");
+        });
+        for (const event of ["blur", "pagehide"])
+          window.addEventListener(event, () => finish("invalid", "background"));
+        window.addEventListener("resize", () => {
+          if (active) check(active);
+        });
+        cancel.onclick = () => finish("cancelled", "manual");
+        next.onclick = () => {
+          seed.value = String((Number(seed.value) % 12) + 1);
+          idle();
+        };
+        seed.onchange = subject.onchange = idle;
+        save.onclick = (event) => {
+          if (!event.isTrusted || active || !history.length) return;
+          const url = URL.createObjectURL(
+            new Blob([JSON.stringify(history, null, 2)], {
+              type: "application/json",
+            }),
+          );
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "offline-form-v1.json";
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+        idle();
+      })();
+    </script>
+  </body>
+</html>
