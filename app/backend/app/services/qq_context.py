@@ -194,7 +194,7 @@ def envelope(account, row, *, body=None):
                    row["text"] if body is None else body, display, json.loads(row["attachments"]))
 
 
-def model_input(run_id, body, *, account=None, forwarded=None):
+def model_input(run_id, body, *, account=None, forwarded=None, for_compact=False):
     if not run_id or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
         return encode(project({}, "", "", "", body, {}))
     rows = db.query("SELECT * FROM inbox WHERE source='qq' AND run_id=? ORDER BY seq DESC LIMIT 1", (run_id,))
@@ -206,6 +206,12 @@ def model_input(run_id, body, *, account=None, forwarded=None):
     message = envelope(account, row, body=body)
     # Only this admitted input can include the opened page. History,
     # compaction and memory continue to see the original message.
-    if forwarded is not None:
+    if for_compact:
+        # The historical type and player text survive. Recover a current
+        # reference through an authorized lookup instead of storing one.
+        for part in message.get("parts", ()):
+            if part.get("type") == "forward":
+                part.pop("elementId", None)
+    elif forwarded is not None:
         message["forwarded"] = forwarded
     return encode(message)

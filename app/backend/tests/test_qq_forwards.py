@@ -91,6 +91,13 @@ def test_mentioned_merge_reaches_provider_once_as_quotes(group, tmp_path, monkey
     assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE '%Meet at%'")
     assert len(db.query("SELECT 1 FROM inbox WHERE source='qq'")) == 1
     assert "Meet at" not in qq_context.model_input(row["run_id"], row["text"])
+    from app.core import state
+    from app.services import prompt_projection
+    with checkpoint.audience_scope(row["audience"]):
+        summary = prompt_projection.build_messages(state.load(), "", source="qq", for_compact=True,
+            history_rows=db.query("SELECT * FROM messages WHERE run_id=? ORDER BY seq", (row["run_id"],)))
+    assert "Group chat history" in str(summary)
+    assert "Meet at" not in str(summary) and bundle["elementId"] not in str(summary)
     monkeypatch.setattr(phone, "runtime", core)
     thread = phone.qq_snapshot("group:30003")
     bubble, = [m for m in thread["messages"] if m["direction"] == "in"]
