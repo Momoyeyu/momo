@@ -386,16 +386,8 @@ class NativeControl:
                 # infer foreground from z-order, titles or the first allowed row.
                 result = runtime.host.request('native.targets', scope)
                 permissions.before_action(version=version, plugin=plugin)
-                require_system_permissions('control', result)  # AX focus + screen. No input is granted.
-                rows = result.get('targets')
-                if (not _foreground_protocol(result) or not isinstance(rows, list) or len(rows) != 1
-                        or not isinstance(rows[0], dict)):
-                    raise ValueError('Application grant changed')
-                target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
-                          if key in rows[0]}
-                window, pid = target.get('windowId'), target.get('ownerPid')
-                if any(type(v) is not int or not 1 <= v <= 0xffffffff for v in (window, pid)):
-                    raise ValueError('Application grant changed')
+                target = _foreground_target(result)
+                window, pid = target['windowId'], target['ownerPid']
             elif application is not None:
                 # Exact selection stays inside the host boundary. Only this
                 # one window will reach Pi, and native.start rechecks identity.
@@ -477,6 +469,8 @@ class NativeControl:
                                 and started['changeWaitProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
+            if foreground:
+                self.grant['foreground'] = (window, pid, target['bundleId'], target['path'])
             self.epoch=runtime.epoch
             self.fingerprint=vision.fingerprint(state.load()['settings']['llm'])
             self.generation+=1
@@ -523,7 +517,7 @@ class NativeControl:
             raise ValueError('Application grant changed')
         if self.purpose and (self.game_owner != runtime.active_meeting_id() or lease is not None and lease!=self.game_owner):
             raise ValueError('Application grant changed')
-        permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
+        return permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
 
     def _fresh(self,item,version):
         return (item is not None and type(version) is int and version>0 and item['version']==version
@@ -546,21 +540,65 @@ class NativeControl:
             item = self.observation
             if not self._fresh(item, version) or not item['pending']:
                 return
-            if item['view'] in ('status', 'control') or item['unchanged']:
-                self.validate(self.generation)
-                item['pending'] = False
+            if item['view'] not in ('status', 'control') and not item['unchanged']:
+                return
+            generation = self.generation
+        self.validate_projection(generation, item, publish=True)
+
+    def _projection_authority(self, generation, observed):
+        policy = self.validate(generation)
+        if self.observation is not observed:
+            raise ValueError('Observation mapping unavailable')
+        if observed is not None and not self._fresh(observed, observed['version']):
+            raise ValueError('Observation mapping unavailable')
+        return policy
+
+    def _publish_observation(self, observed):
+        observed['pending'] = False
+        if observed['view'] not in ('status', 'control'):
+            self.baseline = observed
 
     def validate_projection(self,generation,observed,*,publish=False):
-        with self.lock:
-            self.validate(generation)
-            if self.observation is not observed:
-                raise ValueError('Observation mapping unavailable')
-            if observed is not None:
-                if not self._fresh(observed,observed['version']):
-                    raise ValueError('Observation mapping unavailable')
-                if publish:
-                    observed['pending']=False
-                    self.baseline=observed
+        expected = None
+        try:
+            with self.lock:
+                if self.grant and self.generation == generation:
+                    expected = self.grant.get('foreground')
+                policy = self._projection_authority(generation, observed)
+                if not publish or observed is None:
+                    return
+                if not expected:
+                    self._publish_observation(observed)
+                    return
+                host = runtime.host
+            # A screenshot may wait for Pi's next step after the native helper
+            # finished. Recheck only the original foreground window, outside the
+            # stop lock. No input, fresh pixels, title inventory or permission UI.
+            result = host.request('native.targets', {
+                'foreground': True, 'blocked': policy[1],
+                'windowId': expected[0], 'ownerPid': expected[1],
+            })
+            target = _foreground_target(result)
+            identity = (target['windowId'], target['ownerPid'], target['bundleId'], target['path'])
+            if identity != expected or target['bounds'] != observed['bounds']:
+                raise ValueError('Application grant changed')
+            with self.lock:
+                self._projection_authority(generation, observed)
+                if runtime.host is not host:
+                    raise ValueError('Application grant changed')
+                self._publish_observation(observed)
+        except Exception:
+            if not expected:
+                raise
+            with self.lock:
+                current = self.generation == generation and self.observation is observed
+            if current:
+                try:
+                    self.interrupt_desktop(current_run.get(), expected_generation=generation)
+                except Exception:
+                    # A failed stop records stop_unconfirmed and denies re-entry.
+                    pass
+            raise vision.VisionError('computer.revoked') from None
 
     def bind_observation(self,generation,version,dimensions):
         """Bind provider image coordinates to this exact authorized window observation."""
@@ -894,6 +932,26 @@ class NativeControl:
         finally:
             with self.lock:self.stopping=False
         return self.status()
+
+def _foreground_target(reply):
+    # The read-only helper needs screen and AX focus evidence, not an input grant.
+    require_system_permissions('control', reply)
+    rows = reply.get('targets')
+    if (not _foreground_protocol(reply) or not isinstance(rows, list) or len(rows) != 1
+            or not isinstance(rows[0], dict)):
+        raise ValueError('Application grant changed')
+    target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
+              if key in rows[0]}
+    box = target.get('bounds')
+    if (any(type(target.get(k)) is not int or not 1 <= target[k] <= 0xffffffff
+            for k in ('windowId', 'ownerPid'))
+            or any(not isinstance(target.get(k), str) or not target[k] for k in ('bundleId', 'path'))
+            or not isinstance(box, dict) or set(box) != {'x', 'y', 'width', 'height'}
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in box.values())
+            or min(box['width'], box['height']) <= 0):
+        raise ValueError('Application grant changed')
+    return target
+
 
 def _foreground_protocol(reply):
     return all(type(reply.get(key)) is int and reply[key] == 1
