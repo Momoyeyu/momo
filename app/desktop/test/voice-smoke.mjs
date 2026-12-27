@@ -315,12 +315,13 @@ async function play(engine, scene, action) {
   );
   return clip;
 }
-async function enter() {
-  await page.$('[data-intro="boot"]').click();
-  await page.$(".chat-page:not([inert])").waitForDisplayed({ timeout: 30000 });
-}
 async function audition(engine, switchFrom) {
-  await button("设置").click();
+  // Both pages contain settings controls while the previous page folds away.
+  const settings = page.$(
+    '.chat-page:not([inert]) [data-intro="chat-settings"]',
+  );
+  await settings.waitForDisplayed({ timeout: 30000 });
+  await settings.click();
   await page.$("[data-intro=tab-models]").click();
   await button("配置语音").click();
   const card = page.$('[data-intro="tts"]');
@@ -455,7 +456,7 @@ try {
   const titleMs = mark() - startTime;
   await verifyLease("gpt", true);
   console.log(JSON.stringify({ titleMs, readyMs: mark() - startTime }));
-  await enter();
+  await page.$('[data-intro="boot"]').click();
   await audition("gpt");
   await chat("gpt", checkEcho);
   await audition("index", "gpt");
