@@ -129,3 +129,51 @@ test('replay stays anchored and reports a failed request at the clicked line', a
   await expect(replay).toBeFocused();
   expect(requests).toBe(1);
 });
+
+test('earlier pages keep the reader at the same row across live transcript updates', async ({page}) => {
+  await page.setViewportSize({width:640, height:360});
+  const makeLine = (seq: number) => ({
+    eventId:'line-'+seq, runId:'p'+seq, seq, role:seq % 2 ? 'assistant' : 'user',
+    source:'meeting', text:'Note '+seq+'. '+(seq % 5 ? 'The ferry is leaving.' : 'Look at the water. '.repeat(8)),
+  });
+  const recent = Array.from({length:24}, (_, i) => makeLine(i+101));
+  await page.route('**/api/life/history**', route => {
+    const older = new URL(route.request().url()).searchParams.has('before');
+    return route.fulfill({json:{
+      messages:older ? Array.from({length:100}, (_,i) => makeLine(i+1)) : recent,
+      hasMore:!older, nextBefore:older ? null : 101,
+    }});
+  });
+  let engineURL = '';
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/src/chat/engineInstance.ts') engineURL = request.url();
+  });
+  await bootChat(page);
+  await page.locator('.chat-page .phone-toggle + button').click();
+  const list = page.locator('.page-wrap:not([inert]) .backlog-list');
+  const first = list.locator('[data-run-id=p101]');
+  const more = list.locator('.backlog-earlier button');
+  await expect(more).toBeEnabled();
+  await list.evaluate(el => el.scrollTop = 0);
+  const y = () => first.evaluate(el => Math.round(el.getBoundingClientRect().top));
+  const before = await y();
+  await more.click();
+  await expect(list.locator('.bl-item')).toHaveCount(124);
+  await expect.poll(async () => Math.abs(await y() - before)).toBeLessThan(2);
+  // Publish through the same module that owns this meeting. A fresh Vite
+  // instance would not update the rendered transcript.
+  const publish = async () => page.evaluate(async ({src, rows}) => {
+    (await import(src)).loadTranscript(rows);
+    await new Promise(requestAnimationFrame);
+  }, {src:engineURL,rows:recent});
+  await publish();
+  expect(Math.abs(await y() - before)).toBeLessThan(2);
+  recent.push(makeLine(125));
+  await publish();
+  await expect(list.locator('.bl-item')).toHaveCount(125);
+  expect(Math.abs(await y() - before)).toBeLessThan(2);
+  await list.evaluate(el => el.scrollTop = el.scrollHeight);
+  recent.push(makeLine(126));
+  await publish();
+  await expect(list.locator('[data-run-id=p126]')).toBeInViewport({ratio:0.95});
+});
