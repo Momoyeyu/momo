@@ -188,7 +188,7 @@ def update_waiting_remote(conn: sqlite3.Connection, status: str) -> bool:
 
 
 def requeue_unsubmitted(conn: sqlite3.Connection, item: sqlite3.Row, status: str) -> None:
-    """Rebind an existing run only after the caller ruled out any command in this transaction."""
+    """Rebind only after the caller checked this run's commands in the same transaction."""
     prior = conn.execute("SELECT 1 FROM runs WHERE id=?", (item["run_id"],)).fetchone()
     origin = item["retry_of"] or (item["run_id"] if prior else "")
     next_run = uuid.uuid4().hex if prior else item["run_id"]
@@ -209,9 +209,18 @@ def has_started_command() -> bool:
     return bool(db.query("SELECT 1 FROM outbox WHERE status='started' LIMIT 1"))
 
 
-def run_has_command(conn: sqlite3.Connection, run_id: str) -> bool:
-    """Check alongside any retry decision in the caller's existing transaction."""
-    return conn.execute("SELECT 1 FROM outbox WHERE run_id=? LIMIT 1", (run_id,)).fetchone() is not None
+def can_requeue_qq(conn: sqlite3.Connection, run_id: str, *, require_prefetch: bool) -> bool:
+    """Only settled, pre-inference reads of the incoming forward may be repeated."""
+    total, reads = conn.execute("""
+        SELECT count(*), count(*) FILTER (
+            WHERE status IN ('completed','stopped','failed')
+              AND json_extract(payload,'$.method')='channels.action'
+              AND json_extract(payload,'$.pluginId')='momo-qq'
+              AND json_extract(payload,'$.action')='history.list'
+              AND json_type(payload,'$.forwardPrefetch')='true'
+        ) FROM outbox WHERE run_id=?
+    """, (run_id,)).fetchone()
+    return total == reads and (reads > 0 or not require_prefetch)
 
 
 def _attachment_label(media):
@@ -278,6 +287,13 @@ def register_command(run_id: str, command_id: str, epoch: int, method: str, para
     if segment is not None:
         payload["segment"] = segment
     with db.tx() as conn:
+        # This lookup precedes checkpoint.begin_turn. The same operation invoked
+        # by the model later in the turn must still block automatic replay.
+        if (method == "channels.action" and params.get("pluginId") == "momo-qq"
+                and params.get("action") == "history.list" and params.get("replyMode") is True
+                and params.get("authorizationArguments", {}).get("forwardElementId")
+                and not conn.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone()):
+            payload["forwardPrefetch"] = True
         if segment is not None and conn.execute(
             "SELECT 1 FROM outbox WHERE run_id=? AND json_extract(payload,'$.segment.id')=?",
             (run_id, segment["id"]),

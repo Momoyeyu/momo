@@ -915,15 +915,15 @@ class Coordinator:
             phone_events.changed("attention")
             return self.snapshot()
 
-    def hold_unstarted_reply(self, item):
-        # Recompute only cancelled inference that never dispatched an external
-        # command. An uncertain or completed send is never retried here.
+    def hold_unstarted_reply(self, item, *, require_prefetch=False):
+        # A forward lookup may precede inference. No write, even an uncertain
+        # one, may be replayed when the player releases the attention hold.
         with self.condition:
             held = (self.mode == "meeting" or self.rebinding and self.mode == "stopping") and (self.interrupt_hold or self.focus or self.phone_paused)
             if not held or item["source"] not in {"qq"}:
                 return False
             with db.tx() as c:
-                if delivery_ledger.run_has_command(c, item["run_id"]):
+                if not delivery_ledger.can_requeue_qq(c, item["run_id"], require_prefetch=require_prefetch):
                     return False
                 delivery_ledger.requeue_unsubmitted(c, item, self._pending_status(item["source"]))
             phone_events.changed("conversation")
@@ -1045,7 +1045,7 @@ class Coordinator:
             if (not self.valid_run(row["run_id"]) or self.mode != "meeting" or self.focus
                     or self.phone_paused or self.interrupt_hold or self.epoch != admission.epoch
                     or checkpoint.generation() != admission.generation):
-                if not begin_processing or not self.hold_unstarted_reply(row):
+                if not self.hold_unstarted_reply(row, require_prefetch=not begin_processing):
                     self.inbox_status(row["id"], "interrupted")
                 return False
             if scope and not scope.authorization():
