@@ -212,6 +212,69 @@ it('lifts only sustained, variable, quiet speech and clears compensation on stop
   expect(voice.render(1000)).toEqual(processed.subarray(0,1000));
 });
 
+it.each([16000, 22050, 24000, 32000, 44100, 48000])(
+  'narrows the speech level gap without changing the timing or accent at %i Hz', rate => {
+    // Identical syllables at different input levels. The loud version stays
+    // below the peak guard so this measures speech gain, not clipping.
+    const n = Math.round(rate * .025);
+    const sample = tone(273, 80 * n, rate).map((x, i) => x * (Math.floor(i / (4 * n)) % 2 ? .53 : 1.65));
+    const soft = sample.map(x => x * .28);
+    const play = (input: Float32Array) => {
+      const p = worklet(rate);
+      p.push(input);
+      const output = p.render(input.length);
+      expect(p.drains()).toHaveLength(1);
+      expect(peak(p.render())).toBe(0);
+      return output;
+    };
+    const louder = play(sample), quieter = play(soft);
+    const db = (a: Float32Array, b: Float32Array) => 20 * Math.log10(rms(a) / rms(b));
+    // First consonant and ordinary early playback are left alone.
+    expect(Math.abs(db(louder.slice(n, 3 * n), sample.slice(n, 3 * n)))).toBeLessThan(.15);
+    expect(db(louder.slice(40 * n), sample.slice(40 * n))).toBeLessThan(-3);
+    expect(db(louder.slice(40 * n), sample.slice(40 * n))).toBeGreaterThan(-6.2);
+    expect(db(louder.slice(40 * n), quieter.slice(40 * n))).toBeLessThan(5);
+    // Compare a stressed syllable with its own quiet neighbour.
+    const accent = (x: Float32Array) => db(x.slice(64 * n, 68 * n), x.slice(68 * n, 72 * n));
+    expect(Math.abs(accent(louder) - accent(sample))).toBeLessThan(.4);
+  },
+);
+
+it('cannot carry a loud line’s trim over a clear or a completed turn', () => {
+  const loud = tone(257, 48000).map((v, i) => v * (i % 4800 < 2100 ? 1.7 : .44));
+  const next = tone(220, 9000).map(v => v * .23);
+  const clean = worklet();
+  clean.push(next);
+  const expected = clean.render(next.length);
+  for (const interrupt of [true, false]) {
+    const voice = worklet();
+    voice.push(loud);
+    voice.render(interrupt ? 32800 : loud.length);
+    if (interrupt) voice.clear();
+    voice.render(128);
+    voice.push(next);
+    expect(voice.render(next.length)).toEqual(expected);
+  }
+});
+
+it('applies the same gain to fragmented and whole speech on the device clock', () => {
+  const samples = tone(290, 44100, 22050).map((x, i) => x * (i % 4600 < 2350 ? 1.52 : .4));
+  const whole = worklet(48000, 22050), stream = worklet(48000, 22050);
+  whole.push(samples);
+  const a = whole.render(96000);
+  const b = new Float32Array(a.length);
+  let sent = 0;
+  for (let i = 0; i < b.length; i += 128) {
+    if (sent < samples.length && sent * 48000 / 22050 < i + 2400) {
+      stream.push(samples.subarray(sent, sent + 2047));
+      sent += 2047;
+    }
+    b.set(stream.render(), i);
+  }
+  expect(b.every((v, i) => v === a[i])).toBe(true);
+  expect(stream.drains()).toHaveLength(1);
+});
+
 it('keeps constant room tone and the noise floor at unity', () => {
   for (const amplitude of [.04,.002]) {
     const voice = worklet();

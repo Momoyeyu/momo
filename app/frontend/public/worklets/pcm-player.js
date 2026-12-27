@@ -75,14 +75,13 @@ function smooth(x) {
   return x * x * (3 - 2 * x);
 }
 
-// Estimate the louder syllables, not the overall average that falls as
-// pauses grow. Ignore silence and steady tones, and leave normal input alone.
-// The 35 ms histogram needs 12 active frames before any boost (max 4.5 dB).
+// Follow speech level across the utterance. Silence, room tone and isolated
+// peaks must not set the gain. Work only on audio already being rendered.
 class SpeechLevel {
   constructor() {
-    this.length = Math.round(.035 * sampleRate);
-    this.rise = 1 - Math.exp(-1 / (.24 * sampleRate));
-    this.fall = 1 - Math.exp(-1 / (.16 * sampleRate));
+    this.length = Math.round(.025 * sampleRate);
+    this.rise = 1 - Math.exp(-1 / (.15 * sampleRate));
+    this.fall = 1 - Math.exp(-1 / (.06 * sampleRate));
     this.levels = new Uint32Array(40);
     this.reset();
   }
@@ -101,6 +100,20 @@ class SpeechLevel {
     return 0;
   }
 
+  updateTarget() {
+    // Blend the upper syllables with the body of the voice so one emphatic
+    // vowel cannot turn down the whole line. Keep steady tones at unity.
+    const upper = this.percentile(.9);
+    const spread = upper - this.percentile(.25);
+    const speechDb = (2 * upper + this.percentile(.65)) / 3;
+    // Start reducing loud speech after 100 ms. Lifting soft speech requires
+    // 425 ms of active input and a range of at least 5 dB.
+    const boost = this.frames >= 17 && spread >= 5 ? 4.5 : 0;
+    const db = Math.max(-6, Math.min(boost, -15.5 - speechDb));
+    const weight = Math.min(1, Math.max(0, (spread - 3) / 2));
+    this.target = 10 ** (db * weight / 20);
+  }
+
   tick(sample) {
     this.sum += sample * sample;
     if (++this.count === this.length) {
@@ -109,12 +122,7 @@ class SpeechLevel {
       if (level >= -38) {
         this.levels[Math.min(39, level + 40)]++;
         this.frames++;
-        if (this.frames >= 12) {
-          const upper = this.percentile(.9);
-          const varied = upper - this.percentile(.25) >= 5;
-          const lift = varied ? Math.min(4.5, Math.max(0, (-16 - upper) * .9)) : 0;
-          this.target = 10 ** (lift / 20);
-        }
+        if (this.frames >= 4) this.updateTarget();
       }
     }
     this.gain += (this.target - this.gain) * (this.target > this.gain ? this.rise : this.fall);
