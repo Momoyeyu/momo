@@ -59,8 +59,11 @@ test('help stays reachable when the pointer crosses the gap slowly',async({page}
  await expect(bubble.locator('.tooltip-detail')).toBeVisible();
  await page.screenshot({path:'../target/tooltip-help-expanded.png'});
  await page.keyboard.press('Escape');await expect(bubble).toHaveCount(0);
+ await expect(trigger).toBeFocused();
  // The card lives in a body portal. Reach and leave it by keyboard alone.
- await trigger.focus();await expect(help).toBeVisible();
+ await page.keyboard.press('Shift+Tab');await expect(page.locator('.tb-framing')).toBeFocused();
+ await page.keyboard.press('Tab');await expect(trigger).toBeFocused();
+ await expect(help).toBeVisible();
  await page.keyboard.press('Tab');await expect(help).toBeFocused();
  await page.keyboard.press('Enter');
  await expect(bubble.locator('.tooltip-detail')).toBeVisible();
