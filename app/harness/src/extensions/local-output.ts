@@ -14,6 +14,17 @@ const localTools = new Set(["minecraft_action", "screen_observe", "computer_obse
 const quoted = "`";
 const cap = 24;
 
+// Only the live host receipt can identify a one-use frame. User photos,
+// quoted JSON and replayed history must not disable ordinary text repair.
+export function oneUseObservation(name: string, content: string): boolean {
+  if (!localTools.has(name)) return false;
+  try {
+    return JSON.parse(content)?.pixelsFollow === true;
+  } catch {
+    return false;
+  }
+}
+
 function control(value: string, calls: readonly string[]): "prefix" | "marker" | "text" {
   // Providers can omit the opening tag. Recognize only a known name followed
   // by the opening brace. Never parse the supplied arguments or infer a call.
