@@ -20,7 +20,7 @@ let revision = 0;
 let available: boolean | undefined;
 // Until the shell confirms its window, enforce the narrower companion policy.
 let mode: Mode = "pet";
-let observationLease: string | undefined;
+let observationOwner: Owner | undefined;
 let last: Presence | undefined;
 let pending: Promise<void> | undefined;
 let granting = false;
@@ -30,24 +30,29 @@ let possiblyObserving: Owner | undefined;
 let visit: DesktopHandoff | undefined;
 const listeners = new Set<() => void>();
 
-export const currentDesktopVisit = () => visit;
+export const currentDesktopVisit = () => visit && sameOwner(meetingIdentity(), possiblyObserving) ? visit : undefined;
+export const desktopCompanionOnly = () => available === true && mode === "pet" && !currentDesktopVisit();
 export const currentWindowPreferences = () => confirmed;
+
+function sameOwner(owner?: Owner, expected?: Owner) {
+  return !!owner && !!expected && owner.clientId === expected.clientId && owner.leaseId === expected.leaseId;
+}
 
 export async function setWindowPreferences(choice: WindowPreferences) {
   const scope = visit;
   // A visible stop is available during grant delivery. A setting may only
   // amend the visit once the server has accepted that grant.
   if (granting) await pending;
-  const lease = meetingIdentity()?.leaseId;
-  if (!available || granting || !visit || visit !== scope || mode !== "pet" || !lease || lease !== observationLease ||
-      lease !== visit.leaseId || meetingSnapshot().attention.focus) throw Error("No active desktop visit");
+  const owner = meetingIdentity();
+  if (!available || granting || !visit || visit !== scope || mode !== "pet" || !sameOwner(owner, observationOwner) ||
+      owner?.leaseId !== visit.leaseId || meetingSnapshot().attention.focus) throw Error("No active desktop visit");
   if (requested?.liveWindow === choice.liveWindow && requested.actionSpeed === choice.actionSpeed)
     return pending;
   const next = { liveWindow: choice.liveWindow, actionSpeed: choice.actionSpeed };
   requested = next;
   try {
     await syncDesktopPresence();
-    if (requested === next && visit === scope) {
+    if (requested === next && visit === scope && sameOwner(meetingIdentity(), owner)) {
       confirmed = next;
       listeners.forEach(fn => fn());
     }
@@ -65,8 +70,8 @@ export function subscribeDesktopVisit(listener: () => void) {
 
 export function claimDesktopHandoff(expected: DesktopHandoff) {
   if (!visit || expected.leaseId !== visit.leaseId || expected.revision !== visit.revision ||
-      meetingIdentity()?.leaseId !== visit.leaseId) return false;
-  observationLease = undefined;
+      !sameOwner(meetingIdentity(), possiblyObserving)) return false;
+  observationOwner = undefined;
   // Also deny on the public presence path. A physical stop already revoked
   // this exact revision, but the on-screen button uses this path directly.
   void syncDesktopPresence().catch(() => {});
@@ -115,16 +120,16 @@ function send(value: Presence) {
 export function syncDesktopPresence(): Promise<void> {
   if (!available) return Promise.resolve();
   const owner = meetingIdentity();
-  if (!owner || owner.leaseId !== observationLease || meetingSnapshot().attention.focus)
-    observationLease = undefined;
+  if (!sameOwner(owner, observationOwner) || meetingSnapshot().attention.focus)
+    observationOwner = undefined;
   if (!owner) return releaseDesktopPresence();
-  const observation = mode === "pet" && owner.leaseId === observationLease;
+  const observation = mode === "pet" && !!observationOwner;
   const value: Presence = { ...owner, mode, observation };
   if (observation && requested) {
     if (!visit || visit.leaseId !== owner.leaseId) return releaseDesktopPresence();
     Object.assign(value, requested, {visitRevision: visit.revision});
   }
-  if (last?.leaseId === value.leaseId && last.mode === mode && last.observation === value.observation &&
+  if (last && sameOwner(last, value) && last.mode === mode && last.observation === value.observation &&
       last.visitRevision === value.visitRevision &&
       last.liveWindow === value.liveWindow && last.actionSpeed === value.actionSpeed) {
     return pending ?? Promise.resolve();
@@ -142,7 +147,7 @@ export function syncDesktopPresence(): Promise<void> {
         last = undefined;
         granting = false;
         // Never let a heartbeat retry an ambiguous allow as a new grant.
-        if (value.observation) observationLease = undefined;
+        if (value.observation) observationOwner = undefined;
       }
       throw error;
     },
@@ -152,7 +157,7 @@ export function syncDesktopPresence(): Promise<void> {
 }
 
 export function releaseDesktopPresence(): Promise<void> {
-  observationLease = undefined;
+  observationOwner = undefined;
   const old = possiblyObserving;
   possiblyObserving = undefined;
   last = undefined;
@@ -169,13 +174,13 @@ export function desktopObservationAvailable(value: boolean) {
 
 export function nativeWindowModeChanged(value: Mode) {
   mode = value;
-  if (mode === "chat") observationLease = undefined;
+  if (mode === "chat") observationOwner = undefined;
   return syncDesktopPresence();
 }
 
 export async function preparePetTransition() {
   mode = "pet";
-  observationLease = undefined;
+  observationOwner = undefined;
   if (available === undefined) {
     const status = await readAccessPolicy();
     available = status.available === true;
@@ -184,6 +189,5 @@ export async function preparePetTransition() {
 }
 
 export function allowObservationForCurrentPet(allowed: boolean) {
-  observationLease =
-    allowed && !meetingSnapshot().attention.focus ? meetingIdentity()?.leaseId : undefined;
+  observationOwner = allowed && !meetingSnapshot().attention.focus ? meetingIdentity() : undefined;
 }

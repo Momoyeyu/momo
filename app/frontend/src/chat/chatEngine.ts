@@ -7,7 +7,7 @@ import type {PerformanceCue} from "../stage/performanceTypes";
 import {getStage, type AvatarStage} from "../stage/stage";
 import {interrupt as sendInterrupt, type ChatEvent} from "../services/chatClient";
 import {meetingIdentity, meetingSnapshot, subscribeMeeting} from "../services/meetingClient";
-import {currentDesktopVisit} from "../services/desktopPresence";
+import {currentDesktopVisit, desktopCompanionOnly} from "../services/desktopPresence";
 import {takeBackDesktop} from "../services/desktopHandoff";
 import {isDesktopStop} from "./desktopSpeech";
 import {PresentationBusy, transientMeetingError} from "../services/meetingRecovery";
@@ -45,6 +45,18 @@ type Input =
   | {kind: "message"; text: string; images: ImageRef[]; imageResult?: ImageResult}
   | {kind: "opening"}
   | {kind: "screen" | "game"; generation: number};
+
+type Owner = NonNullable<ReturnType<typeof meetingIdentity>>;
+function sameOwner(expected: Owner | undefined, active = meetingIdentity()) {
+  return expected?.clientId === active?.clientId && expected?.leaseId === active?.leaseId;
+}
+
+// Ordinary chat and a companion-only pet have different permissions even
+// though neither has an explicit desktop visit.
+function desktopScope() {
+  return currentDesktopVisit() ?? (desktopCompanionOnly() ? null : undefined);
+}
+type Scope = ReturnType<typeof desktopScope>;
 
 interface Turn extends TurnRequest, DisplayedTurn {
   showPinMatch?: () => void;
@@ -105,11 +117,12 @@ export class ChatEngine {
   // Ordinary dictation never supersedes typing or phone follow-ups. An active
   // desktop visit additionally parks unsent commands while the player speaks.
   private speechRevision = 0;
-  private readonly pendingDesktop = new Map<Input, string>();
-  private drafts?: {lease: string; texts: string[]};
-  private utterance?: {revision: number; lease?: string; visit?: number; ended?: boolean};
+  private readonly pendingDesktop = new Map<Input, Owner>();
+  private drafts?: {owner: Owner; texts: string[]};
+  private utterance?: {revision: number; owner?: Owner; scope: Scope; ended?: boolean};
   private readonly microphone = new Microphone({
     speechStarted: () => {
+      const owner = meetingIdentity(), scope = desktopScope();
       const visit = this.localDesktop();
       if (this.phase !== "idle" && !this.usingPhone()) {
         // Barge-in stops only the current local answer, not committed inputs
@@ -120,7 +133,7 @@ export class ChatEngine {
         this.speechRevision++;
         void this.stopReplay();
       }
-      this.utterance = {revision: this.speechRevision, lease: meetingIdentity()?.leaseId, visit: visit?.revision};
+      this.utterance = {revision: this.speechRevision, owner, scope};
       if (visit) this.retireDesktopQueue(true);
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
@@ -132,12 +145,10 @@ export class ChatEngine {
       // A delayed decoder callback belongs to the utterance at onset. A stop,
       // new meeting or typed correction must not revive the old instruction.
       const utterance = this.utterance;
-      if (!utterance || utterance.revision !== this.speechRevision ||
-          utterance.lease !== meetingIdentity()?.leaseId) return;
-      if (utterance.visit !== undefined && utterance.visit !== currentDesktopVisit()?.revision) return;
+      if (!utterance || utterance.revision !== this.speechRevision || !sameOwner(utterance.owner)) return;
       // A spoken instruction cannot gain desktop authority after onset.
-      if (utterance.visit === undefined && this.localDesktop() && utterance.lease) {
-        this.holdDraft(text, utterance.lease);
+      if (utterance.scope !== desktopScope()) {
+        this.holdDraft(text, utterance.owner);
         return;
       }
       utterance.ended = true;
@@ -148,13 +159,14 @@ export class ChatEngine {
       if (!visit || visit.revision !== revision || visit.leaseId !== meetingIdentity()?.leaseId) return;
       // A draft can never authorize an input. A confirmed stop can still
       // withdraw authority before the following utterance reaches chat.
-      if (isDesktopStop(text) && this.localDesktop()) {
+      if (this.utterance && !sameOwner(this.utterance.owner)) return;
+      if (isDesktopStop(text)) {
         this.utterance = undefined;
         takeBackDesktop(visit);
-      } else this.holdDraft(text, visit.leaseId);
+      } else this.holdDraft(text, meetingIdentity());
     },
     discarded: revision => {
-      if (this.utterance?.visit === revision) {
+      if (this.utterance?.scope?.revision === revision) {
         this.utterance = undefined;
         this.finishListeningPose();
       }
@@ -175,8 +187,8 @@ export class ChatEngine {
   private sendQueue: Promise<void> = Promise.resolve();
   // Follow-ups belong to the current meeting. The phone never owns a second
   // chat engine, and waiting here keeps the current caption and mic intact.
-  private readonly followUps: Array<Extract<Input, {kind:"message"}>> = [];
-  private followUpLease?: string;
+  private readonly followUps: Array<{input: Extract<Input, {kind:"message"}>; scope: Scope}> = [];
+  private followUpOwner?: Owner;
   private unwatchPhone?: () => void;
   private advancing = false;
   private session = 0;
@@ -239,26 +251,26 @@ export class ChatEngine {
   private localDesktop() {
     const visit = currentDesktopVisit();
     return visit && visit.leaseId === meetingIdentity()?.leaseId &&
-      !this.followUpLease && !this.usingPhone() ? visit : undefined;
+      !this.followUpOwner && !this.usingPhone() ? visit : undefined;
   }
 
   get heldDrafts() {
-    return this.drafts && this.drafts.lease === meetingIdentity()?.leaseId ? this.drafts.texts.length : 0;
+    return this.drafts && sameOwner(this.drafts.owner) ? this.drafts.texts.length : 0;
   }
 
-  private holdDraft(text: string, lease: string) {
-    if (this.disposed || !text.trim() || lease !== meetingIdentity()?.leaseId) return;
-    if (this.drafts?.lease !== lease) this.drafts = {lease, texts: []};
+  private holdDraft(text: string, owner: Owner | undefined) {
+    if (this.disposed || !text.trim() || !owner || !sameOwner(owner)) return;
+    if (!this.drafts || !sameOwner(this.drafts.owner, owner)) this.drafts = {owner, texts: []};
     this.drafts.texts.push(text);
     this.events.onDraftChanged?.();
   }
 
   private retireDesktopQueue(recover: boolean) {
-    for (const [input, lease] of this.pendingDesktop) {
+    for (const [input, owner] of this.pendingDesktop) {
       this.pendingDesktop.delete(input);
       if (input.kind !== "message") continue;
       if (input.imageResult) input.imageResult(false);
-      else if (recover) this.holdDraft(input.text, lease);
+      else if (recover) this.holdDraft(input.text, owner);
     }
   }
 
@@ -329,26 +341,26 @@ export class ChatEngine {
   private submit(text: string, images: ImageRef[], imageResult?: ImageResult, speechRevision?: number) {
     const trimmed = text.trim();
     if (!trimmed && !images.length) return;
-    const visit = this.localDesktop();
-    if (visit && isDesktopStop(trimmed)) {
+    const owner = meetingIdentity(), scope = desktopScope();
+    // Explicit withdrawal is local even when the phone owns attention.
+    if (scope && scope.leaseId === owner?.leaseId && isDesktopStop(trimmed)) {
       this.utterance = undefined;
-      takeBackDesktop(visit);
+      takeBackDesktop(scope);
       imageResult?.(false);
       return;
     }
-    if (visit && speechRevision === undefined && this.utterance?.visit === visit.revision &&
+    if (scope && this.localDesktop() && speechRevision === undefined && this.utterance?.scope === scope &&
         !this.utterance.ended && this.utterance.revision === this.speechRevision) {
       if (imageResult) imageResult(false);
-      else this.holdDraft(text, visit.leaseId);
+      else this.holdDraft(text, owner);
       return;
     }
     this.finishListeningPose();
     const input = {kind:"message" as const, text:trimmed, images, imageResult};
-    const lease = meetingIdentity()?.leaseId;
-    if (lease && !this.disposed && (this.followUpLease || this.usingPhone())) {
-      if (this.followUpLease && this.followUpLease !== lease) this.clearFollowUps();
-      this.followUpLease = lease;
-      this.followUps.push(input);
+    if (owner && !this.disposed && (this.followUpOwner || this.usingPhone())) {
+      if (this.followUpOwner && !sameOwner(this.followUpOwner, owner)) this.clearFollowUps();
+      this.followUpOwner ??= owner;
+      this.followUps.push({input, scope});
       this.unwatchPhone ??= subscribeMeeting(() => this.advanceFollowUps());
       this.advanceFollowUps();
       return;
@@ -365,13 +377,14 @@ export class ChatEngine {
   private clearFollowUps() {
     this.unwatchPhone?.();
     this.unwatchPhone = undefined;
-    this.followUpLease = undefined;
-    for (const input of this.followUps.splice(0)) input.imageResult?.(false);
+    this.followUpOwner = undefined;
+    for (const {input} of this.followUps.splice(0)) input.imageResult?.(false);
   }
 
   private advanceFollowUps() {
-    if (!this.followUpLease) return;
-    if (this.disposed || meetingIdentity()?.leaseId !== this.followUpLease) {
+    const owner = this.followUpOwner;
+    if (!owner) return;
+    if (this.disposed || !sameOwner(owner)) {
       this.clearFollowUps();
       return;
     }
@@ -381,12 +394,17 @@ export class ChatEngine {
       return;
     }
     this.advancing = true;
-    const lease = this.followUpLease;
     this.sendQueue = this.sendQueue.then(async () => {
       await this.stopReplay();
-      if (this.followUpLease !== lease || meetingIdentity()?.leaseId !== lease || this.turn || this.usingPhone()) return;
+      if (this.followUpOwner !== owner || !sameOwner(owner) || this.turn || this.usingPhone()) return;
       const next = this.followUps.shift();
-      if (next) this.begin(next);
+      if (!next) return;
+      if (next.scope !== desktopScope() || (next.scope && next.scope.leaseId !== owner.leaseId)) {
+        if (next.input.imageResult) next.input.imageResult(false);
+        else this.holdDraft(next.input.text, owner);
+        return;
+      }
+      this.begin(next.input);
     }).catch(reason => {
       this.clearFollowUps();
       this.events.onError(toError(reason));
@@ -408,26 +426,26 @@ export class ChatEngine {
   private canStart(input: Input) {
     if (this.disposed) return false;
     if (input.kind === "message" || input.kind === "opening") return true;
-    return !this.followUpLease && this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
+    return !this.followUpOwner && this.phase === "idle" && !this.turn && !!meetingIdentity() && (input.kind === "game" || !this.paused);
   }
 
   private enqueue(input: Input, speechRevision?: number) {
     if (!this.canStart(input)) return;
     const session = this.session;
-    const lease = meetingIdentity()?.leaseId;
-    const visit = input.kind === "message" ? this.localDesktop() : undefined;
-    if (visit) this.pendingDesktop.set(input, visit.leaseId);
-    const desktopCurrent = () => input.kind !== "message" || (currentDesktopVisit() === visit &&
-      (!visit || (this.pendingDesktop.has(input) && visit.leaseId === meetingIdentity()?.leaseId)));
+    const owner = meetingIdentity();
+    const scope = input.kind === "message" ? desktopScope() : undefined;
+    if (scope && owner) this.pendingDesktop.set(input, owner);
+    const desktopCurrent = () => input.kind !== "message" || (sameOwner(owner) && desktopScope() === scope &&
+      (!scope || (this.pendingDesktop.has(input) && scope.leaseId === owner?.leaseId)));
     const current = () => session === this.session && this.canStart(input) &&
       desktopCurrent() &&
       (speechRevision === undefined || (speechRevision === this.speechRevision &&
-        lease === meetingIdentity()?.leaseId && !this.paused));
+        sameOwner(owner) && !this.paused));
     const discard = () => {
       if (input.kind !== "message") return;
-      if (visit && !this.pendingDesktop.delete(input)) return;
+      if (scope && !this.pendingDesktop.delete(input)) return;
       if (input.imageResult) input.imageResult(false);
-      else if (session === this.session && lease && currentDesktopVisit() !== visit) this.holdDraft(input.text, lease);
+      else if (session === this.session && desktopScope() !== scope) this.holdDraft(input.text, owner);
     };
     // Never submit a new request ahead of the previous turn's interrupt receipt.
     this.sendQueue = this.sendQueue.then(async () => {
@@ -666,8 +684,15 @@ export class ChatEngine {
     this.session++;
     this.stoppedMicLease = meetingIdentity()?.leaseId;
     this.stopListening();
-    this.interrupt();
+    // Don't cancel phone work or erase its FIFO. Each queued local request
+    // checks the original owner and desktop scope again before it can run.
+    if (this.usingPhone()) {
+      this.speechRevision++;
+      if (this.turn) this.stopSpeech(this.turn);
+      else { void this.stopReplay(); this.player.stop(); }
+    } else this.interruptCurrent();
     this.retireDesktopQueue(true);
+    this.advanceFollowUps();
   }
 
   private interruptCurrent() {

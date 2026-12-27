@@ -12,6 +12,7 @@ vi.mock("../services/chatClient", () => ({
 }));
 vi.mock("../services/desktopPresence", () => ({
   currentDesktopVisit: vi.fn<() => {leaseId:string; revision:number}|undefined>(() => undefined),
+  desktopCompanionOnly: vi.fn(() => false),
 }));
 vi.mock("../services/desktopHandoff", () => ({ takeBackDesktop: vi.fn() }));
 vi.mock("../services/meetingClient", () => ({
@@ -70,7 +71,7 @@ import { createAsr } from "../services/asrClient";
 import { chat, interrupt, acknowledgeDisplay } from "../services/chatClient";
 import { acknowledgePresentation, meetingIdentity, meetingSnapshot, subscribeMeeting } from "../services/meetingClient";
 import { ChatEngine } from "./chatEngine";
-import { currentDesktopVisit } from "../services/desktopPresence";
+import { currentDesktopVisit, desktopCompanionOnly } from "../services/desktopPresence";
 import { takeBackDesktop } from "../services/desktopHandoff";
 import { getSettings, update } from "../lib/store";
 import type { ChatMessage } from "../lib/types";
@@ -136,6 +137,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+  vi.mocked(desktopCompanionOnly).mockReturnValue(false);
   vi.mocked(meetingIdentity).mockReturnValue(undefined);
 });
 
@@ -1292,6 +1294,94 @@ describe('QQ follow-ups', () => {
   afterEach(() => {
     vi.mocked(meetingSnapshot).mockReset();
     vi.mocked(subscribeMeeting).mockReset();
+  });
+  const first = {leaseId:"boot", revision:1}, replacement = {leaseId:"boot", revision:2};
+  function scope(value: "chat" | "companion" | "first" | "replacement") {
+    vi.mocked(desktopCompanionOnly).mockReturnValue(value === "companion");
+    vi.mocked(currentDesktopVisit).mockReturnValue(
+      value === "first" ? first : value === "replacement" ? replacement : undefined);
+  }
+
+  it.each([
+    ["companion","first"], ["first","replacement"], ["first","companion"],
+    ["companion","chat"], ["chat","first"], ["first","chat"],
+  ] as const)("an unsent follow-up cannot inherit another desktop scope (%s → %s)",async(before, after)=>{
+    const {eng} = makeEngine();
+    const photo = vi.fn();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope(before);
+      eng.sendText("earlier instruction");
+      eng.sendText("earlier attachment", [], photo);
+      scope(after);
+      eng.sendText("new instruction");
+      busy=false;notify?.();
+      await vi.waitFor(() => expect(notify).toBeUndefined());
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["new instruction"]);
+      expect(eng.restoreDraft("")).toBe("earlier instruction");
+      expect(photo).toHaveBeenCalledExactlyOnceWith(false);
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally {eng.dispose();}
+  });
+
+  it.each(["typed", "spoken"])("a %s local stop cannot interrupt the phone or discard follow-ups", async kind=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){yield {t:"done"};});
+    try {
+      scope("companion");
+      eng.sendText("already waiting");
+      scope("first");
+      eng.sendText("previous grant");
+      vi.mocked(takeBackDesktop).mockImplementationOnce(() => {
+        scope("companion");
+        eng.handBackDesktop();
+      });
+      if (kind === "typed") eng.sendText("停止操作");
+      else {
+        await eng.startListening();
+        const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+        input.onSpeechStarted?.();
+        input.onTranscript?.("停止操作");
+      }
+      expect(takeBackDesktop).toHaveBeenCalledExactlyOnceWith(first);
+      expect(chatMock).not.toHaveBeenCalled();
+      busy=false;notify?.();
+      await vi.waitFor(() => expect(notify).toBeUndefined());
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["already waiting"]);
+      expect(eng.restoreDraft("")).toBe("previous grant");
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally {vi.mocked(takeBackDesktop).mockReset();eng.dispose();}
+  });
+
+  it("a voice follow-up cannot acquire permission between onset and confirmation",async()=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope("companion");
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      scope("first");
+      input.onTranscript?.("pending phrase");
+      busy=false;notify?.();
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.restoreDraft("")).toBe("pending phrase");
+    } finally {eng.dispose();}
+  });
+
+  it("the meeting client is checked even if a lease string is reused",async()=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope("first");
+      eng.sendText("private");
+      vi.mocked(meetingIdentity).mockReturnValue({clientId:"another", leaseId:"boot"});
+      busy=false;notify?.();
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(0);
+    } finally {eng.dispose();}
   });
   it('keeps the current QQ task, serializes text and drains without extra activity events',async()=>{
     let finish!:()=>void;
