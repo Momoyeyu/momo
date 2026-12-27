@@ -271,6 +271,13 @@ def section(name: Literal["general", "llm", "tts", "extensions"]) -> Any:
     return copy.deepcopy((normalized if normalized is not None else DEFAULT_STATE)["settings"][name])
 
 
+def voice_settings():
+    """Keep the portrait and speech profile on one revision without copying the entire state."""
+    _, snapshot = _snapshot()
+    profile = snapshot if snapshot is not None else DEFAULT_STATE
+    return copy.deepcopy(profile["settings"]["tts"]), profile["avatarId"]
+
+
 def read_state() -> dict[str, Any] | None:
     """Read the application profile including unrelated opaque fields."""
     raw, _ = _snapshot()

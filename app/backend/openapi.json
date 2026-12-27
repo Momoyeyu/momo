@@ -2580,6 +2580,61 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VoiceCatalog": {
+        "properties": {
+          "portraits": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Portraits",
+            "type": "object"
+          },
+          "voices": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceSummary"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices",
+          "portraits"
+        ],
+        "title": "VoiceCatalog",
+        "type": "object"
+      },
+      "VoiceSummary": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "zh",
+              "ja",
+              "en"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "names",
+          "language"
+        ],
+        "title": "VoiceSummary",
+        "type": "object"
+      },
       "app__api__browser__Action": {
         "properties": {
           "action": {
@@ -6866,6 +6921,57 @@
           }
         },
         "summary": "Status"
+      }
+    },
+    "/api/tts/voices": {
+      "get": {
+        "operationId": "voices_api_tts_voices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Voices"
+      }
+    },
+    "/api/tts/voices/{id}": {
+      "get": {
+        "description": "Return canonical PCM for the local player. No settings, service or upload path.",
+        "operationId": "voice_sample_api_tts_voices__id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Voice Sample"
       }
     },
     "/api/vision/capability": {

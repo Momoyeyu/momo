@@ -43,6 +43,8 @@ export const routes = {
   "intro.acknowledge": "POST /api/intro/acknowledge",
   "intro.speech": "POST /api/intro/tts",
   "model.probe": "POST /api/probe/llm",
+  "speech.voices": "GET /api/tts/voices",
+  "speech.sample": "GET /api/tts/voices/:id",
   "speech.status": "GET /api/tts/status",
   "speech.reference": "POST /api/tts/ref",
   "speech.synthesize": "POST /api/tts/speech",

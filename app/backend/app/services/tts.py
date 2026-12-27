@@ -11,13 +11,13 @@ import httpx
 
 from ..core import db, state
 from ..core.state import DATA_DIR
-from . import tts_legacy, tts_v1
+from . import tts_legacy, tts_v1, voice_catalog
 from .prompt import conversation_lang
 from .tts_readings import gateway_line
 from .tts_text import spoken_text
-from .tts_protocol import PROBE_SECONDS, SPEECH_SECONDS, Endpoint, TtsError, discover
+from .tts_protocol import PROBE_SECONDS, SPEECH_SECONDS, Endpoint, Reference, TtsError, discover
 
-#: 参考音频落在 data/tts/ 下；重复上传覆盖同前缀文件。
+#: The player owns one import slot. Shipped voices never enter this directory.
 REF_DIR = DATA_DIR / "tts"
 REF_STEM = "ref"
 MAX_REF_BYTES = 10 * 1024 * 1024
@@ -25,17 +25,33 @@ REF_EXTS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
 
 
 def _cfg() -> dict:
-    return state.section("tts")
+    """Resolve follow mode only for this request. Never persist the derived ID."""
+    cfg, portrait = state.voice_settings()
+    if voice_catalog.choice(cfg) == "follow":
+        cfg["voiceChoice"] = voice_catalog.catalog().portraits.get(portrait, "follow")
+    return cfg
 
 
-def ref_path(cfg: dict | None = None) -> Path | None:
-    """已上传的参考音频路径；没上传/文件丢了返回 None。"""
-    c = cfg or _cfg()
-    name = str(c.get("voice") or "").strip()
+def ref_path(cfg: dict) -> Path | None:
+    """Only an explicit custom selection can read the player's import slot."""
+    name = str(cfg.get("voice") or "").strip()
     if not name:
         return None
     p = REF_DIR / Path(name.replace("\\", "/")).name
     return p if p.is_file() and not p.is_symlink() else None
+
+
+def reference(cfg: dict) -> Reference | None:
+    choice = voice_catalog.choice(cfg)
+    include_text = engine(cfg) == "gpt-sovits"
+    if choice == "custom":
+        path = ref_path(cfg)
+        prompt = (cfg.get("prompt") or "") if include_text else ""
+        return Reference(path, prompt) if path else None
+    preset = voice_catalog.catalog().voices.get(choice)
+    if preset:
+        return Reference(preset.path, preset.transcript if include_text else "", preset.language, preset.digest)
+    return None
 
 
 def save_ref(filename: str, data: bytes) -> dict:
@@ -68,7 +84,7 @@ def _replace_reference(name: str, data: bytes) -> None:
             os.replace(target, prior)
         try:
             os.replace(staged, target)
-            state.patch_state({"tts": {**_cfg(), "voice": name}})
+            state.patch_state({"tts": {**state.section("tts"), "voice": name, "voiceChoice": "custom"}})
         except BaseException:
             if prior.exists() or prior.is_symlink():
                 os.replace(prior, target)
@@ -101,18 +117,17 @@ def provider(cfg: dict) -> Endpoint:
 
 
 async def _stream(
-    cfg: dict, target: Endpoint, ref: Path, script: str, spoken: str, language: str,
+    target: Endpoint, ref: Reference, script: str, spoken: str, language: str,
     intent: dict | None, pronunciations: dict | None,
 ):
     deadline = asyncio.get_running_loop().time() + SPEECH_SECONDS
-    prompt = (cfg.get("prompt") or "") if target.engine == "gpt-sovits" else ""
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(SPEECH_SECONDS, connect=5), trust_env=False) as client:
             if await discover(client, target) is None:
-                source = tts_legacy.stream(client, target, spoken, language, ref, prompt)
+                source = tts_legacy.stream(client, target, spoken, language, ref)
             else:
                 text, pronunciations = gateway_line(script, spoken, language, pronunciations)
-                source = tts_v1.stream(client, target, text, language, ref, prompt, intent, pronunciations)
+                source = tts_v1.stream(client, target, text, language, ref, intent, pronunciations)
             async with aclosing(source):
                 while True:
                     # Each await shares the same wall clock budget. Never hold
@@ -141,10 +156,10 @@ async def synthesize(
     target = provider(cfg)
     if not target.base:
         raise TtsError("TTS 未配置")
-    ref = ref_path(cfg)
+    ref = reference(cfg)
     if ref is None:
-        raise TtsError("未上传参考音频")
-    source = _stream(cfg, target, ref, text, spoken, language, intent, pronunciations)
+        raise TtsError("未上传参考音频" if voice_catalog.choice(cfg) == "custom" else "speech.reference_missing")
+    source = _stream(target, ref, text, spoken, language, intent, pronunciations)
     rate = await anext(source)
     return rate, source
 
@@ -154,22 +169,22 @@ async def status() -> dict:
     cfg = _cfg()
     target = provider(cfg)
     base = target.base
-    ref = ref_path(cfg)
+    ref = reference(cfg)
     out = {
         "engine": engine(cfg),
         "configured": bool(base and ref),
         "url": base,
         "reachable": False,
         "hasRef": ref is not None,
-        "refName": cfg.get("voice") or "",
-        "refSize": ref.stat().st_size if ref else 0,
+        "refName": ref.path.name if ref else "",
+        "refSize": ref.path.stat().st_size if ref else 0,
         "detail": "",
     }
     if not base:
         out["detail"] = "未配置服务地址"
         return out
     if ref is None:
-        out["detail"] = "未上传参考音频"
+        out["detail"] = "未上传参考音频" if voice_catalog.choice(cfg) == "custom" else "speech.reference_missing"
         return out
     try:
         async with httpx.AsyncClient(timeout=PROBE_SECONDS, trust_env=False) as client:

@@ -5,10 +5,10 @@ import asyncio
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..services import tts, tts_sessions
+from ..services import tts, tts_sessions, voice_catalog
 from ..services.prompt import conversation_lang
 from ..services.tts_text import SpeechTooLong
 
@@ -78,6 +78,36 @@ class _SpeechResponse(StreamingResponse):
             disconnect.cancel()
             producer.cancel()
             await asyncio.gather(disconnect, producer, return_exceptions=True)
+
+
+class VoiceSummary(BaseModel):
+    id: str
+    names: dict[str, str]
+    language: Literal["zh", "ja", "en"]
+
+
+class VoiceCatalog(BaseModel):
+    voices: list[VoiceSummary]
+    portraits: dict[str, str]
+
+
+@router.get("/api/tts/voices")
+def voices() -> VoiceCatalog:
+    library = voice_catalog.catalog()
+    return VoiceCatalog(
+        voices=[VoiceSummary(id=v.id, names=v.names, language=v.language) for v in library.voices.values()],
+        portraits=library.portraits,
+    )
+
+
+@router.get("/api/tts/voices/{id}", response_class=Response)
+def voice_sample(id: str) -> Response:
+    """Return canonical PCM for the local player. No settings, service or upload path."""
+    preset = voice_catalog.catalog().voices.get(id)
+    if preset is None:
+        raise HTTPException(404, "speech.reference_missing")
+    rate, pcm = preset.sample()
+    return Response(pcm, media_type="audio/pcm", headers={"Cache-Control": "no-store", "X-Sample-Rate": str(rate)})
 
 
 @router.post("/api/tts/speech")

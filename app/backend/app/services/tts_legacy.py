@@ -1,27 +1,24 @@
 """Pre-v1 providers. No transport or model options leak into game requests."""
 from __future__ import annotations
 
-import asyncio
-import base64
 import io
 import struct
 import wave
 from collections.abc import AsyncIterator
-from pathlib import Path
 
 import httpx
 
-from .tts_protocol import Endpoint, TtsError, json_object, sample_rate
+from .tts_protocol import Endpoint, Reference, TtsError, json_object, sample_rate
 
 _MAX_WAV_HEADER = 64 * 1024
 _MAX_INDEX_WAV_BYTES = 32 * 1024 * 1024
 
 
-async def _index(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Path):
+async def _index(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Reference):
     payload = {
         "input": text, "language": language,
-        "reference_audio": base64.b64encode(await asyncio.to_thread(ref.read_bytes)).decode("ascii"),
-        "reference_name": ref.name,
+        "reference_audio": await ref.encoded(),
+        "reference_name": ref.path.name,
     }
     wav = bytearray()
     async with client.stream("POST", endpoint.base + "/v1/audio/speech",
@@ -96,11 +93,11 @@ async def _wav_header(source: AsyncIterator[bytes]) -> tuple[int, int | None, by
         offset = end
 
 
-async def _gpt(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Path, prompt: str):
+async def _gpt(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Reference):
     payload = {
         "text": text, "text_lang": language,
-        "ref_audio": base64.b64encode(await asyncio.to_thread(ref.read_bytes)).decode("ascii"),
-        "ref_audio_name": ref.name, "prompt_text": prompt, "prompt_lang": language,
+        "ref_audio": await ref.encoded(),
+        "ref_audio_name": ref.path.name, "prompt_text": ref.transcript, "prompt_lang": ref.prompt_language(language),
         "media_type": "wav", "streaming_mode": True,
         "text_split_method": "cut5", "parallel_infer": True,
     }
@@ -125,10 +122,10 @@ async def _gpt(client: httpx.AsyncClient, endpoint: Endpoint, text: str, languag
             raise TtsError("Truncated speech WAV data")
 
 
-def stream(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Path, prompt: str):
+def stream(client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Reference):
     if endpoint.engine == "index-tts":
         return _index(client, endpoint, text, language, ref)
-    return _gpt(client, endpoint, text, language, ref, prompt)
+    return _gpt(client, endpoint, text, language, ref)
 
 
 def session_path(session_id: str) -> str:

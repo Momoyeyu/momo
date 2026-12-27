@@ -16,7 +16,7 @@ from pydantic import Field, StrictBool, ValidationError
 from ..core import db, state
 from ..contracts.portraits import PORTRAITS, PortraitId
 from ..models.preference_tools import Arguments, PreferencesError, tool_schema
-from . import checkpoint, intro, mcp_settings_tool
+from . import checkpoint, intro, mcp_settings_tool, voice_catalog
 from .run_context import current_run
 from .prompt import conversation_lang
 
@@ -156,7 +156,10 @@ def _audio(current):
         audio[name] = {"volume": volume, "muted": muted, "enabled": not muted and volume > 0}
     tts = current["settings"]["tts"]
     endpoint_key = "indexUrl" if tts.get("engine") == "index-tts" else "url"
-    audio["voice"]["configured"] = bool(str(tts.get(endpoint_key) or "").strip() and str(tts.get("voice") or "").strip())
+    choice = voice_catalog.choice(tts)
+    has_ref = (str(tts.get("voice") or "").strip() if choice == "custom"
+               else voice_catalog.catalog().resolve(choice, current["avatarId"]))
+    audio["voice"]["configured"] = bool(str(tts.get(endpoint_key) or "").strip() and has_ref)
     return audio
 
 

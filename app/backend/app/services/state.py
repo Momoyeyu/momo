@@ -28,7 +28,7 @@ def _authorize_model(model):
 
 def notify(changes: dict) -> None:
     """Run effects outside storage locks. The host can call back while reconciling."""
-    if "general" in changes or "tts" in changes:
+    if "general" in changes or "tts" in changes or "avatarId" in changes:
         from . import tts_sessions
 
         tts_sessions.sessions.wake()

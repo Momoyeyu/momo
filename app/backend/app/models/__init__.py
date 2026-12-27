@@ -35,13 +35,14 @@ class LlmConfig(TypedDict):
 
 
 class TtsConfig(TypedDict):
-    """语音引擎配置。两种端点独立保存，共用已上传的参考音频。"""
+    """语音引擎配置。两种端点独立保存，共用当前声线。"""
 
     engine: NotRequired[Literal["gpt-sovits", "index-tts"]]
     url: str
     key: str
     indexUrl: NotRequired[str]
     indexKey: NotRequired[str]
+    voiceChoice: NotRequired[str]  # follow, custom, or a shipped preset ID
     voice: str
     prompt: str
 

@@ -887,6 +887,29 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VoiceCatalog */
+        VoiceCatalog: {
+            /** Portraits */
+            portraits: {
+                [key: string]: string;
+            };
+            /** Voices */
+            voices: components["schemas"]["VoiceSummary"][];
+        };
+        /** VoiceSummary */
+        VoiceSummary: {
+            /** Id */
+            id: string;
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "zh" | "ja" | "en";
+            /** Names */
+            names: {
+                [key: string]: string;
+            };
+        };
         /** Action */
         app__api__browser__Action: {
             /**

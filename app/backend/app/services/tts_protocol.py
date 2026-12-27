@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -33,6 +37,42 @@ def provider_error(response: httpx.Response) -> TtsError:
             response.status_code, "synthesis_failed",
         )
     return TtsError("speech." + code)
+
+
+@dataclass(frozen=True)
+class Reference:
+    """One local selection for both transports, captured before connecting to a provider."""
+
+    path: Path = field(repr=False)
+    transcript: str = field(repr=False)
+    language: str = "auto"
+    digest: str | None = None
+
+    def identity(self) -> tuple:
+        stat = self.path.stat()
+        return (self.path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
+                self.transcript, self.language, self.digest)
+
+    async def encoded(self) -> str:
+        def read():
+            if self.path.is_symlink() or not self.path.is_file():
+                raise TtsError("speech.reference_missing")
+            data = self.path.read_bytes()
+            if self.digest and hashlib.sha256(data).hexdigest() != self.digest:
+                raise TtsError("speech.reference_missing")
+            return base64.b64encode(data).decode("ascii")
+
+        return await asyncio.to_thread(read)
+
+    def prompt_language(self, speech_language: str) -> str:
+        """Older GPT endpoints have no auto mode for a cross-language prompt."""
+        if self.language != "auto" or not self.transcript:
+            return self.language if self.language != "auto" else speech_language
+        if re.search(r"[ぁ-ヿ]", self.transcript):
+            return "ja"
+        if re.search(r"[㐀-鿿]", self.transcript):
+            return "zh"
+        return "en" if re.search("[a-zA-Z]", self.transcript) else speech_language
 
 
 @dataclass(frozen=True)

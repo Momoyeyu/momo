@@ -47,7 +47,7 @@ def _target() -> Target | None:
             or address.username is not None
             or address.query
             or address.fragment
-            or not tts.ref_path(config)
+            or not tts.reference(config)
         ):
             return None
     except (AttributeError, TypeError, ValueError, OSError):

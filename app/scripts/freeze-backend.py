@@ -12,6 +12,13 @@ import sys
 app = Path(__file__).resolve().parents[1]
 backend = app / 'backend'
 python = backend / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+sys.path.insert(0, str(backend))
+from app.services.voice_catalog import release_files  # noqa: E402
+
+voice_assets = [
+    item for path in release_files()
+    for item in ("--add-data", str(path) + os.pathsep + "resources/voices")
+]
 onnx_options = (
     ['--additional-hooks-dir', str(app / 'scripts/hooks/darwin')]
     if sys.platform == 'darwin' else ['--collect-all', 'onnxruntime']
@@ -22,6 +29,7 @@ subprocess.run([str(python), '-m', 'PyInstaller', '--noconfirm', '--clean',
     '--specpath', str(app / 'target'), '--name', 'momo-backend', '--onedir',
     '--add-data', str(backend / 'resources/asr/licenses/python-pinyin-LICENSE') + os.pathsep + 'licenses',
     '--add-data', str(backend / 'resources/soul.md') + os.pathsep + 'resources',
+    *voice_assets,
     '--runtime-hook', str(app / 'scripts/hooks/windows-onnxruntime.py'),
     '--collect-all', 'sherpa_onnx', *onnx_options,
     '--collect-all', 'sqlite_vec', '--collect-all', 'tokenizers', '--collect-all', 'av', '--hidden-import', 'PIL.Image',

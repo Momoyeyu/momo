@@ -2,43 +2,34 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import uuid
 from contextlib import suppress
-from pathlib import Path
 
 import httpx
 
 from .tts_protocol import (
-    PROTOCOL, SPEECH_SECONDS, Endpoint, Registration, TtsError, connection, json_object, provider_error, sample_rate,
+    PROTOCOL, SPEECH_SECONDS, Endpoint, Reference, Registration, TtsError, connection, json_object, provider_error, sample_rate,
 )
 
 
-def _signature(ref: Path, transcript: str) -> tuple:
-    # Upload replaces the file atomically. Track replacements and in-place edits
-    # without hashing or base64-encoding the full recording on every sentence.
-    stat = ref.stat()
-    return (ref.name, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, transcript, "auto")
-
-
 async def _register(
-    client: httpx.AsyncClient, endpoint: Endpoint, ref: Path, transcript: str,
+    client: httpx.AsyncClient, endpoint: Endpoint, ref: Reference,
     *, missing: Registration | None = None,
 ) -> Registration:
     state = connection(endpoint)
     async with state.reference_lock:
-        signature = _signature(ref, transcript)
+        signature = ref.identity()
         current = state.registration
         if current is not None and current is not missing and current.signature == signature:
             return current
         if current is missing:
             state.registration = None
-        audio = await asyncio.to_thread(lambda: base64.b64encode(ref.read_bytes()).decode("ascii"))
-        if signature != _signature(ref, transcript):
+        audio = await ref.encoded()
+        if signature != ref.identity():
             raise TtsError("Speech reference changed during upload")
-        payload = {"filename": ref.name, "audio_base64": audio, "language": "auto"}
-        if transcript:
-            payload["transcript"] = transcript
+        payload = {"filename": ref.path.name, "audio_base64": audio, "language": ref.language}
+        if ref.transcript:
+            payload["transcript"] = ref.transcript
         response = await client.post(endpoint.base + "/v1/references", headers=endpoint.headers, json=payload)
         if not response.is_success:
             raise provider_error(response)
@@ -72,12 +63,12 @@ def _pcm_rate(response: httpx.Response) -> int:
 
 
 async def stream(
-    client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Path,
-    transcript: str, intent: dict | None, pronunciations: dict | None,
+    client: httpx.AsyncClient, endpoint: Endpoint, text: str, language: str, ref: Reference,
+    intent: dict | None, pronunciations: dict | None,
 ):
     state = connection(endpoint)
     state.speech_started = asyncio.get_running_loop().time()
-    reference = await _register(client, endpoint, ref, transcript)
+    reference = await _register(client, endpoint, ref)
     if state.warming:
         # The lease owns this task. Interrupting an utterance must not tear
         # down a warm-up shared by the next one.
@@ -103,7 +94,7 @@ async def stream(
                     await response.aread()
                     failure = provider_error(response)
                     if response.status_code == 404 and not attempt and str(failure) == "speech.reference_missing":
-                        reference = await _register(client, endpoint, ref, transcript, missing=reference)
+                        reference = await _register(client, endpoint, ref, missing=reference)
                         continue
                     raise failure
 
