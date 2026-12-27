@@ -36,6 +36,9 @@ def qq_snapshot(peer=None, before=None, before_send=None):
     selected_name = title(peer) if peer else None
     messages = []
     media = dialogue_input.media_for_runs([row["run_id"] for row in history.page])
+    # Public settings omit the legacy audience key. Resolve the private
+    # policy once, after name lookups, only for pages that contain quotes.
+    policy = social._account("qq") if any(row["metadata"].get("forwardPreview") for row in history.page) else None
     for row in reversed(history.page):
         sender = row["sender_id"] or row["peer_id"]
         name = (qq_names.private_name(sender, names.get(sender), row["metadata"])
@@ -43,7 +46,7 @@ def qq_snapshot(peer=None, before=None, before_send=None):
         messages.append({
             "id": row["id"], "text": message_display.incoming(row), "direction": "in",
             "speaker": sender, "status": row["status"], "at": row["at"],
-            **message_display.labels(row["metadata"], row=row, account=account),
+            **message_display.labels(row["metadata"], row=row, account=policy),
             **({"speakerName": name} if name else {}), **media.get(row["run_id"], {}),
         })
         messages.extend({**reply, "direction": "out", "speaker": "momo", "status": "delivered"}

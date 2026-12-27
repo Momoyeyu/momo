@@ -8,7 +8,7 @@ import re
 from ..contracts.errors import HostError
 from ..core import db
 from .run_context import CoordinationError
-from .social_accounts import SocialError
+from .social_accounts import SocialError, accounts
 
 MAX_ROWS = 10000
 MAX_DEPTH = 3
@@ -112,19 +112,22 @@ def reference(details):
     return cards[0].get("elementId") if len(cards) == 1 else None
 
 
+def authorized(account, row):
+    """Match the private audience, including accounts using the original route."""
+    return (account and account["enabled"] and not account.get("quarantined") and account["permissions"]["history"]
+            and account["accountId"] == row["account_id"] and account["expectedSelfId"] == row["self_id"]
+            and str(account["policyRevision"]) == row["policy_revision"]
+            and accounts._scope_allowed(account, row["peer_id"]) and accounts._peer_allowed(account, row["sender_id"])
+            and accounts._audience(account, row["peer_id"]) == row["audience"])
+
+
 def recent(row, *, target=None, sequence=None):
     """References only, limited to the current policy and recent observed group posts."""
-    from .social import social
-
     if not row["peer_id"].startswith("group:"):
         return []
-    with social.lock:
-        account = social._account("qq")
-        if (not account["enabled"] or account.get("quarantined") or not account["permissions"]["history"]
-                or account["accountId"] != row["account_id"] or account["expectedSelfId"] != row["self_id"]
-                or str(account["policyRevision"]) != row["policy_revision"]
-                or not social._scope_allowed(account, row["peer_id"]) or not social._peer_allowed(account, row["sender_id"])
-                or social._audience(account, row["peer_id"]) != row["audience"]):
+    with accounts.lock:
+        account = accounts._account("qq")
+        if not authorized(account, row):
             return []
         rows = db.query("""
             SELECT sender_id, qq_metadata FROM inbox
@@ -134,7 +137,7 @@ def recent(row, *, target=None, sequence=None):
               row["seq"], 100 if target or sequence else 8))
         result = []
         for old in rows:
-            if not social._peer_allowed(account, old["sender_id"]):
+            if not accounts._peer_allowed(account, old["sender_id"]):
                 continue
             meta = json.loads(old["qq_metadata"])
             message = meta.get("providerMessageId")

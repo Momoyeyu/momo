@@ -74,14 +74,10 @@ def labels(metadata, *, row=None, account=None):
     parts = display_parts(metadata)
     preview = metadata.get("forwardPreview")
     if parts and preview and row is not None and account:
-        from .social import social
+        from . import qq_forwards
         # A quote stays inside its bubble. Never expose an earlier account's
         # preview after logout, a scope change or a sender revocation.
-        if (account.get("enabled") and not account.get("quarantined") and account.get("permissions", {}).get("history")
-                and account["accountId"] == row["account_id"] and account["expectedSelfId"] == row["self_id"]
-                and str(account["policyRevision"]) == row["policy_revision"]
-                and social._scope_allowed(account, row["peer_id"]) and social._peer_allowed(account, row["sender_id"])
-                and social._audience(account, row["peer_id"]) == row["audience"]):
+        if qq_forwards.authorized(account, row):
             for index, part in enumerate(parts):
                 if isinstance(part, dict) and part.get("type") == "forward":
                     parts = [*parts[:index], {"type":"forward"}, *preview,
@@ -181,9 +177,9 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
     account = None
     if not for_model and inbox and any(item["metadata"].get("forwardPreview") for item in inbox.values()):
         from . import mods
-        from .social import social
+        from .social_accounts import accounts
         if mods.integration_root("momo.qq"):
-            account = social._account("qq")
+            account = accounts._account("qq")
     transcripts = {}
     if for_model and qq_ids:
         # Only clips admitted by the media projection may supply speech.
