@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 import math
 import unicodedata
@@ -19,6 +21,9 @@ SELECTION_MODES = ('all', 'start', 'end', 'extend_start', 'extend_end', 'collaps
 GUIDE_SHAPES = ('circle', 'arrow', 'box')
 GUIDE_PATH_LIMIT = 6
 READBACK = ('status', 'changes')
+active_turn = ContextVar('desktop_tool_turn', default=None)
+RELEASE_NOTICE = ('Release is scheduled for the end of this reply. '
+                  'Do not claim it has completed without a separate release receipt.')
 
 # Only a typed, local helper refusal can trigger a handoff. Never interpolate
 # a web page label, payee, editor contents or a model-authored instruction.
@@ -45,10 +50,13 @@ def request_declaration(add, scope, *, images):
         'This never lists other windows or allows input. Otherwise select the exact application name '
         'or windowId and ownerPid from computer_targets. '
         'Include the first read here. ' + first + ' For a named button or checkbox use control instead of view '
-        '(exact label, permissions ["observe","interact"]). Inspect the result before acting. Release before switching.',
+        '(exact label, permissions ["observe","interact"]). Inspect the result before acting. '
+        'For a new window needed only in this turn, set releaseAtEnd=true and answer after the last result. '
+        'Use computer_release before switching or when a release receipt is needed.',
         {
             'application': {'type': 'string', 'minLength': 1, 'maxLength': 128},
             'foreground': {'type': 'boolean', 'enum': [True]},
+            'releaseAtEnd': {'type': 'boolean'},
             'windowId': {'type': 'integer', 'minimum': 1},
             'ownerPid': {'type': 'integer', 'minimum': 1},
             'permissions': {'type': 'array', 'items': {'type': 'string', 'enum': ['observe','interact']},
@@ -69,7 +77,9 @@ def label_query(query):
 
 def parse_request(args):
     """Validate the whole selection before discovery. A lookup never posts input."""
-    allowed = {'permissions', 'plugin', 'control'}
+    allowed = {'permissions', 'plugin', 'control', 'releaseAtEnd'}
+    if type(args.get('releaseAtEnd', False)) is not bool:
+        raise ValueError('Invalid observation request')
     if 'view' in args:
         if 'control' in args or args['view'] not in ('status', 'overview', 'locate'):
             raise ValueError('Invalid observation request')
@@ -400,10 +410,21 @@ class LastInput:
 class TurnGuard:
     """Keep a failed or ambiguous input from becoming a later blind retry."""
 
-    def __init__(self):
+    def __init__(self, run_id=None):
+        self.run_id = run_id
+        self.release_ticket = None
         self.uncertain = False
         self.finish = None
         self.editing = False
+
+    @contextmanager
+    def dispatch(self):
+        """Expose the owner only for the synchronous tool callback, never across a yield."""
+        token = active_turn.set(self)
+        try:
+            yield
+        finally:
+            active_turn.reset(token)
 
     def allows(self, name):
         if self.finish:
@@ -453,6 +474,11 @@ class TurnGuard:
         elif name == 'computer_request' and args.get('foreground') is True and receipt.get('ok') is False:
             self.finish = ('Could not verify the foreground window. Ask the player to focus the desired window '
                            'or name it. Do not enumerate other windows, capture the desktop, or act.')
+        elif name == 'computer_request' and args.get('releaseAtEnd') is True and receipt.get('ok') is False:
+            self.finish = ('No new one-turn window was confirmed. Do not release another window, '
+                           'change permissions, retry an action or claim a release.')
+        elif name == 'computer_release' and self.release_ticket is not None and receipt.get('ok') is False:
+            self.finish = 'Release was not confirmed. Tell the player and do not retry or select another window.'
         elif (name in ('computer_observe', 'computer_request') and receipt.get('view') == 'control'
               and receipt.get('match') == 'ambiguous'):
             self.finish = ('The control name is ambiguous. No input was sent to it. '

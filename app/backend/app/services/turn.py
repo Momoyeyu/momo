@@ -236,7 +236,7 @@ def react(
     # A release must not broaden the rest of this turn to the desktop. A new
     # binding belongs to the next player request, even if tool names overlap.
     game_generation = native_control.game_generation()
-    desktop = TurnGuard()
+    desktop = TurnGuard(rid if direct_owner else None)
 
     def window_scope_changed():
         return game_generation != native_control.game_generation()
@@ -552,7 +552,8 @@ def react(
             if (not runtime.owns_local_run(rid) or cancelled(refresh=True)
                     or name in computer_tools.NAMES and window_scope_changed()):
                 raise llm.LlmError("cancelled")
-        with (mcp.observe_call() if kind == "tools" else nullcontext() as mcp_status,
+        with (desktop.dispatch() if name in ('computer_request','computer_release') else nullcontext(),
+              mcp.observe_call() if kind == "tools" else nullcontext() as mcp_status,
               memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
               minecraft_targets.projected_targets(targets),
@@ -750,6 +751,10 @@ def react(
         if held_lock:
             runtime.reasoning_lock.release()
         if direct_owner:
+            # All provider steps and streamed output have settled. In
+            # particular, do not retire a one-use image or a painted guide at
+            # the tool result boundary, before Pi can deliver the explanation.
+            native_control.finish_turn(desktop)
             native_control.finish_selection(rid)
             native_control.finish_live(rid)
 
