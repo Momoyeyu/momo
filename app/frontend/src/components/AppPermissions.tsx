@@ -15,6 +15,7 @@ import Icon from '../ui/Icon';
 import '../styles/desktop-permissions.css';
 
 type PermissionProgress = {request: PermissionRequest; shown: PermissionKind[]; missing: PermissionKind[]};
+type AccessError = 'desktopAccess.checkError' | 'desktopAccess.choiceError' | 'desktopAccess.settingsHelp' | 'permissions.error';
 const systemPermissions = ['screen', 'input'] as const;
 const kinds = ['access', ...systemPermissions] as const;
 
@@ -33,7 +34,7 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
   const activeFollower = useRef<SystemGuideRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<AccessError | null>(null);
   const guideVisible = ready && guide && policy?.available === true;
   const visible = guideVisible || (ready && !!request);
   // Reserve the first step before the curtain lifts, including the render
@@ -42,7 +43,10 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
 
   const refreshSystem = useCallback(async (signal?: AbortSignal) => {
     const result = await readSystemAccess(signal);
-    if (!signal?.aborted) setSystem(result);
+    if (!signal?.aborted) {
+      setSystem(result);
+      setError(current => current === 'desktopAccess.checkError' ? null : current);
+    }
     return result;
   }, []);
 
@@ -88,19 +92,19 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
   // after dismissal, but can never open a dialog or change consent.
   useEffect(() => {
     if (!guideVisible || policy?.granted !== null) return;
-    let active = true;
-    void readSystemAccess().then(
-      current => { if (active) setSystem(current); },
-      () => { if (active) setError(true); },
-    );
-    return () => { active = false; };
-  }, [guideVisible, policy?.granted]);
+    const controller = new AbortController();
+    void refreshSystem(controller.signal).catch(() => {
+      if (!controller.signal.aborted) setError(current => current ?? 'desktopAccess.checkError');
+    });
+    return () => controller.abort();
+  }, [guideVisible, policy?.granted, refreshSystem]);
 
   useEffect(() => {
     if (!ready || !window.momoDesktop) return;
     const controller = new AbortController();
     const {signal} = controller;
-    const showError = () => { if (!signal.aborted) setError(true); };
+    // A background check cannot replace a failed save with a request to grant access.
+    const showError = () => { if (!signal.aborted) setError(current => current ?? 'desktopAccess.checkError'); };
     const refresh = () => {
       const current = permissionRequestSnapshot();
       if (current) void refreshRequest(current, signal).catch(showError);
@@ -164,7 +168,7 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
     if (!ready || !window.momoDesktop) return;
     const authorize = (event: Event) => {
       const entry = (event as CustomEvent<SystemGuideRequest>).detail;
-      void openSystem(entry).catch(() => entry.onError ? entry.onError() : setError(true));
+      void openSystem(entry).catch(() => entry.onError ? entry.onError() : setError('desktopAccess.settingsHelp'));
     };
     window.addEventListener(systemGuideEvent, authorize);
     return () => window.removeEventListener(systemGuideEvent, authorize);
@@ -202,20 +206,22 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [follower, refreshRequest, refreshSystem]);
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<void>, failure: AccessError = 'permissions.error') {
     if (working.current) return;
     working.current = true;
     setBusy(true);
-    setError(false);
+    setError(null);
     try { await action(); }
-    catch { setError(true); }
+    catch { setError(failure); }
     finally { working.current = false; setBusy(false); }
   }
 
-  async function decide(granted: boolean) {
-    const updated = await setDesktopConsent(granted);
-    setPolicy(previous => previous && {...previous, ...updated});
-    setGuide(false);
+  function decide(granted: boolean) {
+    return run(async () => {
+      const updated = await setDesktopConsent(granted);
+      setPolicy(previous => previous && {...previous, ...updated});
+      setGuide(false);
+    }, 'desktopAccess.choiceError');
   }
 
   if (!visible || follower) return null;
@@ -228,9 +234,9 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
     if (working.current) return;
     if (request) {
       setProgress(null);
-      setError(false);
+      setError(null);
       if (clearPermissionRequest(request) && request.cancelAction) void run(request.cancelAction);
-    } else if (policy?.granted === null) void run(() => decide(false));
+    } else if (policy?.granted === null) void decide(false);
     else setGuide(false);
   };
   const grantAccess = async (current: PermissionRequest) => {
@@ -250,13 +256,13 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
         return <div className="desktop-permission-row" key={kind}>
           <strong>{t(kind === 'access' ? 'desktopAccess.title' : 'desktopAccess.' + kind)}</strong>
           <DesktopPermissionAction kind={kind} granted={granted} disabled={busy || (!request && !system)} onClick={() => {
-            if (kind !== 'access') void run(() => openSystem({kind}));
+            if (kind !== 'access') void run(() => openSystem({kind}), 'desktopAccess.settingsHelp');
             else if (request) void run(() => grantAccess(request));
           }}/>
         </div>;
       })}
     </section>
-    {error && <p role="alert" className="desktop-permission-error">{t(request ? 'permissions.error' : 'desktopAccess.settingsHelp')}</p>}
+    {error && <p role="alert" className="desktop-permission-error">{t(request ? 'permissions.error' : error)}</p>}
     <footer className="desktop-permission-footer">
       {request ? <>
         <div className="desktop-permission-buttons">
@@ -269,9 +275,9 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
           })}>{t('desktopAccess.continueOperation')}</Button>
         </div>
       </> : <div className="desktop-permission-buttons">
-        {policy?.granted && <Button variant="ghost" disabled={busy} onClick={() => void run(() => decide(false))}>{t('desktopAccess.disable')}</Button>}
+        {policy?.granted && <Button variant="ghost" disabled={busy} onClick={() => void decide(false)}>{t('desktopAccess.disable')}</Button>}
         <Button variant="ghost" disabled={busy} onClick={dismiss}>{t(policy?.granted ? 'browser.dismiss' : 'desktopAccess.later')}</Button>
-        <Button disabled={!complete || busy} onClick={() => void run(() => decide(true))}>{t('desktopAccess.enable')}</Button>
+        <Button disabled={!complete || busy} onClick={() => void decide(true)}>{t('desktopAccess.enable')}</Button>
       </div>}
     </footer>
   </Modal>;

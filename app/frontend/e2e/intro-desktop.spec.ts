@@ -57,6 +57,45 @@ for (const [lang, scale] of [
       expect(writes).toEqual([]);
     });
 
+    test("a failed decline retries the same choice without requesting system access", async ({page, baseURL}) => {
+      const copy = { zh, en, ja }[lang];
+      await page.setViewportSize({ width: 640, height: 360 });
+      await page.addInitScript((baseUrl) => {
+        window.momoDesktop = {getRuntime: async () => ({baseUrl, token: "local-choice-test"})};
+      }, baseURL!);
+      const decisions: boolean[] = [];
+      const systemActions: string[] = [];
+      await page.route("**/api/state", route => route.fulfill({json: {settings: {general: {lang}}}}));
+      await page.route("**/api/intro", route => route.fulfill({json: {phase: "setup", languageConfirmed: false}}));
+      await page.route("**/api/computer/access", route =>
+        route.fulfill({json: {available: true, granted: null, blocked: []}}));
+      await page.route("**/api/computer/access/system**", route => {
+        if (route.request().method() !== 'GET') systemActions.push(route.request().method());
+        return route.fulfill({json: {screenPermission: false, inputPermission: false}});
+      });
+      await page.route("**/api/computer/access/consent", route => {
+        decisions.push(route.request().postDataJSON().granted);
+        return route.fulfill(decisions.length === 1
+          ? {status: 503, json: {detail: 'synthetic failure'}}
+          : {json: {granted: false, blocked: []}});
+      });
+      await page.goto("/");
+      const access = page.getByRole("dialog", {name: copy.desktopAccess.title});
+      await expect(access).toBeVisible({timeout: 30000});
+      const later = access.getByRole("button", {name: copy.desktopAccess.later, exact: true});
+      await later.click();
+      const alert = access.getByRole("alert");
+      await expect(alert).toHaveText(copy.desktopAccess.choiceError);
+      await expect(alert).toBeInViewport({ratio: 1});
+      await expect(later).toBeEnabled();
+      await expect(page.locator(".intro-guide")).toHaveCount(0);
+      await later.click();
+      await expect(access).toHaveCount(0);
+      await expect(page.locator(".intro-guide")).toContainText(copy.intro.settings);
+      expect(decisions).toEqual([false, false]);
+      expect(systemActions).toEqual([]);
+    });
+
     test("only offers platform controls when the desktop reports support", async ({
       page,
       baseURL,

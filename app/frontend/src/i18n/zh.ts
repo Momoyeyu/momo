@@ -79,6 +79,8 @@ export const zh = {
   plugins: {"stopUnknown": "尚未确认插件已停止，请重试停用或卸载。", "error": "操作未完成，请检查插件文件或连接后重试。"},
   desktopAccess: {"browserAccess": "浏览器访问", "browserHint": "允许 momo 按需查找、查看和操作已打开的受支持浏览器窗口。", "systemAction": "系统设置", "title": "桌面访问", "description": "允许 momo 按需查看屏幕和操作应用。浏览器需另行授权。", "system": "macOS 权限", "screen": "屏幕录制", "screenHint": "让 momo 读取画面。", "input": "辅助功能", "inputHint": "让 momo 点击、输入和滚动。", "enabled": "已授权", "configure": "去授权", "settingsHelp": "在「系统设置」中允许当前安装的 momo。若 macOS 提示，请退出并重新打开 momo。", "disable": "撤回桌面访问", "later": "暂不开启", "enable": "启用桌面访问",
     accessGroup: "访问权限", actionLabel: "{permission}，{action}",
+    choiceError: "无法确认选择已保存，请重试。",
+    checkError: "暂时无法读取系统权限。",
     requestTitle: "授权后继续", accessHint: "允许 momo 使用桌面访问完成当前任务。", remaining: "还需 {count} 项授权", allGranted: "全部已授权",
     cancelOperation: "取消操作", continueOperation: "继续操作", close: "关闭",
     guideInstructions: "打开 momo 的开关。没找到？把图标拖进列表。",
