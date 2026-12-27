@@ -9,11 +9,11 @@ const permit = () => ({expiresAt:Date.now()+4000});
 const actions = ['hover','right_click','double_click','drag'];
 const command = (action) => ({action, x:72, y:105, ...(action==='drag'&&{toX:128,toY:73})});
 
-async function fixture(t, {protocol={},permissions=['observe','interact'],obs={},effect}={}) {
+async function fixture(t, {protocol={},permissions=['observe','interact'],obs={},effect,actionSpeed}={}) {
   const calls = [];
   const host = new NativeControl(()=>{},async input=>{
     if (input.action==='targets') return {targets:[target],observationProtocol:1,inputProtocol:1,
-      pointerProtocol:1,...protocol};
+      pointerProtocol:1,actionSpeedProtocol:1,...protocol};
     calls.push(input);
     if (input.action==='observe') {
       if (input.output) writeFileSync(input.output,'synthetic');
@@ -24,7 +24,7 @@ async function fixture(t, {protocol={},permissions=['observe','interact'],obs={}
     return {executed:true,verified:true,private:'SECRET'};
   });
   t.after(()=>host.stop());
-  const binding = await host.start({...target,permissions,permit:permit()});
+  const binding = await host.start({...target,permissions,permit:permit(),actionSpeed});
   const act = (version,fields) => host.action(fields,permit(),version,binding.bindingId);
   const read = (view='overview',options={}) => host.observe(permit(),binding.bindingId,{view,...options});
   return {host,calls,binding,act,read};
@@ -111,5 +111,45 @@ test('interrupted or unconfirmed gestures never release a reusable image token',
     await assert.rejects(act(row.version,command('drag')),/POINTER_INTERRUPTED|NATIVE_HELPER_FAILED/);
     await assert.rejects(act(row.version,command('drag')),/STALE/);
     assert.equal(calls.length,2);
+  }
+});
+
+test('only a local binding selects speed, never a model action or observation',async t=>{
+  for(const speed of [undefined,'balanced','deliberate','fast']) {
+    const {read,act,calls,binding,host} = await fixture(t,{actionSpeed:speed});
+    assert.equal('actionSpeed' in binding,false);
+    for(const fields of [...actions.map(command),{action:'click',x:120,y:80},{action:'type',text:'レイヤー 1'}]) {
+      const row = await read('overview',{actionSpeed:'fast'});
+      assert.equal('actionSpeed' in calls.at(-1),false);
+      assert.equal('actionSpeed' in row,false);
+      await assert.rejects(act(row.version,{...fields,actionSpeed:'fast'}),/DENIED/);
+      await act(row.version,fields);
+      assert.equal(calls.at(-1).actionSpeed,speed??'balanced');
+      assert.equal('motionBounds' in calls.at(-1),fields.action==='hover');
+    }
+    await host.stop();
+    assert.equal(host.actionSpeed,undefined);
+  }
+  for (const bad of [null,0,true,{},'FAST','other']) {
+    await assert.rejects(fixture(t,{actionSpeed:bad}),/INVALID_SCOPE/);
+  }
+});
+
+test('only the host may choose a hover route within the latest projected crop',async t=>{
+  const sourceRect={x:128,y:128,width:512,height:240};
+  const {read,act,calls} = await fixture(t,{obs:{sourceRect},actionSpeed:'deliberate'});
+  const seen=await read();
+  await assert.rejects(act(seen.version,{...command('hover'),motionBounds:target.bounds}),/DENIED/);
+  await act(seen.version,command('hover'));
+  assert.deepEqual(calls.at(-1).motionBounds,{x:64,y:64,width:256,height:120});
+});
+
+test('old helpers receive no new settings or motion hints',async t=>{
+  for (const version of [undefined,true,2,'1']) {
+    const {read,act,calls}=await fixture(t,{protocol:{actionSpeedProtocol:version},actionSpeed:'deliberate'});
+    const seen=await read();
+    await act(seen.version,command('hover'));
+    assert.equal('actionSpeed' in calls.at(-1),false);
+    assert.equal('motionBounds' in calls.at(-1),false);
   }
 });

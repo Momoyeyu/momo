@@ -133,6 +133,46 @@ import AppKit
             precondition(d.messages == ["left1","up"])
         }
         let drag=gesture("drag")!
+        precondition(ActionSpeed(setting:nil) == .balanced)
+        precondition(ActionSpeed(setting:"deliberate") == .deliberate)
+        precondition(ActionSpeed(setting:"fast") == .fast)
+        precondition(ActionSpeed(setting:true) == nil && ActionSpeed(setting:"invalid") == nil)
+        let window=CGRect(x:-1000,y:-140,width:1200,height:1200)
+        let scope:[String:Any] = ["motionBounds":["x":20.0,"y":30.0,"width":780.0,"height":720.0]]
+        let target=CGPoint(x:600,y:600)
+        func cursor(_ global:CGPoint) -> CGPoint? {
+            hoverOrigin(scope, cursor:global, window:window, target:target)
+        }
+        precondition(cursor(CGPoint(x:-600,y:360)) == CGPoint(x:400,y:500))
+        precondition(cursor(CGPoint(x:-190,y:360)) == nil)
+        precondition(cursor(CGPoint(x:-975,y:-100)) == nil)
+        precondition(cursor(CGPoint(x:-399,y:461)) == nil)
+        precondition(cursor(CGPoint(x:800,y:800)) == nil)
+        var hoverTime=1.0,dragTime=1.0,clickTime=1.0
+        var textDelay:UInt32=100000
+        for speed in [ActionSpeed.deliberate, .balanced, .fast] {
+            let move=Synthetic()
+            let outcome = await runPointer(gesture("hover")!,move,speed:speed,hoverFrom:CGPoint(x:400,y:500))
+            precondition(outcome == nil && move.moves.count>1 && move.moves.last==target)
+            precondition(move.moves.allSatisfy { $0.x >= 400 && $0.x <= 600 && $0.y >= 500 && $0.y <= 600 })
+            precondition(move.now > 0 && move.now < hoverTime)
+            hoverTime=move.now
+            for index in move.moves.indices {
+                let d=Synthetic();d.refuse=index+2
+                let interrupted=await runPointer(gesture("hover")!,d,speed:speed,hoverFrom:CGPoint(x:400,y:500))
+                precondition(interrupted=="USER_TAKEOVER" && d.moves.count==index && d.releases.isEmpty)
+            }
+            let d=Synthetic()
+            let result = await runPointer(drag,d,speed:speed)
+            precondition(result==nil && d.now>0 && d.now<dragTime && d.releases==[drag.destination!])
+            dragTime=d.now
+            let c=Synthetic()
+            let click = await runPointer(twice,c,speed:speed)
+            precondition(click==nil && c.now>0 && c.now<clickTime && c.releases.count==2)
+            clickTime=c.now
+            precondition(speed.textDelay>0 && speed.textDelay<textDelay)
+            textDelay=speed.textDelay
+        }
         let ok=Synthetic()
         await execute(drag,ok,nil)
         precondition(ok.moves == drag.path && ok.releases == [drag.destination!])
