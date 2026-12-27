@@ -156,7 +156,17 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   expect(tip.y+tip.height<=toggle.y || tip.y>=toggle.y+toggle.height).toBe(true);
   await explanation.click();
   await expect(mark).toHaveAttribute('aria-expanded','true');
-  await page.getByRole('button',{name:copy.desktopHandoff.stop,exact:true}).click({trial:true});
+  const stop=page.getByRole('button',{name:copy.desktopHandoff.stop,exact:true});
+  await expect(stop).toBeInViewport({ratio:1});
+  // A click at the centre can succeed while the hint still hides the label
+  // or one edge of the emergency target. Keep the entire button clear.
+  await expect.poll(async()=>{
+   const [button,hint]=await Promise.all([stop.boundingBox(),explanation.boundingBox()]);
+   return !!button && !!hint && (button.x+button.width<=hint.x || hint.x+hint.width<=button.x ||
+    button.y+button.height<=hint.y || hint.y+hint.height<=button.y);
+  }).toBe(true);
+  if(page.viewportSize()?.width===320)await page.screenshot({path:info.outputPath('pet-follow-help.png')});
+  await stop.click({trial:true,timeout:3000});
   await mark.click();
   await expect(explanation).toHaveCount(0);
   expect(presence.length).toBe(sent);
