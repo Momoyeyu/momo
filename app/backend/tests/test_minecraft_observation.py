@@ -337,8 +337,8 @@ def test_later_state_read_discards_only_the_current_runs_pending_scene(body):
     token = current_run.set("local")
     try:
         with observation._lock:
-            observation._pending["local"] = object()
-            observation._pending["unrelated"] = object()
+            for key in ("local", "unrelated"):
+                observation._pending[key] = (time.monotonic()+15, b'fixture', 1, 1, None, object())
         result = json.loads(computer_tools.execute("minecraft_action", {"action": "observe", "query": "state"}))
         assert not result["pixelsFollow"]
         assert "local" not in observation._pending and "unrelated" in observation._pending

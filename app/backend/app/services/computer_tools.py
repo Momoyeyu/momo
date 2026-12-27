@@ -266,7 +266,7 @@ def fit_observation(messages,cfg,tools=None):
     try:rid=require_local()
     except ValueError:raise vision.VisionError("computer.revoked") from None
     with _lock:pending=_pending.get(rid)
-    if pending is None or pending[0]<time.monotonic():raise vision.VisionError('computer.observationExpired')
+    if pending is None or pending[0] <= time.monotonic():raise vision.VisionError('computer.observationExpired')
     expires,data,width,height,validate,token=pending
     try:validate()
     except Exception:raise vision.VisionError('computer.revoked') from None
@@ -281,7 +281,7 @@ def fit_observation(messages,cfg,tools=None):
         if estimate_request(messages,tools,extra_messages=[_observation_message('momo-observation:pending',w,h,validate)])<=safe:
             with _lock:
                 current=_pending.get(rid)
-                if current is None or current[-1] is not token or expires<time.monotonic():raise vision.VisionError('computer.observationExpired')
+                if current is None or current[-1] is not token or expires <= time.monotonic():raise vision.VisionError('computer.observationExpired')
                 _pending[rid]=(expires,resized,w,h,validate,token)
             return
     raise vision.VisionError('computer.budget')
@@ -308,7 +308,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
     try: require_local()
     except ValueError: raise vision.VisionError("computer.revoked") from None
     expires,data,w,h,validate,_ = pending
-    if expires < time.monotonic(): raise vision.VisionError('computer.observationExpired')
+    if expires <= time.monotonic(): raise vision.VisionError('computer.observationExpired')
     try: validate()
     except Exception: raise vision.VisionError("computer.revoked") from None
     vision.require_enabled(cfg)
@@ -318,7 +318,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
     if estimate_request(messages,tools,extra_messages=[image]) > Budget.from_config(cfg).safe: raise vision.VisionError('computer.budget')
     result = wire()
     # Materialization can read stored images; revocation and TTL still win afterward.
-    if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
+    if expires <= time.monotonic(): raise vision.VisionError("computer.observationExpired")
     try:
         require_local()
         if isinstance(validate, (_WindowPixels, observation.CaptureGuard)):
@@ -326,7 +326,7 @@ def project(messages,cfg,tools=None,*,materialize=False,require_observation=Fals
         else:
             validate()
     except Exception: raise vision.VisionError("computer.revoked") from None
-    if expires < time.monotonic(): raise vision.VisionError("computer.observationExpired")
+    if expires <= time.monotonic(): raise vision.VisionError("computer.observationExpired")
     image['content'][1]['image_url']['url']='data:image/jpeg;base64,'+base64.b64encode(data).decode()
     image['content'][1].pop('vision_tokens')
     return [*result,image]

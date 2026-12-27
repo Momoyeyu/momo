@@ -12,6 +12,37 @@ from . import vision
 _capture_edge = ContextVar("computer_capture_edge", default=1536)
 _pending = {}
 _lock = threading.RLock()
+_expiry_timer = None
+_TTL = 15
+
+
+def _prune(now):
+    for rid, frame in list(_pending.items()):
+        if frame[0] <= now:
+            del _pending[rid]
+
+
+def _schedule(delay):
+    global _expiry_timer
+    timer = threading.Timer(delay, _expire)
+    timer.daemon = True
+    try:
+        timer.start()
+    except RuntimeError:
+        # Do not retain private frames without a cleanup path.
+        _pending.clear()
+        raise
+    _expiry_timer = timer
+
+
+def _expire():
+    global _expiry_timer
+    with _lock:
+        _expiry_timer = None
+        now = time.monotonic()
+        _prune(now)
+        if _pending:
+            _schedule(min(frame[0] for frame in _pending.values()) - now)
 
 
 def discard(run_id):
@@ -56,24 +87,16 @@ class CaptureGuard:
 def stage(rid, raw, validate):
     validate()
     data, w, h, _ = vision.normalize(raw, max_edge=_capture_edge.get())
-    token = object()
     with _lock:
-        # Only one latest observation per run, never persistent image/history storage.
-        for key, value in list(_pending.items()):
-            if value[0] < time.monotonic():
-                _pending.pop(key, None)
+        now = time.monotonic()
+        _prune(now)
         if len(_pending) >= 8 and rid not in _pending:
             raise ValueError("Observation capacity")
-        _pending[rid] = (time.monotonic() + 15, data, w, h, validate, token)
-
-    def expire():
-        with _lock:
-            if rid in _pending and _pending[rid][-1] is token:
-                _pending.pop(rid, None)
-
-    timer = threading.Timer(15, expire)
-    timer.daemon = True
-    timer.start()
+        # All frames have the same TTL. An existing wakeup can only be
+        # earlier than the new deadline. Never attach a thread to each frame.
+        if _expiry_timer is None:
+            _schedule(_TTL)
+        _pending[rid] = (now + _TTL, data, w, h, validate, object())
     return {"width": w, "height": h}
 
 

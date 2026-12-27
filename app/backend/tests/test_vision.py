@@ -128,6 +128,28 @@ def test_incoming_qq_images_match_the_admitted_event_and_conversation(monkeypatc
     finally:current_run.reset(token)
 
 
+@pytest.mark.parametrize('mode,transparency,lower', [
+    ('RGB', {}, 0),
+    ('RGB', {'transparency': (0, 0, 0)}, 255),
+    ('RGBA', {}, 127),
+])
+def test_pre_sized_png_keeps_orientation_alpha_and_no_metadata(mode, transparency, lower):
+    source = Image.new(mode, (48, 32), 'red')
+    source.paste((0, 0, 0, 128) if mode == 'RGBA' else (0, 0, 0), (24, 0, 48, 32))
+    exif = Image.Exif()
+    exif[270], exif[274] = 'private annotation', 6
+    raw = io.BytesIO()
+    source.save(raw, 'PNG', exif=exif, icc_profile=b'private profile', **transparency)
+    data, w, h, animated = vision.normalize(raw.getvalue(), max_edge=512)
+    assert (w, h, animated) == (32, 48, False)
+    assert b'private' not in data
+    with Image.open(io.BytesIO(data)) as normalized:
+        assert not normalized.getexif() and 'icc_profile' not in normalized.info
+        red, green, blue = normalized.getpixel((16, 12))
+        assert red > 245 and max(green, blue) < 10
+        assert all(abs(c - lower) < 10 for c in normalized.getpixel((16, 36)))
+
+
 def test_transparent_image_preserves_black_details_on_white():
     source=Image.new('RGBA',(40,40),(0,0,0,0))
     for x in range(12,28):
