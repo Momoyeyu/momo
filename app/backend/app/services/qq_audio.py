@@ -4,8 +4,9 @@ import base64
 import io
 import wave
 
-RATE = 16000
-MAX_PCM = 120 * RATE * 2
+from ..core import qq_media
+from ..core.qq_media import MAX_PCM, RATE
+
 AUDIO_TYPES = {"audio/wav", "audio/x-wav", "audio/mpeg", "audio/ogg", "audio/flac", "audio/aac", "audio/mp4"}
 _FORMATS = {"audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac", "audio/aac": "aac"}
 
@@ -28,58 +29,15 @@ def recording_type(data: bytes) -> str | None:
     return None
 
 
-def _resample(data, fmt, *, video=False):
-    import av
-
-    output = bytearray()
-
-    def append(frames):
-        for frame in frames:
-            size = 2 * frame.samples
-            if len(output) + size > MAX_PCM:
-                raise ValueError("Voice exceeds 120 seconds")
-            # Decoder planes can contain alignment padding after the samples.
-            output.extend(memoryview(frame.planes[0])[:size])
-
-    try:
-        options = {"protocol_whitelist": "pipe"}
-        if fmt == "mp4":
-            options.update(enable_drefs="0", use_absolute_path="0")
-        with av.open(io.BytesIO(data), format=fmt, options=options) as container:
-            if video and not container.streams.audio:
-                return b""
-            if not video and any(not s.disposition & av.stream.Disposition.attached_pic for s in container.streams.video):
-                raise ValueError("Expected an audio recording")
-            if len(container.streams.audio) != 1:
-                raise ValueError("Expected one audio track")
-            stream = container.streams.audio[0]
-            if (stream.codec_context.name not in {"mp3", "mp3float", "aac", "flac", "vorbis", "opus", "libopus",
-                                                   "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "pcm_u8"}
-                    or not 8000 <= (stream.rate or 0) <= 96000 or not 1 <= len(stream.layout.channels) <= 2):
-                raise ValueError("Unsupported speech encoding")
-            if stream.duration and stream.time_base and stream.duration * stream.time_base > 120:
-                raise ValueError("Voice exceeds 120 seconds")
-            stream.thread_count = 1
-            resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-            for frame in container.decode(stream):
-                append(resampler.resample(frame))
-            append(resampler.resample(None))
-    except (av.FFmpegError, OSError, OverflowError, ZeroDivisionError) as error:
-        raise ValueError("Unable to decode QQ audio") from error
-    if not output:
-        raise ValueError("No decodable audio samples")
-    return bytes(output)
-
-
 def video_speech(data: bytes) -> bytes:
     """A local, explicit QQ attachment read can also request the speech track."""
-    if not 12 <= len(data) <= 10 * 1024 * 1024 or data[4:8] != b"ftyp":
+    if not 12 <= len(data) <= qq_media.MAX_BYTES or data[4:8] != b"ftyp":
         raise ValueError("Expected MP4 attachment")
-    return _resample(data, "mp4", video=True)
+    return qq_media.read("video_speech", data)[1]
 
 
 def pcm_bytes(data: bytes, mime: str) -> bytes:
-    if not data or len(data) > 10 * 1024 * 1024:
+    if not data or len(data) > qq_media.MAX_BYTES:
         raise ValueError("Invalid audio size")
     if mime == "audio/x-momo-pcm16":
         pcm = data
@@ -94,13 +52,13 @@ def pcm_bytes(data: bytes, mime: str) -> bytes:
                     if len(pcm) != source.getnframes() * 2:
                         raise ValueError("Incomplete PCM WAV")
                 else:
-                    pcm = _resample(data, "wav")
+                    pcm = qq_media.read("wav", data)[1]
         except (wave.Error, EOFError) as error:
             raise ValueError("Invalid PCM WAV") from error
     elif kind in _FORMATS:
-        pcm = _resample(data, _FORMATS[kind])
+        pcm = qq_media.read(_FORMATS[kind], data)[1]
     elif len(data) >= 12 and data[4:8] == b"ftyp":
-        pcm = _resample(data, "mp4")
+        pcm = qq_media.read("mp4", data)[1]
     else:
         raise ValueError("Unsupported audio format")
     if not pcm or len(pcm) % 2 or len(pcm) > MAX_PCM:

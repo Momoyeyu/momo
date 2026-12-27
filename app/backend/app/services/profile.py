@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from ..core import embed, state
+from ..core import embed, qq_media, state
 from ..core.data_lock import DataDirectoryLock
 from ..core.mcp import hub
 from . import extend, intro, memory, pi_transport, state as preferences
@@ -22,6 +22,7 @@ async def running(coordinator: Coordinator):
     ownership.acquire()
     try:
         intro.initialize()
+        qq_media.start()
         await asyncio.to_thread(coordinator.start, process_channel)
         try:
             embed.start()
@@ -32,6 +33,7 @@ async def running(coordinator: Coordinator):
                 yield
         finally:
             try:
+                await asyncio.to_thread(qq_media.shutdown)
                 await asyncio.to_thread(embed.shutdown)
                 await asyncio.to_thread(coordinator.close)
             finally:

@@ -7,7 +7,7 @@ import pytest
 from app.core import db, state
 from app.services import llm
 from app.services import checkpoint, memory
-from app.core import embed
+from app.core import embed, qq_media
 
 
 def pytest_addoption(parser):
@@ -26,6 +26,9 @@ def scripted_provider(monkeypatch):
 def isolated_data(tmp_path, monkeypatch, request):
     monkeypatch.setattr(state, "DATA_DIR", tmp_path)
     monkeypatch.setattr(state, "STATE_PATH", tmp_path / "momo.yaml")
+    # A prior TestClient may have closed its profile. Direct service tests
+    # also start from a fresh usable lifetime, without launching any codec.
+    qq_media.start()
     memory.shutdown_index()
     db.reset()
     monkeypatch.setattr(memory, "schedule_index", lambda: None)

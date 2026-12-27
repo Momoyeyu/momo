@@ -13,11 +13,11 @@ import math
 import os
 from pathlib import Path
 import subprocess
-import sys
 import threading
 import time
 from typing import Any
 
+from .child_process import launch
 from .e5 import DIMENSION, ERRORS, MAX_REQUEST, MODEL_ID
 
 _COLD_TIMEOUT = 45
@@ -33,18 +33,7 @@ def resource_dir() -> Path:
 
 
 def _launch(root: Path) -> subprocess.Popen:
-    args = [sys.executable]
-    if not getattr(sys, "frozen", False):
-        args += ["-Esu", str(Path(__file__).resolve().parents[2] / "desktop.py")]
-    args.append("--embed-stdio")
-    # Neither profile access nor the desktop bridge credential belongs here.
-    platform = {"PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "LANG", "LD_LIBRARY_PATH"}
-    env = {k: v for k, v in os.environ.items() if k.upper() in platform or k.startswith("_PYI_")}
-    env["MOMO_E5_DIR"] = str(root.resolve())
-    return subprocess.Popen(
-        args, env=env, close_fds=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    return launch("--embed-stdio", MOMO_E5_DIR=str(root.resolve()))
 
 
 def _exchange(child: subprocess.Popen, request: bytes) -> list[float]:
