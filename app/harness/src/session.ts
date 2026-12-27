@@ -362,7 +362,7 @@ export class AgentSession extends SessionHooks {
           });
           if (message?.role !== "tool" || message.tool_call_id !== callId || typeof message.content !== "string")
             throw new Error("Invalid domain tool response");
-          if (id === "momo.qq") this.resultContexts.set(callId, qqPageContext(name, message.content));
+          if (id === "momo.qq") this.resultContexts.set(callId, qqPageContext(name, message.content, args));
           return { content: [{ type: "text", text: message.content }], details: {} };
         },
         readResult: async (name, entryId, offset, limit, signal) => {
@@ -392,7 +392,9 @@ export class AgentSession extends SessionHooks {
       let journal = this.params.source === "qq" ? qqJournalMessage(msg) : msg;
       if (msg.role === "toolResult") {
         const context = this.resultContexts.get(msg.toolCallId);
-        if (context?.tool === msg.toolName) journal = {...journal, momoResultContext:context};
+        if (context?.tool === msg.toolName) {
+          journal = {...journal, momoResultContext:context, ...(context.quoted && {momoRunLocal:true})};
+        }
         this.resultContexts.delete(msg.toolCallId);
       }
       // The built-in dialogue hooks never query partial prompt history.
@@ -438,6 +440,8 @@ export class AgentSession extends SessionHooks {
       if (this.manager.getLeafId())
         throw new Error("Run already has journal entries; unresolved tools are never replayed");
       const initial = this.params.messages.map((row) => fromWire(row, this.agent.state.model));
+      const input = this.params.runLocalInput === true && initial.findLast(row => row.role === "user");
+      if (input) input.momoRunLocal = true;
       await this._extensionRunner.emit({ type: "session_start", reason: "startup" });
       if (this._extensionRunner.hasHandlers("before_agent_start")) {
         const systems = initial

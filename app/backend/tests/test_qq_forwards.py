@@ -88,6 +88,7 @@ def test_mentioned_merge_reaches_provider_once_as_quotes(group, tmp_path, monkey
     assert not db.query("SELECT 1 FROM messages WHERE text LIKE '%Meet at%'")
     assert not db.query("SELECT 1 FROM outbox WHERE payload LIKE '%Meet at%'")
     assert not db.query("SELECT 1 FROM memories WHERE content LIKE '%Meet at%'")
+    assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE '%Meet at%'")
     assert len(db.query("SELECT 1 FROM inbox WHERE source='qq'")) == 1
     assert "Meet at" not in qq_context.model_input(row["run_id"], row["text"])
     monkeypatch.setattr(phone, "runtime", core)
@@ -187,6 +188,8 @@ def test_follow_up_opens_a_silent_record_and_can_read_its_children(group, tmp_pa
     assert [r["same"] for r in sdk_calls(trace, "getMultiMsg")] == [True,True,False,True]
     assert len(sdk_calls(trace, "downloadRichMedia")) == len(sdk_calls(trace, "sendMsg")) == 1
     assert wait_for_status("90301", "observed")["group_relevant"] == 0
+    for phrase in ["Meet at the blue gate", "The key is under the map", "fixture bytes"]:
+        assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE ?", (f"%{phrase}%",))
 
 
 def test_group_revocation_stops_old_quote_and_download_handles(group, tmp_path):

@@ -96,6 +96,12 @@ export class SqliteSessionManager {
   }
 
   appendMessage(message: any) {
+    // Propagate the source's retention boundary to excerpts. Only trust
+    // the original call on the current branch, never a flag in page text.
+    if (message.role === "toolResult" && message.toolName === "harness_result_read" &&
+        this.originalPage({parentId:this.leafId, message})?.runLocal) {
+      message = {...message, momoRunLocal:true};
+    }
     return this.appendMessages([message]);
   }
 
@@ -118,7 +124,7 @@ export class SqliteSessionManager {
     return this.append("compaction", [{summary, firstKeptEntryId, tokensBefore, details, fromHook, usage, ...(userEntryId && {userEntryId}), ...(systemMessage && {systemMessage})}]);
   }
 
-  private originalPage(entry: StoredEntry) {
+  private originalPage(entry: Pick<StoredEntry, "parentId" | "message">) {
     if (entry.message.toolName !== "harness_result_read" || entry.message.isError) return;
     // Pair the read with its own call on this branch. Neither external text
     // nor a page of a page supplies the original handle or receipt.
@@ -132,7 +138,7 @@ export class SqliteSessionManager {
     try { page = JSON.parse(entry.message.content[0].text); } catch { return; }
     if (typeof page?.text !== "string") return;
     return {
-      entryId:source.id, context:source.message.momoResultContext,
+      entryId:source.id, context:source.message.momoResultContext, runLocal:source.message.momoRunLocal,
       offset:call.arguments.offset ?? 0, text:page.text, nextOffset:page.nextOffset,
     };
   }
@@ -168,7 +174,8 @@ export class SqliteSessionManager {
 
   private replaceResults(changes: {id: string; text: string}[]) {
     return this.append("context_edit", changes.map(({id, text}) => ({
-      targetId: id, replacement: {content: [{type: "text", text}]},
+      targetId: id, replacement: {content: [{type: "text", text}],
+        ...(this.byId.get(id)?.message?.momoRunLocal && {momoRunLocal:true})},
     })));
   }
 

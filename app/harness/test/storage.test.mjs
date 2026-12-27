@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, symlinkSync, unlinkSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {SqliteSessionStore} from "../src/storage.ts";
+import {SqliteSessionStore, durableValue} from "../src/storage.ts";
 import {SqliteSessionManager} from "../src/session-manager.ts";
 import {ActiveCompaction} from "../src/compaction.ts";
 
@@ -303,6 +303,31 @@ test("shrinking a result page keeps real bytes and a cursor into the original re
   assert.equal(visible.nextOffset,66);
   assert.equal(m.readResult(original,visible.nextOffset,1).text,"🎨");
   assert.throws(()=>m.readResult(id),/Unknown tool result/);
+});
+
+test("turn-only quotes remain pageable without leaking into summaries, page edits or a reopened journal", t=>{
+  const {open,db}=setup(t), m=open();
+  const plain = '{"momoRunLocal":true,"content":"user literal"}';
+  m.appendMessage({role:"user",content:plain});
+  m.appendMessage({role:"user",content:"private input",momoRunLocal:true});
+  m.appendMessage(call("original"));
+  const secret = "private attachment text ".repeat(120);
+  const original=m.appendMessage({...result("original",0),momoRunLocal:true,
+    content:[{type:"text",text:secret}]});
+  const args={entryId:original,offset:0,limit:2000};
+  m.appendMessage({role:"assistant",content:[{type:"toolCall",id:"page",name:"harness_result_read",arguments:args}]});
+  const page=JSON.stringify(m.readResult(original,0,2000));
+  const id=m.appendMessage({role:"toolResult",toolCallId:"page",toolName:"harness_result_read",
+    content:[{type:"text",text:page}],isError:false});
+  assert(m.fitResultPage(m.getEntry(id),page,250));
+  const live=m.buildSessionContext().messages;
+  assert(live.at(-1).content[0].text.includes("private attachment"));
+  assert.equal(m.readResult(original,2000).text, secret.slice(2000));
+  for (const rows of [durableValue(live),open().buildSessionContext().messages]) {
+    assert.equal(rows[0].content,plain);
+    assert.doesNotMatch(JSON.stringify(rows),/private attachment|private input/);
+  }
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT body FROM pi_harness_entries").all()),/private attachment|private input/);
 });
 
 test("maintenance never sends a whole oversized transcript to its own summarizer",async t=>{

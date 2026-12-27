@@ -43,6 +43,13 @@ export function durableValue(value: any, embedded = true): any {
   }
   if (!value || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.filter(part=>!isThinking(part)).map(part=>durableValue(part,embedded));
+  if (embedded && value.momoRunLocal === true && "content" in value) {
+    // Only the live branch may page a scoped read. Neither SQLite nor
+    // background summaries may retain a quote, a transcript or a page edit.
+    const {momoRunLocal, content, ...rest} = value;
+    const note = "[Content available only in the original turn]";
+    return {...durableValue(rest), content:typeof content === "string" ? note : [{type:"text", text:note}]};
+  }
   if (value.type === "image" || value.type === "image_url" || value.type === "input_audio" || ArrayBuffer.isView(value)) {
     const ref = value.image_url?.url;
     return {type:"text",text:typeof ref === "string" && /^momo-image:[a-z0-9_-]{1,128}$/i.test(ref)

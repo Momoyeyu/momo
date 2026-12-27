@@ -576,6 +576,10 @@ def react(
              "messages":list(messages), "tools":tools, "bindings":capability.extension_bindings(tools, ext_tools),
              "readOnlyTools":capability.parallel_reads(tools, ext_tools),
              "callbackModel":callback}
+    if reading_forward:
+        # The original outer message already lives in the inbox. Expanded
+        # copies are valid only for this turn, including through compaction.
+        start["runLocalInput"] = True
     if cancelled(refresh=True):
         return
     try:

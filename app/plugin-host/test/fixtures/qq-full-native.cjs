@@ -73,7 +73,7 @@ const msg = {
   },
   getMultiMsg(peer,root,parent) {
     trace('getMultiMsg',{same:root===parent});
-    if(root===forwarded.root) return forwarded.records(peer,root,parent);
+    if(root===forwarded.root) return forwarded.records(peer,root,parent,loopback.get(peer.peerUid)?.element);
     if(root!=='90097'||parent!==root)return {result:1};
     return {result:0,msgList:[{sendMemberName:'Excerpt',elements:[{elementType:1,textElement:{content:'Quoted fixture'}}]}]};
   },

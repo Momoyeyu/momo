@@ -12,11 +12,14 @@ function confirmedSend(receipt) {
 
 // Only the authenticated broker result supplies receipt facts. A quoted QQ
 // message can contain arbitrary JSON under result, including another receipt.
-export function qqPageContext(tool: string, wire: string) {
+export function qqPageContext(tool: string, wire: string, args?: Record<string, unknown>) {
   if (!names.has(tool)) return undefined;
   let body;
   try { body = JSON.parse(wire); } catch { /* the broker did not confirm this operation */ }
   const info: Record<string, unknown> = {tool,trust:"external",handlingNotice};
+  if (tool === "qq_read" && (args?.operation === "forward" || args?.forwardPath !== undefined)) {
+    info.quoted = true;
+  }
   if (typeof body?.ok === "boolean") info.ok = body.ok;
   if (typeof body?.code === "string" && /^[A-Z0-9_.:-]{1,96}$/i.test(body.code)) info.code = body.code;
   const receipt = body?.receipt;
