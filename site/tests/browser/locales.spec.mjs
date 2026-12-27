@@ -41,6 +41,8 @@ for (const code of ['zh','en','ja']) {
     expect(await page.locator('html').evaluate(el=>el.scrollWidth<=innerWidth)).toBe(true)
     await openDeck()
     await expect(page.locator('#voice .voice-service-link')).toHaveAttribute('href','https://github.com/Momoyeyu/momo-tts')
+    await expect(page.locator('#voice .response-footnote')).toHaveText(t.voice.note)
+    await expect(page.locator('#voice .text-link')).toHaveAttribute('href', path + 'help/voice')
     await page.getByTestId('deck-next').click()
     await expect(page.getByTestId('deck-status')).toHaveText(t.themes[1])
     expect(await page.locator('[data-position="active"]').evaluate(el=>el.scrollHeight<=el.clientHeight+2)).toBe(true)
@@ -126,6 +128,30 @@ for (const code of ['zh', 'en', 'ja']) {
       expect(await card.evaluate(el => el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1)
       expect(await subtitle.evaluate(el => el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
     }
+  })
+
+  test(`mobile: ${code} voice guidance stays readable before configuring a service`, async ({page}) => {
+    await page.setViewportSize({width:320,height:755})
+    await page.goto('/momo' + localePath(code) + '#voice')
+    await page.evaluate(() => document.fonts.ready)
+    const voice = page.locator('#voice')
+    const note = voice.locator('.response-footnote')
+    await expect(note).toHaveText(copy[code].voice.note)
+    // The voice chapter changes from a pinned scene to normal flow on short screens.
+    for (const height of [755, 740]) {
+      await page.setViewportSize({width:320,height})
+      await expect.poll(() => voice.locator('.chapter-stage').evaluate(el =>
+        getComputedStyle(el).position)).toBe(height === 755 ? 'sticky' : 'relative')
+      await note.scrollIntoViewIfNeeded()
+      await expect(note).toBeInViewport({ratio:1})
+      expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    const [question, answer] = copy[code].faqs[1]
+    const item = page.locator('#faq details').filter({hasText:question})
+    await item.locator('summary').click()
+    await expect(item.locator('p')).toHaveText(answer)
+    await expect(item.locator('p')).toBeVisible()
+    expect(await item.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   })
 }
 
