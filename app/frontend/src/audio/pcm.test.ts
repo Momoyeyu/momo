@@ -89,6 +89,34 @@ describe("Resampler", () => {
 });
 
 describe("S16leFramer", () => {
+  it("only silences frames made entirely of verified loopback, including a partial tail", () => {
+    const observed: number[] = [];
+    const framer = new S16leFramer(16000, 16000, 32, frame => observed.push(frame.length));
+    const packet = (n: number) => new Float32Array(n).fill(.25);
+    framer.push(packet(256), true);
+    const [mixed, unverified] = framer.push(packet(256 + 512), false);
+    expect(mixed.some(Boolean)).toBe(true);
+    expect(unverified.some(Boolean)).toBe(true);
+    const [copy] = framer.push(packet(600), true);
+    expect(copy.some(Boolean)).toBe(false);
+    const [talk] = framer.push(packet(424));
+    expect(talk.some(Boolean)).toBe(true);
+    framer.push(packet(80), true);
+    expect(framer.flush()).toEqual(new Uint8Array(160));
+    framer.push(packet(20));
+    expect(framer.flush()!.some(Boolean)).toBe(true);
+    expect(observed).toEqual([512, 512, 512, 512, 80, 20]);
+  });
+
+  it("does not carry a verified packet across an overlapping player frame", () => {
+    const framer = new S16leFramer(16000, 16000, 32);
+    framer.push(new Float32Array(128).fill(.02));
+    const [overlap, pure] = framer.push(new Float32Array(1024).fill(.1), true);
+    expect(overlap.some(Boolean)).toBe(true);
+    expect(pure.some(Boolean)).toBe(false);
+    expect(framer.flush()).toEqual(new Uint8Array(256));
+  });
+
   it("emits fixed-length s16le frames and flushes the remainder", () => {
     // 16k→16k，50ms/帧 = 800 samples = 1600B。
     const f = new S16leFramer(16000, 16000, 50);

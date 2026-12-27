@@ -58,7 +58,7 @@ export class MicStreamer {
       node.onprocessorerror = () => fail("microphone processor stopped");
       node.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (this.active !== capture) return;
-        for (const pcm of framer.push(event.data)) {
+        for (const pcm of framer.push(event.data, this.reference.isLoopback(event.data))) {
           if (this.active === capture) onChunk(pcm);
         }
       };

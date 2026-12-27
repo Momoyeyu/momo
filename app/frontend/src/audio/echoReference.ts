@@ -1,4 +1,5 @@
 import {MAX_ECHO_GAIN, OutputClock} from "./outputClock";
+import {DigitalLoopback} from "./digitalLoopback";
 import {ASR_SAMPLE_RATE, Resampler} from "./pcm";
 
 // Hardware and browser echo cancellation stay enabled. This last check is
@@ -238,6 +239,7 @@ export class EchoReference {
   private last = -Infinity;
   private resampler?: Resampler;
   private clock?: OutputClock;
+  private direct?: DigitalLoopback;
 
   captureRate?: number;
 
@@ -267,6 +269,8 @@ export class EchoReference {
     this.resampler = undefined;
     this.clock?.clear();
     this.clock = undefined;
+    this.direct?.clear();
+    this.direct = undefined;
   }
 
   append(input: Float32Array, rate: number, source?: MessagePort, firstFrame?: number) {
@@ -285,14 +289,22 @@ export class EchoReference {
       this.resampler = new Resampler(rate);
       if (rate > ASR_SAMPLE_RATE && rate <= 96000) {
         this.clock = new OutputClock(rate, WINDOW);
+        if (rate === this.captureRate)
+          this.direct = new DigitalLoopback(Math.ceil(rate * EXPIRES_MS / 1000));
       }
     } else if (gap) {
       const silence = new Float32Array(gap);
+      this.direct?.append(silence);
       this.store(this.clock?.append(silence, this.resampler) ?? this.resampler.push(silence));
     }
     this.last = now;
     this.nextFrame = firstFrame == null ? undefined : firstFrame + input.length;
+    this.direct?.append(input);
     this.store(this.clock?.append(input, this.resampler) ?? this.resampler.push(input));
+  }
+
+  isLoopback(input: Float32Array) {
+    return !!this.direct && performance.now() - this.last <= EXPIRES_MS && this.direct.matches(input);
   }
 
   private store(block: Float32Array) {
