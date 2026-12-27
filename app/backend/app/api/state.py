@@ -22,13 +22,18 @@ class SettingsPatch(BaseModel):
     avatarId: PortraitId | None = None
 
 
-def _save(operation, payload, if_match):
+def parse_revision(if_match: str | None) -> int | None:
     expected = None
     if if_match is not None:
         version = if_match[1:-1] if if_match.startswith('"') and if_match.endswith('"') else if_match
         if not version.isascii() or not version.isdecimal() or len(version) > 16:
             raise HTTPException(400, "Invalid settings revision")
         expected = int(version)
+    return expected
+
+
+def _save(operation, payload, if_match):
+    expected = parse_revision(if_match)
     try:
         revision = operation(payload, expected)
     except state.RevisionConflict as error:

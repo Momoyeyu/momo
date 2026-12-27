@@ -36,6 +36,7 @@ async def _register(
         identifier = json_object(response).get("reference_id")
         if not isinstance(identifier, str) or not identifier.strip():
             raise TtsError("Missing speech reference identifier")
+        ref.validate()
         state.registration = Registration(signature, identifier)
         return state.registration
 
@@ -82,6 +83,7 @@ async def stream(
     # A missing registration is the sole retryable case. It precedes synthesis,
     # so a transport failure, rate limit or rejected voice can never speak twice.
     for attempt in range(2):
+        ref.validate()
         request_id = str(uuid.uuid4())
         payload.update(request_id=request_id, reference_id=reference.identifier)
         active = True

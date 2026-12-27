@@ -871,6 +871,71 @@
         "title": "DesktopPresence",
         "type": "object"
       },
+      "ExpectedVoice": {
+        "additionalProperties": false,
+        "description": "Local precondition only. No credential, imported filename, or transcript.",
+        "properties": {
+          "choice": {
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Choice",
+            "type": "string"
+          },
+          "engine": {
+            "enum": [
+              "gpt-sovits",
+              "index-tts"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "portrait": {
+            "anyOf": [
+              {
+                "enum": [
+                  "momo-k1",
+                  "momo-k2"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portrait"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "maxLength": 48,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "referenceVersion": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referenceversion"
+          }
+        },
+        "required": [
+          "engine",
+          "choice"
+        ],
+        "title": "ExpectedVoice",
+        "type": "object"
+      },
       "FaceIn": {
         "additionalProperties": false,
         "properties": {
@@ -2142,6 +2207,16 @@
       },
       "SpeechIn": {
         "properties": {
+          "expectedVoice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpectedVoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input": {
             "title": "Input",
             "type": "string"
@@ -6828,8 +6903,26 @@
     },
     "/api/tts/ref": {
       "post": {
-        "description": "上传参考音频。重复上传覆盖旧文件（state 里只记文件名）。",
+        "description": "Bind the import to the profile that requested it, even for an older client.",
         "operationId": "upload_ref_api_tts_ref_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -6870,6 +6963,24 @@
     "/api/tts/speech": {
       "post": {
         "operationId": "speech_api_tts_speech_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "if-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

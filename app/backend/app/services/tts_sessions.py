@@ -50,7 +50,7 @@ def _target() -> Target | None:
             or not tts.reference(config)
         ):
             return None
-    except (AttributeError, TypeError, ValueError, OSError):
+    except (AttributeError, TypeError, ValueError, OSError, TtsError):
         return None
     return Target(owner_id, tts.engine(config), base_url, headers.get("Authorization"))
 
