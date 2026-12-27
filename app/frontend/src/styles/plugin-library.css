@@ -21,7 +21,7 @@
 .chat-game-activity .extension-detail-actions{gap:8px}
 .chat-game-activity .opt-row{grid-template-columns:1fr;gap:8px}
 .chat-game-activity .icon-btn{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:6px;border:none;border-radius:6px;background:transparent;color:var(--text-dim);cursor:pointer}
-.chat-game-activity .icon-btn:hover{color:var(--accent);background:var(--accent-soft)}
+.chat-game-activity .icon-btn:hover:where(:enabled:not([aria-disabled="true"])){color:var(--accent);background:var(--accent-soft)}
 .chat-game-activity .icon-btn svg{width:16px;height:16px}
 .minecraft-modes{display:flex;gap:4px;padding:4px;border-radius:var(--r-md);background:var(--input-bg)}
 .minecraft-modes button.ghost{flex:1;min-width:0;font-size:12px;line-height:1.4;letter-spacing:normal;padding:7px 4px;border-color:transparent;color:var(--text-dim)}
@@ -48,7 +48,7 @@
 .extension-activities .plugin-library-items{grid-template-columns:1fr}
 @media(max-height:800px){.plugin-library{gap:10px}.plugin-library-items>.plugin-library-card{height:126px;padding:12px}}
 .extension-modal .icon-btn{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:7px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text-dim);cursor:pointer}
-.extension-modal .icon-btn:hover{color:var(--text);background:var(--accent-soft);border-color:var(--line)}
+.extension-modal .icon-btn:hover:where(:enabled:not([aria-disabled="true"])){color:var(--text);background:var(--accent-soft);border-color:var(--line)}
 .extension-modal .icon-btn svg{width:18px;height:18px}
 .extension-detail{display:flex;flex-direction:column;gap:20px;min-width:0}
 .extension-detail-header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--line)}

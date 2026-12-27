@@ -365,12 +365,12 @@ body:has(.config-document) :is(.config-modal-body, .extension-modal, .social-mod
   background: transparent;
   box-shadow: none;
 }
-.config-document .icon-btn:where(:not(.memory-add)):hover:not(:disabled),
-body:has(.config-document) :is(.config-modal-body, .extension-modal, .social-modal, .ext-modal) .icon-btn:where(:not(.memory-add)):hover:not(:disabled) {
+.config-document .icon-btn:where(:not(.memory-add)):hover:not(:disabled, [aria-disabled="true"]),
+body:has(.config-document) :is(.config-modal-body, .extension-modal, .social-modal, .ext-modal) .icon-btn:where(:not(.memory-add)):hover:not(:disabled, [aria-disabled="true"]) {
   border-color: transparent;
   background: transparent;
 }
-body:has(.config-document) :is(.extension-modal, .social-modal) .icon-btn:hover:not(:disabled, .danger) {color: var(--accent);}
+body:has(.config-document) :is(.extension-modal, .social-modal) .icon-btn:hover:not(:disabled, [aria-disabled="true"], .danger) {color: var(--accent);}
 
 .settings-view-tabs {
   display: flex; flex: none; align-items: stretch; flex-wrap: wrap; gap: 20px;
