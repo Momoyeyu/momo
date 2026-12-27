@@ -308,7 +308,8 @@ class NativeControl:
                     'permissions': sorted(self.grant['capabilities']) if self.grant else [],
                     'stopUnconfirmed': self.stop_unconfirmed, 'stopping': self.stopping}
 
-    def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,application=None):
+    def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,
+              application=None, expected_generation=None):
         game=purpose==game_window.PURPOSE
         if application is not None and (game or window is not None or pid is not None or client is not None):
             raise ValueError('Invalid application scope')
@@ -321,6 +322,8 @@ class NativeControl:
             raise ValueError('Application executor unavailable')
         operation = 'control' if 'interact' in capabilities else 'observe'
         with runtime.host.control, self.lock:
+            if expected_generation is not None and expected_generation != self.generation:
+                raise ValueError('Application grant changed')
             # A model may bind without also reading a control. Its first
             # cancellation must retire that grant even before an observation.
             run = current_run.get() if client is None and not game else None

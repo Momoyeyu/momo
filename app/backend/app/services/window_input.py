@@ -14,11 +14,13 @@ NAMED_FIELDS = {'press': (), 'set_checked': ('checked',), 'point': ()}
 READBACK = ('status', 'changes')
 
 
-def request_declaration(add, scope):
+def request_declaration(add, scope, *, images):
+    first = ('Use view=overview for the first image, status for focus without pixels.'
+             if images else 'Use view=status for focus without pixels.')
     add('computer_request',
-        'For a known app, call this first with application (exact name). Include control for a named button '
-        'or checkbox (exact label, permissions ["observe","interact"]). This reads state without pixels or input. '
-        'Otherwise use windowId and ownerPid from computer_targets. Release before switching windows.',
+        'Select by exact application name or windowId and ownerPid from computer_targets. '
+        'Include the first read here. ' + first + ' For a named button or checkbox use control instead of view '
+        '(exact label, permissions ["observe","interact"]). Inspect the result before acting. Release before switching.',
         {
             'application': {'type': 'string', 'minLength': 1, 'maxLength': 128},
             'windowId': {'type': 'integer', 'minimum': 1},
@@ -26,6 +28,7 @@ def request_declaration(add, scope):
             'permissions': {'type': 'array', 'items': {'type': 'string', 'enum': ['observe','interact']},
                             'minItems': 1, 'maxItems': 2, 'uniqueItems': True},
             'control': {'type': 'string', 'minLength': 1, 'maxLength': 64},
+            'view': {'type': 'string', 'enum': ['status', 'overview'] if images else ['status']},
             'plugin': scope,
         }, ['permissions'])
 
@@ -33,6 +36,10 @@ def request_declaration(add, scope):
 def parse_request(args):
     """Validate the whole selection before discovery. A lookup never posts input."""
     allowed = {'permissions', 'plugin', 'control'}
+    if 'view' in args:
+        if 'control' in args or args['view'] not in ('status', 'overview'):
+            raise ValueError('Invalid observation request')
+        allowed.add('view')
     permissions = args.get('permissions')
     if (not isinstance(permissions, list) or not 1 <= len(permissions) <= 2
             or any(p not in ('observe', 'interact') for p in permissions)

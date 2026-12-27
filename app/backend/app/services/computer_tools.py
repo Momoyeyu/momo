@@ -61,7 +61,7 @@ def retire_window_reads(messages, latest_id):
     reads = {
         call.get("id") for row in messages if row.get("role") == "assistant"
         for call in row.get("tool_calls", [])
-        if call.get("function", {}).get("name") in {"computer_observe","screen_observe","computer_action"}
+        if call.get("function", {}).get("name") in {"computer_observe","screen_observe","computer_action","computer_request"}
     }
     for row in messages:
         ident = row.get("tool_call_id")
@@ -174,12 +174,16 @@ def capture_budget(call,max_edge=1536):
     """Reserve bounded pixels and receipt space before an observation is captured."""
     function=call.get('function') or {}
     name=function.get('name')
-    if name not in {'computer_observe','screen_observe','minecraft_action','computer_action'}:return []
-    if name == 'computer_action':
+    if name not in {'computer_observe','screen_observe','minecraft_action','computer_action','computer_request'}:return []
+    if name in ('computer_action', 'computer_request'):
         try:
             raw = function.get('arguments') or '{}'
             args = raw if isinstance(raw, dict) else json.loads(raw)
-            if args.get('after') != 'changes':
+            if name == 'computer_request':
+                if args.get('view') != 'overview':
+                    return []
+                window_input.parse_request(args)
+            elif args.get('after') != 'changes':
                 return []
         except (ValueError, TypeError, AttributeError):
             return []
@@ -415,7 +419,13 @@ def declarations(source='meeting'):
     companion_only = bool(visit and not visit.observation) or native_control.handed_back()
     if not minecraft.binding and not companion_only and (enabled.get('computer',False) or enabled.get('browser',False)):
         scope = {'type':'string','enum':[name for name in ('computer','browser') if enabled.get(name,False)]}
-        window_input.request_declaration(add, scope)
+        try:
+            vision.require_enabled(state.load()['settings']['llm'])
+        except vision.VisionError:
+            images = False
+        else:
+            images = True
+        window_input.request_declaration(add, scope, images=images)
         add('computer_targets', 'List window titles only when the app is unknown or the player asks for a list. '
             'For a known app use computer_request directly. Browser scope lists supported browsers.', {'plugin':scope})
     binding = native_control.status() if not companion_only else None
@@ -476,7 +486,7 @@ def declarations(source='meeting'):
     return rows
 
 
-def _window_result(control, name, args, game, visit):
+def _window_result(control, name, args, game, visit, *, bound_generation=None):
     """Serialize input and its optional observation without holding the stop lock."""
     from . import game_window
     from .app_permissions import native_desktop
@@ -488,6 +498,8 @@ def _window_result(control, name, args, game, visit):
             raise ValueError('computer.revoked')
 
     generation = game['generation'] if game else control.generation
+    if bound_generation is not None and generation != bound_generation:
+        raise ValueError('Application grant changed')
     after = None
     if name == 'computer_observe':
         control.retire_input()
@@ -545,6 +557,8 @@ def _bind_window(control, args, visit):
     from .native_control import observation_command
 
     capabilities = window_input.parse_request(args)
+    if args.get('view') == 'overview':
+        vision.require_enabled(state.load()['settings']['llm'])
     lookup = None
     if 'control' in args:
         lookup = observation_command({'view': 'control', 'query': args['control']})
@@ -552,21 +566,38 @@ def _bind_window(control, args, visit):
     if plugin is None:
         plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
     selector = {'application': args['application']} if 'application' in args else {}
-    result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin, **selector)
+    before = control.generation
+    result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
+                           expected_generation=before, **selector)
     if not result.get('target'):
         return result
     target = window_input.target_summary(result['target'])
     if selector:
         target.pop('title', None)
     result = {**result, 'target': target}
-    if lookup and result.get('active') is True:
-        # The host uses the new binding only. Its private AX reference is not
-        # actionable until Pi actually sees the matching tool response.
-        require_local()
-        if visit is not None and control.current_visit() is not visit:
-            raise ValueError('computer.revoked')
-        receipt = control.execute(lookup, expected_generation=result['generation'], for_projection=True)
-        result.update(receipt)
+    if result.get('active') is True and (lookup or 'view' in args):
+        # Bind and observe in one model round, but require a separate provider
+        # projection to make the resulting version actionable.
+        generation = result['generation']
+        try:
+            require_local()
+            if visit is not None and control.current_visit() is not visit:
+                raise ValueError('computer.revoked')
+            if lookup:
+                receipt = control.execute(lookup, expected_generation=generation, for_projection=True)
+            else:
+                receipt = _window_result(control, 'computer_observe', {'view': args['view']}, None,
+                                         visit, bound_generation=generation)
+                # Never let helper metadata rewrite the scope of the grant.
+                keys = ('view', 'version', 'observedAt', 'imageWidth', 'imageHeight', 'coordinateSpace', 'pixelsFollow',
+                        'focus', 'windowFocused', 'appFrontmost', 'focusStatus')
+                receipt = {key: receipt[key] for key in keys if key in receipt}
+            result.update(receipt)
+        except Exception:
+            _discard_window_capture(control, generation)
+            if generation != before:
+                control.stop('first-view-failed', desktop_generation=generation)
+            raise
     return result
 
 

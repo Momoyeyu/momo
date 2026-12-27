@@ -456,7 +456,7 @@ def react(
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
-        binding_read = name == "computer_request" and "control" in args
+        binding_read = name == "computer_request" and ("control" in args or "view" in args)
         if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")
             latest_window_read = call["id"]
@@ -476,7 +476,7 @@ def react(
             computer_tools.retire_game_observations(messages)
         capture_edge = budget.capture_edge(call, live_tools)
         if capture_edge is None:
-            if name in {"computer_observe","screen_observe"}:
+            if name in {"computer_observe","screen_observe"} or binding_read:
                 native_control.retire_input(desktop=True)
             released = game_event
             failure = {"ok": False, "code": "COMPUTER_CONTEXT_CAPACITY",

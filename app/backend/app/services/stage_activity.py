@@ -197,7 +197,7 @@ def outcome(
         if (data.get("historical") or data.get("duplicate") or data.get("superseded")
                 or isinstance(task, dict) and task.get("historical")):
             return "unconfirmed"
-        captured = (name in {"screen_observe", "computer_observe"} or
+        captured = (name in {"screen_observe", "computer_observe", "computer_request"} or
                     name == "minecraft_action" and game_action == "observe")
         # Reading the task journal can return a completed task from another
         # visit. Only a newly accepted operation or a new capture can count.

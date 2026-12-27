@@ -218,7 +218,8 @@ def test_browser_plugin_can_request_its_window_without_desktop_plugin():
     with patch.object(tools, 'require_local', return_value='owner'), patch.object(activities, 'snapshot', return_value={'enabled':{'computer':False,'browser':True}}), patch.object(native_control.native_control, 'start', return_value={'approvalRequired':True}) as start:
         result=tools.execute('computer_request',{'windowId':123,'ownerPid':456,'permissions':['observe','interact']})
         assert __import__('json').loads(result)['approvalRequired']
-        start.assert_called_once_with(123,456,['observe','interact'],None,None,'browser')
+        start.assert_called_once_with(123,456,['observe','interact'],None,None,'browser',
+                                      expected_generation=native_control.native_control.generation)
 
 
 def test_active_tool_frame_refits_after_large_inventory_receipt(monkeypatch):
