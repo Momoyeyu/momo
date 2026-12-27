@@ -4,7 +4,7 @@ import { expect as check } from "@playwright/test";
 import { expect } from "expect-webdriverio";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +26,19 @@ if (!(executable && base && keyDirectory && reference && transcript))
   throw Error(
     "Set MOMO_E2E_APP and supply the gateway URL, key directory, WAV and transcript file",
   );
+async function spokenCorrection(file) {
+  if (!echoOrder || !file) return;
+  const info = await stat(file);
+  assert.ok(
+    info.isFile() && info.size <= 2_000_000 && info.size > 44,
+    "Use a short synthetic WAV",
+  );
+  const bytes = await readFile(file);
+  assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+  assert.equal(bytes.toString("ascii", 8, 12), "WAVE");
+  return bytes.toString("base64");
+}
+const correction = await spokenCorrection(process.env.MOMO_BARGE_IN_WAV);
 const url = new URL(base);
 assert.ok(
   url.protocol === "https:" ||
@@ -223,8 +236,7 @@ function monitor() {
     }
   };
 }
-async function play(engine, scene, action) {
-  console.log("Listening", engine, scene);
+async function prepareClip() {
   await page.execute(() => {
     document.addEventListener(
       "click",
@@ -235,6 +247,7 @@ async function play(engine, scene, action) {
     );
     window.voiceClip = {
       start: performance.now(),
+      startCount: window.echoProbe?.starts ?? 0,
       windows: 0,
       peakRms: 0,
       frames: 0,
@@ -242,12 +255,16 @@ async function play(engine, scene, action) {
       gapMs: 0,
     };
   });
+}
+async function play(engine, scene, action) {
+  console.log("Listening", engine, scene);
+  await prepareClip();
   await action();
   await page.waitUntil(
     () =>
       page.execute(() =>
         Boolean(
-          window.echoProbe?.starts ||
+          window.echoProbe?.starts > window.voiceClip.startCount ||
             (window.voiceClip.end && window.voiceClip.windows >= 5),
         ),
       ),
@@ -255,7 +272,9 @@ async function play(engine, scene, action) {
   );
   if (echoOrder) {
     assert.equal(
-      await page.execute(() => window.echoProbe.starts),
+      await page.execute(
+        () => window.echoProbe.starts - window.voiceClip.startCount,
+      ),
       0,
       "Playback interrupted itself",
     );
@@ -324,6 +343,52 @@ async function audition(engine, switchFrom) {
   await page.$(".settings-page").$('[data-intro="settings-back"]').click();
   await expect(page.$(".input-row input")).toBeDisplayed();
 }
+async function userLines() {
+  const { messages } = await (await api("/api/life/history")).json();
+  return messages.filter((m) => m.role === "user").map((m) => m.text);
+}
+
+async function checkInterrupt(engine, loopback, cancel) {
+  console.log(
+    "Checking",
+    engine,
+    cancel ? "close and reopen" : "spoken correction",
+  );
+  const input = page.$(".input-row input");
+  await input.waitForDisplayed();
+  await page.waitUntil(
+    async () =>
+      (await page.$$(".app-stage.tx-active, .page-wrap.is-leaving").length) ===
+      0,
+  );
+  await button("发送").waitForDisplayed({ timeout: 30000 });
+  const before = await userLines();
+  const text = cancel ? "继续说说看" : "再讲给我听听";
+  await input.setValue(text);
+  await expect(input).toHaveValue(text);
+  await loopback.interrupt(
+    engine,
+    async () => {
+      await prepareClip();
+      await button("发送").click();
+    },
+    cancel,
+  );
+  await button("发送").waitForDisplayed({ timeout: 30000 });
+  const count = before.length + (cancel ? 1 : 2);
+  await check
+    .poll(async () => (await userLines()).length, { timeout: 20000 })
+    .toBe(count);
+  const lines = (await userLines()).slice(before.length);
+  assert.equal(lines[0], text);
+  assert.equal(lines.length, cancel ? 1 : 2);
+  if (!cancel)
+    assert.ok(
+      lines[1].includes("不要点击"),
+      "Correction lost the negative instruction",
+    );
+}
+
 async function chat(engine, checkEcho) {
   await page.waitUntil(
     async () =>
@@ -346,7 +411,9 @@ async function chat(engine, checkEcho) {
         },
       );
     });
-  const original = checkEcho ? await checkEcho(engine, send) : await send();
+  const original = checkEcho
+    ? await checkEcho.pure(engine, send)
+    : await send();
   await button("记录").click();
   const messages = await page.$$(".bl-item.assistant");
   const last = messages.at(-1);
@@ -371,6 +438,10 @@ async function chat(engine, checkEcho) {
   );
   await button("返回对话").click();
   await verifyLease(engine, true);
+  if (correction) {
+    await checkInterrupt(engine, checkEcho, false);
+    await checkInterrupt(engine, checkEcho, true);
+  }
 }
 try {
   provider.listen(0, "127.0.0.1");
@@ -380,7 +451,7 @@ try {
   const startTime = mark();
   await start();
   await page.execute(monitor);
-  const checkEcho = await observeEcho(page, echoOrder);
+  const checkEcho = await observeEcho(page, echoOrder, correction);
   const titleMs = mark() - startTime;
   await verifyLease("gpt", true);
   console.log(JSON.stringify({ titleMs, readyMs: mark() - startTime }));

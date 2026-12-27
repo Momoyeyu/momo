@@ -92,6 +92,7 @@ export class S16leFramer {
   private readonly resampler: Resampler;
   private readonly frame: Float32Array;
   private used = 0;
+  private allEcho = true;
 
   constructor(
     srcRate: number,
@@ -103,19 +104,18 @@ export class S16leFramer {
     this.frame = new Float32Array(Math.max(1, Math.round(dstRate * frameMs / 1000)));
   }
 
-  push(input: Float32Array): Uint8Array[] {
+  push(input: Float32Array, echoOnly = false): Uint8Array[] {
     const samples = this.resampler.push(input);
     const frames: Uint8Array[] = [];
     let offset = 0;
     while (offset < samples.length) {
+      this.allEcho &&= echoOnly;
       const take = Math.min(this.frame.length - this.used, samples.length - offset);
       this.frame.set(samples.subarray(offset, offset + take), this.used);
       offset += take;
       this.used += take;
       if (this.used === this.frame.length) {
-        this.beforeEncode?.(this.frame);
-        frames.push(floatToS16le(this.frame));
-        this.used = 0;
+        frames.push(this.encode(this.frame));
       }
     }
     return frames;
@@ -123,10 +123,17 @@ export class S16leFramer {
 
   flush(): Uint8Array | null {
     if (!this.used) return null;
-    const tail = this.frame.subarray(0, this.used);
-    this.beforeEncode?.(tail);
+    return this.encode(this.frame.subarray(0, this.used));
+  }
+
+  private encode(frame: Float32Array) {
+    // Keep the acoustic path trained even while the digital path matches.
+    // A single mixed packet preserves the entire frame for subtraction.
+    this.beforeEncode?.(frame);
+    const pcm = this.allEcho ? new Uint8Array(frame.length * 2) : floatToS16le(frame);
+    this.allEcho = true;
     this.used = 0;
-    return floatToS16le(tail);
+    return pcm;
   }
 }
 

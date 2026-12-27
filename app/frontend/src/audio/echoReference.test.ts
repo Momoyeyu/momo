@@ -1,6 +1,7 @@
 import {afterEach, expect, it, vi} from "vitest";
 import {S16leFramer, s16leToFloat32} from "./pcm";
 import {EchoReference, observeOutput, playedVoice} from "./echoReference";
+import {DigitalLoopback} from "./digitalLoopback";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -276,6 +277,110 @@ it.each([160, -160, 81, -272])("reacquires the speaker when input timing jumps %
     echo.reduce(captured.subarray(i, i + 512));
   }
   expect(power(captured.subarray(start + 512))).toBeLessThan(.001);
+});
+
+// A live media stream can start partway through an utterance, then pad
+// a device packet with silence. Each end of the gap can fall inside a
+// different 32 ms recognition frame. No physical capture or stored voice.
+function withPaddedInput(first: number, gap: number, pause: number, talk = false) {
+  const rate = 48000, quantum = 768;
+  const lead = 21600, offset = 16832;
+  const play = sound(rate * 2, 413);
+  const input = new Float32Array(quantum * 60);
+  const player = sound(input.length, 905);
+  for (let i = 0; i < input.length; i++) {
+    if (i >= first && (i < gap || i >= gap + pause))
+      input[i] = .58 * play[offset + i - (i >= gap ? pause : 0)];
+    player[i] *= talk && i >= gap - 240 && i < gap + pause + 1440 ? .12 : 0;
+    input[i] += player[i];
+  }
+  const echo = new EchoReference();
+  echo.start(rate);
+  const mic = new S16leFramer(rate, 16000, 32, frame => echo.reduce(frame));
+  const clean = new S16leFramer(rate);
+  let sent = 0, leak = 0, target = 0, retained = 0;
+  for (let i = 0; i < input.length; i += quantum) {
+    const end = lead + i + quantum;
+    echo.append(play.subarray(sent, end), rate, undefined, sent);
+    sent = end;
+    const [expected] = clean.push(player.subarray(i, i + quantum));
+    const block = input.subarray(i, i + quantum);
+    const [packet] = mic.push(block, echo.isLoopback(block));
+    if (!expected) continue;
+    const near = s16leToFloat32(expected), actual = s16leToFloat32(packet);
+    if (!talk) leak += power(actual);
+    target += power(near);
+    retained += actual.reduce((sum, sample, j) => sum + sample * near[j], 0);
+  }
+  echo.stop();
+  return {leak, retained: target ? retained / target : 0};
+}
+
+it.each([
+  [1440, 16800, 480], [960, 25920, 480], [960, 9120, 480],
+  [960, 1440, 480], [1440, 6720, 480], [960, 5520, 336],
+  [960, 7200, 480], [960, 7200, 2016], [960, 6144, 1536],
+])("removes a padded copy from %i across a gap at %i of length %i", (first, gap, pause) => {
+  expect(withPaddedInput(first, gap, pause).leak).toBeLessThan(.00001);
+});
+
+it("does not gate a quiet player at the exact instant the media stream shifts", () => {
+  expect(withPaddedInput(960, 25920, 480, true).retained).toBeGreaterThan(.8);
+});
+
+it("falls back on ambiguous copies and restarts the search on the next packet", () => {
+  const loop = new DigitalLoopback(21600);
+  const steady = new Float32Array(21600).fill(.1);
+  loop.append(steady);
+  const almost = steady.slice(0, 768);
+  almost[766] -= .0001;
+  expect(loop.matches(almost)).toBe(false);
+  const voice = sound(768, 57);
+  loop.append(voice);
+  expect(loop.matches(voice)).toBe(true);
+  loop.append(voice);
+  const bad = voice.slice();
+  bad[330] = NaN;
+  expect(loop.matches(bad)).toBe(false);
+  loop.clear();
+  expect(loop.matches(voice)).toBe(false);
+});
+
+it.each([44100, 48000, 96000])("checks both sides of a padded copy before filtering at %i Hz", rate => {
+  const echo = new EchoReference();
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const a = {} as MessagePort, b = {} as MessagePort;
+  const play = sound(Math.round(rate * .52), rate);
+  const size = Math.round(rate * .016);
+  const mix = new Float32Array(size);
+  const cut = Math.round(rate * .003);
+  const segment = play.slice(play.length - size, play.length - size + cut * 2).map(x => x * .58);
+  mix.set(segment.subarray(0, cut));
+  mix.set(segment.subarray(cut), size - cut);
+  echo.start(rate);
+  try {
+    echo.append(play, rate, a);
+    expect(echo.isLoopback(mix)).toBe(true);
+    const copy = mix.slice();
+    // A changed last sample or a quiet sound in the gap invalidates the entire packet.
+    for (const index of [0, cut + 12, size - 1]) {
+      const voice = mix.slice();
+      voice[index] += .00003;
+      expect(echo.isLoopback(voice)).toBe(false);
+    }
+    expect(mix).toEqual(copy);
+    now.mockReturnValue(451);
+    expect(echo.isLoopback(mix)).toBe(false);
+    echo.append(play, rate, a);
+    echo.append(sound(size, 1), rate, b);
+    expect(echo.isLoopback(mix)).toBe(false);
+    echo.append(play, rate, a);
+    echo.append(sound(size, 2), rate / 2, a);
+    expect(echo.isLoopback(mix)).toBe(false);
+  } finally {
+    echo.stop();
+  }
+  expect(echo.isLoopback(mix)).toBe(false);
 });
 
 it.each([8, 20, 548, 700, 1123])("locks onto a quiet leading consonant at hardware offset %i", shift => {
