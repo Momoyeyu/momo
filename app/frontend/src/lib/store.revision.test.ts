@@ -257,3 +257,105 @@ it("only commits a built-in ID and ignores untrusted IDs in settings receipts", 
   turn.close();
   expect(store.getAvatarId()).toBe("momo-k2");
 });
+
+it("persists microphone off without waiting for autosave or local storage", async () => {
+  const { store } = await editor(snapshot(8, { microphoneEnabled: true }));
+  vi.stubGlobal("localStorage", { setItem() { throw new Error("Storage unavailable"); } });
+  vi.mocked(patchState).mockResolvedValueOnce(9);
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(8, { general: { microphoneEnabled: false } });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(patchState).toHaveBeenCalledTimes(1);
+});
+
+it("closes the microphone during a turn without publishing unrelated drafts", async () => {
+  const { store, storage } = await editor(snapshot(3, { microphoneEnabled: true }));
+  const turn = await store.beginChatSettings();
+  store.updateGeneral({ textSpeed: 91 });
+  vi.mocked(patchState).mockResolvedValueOnce(4);
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(3, { general: { microphoneEnabled: false } });
+  expect(JSON.parse(storage.get("momo-general.pending.v1")!)).toEqual({ textSpeed: 91 });
+  vi.mocked(patchState).mockResolvedValueOnce(5);
+  turn.close();
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenNthCalledWith(2, 4, { general: { textSpeed: 91 } });
+});
+
+it("keeps a newer mic choice and a model edit when an off receipt arrives late", async () => {
+  const { store, storage } = await editor(snapshot(1, { microphoneEnabled: true }));
+  const turn = await store.beginChatSettings();
+  let acknowledge!: (revision: number) => void;
+  vi.mocked(patchState).mockReturnValueOnce(new Promise(resolve => { acknowledge = resolve; }));
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(patchState).toHaveBeenCalledTimes(1);
+  store.updateGeneral({ microphoneEnabled: true });
+  await turn.apply({ t: "settings_changed", patch: { general: { musicMuted: true } } });
+  vi.mocked(fetchState).mockResolvedValue(snapshot(3, { microphoneEnabled: false, musicMuted: true }));
+  acknowledge(2);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(storage.get("momo-general.pending.v1")!)).toEqual({ microphoneEnabled: true });
+  expect(store.getSettings().general).toMatchObject({ microphoneEnabled: true, musicMuted: true });
+  vi.mocked(patchState).mockResolvedValueOnce(4);
+  turn.close();
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenNthCalledWith(2, 3, { general: { microphoneEnabled: true } });
+});
+
+it("leaves a replacement profile alone when the microphone is stopped during restore", async () => {
+  const { store } = await editor(snapshot(2, { microphoneEnabled: true }));
+  await store.pausePersistence();
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(patchState).not.toHaveBeenCalled();
+});
+
+it("rechecks the switch after a conflict before sending another microphone patch", async () => {
+  const { store } = await editor(snapshot(10, { microphoneEnabled: true }));
+  const turn = await store.beginChatSettings();
+  vi.mocked(patchState).mockResolvedValueOnce("conflict");
+  let refresh!: (value: StateSnapshot) => void;
+  vi.mocked(fetchState).mockReturnValueOnce(new Promise(resolve => { refresh = resolve; }));
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  store.updateGeneral({ microphoneEnabled: true });
+  refresh(snapshot(11, { microphoneEnabled: true, voiceVolume: 32 }));
+  await vi.advanceTimersByTimeAsync(0);
+  turn.close();
+  await store.flushPendingState();
+  expect(store.getSettings().general).toMatchObject({ microphoneEnabled: true, voiceVolume: 32 });
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(10, { general: { microphoneEnabled: false } });
+});
+
+it("an older turn read cannot re-enable a microphone after the save receipt", async () => {
+  const { store } = await editor(snapshot(4, { microphoneEnabled: true }));
+  const turn = await store.beginChatSettings();
+  let release!: (value: StateSnapshot) => void;
+  vi.mocked(fetchState).mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+  const reading = turn.reconcile();
+  vi.mocked(patchState).mockResolvedValueOnce(5);
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  release(snapshot(4, { microphoneEnabled: true }));
+  await reading;
+  turn.close();
+  await store.flushPendingState();
+  expect(store.getSettings().general.microphoneEnabled).toBe(false);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(4, { general: { microphoneEnabled: false } });
+});
+
+it("recovers a lost microphone receipt without repeating the write", async () => {
+  const { store, storage } = await editor(snapshot(4, { microphoneEnabled: true }));
+  vi.mocked(patchState).mockResolvedValueOnce(null);
+  store.updateGeneral({ microphoneEnabled: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(storage.get("momo-general.pending.v1")!)).toEqual({ microphoneEnabled: false });
+  vi.mocked(fetchState).mockResolvedValueOnce(snapshot(5, { microphoneEnabled: false, voiceVolume: 42 }));
+  await store.flushPendingState();
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(4, { general: { microphoneEnabled: false } });
+  expect(store.getSettings().general).toMatchObject({ microphoneEnabled: false, voiceVolume: 42 });
+  expect(storage.get("momo-general.pending.v1")).toBe("{}");
+});

@@ -109,9 +109,9 @@ function accept(snapshot: StateSnapshot) {
 
 async function refresh(signal?: AbortSignal): Promise<boolean> {
   const snapshot = await fetchState(signal ?? AbortSignal.timeout(5000));
-  // A superseded guide read can finish after another window saved a model.
+  // A guide read or turn reconciliation can finish after a newer edit.
   if (signal?.aborted) return false;
-  if (signal && revision !== null && snapshot?.revision != null && snapshot.revision < revision) return false;
+  if (revision !== null && snapshot?.revision != null && snapshot.revision < revision) return false;
   if (!snapshot || (revision !== null && snapshot.revision === null)) {
     needsRefresh = true;
     return false;
@@ -162,6 +162,38 @@ async function saveSnapshot(): Promise<boolean> {
     return true;
   }
   return false;
+}
+
+// The player can quit before autosave or the current turn finishes. Persist
+// this one field now, even if the WebView cannot journal the choice locally.
+// Leave all drafts and whole-document writes on the normal save path.
+async function saveMicOff(saved: boolean): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (needsRefresh && !await refresh()) break;
+    if (revision === null || persistencePaused || pending.microphoneEnabled !== false) break;
+    const result = await patchState(revision, { general: { microphoneEnabled: false } });
+    if (result === "conflict") {
+      needsRefresh = true;
+      continue;
+    }
+    if (result === null) {
+      needsRefresh = true;
+      break;
+    }
+    if (result < revision) continue;
+    revision = result;
+    const { settings } = committed;
+    committed = {
+      ...committed,
+      settings: { ...settings, general: { ...settings.general, microphoneEnabled: false } },
+    };
+    if (pending.microphoneEnabled === false) {
+      delete pending.microphoneEnabled;
+      cache(GENERAL_PENDING_KEY, pending);
+    }
+    break;
+  }
+  return saved;
 }
 
 function held() {
@@ -357,6 +389,8 @@ export function update(patch: Partial<PersistedState>): void {
 export function updateGeneral(patch: Partial<GeneralConfig>): void {
   const { settings } = state;
   update({ settings: { ...settings, general: { ...settings.general, ...patch } } });
+  if (patch.microphoneEnabled !== false || !settings.general.microphoneEnabled) return;
+  if (revision !== null && !persistencePaused) saveInFlight = saveInFlight.then(saveMicOff);
 }
 
 export function subscribe(fn: () => void): () => void {
