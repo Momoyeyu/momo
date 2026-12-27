@@ -98,7 +98,7 @@ def test_failed_or_legacy_discovery_never_falls_back_to_the_inventory(front, fie
     assert 'PRIVATE' not in str(receipt)
 
 
-@pytest.mark.parametrize('plugin,browser,granted',product(['computer','browser'], [True,False], [True,False]))
+@pytest.mark.parametrize('plugin,browser,granted', list(product(['computer','browser'], [True,False], [True,False])))
 def test_browser_scope_is_still_independent(front, plugin, browser, granted):
     front.permissions.consent(granted, 'browser')
     if browser:
