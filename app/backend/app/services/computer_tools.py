@@ -12,7 +12,7 @@ from ..core.plugin_host import HostError
 from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
-NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
+NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', *window_input.PLAYER_REVIEWS, 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
@@ -814,6 +814,9 @@ def execute(name,args):
                         'Observation mapping unavailable':'STALE_OBSERVATION',
                         'Invalid observation request':'INVALID_OBSERVATION',
                         'Invalid observation coordinate':'INVALID_COORDINATE'}.get(str(error),code)
+            if name == 'computer_action' and code in window_input.PLAYER_REVIEWS:
+                return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
+                                   'notice': window_input.review_notice(code)})
             if code in ('USER_TAKEOVER', 'FOCUS_CHANGED') or str(error) == 'Desktop returned to player':
                 return json.dumps({'ok': False, 'code': code if code == 'FOCUS_CHANGED' else 'USER_TAKEOVER',
                                    'error': 'Desktop input stopped. The player took over or focus changed. '
