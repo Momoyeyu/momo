@@ -456,7 +456,8 @@ def declarations(source='meeting'):
         add('computer_release','Release the current application window binding when the task is done or before switching windows.')
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
-                                     text_only=native_control.text_only, point=native_control.can_point)
+                                     text_only=native_control.text_only, point=native_control.can_point,
+                                     guide=native_control.can_guide)
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
     if not minecraft.binding and not companion_only and not native_control.text_only and can_observe:
         reaction = ' If a relevant change is seen while working, mention it when helpful.' if computer.proactive and computer.reactions else ''
@@ -498,7 +499,8 @@ def _window_result(control, name, args, game, visit):
     elif game:
         command = game_window.pulse(args)
     else:
-        command, after = window_input.parse(args, views=control.window_views, controls=control.can_control, point=control.can_point)
+        command, after = window_input.parse(args, views=control.window_views, controls=control.can_control,
+                                            point=control.can_point, guide=control.can_guide)
         if control.text_only and (after or not control.can_control):
             raise vision.VisionError('vision.disabled')
 
@@ -508,7 +510,7 @@ def _window_result(control, name, args, game, visit):
         if name == 'computer_action':
             result = control.execute(command, version, expected_generation=generation)
             if after is None:
-                if not game and command['action'] not in window_input.NAMED_FIELDS:
+                if not game and command['action'] not in window_input.CONTROL_RECEIPTS:
                     return window_input.dispatch_receipt(result)
                 return result
             window_input.dispatch_receipt(result)

@@ -103,7 +103,7 @@ func tileDigest(_ bytes: UnsafePointer<UInt8>, stride: Int, bpp: Int, pixels: CG
 }
 
 func pointerStillMatches(_ image: CGImage, proof: [String: Any],
-                         local: CGPoint, bounds: CGRect) -> Bool {
+                         local: CGPoint, bounds: CGRect, size: CGSize = .zero) -> Bool {
     let w = image.width, h = image.height, stride = image.bytesPerRow, bpp = image.bitsPerPixel / 8
     guard w > 0, h > 0, w <= 16384, h <= 16384, w*h <= 20_000_000,
           proof["w"] as? Int == w, proof["h"] as? Int == h,
@@ -111,32 +111,43 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
           (1...8).contains(bpp), bpp * 8 == image.bitsPerPixel, stride >= w*bpp,
           bounds.width.isFinite, bounds.height.isFinite, bounds.width >= 2, bounds.height >= 2,
           local.x >= 0, local.y >= 0, local.x < bounds.width, local.y < bounds.height,
+          size == .zero || (size.width > 0 && size.height > 0 &&
+                            local.x + size.width <= bounds.width && local.y + size.height <= bounds.height),
           let data = image.dataProvider?.data, CFDataGetLength(data) >= stride*h,
           let bytes = CFDataGetBytePtr(data) else { return false }
-    let indexX = min(w-1, Int(local.x / bounds.width * CGFloat(w))) / tileEdge
-    let indexY = min(h-1, Int(local.y / bounds.height * CGFloat(h))) / tileEdge
-    let i = indexY * ((w + tileEdge - 1) / tileEdge) + indexX
-    let x = indexX * tileEdge, y = indexY * tileEdge
-    let full = CGRect(x: 0, y: 0, width: w, height: h)
-    var pixels = CGRect(x: x, y: y, width: tileEdge, height: tileEdge).intersection(full)
-    let expected: String
-    if let partial = proof["partial"] as? [String: String] {
+    // A pixel guide can span several tiles. Validate all of them from one
+    // fresh image; the right and bottom edges are exclusive.
+    let first = CGPoint(x: local.x / bounds.width * CGFloat(w), y: local.y / bounds.height * CGFloat(h))
+    let end = CGPoint(x: (local.x + size.width) / bounds.width * CGFloat(w),
+                      y: (local.y + size.height) / bounds.height * CGFloat(h))
+    let x0 = min(w-1, Int(first.x)) / tileEdge, y0 = min(h-1, Int(first.y)) / tileEdge
+    let x1 = max(x0, (Int(ceil(end.x))-1) / tileEdge)
+    let y1 = max(y0, (Int(ceil(end.y))-1) / tileEdge)
+    let partial = proof["partial"] as? [String: String]
+    let tiles = proof["tiles"] as? [String]
+    var coverage = CGRect(x: 0, y: 0, width: w, height: h)
+    if partial != nil {
         guard let rect = proof["crop"] as? [String: Int],
               let l = rect["x"], let t = rect["y"], let width = rect["width"], let height = rect["height"],
-              l >= 0, t >= 0, width > 0, height > 0, width <= w-l, height <= h-t,
-              let digest = partial[String(i)] else { return false }
-        let crop = CGRect(x: l, y: t, width: width, height: height)
-        guard crop.contains(CGPoint(x: local.x / bounds.width * CGFloat(w),
-                                   y: local.y / bounds.height * CGFloat(h))) else { return false }
-        pixels = pixels.intersection(crop)
-        expected = digest
-    } else {
-        guard let tiles = proof["tiles"] as? [String], i < tiles.count else { return false }
-        expected = tiles[i]
+              l >= 0, t >= 0, width > 0, height > 0, width <= w-l, height <= h-t else { return false }
+        coverage = CGRect(x: l, y: t, width: width, height: height)
+        guard coverage.contains(first), end.x <= coverage.maxX, end.y <= coverage.maxY else { return false }
     }
-    guard !pixels.isEmpty else { return false }
     return withExtendedLifetime(data) {
-        tileDigest(bytes, stride: stride, bpp: bpp, pixels: pixels) == expected
+        for row in y0...y1 {
+            for col in x0...x1 {
+                let i = row * ((w + tileEdge - 1) / tileEdge) + col
+                let pixels = CGRect(x: col * tileEdge, y: row * tileEdge, width: tileEdge, height: tileEdge)
+                    .intersection(coverage)
+                let expected: String
+                if let partial, let value = partial[String(i)] { expected = value }
+                else if partial == nil, let tiles, i < tiles.count { expected = tiles[i] }
+                else { return false }
+                guard !pixels.isEmpty,
+                      tileDigest(bytes, stride: stride, bpp: bpp, pixels: pixels) == expected else { return false }
+            }
+        }
+        return true
     }
 }
 
@@ -719,7 +730,7 @@ if action=="targets" {
           "screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted() && CGPreflightPostEventAccess()])
   exit(0)
  }
- output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
+ output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"guideProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
 }
 // Read the composited display, with the same occlusion/layering the player sees.
 // Input authorization remains exclusively in the window-bound path below.
@@ -1090,8 +1101,8 @@ func checkKeyboard() {
  checkInput(in:window)
 }
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
-func checkVisible(_ point:CGPoint) {
- check()
+func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil) {
+ if approved == nil { check() }
  // HID routing supplies the window-server annotations Chromium requires.
  // Actual AX hit testing ignores click-through remote-control/Dock overlays;
  // their fullscreen rectangles alone do not tell us who receives the click.
@@ -1100,10 +1111,43 @@ func checkVisible(_ point:CGPoint) {
  var hitPid:pid_t=0;var focused:CFTypeRef?;var hitWindow:CFTypeRef?
  guard AXUIElementGetPid(hit,&hitPid) == .success,hitPid==pid_t(pid),
        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid_t(pid)),kAXFocusedWindowAttribute as CFString,&focused) == .success,let focused else {fail("TARGET_WINDOW_NOT_FOCUSED")}
+ if let approved, !CFEqual(focused, approved) { fail("TARGET_WINDOW_NOT_FOCUSED") }
  if CFEqual(hit,focused) {return}
  guard AXUIElementCopyAttributeValue(hit,kAXWindowAttribute as CFString,&hitWindow) == .success,let hitWindow,CFEqual(hitWindow,focused) else {fail("TARGET_WINDOW_NOT_FOCUSED")}
 }
-func sendPointer(_ p: CGPoint, image: CGImage) -> Never {
+func showPixelGuide(_ image: CGImage) -> Never {
+    guard let guide = PixelGuide(input, window: initial),
+          let proof = input["pointerProof"] as? [String: Any],
+          pointerStillMatches(image, proof: proof, local: guide.local.origin,
+                              bounds: initial, size: guide.local.size) else { fail("STALE_OBSERVATION") }
+    check()
+    guard let row = selectedWindow(id, pid), let window = focusedWindow(row, initial).0,
+          let geometry = input["expectedGeometry"] as? String else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+    // Only the owning window must be accessible. An image, canvas or other
+    // custom-drawn element need not implement an AX button or have a label.
+    for point in guide.visibilityPoints { checkVisible(point, in: window) }
+    checkInput()
+    let shown = MainActor.assumeIsolated {
+        indicateControl(initial, guide: guide, stillCurrent: {
+            guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
+                  AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
+                  let row = selectedWindow(id, pid), rect(row) == initial, liveGeometry(initial) == geometry,
+                  let focused = focusedWindow(row, initial).0, CFEqual(focused, window),
+                  let now = request.desktopProof(initial), now.failure(inputProof, keyboard: false) == nil
+            else { return false }
+            return now.activity.permits(InputSample.current()) && inputLease.open()
+        })
+    }
+    guard shown else { fail("STALE_OBSERVATION") }
+    output(["indicated":true, "executed":false])
+    exit(0)
+}
+
+func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
+    // Showing a guide never even creates an input event source.
+    if action == "guide" { showPixelGuide(image) }
+    guard action == "click" || action == "scroll" else { fail("ACTION_DENIED") }
     let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
     guard let proof = input["pointerProof"] as? [String: Any],
           pointerStillMatches(image, proof: proof, local: local, bounds: initial) else {
@@ -1135,7 +1179,7 @@ func sendPointer(_ p: CGPoint, image: CGImage) -> Never {
     exit(0)
 }
 
-if action=="click" || action=="scroll" {
+if action=="click" || action=="scroll" || action=="guide" {
  let p=point()
  check()
  if #available(macOS 14.2, *), let bundle=input["bundleId"] as? String {
@@ -1143,7 +1187,7 @@ if action=="click" || action=="scroll" {
    do {
     let source=try await WindowCapture.open(id:id,pid:pid_t(pid),bundle:bundle,bounds:initial)
     checkInput()
-    sendPointer(p,image:try await source.image())
+    performPixelAction(p,image:try await source.image())
    } catch {fail("CAPTURE_FAILED")}
   }
   dispatchMain()
@@ -1158,7 +1202,7 @@ if action=="click" || action=="scroll" {
  do {try FileManager.default.removeItem(at:path)} catch {fail("CAPTURE_FAILED")}
  guard capture.terminationStatus==0,let png,let source=CGImageSourceCreateWithData(png as CFData,nil),
        let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {fail("CAPTURE_FAILED")}
- sendPointer(p,image:image)
+ performPixelAction(p,image:image)
 }
 else if action=="type" {
  guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}

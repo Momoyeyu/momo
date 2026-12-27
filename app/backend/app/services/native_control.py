@@ -140,6 +140,7 @@ class NativeControl:
         self.can_locate=False
         self.can_control=False
         self.can_point=False
+        self.can_guide=False
         self.text_only=False
         self.purpose=None
         self.game_tickets={}
@@ -412,6 +413,8 @@ class NativeControl:
                                 and type(started.get("controlProtocol")) is int and started["controlProtocol"] == 1)
             self.can_point = (self.can_control and type(started.get('pointProtocol')) is int
                               and started['pointProtocol'] == 1)
+            self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
+                              and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
             self.epoch=runtime.epoch
@@ -515,9 +518,21 @@ class NativeControl:
                 or not 0<=x<projection['imageWidth'] or not 0<=y<projection['imageHeight']):
             raise ValueError('Invalid observation coordinate')
         left,top,width,height=_source_rect(projection)
-        return {**command,
-                'x':(left+x*width/projection['imageWidth'])*projection['bounds']['width']/projection['sourceWidth'],
-                'y':(top+y*height/projection['imageHeight'])*projection['bounds']['height']/projection['sourceHeight']}
+        iw, ih = projection['imageWidth'], projection['imageHeight']
+        sx = projection['bounds']['width'] / projection['sourceWidth']
+        sy = projection['bounds']['height'] / projection['sourceHeight']
+        mapped = {**command, 'x': (left + x*width/iw)*sx, 'y': (top + y*height/ih)*sy}
+        if command['action'] == 'guide' and command['shape'] == 'box':
+            # The whole selection must lie in the published crop, even for a
+            # full-window baseline that produced only a small changed area.
+            w, h = command['width'], command['height']
+            if x+w > iw or y+h > ih:
+                raise ValueError('Invalid observation coordinate')
+            w, h = w*width/iw*sx, h*height/ih*sy
+            if not (4 <= w <= 320 and 4 <= h <= 320 and w*h <= 49152):
+                raise ValueError('Invalid observation coordinate')
+            mapped.update(width=w, height=h)
+        return mapped
 
     def execute(self,command,version=None,*,expected_generation=None,for_projection=False):
         with self.operation:
@@ -565,8 +580,10 @@ class NativeControl:
                 if not game:
                     if command['action'] == 'point' and not self.can_point:
                         raise ValueError('Invalid observation request')
+                    if command['action'] == 'guide' and (not self.can_guide or self.baseline is not self.observation):
+                        raise ValueError('Observation mapping unavailable')
                     window_input.check_reference(command, self.observation, self.can_control)
-                if command['action'] in ('click','scroll'):command=self._map_coordinates(command,version)
+                if command['action'] in ('click','scroll','guide'):command=self._map_coordinates(command,version)
             elif view in ('locate', 'control'):
                 supported = self.can_locate if view == 'locate' else self.can_control and 'interact' in self.grant['capabilities']
                 if not supported or not for_projection:
@@ -593,7 +610,7 @@ class NativeControl:
                 if not reading:
                     self.last_input = None
                     if (self.desktop_run and (command['action'] in window_input.FIELDS
-                                              or command['action'] in window_input.NAMED_FIELDS)):
+                                              or command['action'] in window_input.CONTROL_RECEIPTS)):
                         lease = runtime.active_meeting_id()
                         if lease:
                             self.last_input = window_input.LastInput(
@@ -634,7 +651,7 @@ class NativeControl:
             if not reading:
                 if game:
                     return {'executed':True,'verified':False,'notice':'Observe again to check the effect in game.'}
-                if command['action'] in window_input.NAMED_FIELDS:
+                if command['action'] in window_input.CONTROL_RECEIPTS:
                     result = window_input.control_receipt(command, result)
                     if self.last_input:
                         self.last_input.acknowledge(result)
@@ -717,7 +734,7 @@ class NativeControl:
             self.target=self.grant=None
             self.session_id=None
             self.observation=self.projection=self.baseline=None
-            self.window_views=self.can_locate=self.can_control=self.can_point=self.text_only=False
+            self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True
         try:
             if host and had_binding:host.request('native.stop')

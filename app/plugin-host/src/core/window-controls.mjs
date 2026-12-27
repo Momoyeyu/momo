@@ -6,8 +6,26 @@ const fields = {
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
 
-export function desktopCommand(command, reference, canPoint) {
+// The helper never accepts freehand paths, text, colour, timing or a screen
+// position. The host sees logical points relative to the approved window.
+function guideCommand(command) {
+  const {shape, x, y, width, height} = command;
+  const box = shape === 'box';
+  const keys = box ? ['action','shape','x','y','width','height'] : ['action','shape','x','y'];
+  if (!['circle','arrow','box'].includes(shape) || Object.keys(command).length !== keys.length ||
+      !keys.every(k => Object.hasOwn(command, k))) throw Error('ACTION_DENIED');
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
+      (box && (![width,height].every(n => Number.isFinite(n) && n >= 4 && n <= 320) ||
+               width * height > 49152))) throw Error('INVALID_COORDINATE');
+  return command;
+}
+
+export function desktopCommand(command, reference, canPoint, canGuide) {
   const action = command?.action;
+  if (action === 'guide') {
+    if (!canGuide || reference) throw Error('ACTION_DENIED');
+    return guideCommand(command);
+  }
   if (typeof action !== 'string' || !Object.hasOwn(fields, action) ||
       Object.keys(command).some(key => key !== 'action' && !fields[action].includes(key)) ||
       fields[action].some(key => !Object.hasOwn(command, key))) throw Error('ACTION_DENIED');
@@ -41,7 +59,7 @@ export function controlEvidence(result, query) {
 }
 
 export function controlReceipt(command, result) {
-  if (command.action === 'point') {
+  if (command.action === 'point' || command.action === 'guide') {
     if (result.indicated !== true || result.executed !== false) throw Error('NATIVE_HELPER_FAILED');
     return {indicated: true, executed: false, verified: false};
   }
