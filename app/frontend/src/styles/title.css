@@ -156,7 +156,11 @@
   .title-menu {left:8.7cqw; width:35cqw}
   .title-menu:has([data-intro=quit]) {top:44cqh; gap:7px}
   .title-menu .menu-item {gap:8px; padding-right:11px}
-  .title-boot-error {left:8.7cqw; bottom:2cqh; margin:0; padding-block:4px}
+  .title-boot-error {left:8.7cqw; bottom:2cqh; line-height:1.3; padding-block:3px}
+}
+@container (max-height:300px) {
+  /* Reserve both lines of an ownership error, including the Quit focus ring. */
+  .title-menu:has([data-intro=quit]) {top:41.5cqh}
 }
 @media (prefers-reduced-motion: no-preference) {
   .title-logo {animation:brand-in .53s var(--print-ease) backwards}
