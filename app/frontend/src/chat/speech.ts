@@ -20,6 +20,7 @@ interface Utterance {
   intent: SpeechIntent;
   controller: AbortController;
   chunks: Uint8Array[];
+  leadIn?: {timer: ReturnType<typeof setTimeout>; bytesLeft: number};
   waitMs: number;
   started: boolean;
   received: boolean;
@@ -28,6 +29,10 @@ interface Utterance {
 
 export {AUDIO_GRACE_MS};
 const PREFETCH_LINES = 2;
+// Measured 640 ms speech bursts followed by up to 56 ms of starvation.
+// Allow a short reserve only if the provider is still generating.
+const STARTUP_AUDIO_MS = 720;
+const MAX_LEAD_IN_MS = 72;
 
 /** Changing the inactive engine's saved URL must not interrupt this voice. */
 export function sameVoice(a: ReturnType<typeof getSettings>["tts"], b: ReturnType<typeof getSettings>["tts"]) {
@@ -112,7 +117,7 @@ export class SpeechQueue {
           item.received = true;
           item.capture?.append(pcm);
           item.chunks.push(pcm);
-          if (this.items.get(this.current) === item) this.flush();
+          if (this.items.get(this.current) === item) this.deliver(item, pcm.byteLength, first);
           if (first) {
             observeFirstAudio(voice, item.text, performance.now() - started);
             this.prefetch();
@@ -121,6 +126,7 @@ export class SpeechQueue {
       });
     } catch (reason) {
       item.capture = undefined;
+      item.chunks.length = 0;
       if (!signal.aborted && !this.reported) {
         this.reported = true;
         this.error(reason);
@@ -128,13 +134,41 @@ export class SpeechQueue {
     } finally {
       item.done = true;
       if (!signal.aborted && !item.received) this.prefetch();
-      if (!signal.aborted && this.items.get(this.current) === item) this.changed();
+      if (!signal.aborted && this.items.get(this.current) === item) {
+        this.releaseLeadIn(item);
+        this.changed();
+      }
     }
+  }
+
+  private deliver(item: Utterance, bytes: number, first: boolean) {
+    if (this.paused) return;
+    // Only a live first packet starts a deadline. A prefetched sentence
+    // already waited for its turn. Replays never pass through this queue.
+    if (first && item.rate) {
+      const targetBytes = 2 * item.rate * STARTUP_AUDIO_MS / 1000;
+      if (bytes < targetBytes) {
+        const timer = setTimeout(() => this.releaseLeadIn(item), MAX_LEAD_IN_MS);
+        item.leadIn = {timer, bytesLeft: targetBytes};
+      }
+    }
+    if (item.leadIn) {
+      item.leadIn.bytesLeft -= bytes;
+      if (item.leadIn.bytesLeft > 0) return;
+      this.releaseLeadIn(item);
+    } else this.flush();
+  }
+
+  private releaseLeadIn(item: Utterance) {
+    if (!item.leadIn) return;
+    clearTimeout(item.leadIn.timer);
+    item.leadIn = undefined;
+    if (this.items.get(this.current) === item) this.flush();
   }
 
   private flush() {
     const item = this.items.get(this.current);
-    if (!item?.chunks.length || this.paused) return;
+    if (!item?.chunks.length || this.paused || item.leadIn) return;
     // A future stream's sample rate must not reset the current audio device.
     if (item.rate !== undefined && item.rate !== item.appliedRate) {
       this.output.sampleRate(item.rate);
@@ -181,6 +215,7 @@ export class SpeechQueue {
     const item = this.items.get(index);
     if (!item) return;
     this.items.delete(index);
+    clearTimeout(item.leadIn?.timer);
     item.chunks.length = 0;
     if (!item.done) item.controller.abort();
   }

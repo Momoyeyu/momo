@@ -28,13 +28,111 @@ function holdNextStream() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   output.playing = false;
   forgetVoiceTiming();
   fixture.engine = "gpt-sovits";
   vi.resetAllMocks();
 });
 
+it("keeps a short live burst ahead of a late packet without delaying the whole sentence", async () => {
+  vi.useFakeTimers();
+  const finish = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "First");
+  const cb = speech.mock.calls[0][1];
+  cb.onSampleRate?.(32000);
+  const arrivals: number[] = [];
+  output.push.mockImplementation(() => arrivals.push(Date.now()));
+  const origin = Date.now();
+  // A 640 ms acoustic burst arrives in two transport packets. Its successor
+  // is 56 ms late. The two packets must share one startup deadline.
+  cb.onChunk(new Uint8Array(4082));
+  await vi.advanceTimersByTimeAsync(3);
+  cb.onChunk(new Uint8Array(36878));
+  expect(queue.state(5000)).toBe("playing");
+  await vi.advanceTimersByTimeAsync(693);
+  cb.onChunk(new Uint8Array(64000));
+  expect(arrivals).toHaveLength(3);
+  expect(arrivals[0] - origin).toBeLessThanOrEqual(80);
+  expect(arrivals[1]).toBe(arrivals[0]);
+  expect(arrivals[2] - arrivals[0]).toBeLessThan(640);
+  finish();
+  await Promise.resolve();
+  expect(output.push).toHaveBeenCalledTimes(3);
+});
+
+it("releases the lead-in immediately on sufficient audio or end of stream", async () => {
+  vi.useFakeTimers();
+  const first = holdNextStream();
+  const next = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Long");
+  queue.enqueue(1, "Short");
+  const live = speech.mock.calls[0][1];
+  live.onSampleRate?.(22050);
+  live.onChunk(new Uint8Array(4410));
+  expect(output.push).not.toHaveBeenCalled();
+  live.onChunk(new Uint8Array(39690));
+  expect(output.push).toHaveBeenCalledTimes(2);
+  first();
+  await Promise.resolve();
+  queue.advance(1);
+  const short = speech.mock.calls[1][1];
+  short.onSampleRate?.(24000);
+  short.onChunk(new Uint8Array(4800));
+  expect(output.push).toHaveBeenCalledTimes(2);
+  next();
+  await Promise.resolve();
+  expect(output.push).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("drops a cancelled lead-in and never leaks paused audio from a timer", async () => {
+  vi.useFakeTimers();
+  const done = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Old");
+  const old = speech.mock.calls[0][1];
+  old.onSampleRate?.(32000);
+  old.onChunk(new Uint8Array(4096));
+  expect(output.push).not.toHaveBeenCalled();
+  queue.clear();
+  done();
+  expect(vi.getTimerCount()).toBe(0);
+  const end = holdNextStream();
+  queue.enqueue(0, "New");
+  const live = speech.mock.calls[1][1];
+  live.onSampleRate?.(32000);
+  const next = new Uint8Array(8192);
+  live.onChunk(next);
+  queue.pause(true);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(output.push).not.toHaveBeenCalled();
+  queue.pause(false);
+  expect(output.push.mock.calls).toEqual([[next]]);
+  end();
+  await Promise.resolve();
+});
+
+it("never plays a buffered fragment after the provider fails", async () => {
+  vi.useFakeTimers();
+  speech.mockImplementationOnce(async (_, cb) => {
+    cb.onSampleRate?.(32000);
+    cb.onChunk(new Uint8Array(4082));
+    throw new Error("connection lost");
+  });
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Interrupted");
+  await vi.advanceTimersByTimeAsync(100);
+  expect(error).toHaveBeenCalledOnce();
+  expect(output.push).not.toHaveBeenCalled();
+  expect(queue.state(0)).toBe("drained");
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("prefetches after first audio without playing future samples or changing sample rate early", async () => {
+  vi.useFakeTimers();
   const first = holdNextStream();
   const second = holdNextStream();
   const queue = new SpeechQueue(output, changed, error);
@@ -43,15 +141,19 @@ it("prefetches after first audio without playing future samples or changing samp
   expect(speech).toHaveBeenCalledOnce();
   const live = speech.mock.calls[0][1];
   live.onSampleRate?.(24000);
-  live.onChunk(Uint8Array.of(1));
+  live.onChunk(Uint8Array.of(1, 0));
   await Promise.resolve();
+  expect(speech).toHaveBeenCalledTimes(2);
   const next = speech.mock.calls[1][1];
   next.onSampleRate?.(44100);
-  next.onChunk(Uint8Array.of(3));
+  next.onChunk(Uint8Array.of(3, 0));
   second();
-  live.onChunk(Uint8Array.of(2));
+  live.onChunk(Uint8Array.of(2, 0));
+  expect(output.sampleRate).not.toHaveBeenCalled();
+  expect(output.push).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(80);
   expect(output.sampleRate.mock.calls).toEqual([[24000]]);
-  expect(output.push.mock.calls).toEqual([[Uint8Array.of(1)], [Uint8Array.of(2)]]);
+  expect(output.push.mock.calls).toEqual([[Uint8Array.of(1, 0)], [Uint8Array.of(2, 0)]]);
   output.playing = true;
   first();
   await Promise.resolve();
@@ -59,7 +161,7 @@ it("prefetches after first audio without playing future samples or changing samp
   output.playing = false;
   expect(queue.state(5000)).toBe("drained");
   queue.advance(1);
-  expect(output.push.mock.calls.at(-1)).toEqual([Uint8Array.of(3)]);
+  expect(output.push.mock.calls.at(-1)).toEqual([Uint8Array.of(3, 0)]);
   expect(output.sampleRate.mock.calls).toEqual([[24000], [44100]]);
   queue.pause(true);
   queue.pause(false);
