@@ -1,7 +1,10 @@
 // Named controls are bound to a single published window observation. Neither
 // the lookup text nor the helper's identity hash may come from an action.
 const misses = new Set(['missing', 'ambiguous', 'unavailable']);
+const gestures = {double_click:['x','y'], right_click:['x','y'], hover:['x','y'], drag:['x','y','toX','toY']};
+export const isPointerGesture = action => typeof action === 'string' && Object.hasOwn(gestures, action);
 const fields = {
+  ...gestures,
   click: ['x', 'y'], scroll: ['x', 'y', 'delta'], type: ['text'],
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
@@ -20,7 +23,7 @@ function guideCommand(command) {
   return command;
 }
 
-export function desktopCommand(command, reference, canPoint, canGuide) {
+export function desktopCommand(command, reference, canPoint, canGuide, canPointer) {
   const action = command?.action;
   if (action === 'guide') {
     if (!canGuide || reference) throw Error('ACTION_DENIED');
@@ -37,6 +40,14 @@ export function desktopCommand(command, reference, canPoint, canGuide) {
     return {...command, query: reference.query, controlToken: reference.token};
   }
   if (reference) throw Error('STALE_OBSERVATION');
+  if (isPointerGesture(action)) {
+    if (!canPointer) throw Error('ACTION_DENIED');
+    if (gestures[action].some(k => !Number.isFinite(command[k]) || command[k] < 0)) throw Error('INVALID_COORDINATE');
+    if (action === 'drag') {
+      const length = Math.hypot(command.toX-command.x, command.toY-command.y);
+      if (length < 6 || length > 480) throw Error('INVALID_COORDINATE');
+    }
+  }
   return command;
 }
 
@@ -63,7 +74,7 @@ export function controlReceipt(command, result) {
     if (result.indicated !== true || result.executed !== false) throw Error('NATIVE_HELPER_FAILED');
     return {indicated: true, executed: false, verified: false};
   }
-  if (command.action === 'press') {
+  if (command.action === 'press' || isPointerGesture(command.action)) {
     if (result.executed !== true) throw Error('NATIVE_HELPER_FAILED');
     return {executed: true, verified: false};
   }

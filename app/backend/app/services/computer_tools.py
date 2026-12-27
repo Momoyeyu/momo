@@ -12,7 +12,7 @@ from ..core.plugin_host import HostError
 from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
-NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
+NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
@@ -174,7 +174,7 @@ def _readback(args, control):
     """Use the same policy when reserving visual context and dispatching the input."""
     if 'after' in args:
         return args['after']
-    if control.live_window and args.get('action') in window_input.FIELDS:
+    if control.live_window and args.get('action') in window_input.MUTATIONS:
         return 'changes'
     return None
 
@@ -478,7 +478,8 @@ def declarations(source='meeting'):
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
                                      text_only=native_control.text_only, point=native_control.can_point,
-                                     guide=native_control.can_guide, live=native_control.live_window)
+                                     guide=native_control.can_guide, live=native_control.live_window,
+                                     pointer=native_control.can_pointer)
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
     if not minecraft.binding and not companion_only and not native_control.text_only and can_observe:
         reaction = ' If a relevant change is seen while working, mention it when helpful.' if computer.proactive and computer.reactions else ''
@@ -523,7 +524,7 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
         command = game_window.pulse(args)
     else:
         command, _ = window_input.parse(args, views=control.window_views, controls=control.can_control,
-                                        point=control.can_point, guide=control.can_guide)
+                                        point=control.can_point, guide=control.can_guide, pointer=control.can_pointer)
         after = _readback(args, control)
         if control.text_only and (after or not control.can_control):
             raise vision.VisionError('vision.disabled')

@@ -63,6 +63,17 @@ precondition(!pointerStillMatches(original,proof:previous,local:start,bounds:log
                                   size:CGSize(width:283,height:70)))
 precondition(!pointerStillMatches(original,proof:previous,local:start,bounds:logical,
                                   size:CGSize(width:20,height:-1)))
+// Drags cover the endpoint even when it starts a new tile. Both directions
+// and an exactly horizontal or vertical drag carry the same proof.
+for (a,b) in [(CGPoint(x:301,y:105), CGPoint(x:320,y:105)),
+              (CGPoint(x:350,y:62), CGPoint(x:350,y:129)),
+              (CGPoint(x:301,y:20), CGPoint(x:400,y:147))] {
+ for (p,q) in [(a,b),(b,a)] {
+  precondition(pointerStillMatches(original,proof:previous,local:p,bounds:logical,through:q))
+  precondition(!pointerStillMatches(modified,proof:previous,local:p,bounds:logical,through:q))
+ }
+}
+precondition(!pointerStillMatches(original,proof:previous,local:start,bounds:logical,through:CGPoint(x:512,y:128)))
 let (delta,patch)=windowEvidence(modified,view:"changes",geometry:"a",previous:previous,region:nil)
 precondition(delta["changed"] as? Bool == true)
 precondition(delta["changedRect"] as? [String:Int] == ["x":640,"y":128,"width":128,"height":128])
@@ -91,6 +102,8 @@ precondition(!pointerStillMatches(modified,proof:secured,local:point,bounds:logi
 precondition(!pointerStillMatches(original,proof:secured,local:CGPoint(x:349.5,y:105),bounds:logical))
 precondition(pointerStillMatches(original,proof:secured,local:point,bounds:logical,size:CGSize(width:10,height:8)))
 precondition(!pointerStillMatches(original,proof:secured,local:point,bounds:logical,size:CGSize(width:10.5,height:8)))
+precondition(pointerStillMatches(original,proof:secured,local:point,bounds:logical,through:CGPoint(x:359.5,y:105)))
+precondition(!pointerStillMatches(original,proof:secured,local:point,bounds:logical,through:CGPoint(x:360,y:105)))
 let regionTiles=["x":460,"y":100,"width":260,"height":140]
 let (many,_)=windowEvidence(original,view:"region",geometry:"a",previous:previous,
                             region:regionTiles,guardPointer:true)

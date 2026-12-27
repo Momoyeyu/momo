@@ -11,6 +11,9 @@ KEYS = ('enter', 'tab', 'escape', 'backspace', 'delete', 'left', 'right', 'up', 
 FIELDS = {'click': ('x', 'y'), 'scroll': ('x', 'y', 'delta'), 'type': ('text',),
           'key': ('key',), 'focus': ()}
 NAMED_FIELDS = {'press': (), 'set_checked': ('checked',), 'point': ()}
+POINTER_FIELDS = {'double_click': ('x','y'), 'right_click': ('x','y'), 'hover': ('x','y'),
+                  'drag': ('x','y','toX','toY')}
+MUTATIONS = (*FIELDS, *POINTER_FIELDS)
 CONTROL_RECEIPTS = (*NAMED_FIELDS, 'guide')
 GUIDE_SHAPES = ('circle', 'arrow', 'box')
 READBACK = ('status', 'changes')
@@ -70,7 +73,7 @@ def application_match(targets, name):
             and row['name'].strip().casefold() == name.strip().casefold()]
 
 
-def declaration(add, *, views, controls, text_only, point, guide=False, live=False):
+def declaration(add, *, views, controls, text_only, point, guide=False, live=False, pointer=False):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
         'version': {'type': 'integer', 'minimum': 1},
@@ -108,6 +111,14 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
             'for AXCheckBox. Only a verified checkbox result confirms that state. No screenshots or typing.' + point_hint,
             fields, ['action', 'version'])
         return
+    if pointer and views:
+        fields['action']['enum'].extend(POINTER_FIELDS)
+        fields['toX'] = {'type': 'number'}
+        fields['toY'] = {'type': 'number'}
+        evidence += (' From the latest window image, use hover, right_click or double_click at x,y. '
+                     'Use double_click only for a target requiring two clicks. '
+                     'Drag is a short straight move from x,y to toX,toY wholly inside the same image. '
+                     'Never repeat a partial gesture.')
     if guide and views:
         fields['action']['enum'].append('guide')
         fields['shape'] = {'type': 'string', 'enum': list(GUIDE_SHAPES)}
@@ -124,10 +135,12 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
         'No shell or arbitrary code.', fields, ['action', 'version'])
 
 
-def parse(args, *, views, controls, point, guide=False):
+def parse(args, *, views, controls, point, guide=False, pointer=False):
     """Reject mixed operations before consuming a reference or dispatching an effect."""
     action = args.get('action')
     fields = FIELDS | NAMED_FIELDS if controls else FIELDS
+    if pointer and views:
+        fields = fields | POINTER_FIELDS
     if action == 'guide':
         shape = args.get('shape', 'circle')
         if not guide or not views or shape not in GUIDE_SHAPES or 'after' in args:
@@ -159,9 +172,9 @@ def parse(args, *, views, controls, point, guide=False):
         if (not isinstance(text, str) or not 1 <= len(text) <= 500
                 or any(unicodedata.category(c) in {'Cc', 'Cs', 'Zl', 'Zp'} for c in text)):
             raise ValueError('Invalid observation request')
-    if action in ('click', 'scroll', 'guide') and any(
+    if action in ('click', 'scroll', 'guide', *POINTER_FIELDS) and any(
         type(args[k]) not in (int, float) or not 0 <= args[k] < 1536 or not math.isfinite(args[k])
-        for k in ('x', 'y')
+        for k in (POINTER_FIELDS['drag'] if action == 'drag' else ('x', 'y'))
     ):
         raise ValueError('Invalid observation coordinate')
     if action == 'scroll' and (type(args['delta']) is not int or not 0 < abs(args['delta']) <= 768):
@@ -328,11 +341,14 @@ class TurnGuard:
         elif name == 'computer_action' and receipt.get('code') in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
             self.finish = ('Control has returned to the player. Briefly mention the interruption. '
                            'Do not claim that the task finished.')
+        elif name == 'computer_action' and args.get('action') in tuple(POINTER_FIELDS) and receipt.get('ok') is False:
+            self.finish = ('The gesture was not confirmed and may have stopped partway. '
+                           'Do not repeat it, trigger another action or claim completion.')
         if name != 'computer_action' or args.get('action') == 'game':
             return
         if (receipt.get('readback') == 'unavailable'
                 or receipt.get('code') in {
                     'NATIVE_DISCONNECTED', 'NATIVE_TIMEOUT', 'NATIVE_HELPER_FAILED', 'EVENT_FAILED',
-                    'USER_TAKEOVER', 'FOCUS_CHANGED', 'INPUT_UNCONFIRMED',
+                    'USER_TAKEOVER', 'FOCUS_CHANGED', 'INPUT_UNCONFIRMED', 'POINTER_INTERRUPTED',
                 }):
             self.uncertain = True
