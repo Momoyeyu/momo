@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
@@ -24,16 +24,22 @@ jobs:
         working-directory: app/frontend
       - run: uv sync --frozen
         working-directory: app/backend
+      - name: Build native helpers and prepare the plugin host
+        run: app/backend/.venv/bin/python app/scripts/prepare-plugin-runtime.py
+      - name: Check native helpers with synthetic windows
+        run: node --test --test-concurrency=1 test/native-*.test.mjs
+        working-directory: app/plugin-host
+      - run: pnpm test:shell
+        working-directory: app
       - name: Prepare pinned offline resources
         run: |
           uv run --project app/backend --frozen python app/backend/scripts/download_asr_models.py
           uv run --project app/backend --frozen --with huggingface-hub==2.2.0 python app/backend/scripts/prepare_embedding.py
           uv run --project app/backend --frozen python app/backend/scripts/package_resources.py --output app/dist/momo-resources.zip
           uv run --project app/backend --frozen python app/scripts/prepare-models.py app/dist/momo-resources.zip
-          app/backend/.venv/bin/python app/scripts/prepare-plugin-runtime.py
       - run: uv pip install --python app/backend/.venv pyinstaller==6.20.0
       - run: app/backend/.venv/bin/python app/scripts/freeze-backend.py
-      - run: pnpm test:shell && pnpm build:macos
+      - run: pnpm build:macos
         working-directory: app
         env:
           CSC_NAME: '-'
