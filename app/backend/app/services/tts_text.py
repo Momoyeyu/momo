@@ -32,6 +32,10 @@ _PAUSES = _DASHES + _WAVES
 _MENTION = re.compile(
     rf"""(?:[「『“‘《]|(?<![A-Za-z0-9])["']) *([{re.escape(_PAUSES)}−…⋯.?!？！。]+) *(?:[」』”’》]|["'](?![A-Za-z0-9]))"""
 )
+_BARE_DASH = re.compile(
+    r"(?P<context>符号|标点|(?:名字|昵称|名称|文本|文字|标题|句子|文件名|标识符)[里中]?(?:有|用|加|写|含)|里用)"
+    r" *(?:——|--|──) *(?=吗|么|怎么读|怎么念|是什么符号)"
+)
 _NAMES = {
     "zh": ("破折号", "连字符", "波浪号", "省略号", "问号", "感叹号", "句号"),
     "ja": ("ダッシュ", "ハイフン", "波ダッシュ", "三点リーダー", "疑問符", "感嘆符", "句点"),
@@ -104,6 +108,8 @@ def _plain_text(text: str, lang: str) -> str:
     # Repeated middle dots are an ellipsis, a single one can be part of a name.
     text = _DOTS.sub("…", text)
     text = _MENTION.sub(lambda m: _mention(m, lang), text)
+    if lang == "zh":
+        text = _BARE_DASH.sub(r"\g<context>破折号", text)
     text = _QUOTES.sub("", text)
     # Nested asides become neighbouring pauses, not discarded words.
     for _ in range(3):

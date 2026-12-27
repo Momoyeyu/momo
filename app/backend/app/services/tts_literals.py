@@ -20,13 +20,17 @@ _ADDRESS = (
     r"|\[[0-9a-f:]*::[0-9a-f:]*\](?::[0-9]+)?"
     r"|(?<![a-f0-9:])(?:(?:[0-9a-f]{0,4}:){3,7}[0-9a-f:]+|[0-9a-f]{0,4}::[0-9a-f:]+)"
 )
+# A call may have arguments that themselves call a function or use an
+# index. Bound the grammar to one nested group, without recursive matching.
+_GROUPS = r"(?:\((?:[^()\n]++|\([^()\n]*+\))*+\)|\[(?:[^\[\]\n]++|\[[^\[\]\n]*+\])*+\])"
 _CODE = (
     r"(?P<fence>(?<!\x60)\x60++)[\s\S]*?(?P=fence)(?!\x60)"
     r"|(?<![a-z0-9_+-])(?:--?|\+)[a-z_][a-z0-9_-]*+(?!['’][a-z])(?:\.[a-z0-9_-]+)*(?:=[^\s，。！？、；—…]+)?"
-    r"|(?<![a-z_])[a-z_][a-z0-9_.]*+(?:\([^()\n]*+\)|\[[^\[\]\n]*+\])++(?:--|\+\+)?"
+    r"""|\{(?=[^{}\n]*(?::|;))(?:[^{}]++|\{[^{}]*+\})*+\}"""
+    rf"|(?<![a-z_])[a-z_][a-z0-9_.]*+{_GROUPS}++(?:--|\+\+)?"
     r"|(?<![a-z0-9_])__[a-z][a-z0-9_]*__\b|(?:<->|--?>|<--?)"
     r"|(?<![a-z0-9_])[a-z_][a-z0-9_]*+(?:[.‐‑-][a-z0-9_]++)++(?:\+[a-z0-9_.-]+)?(?:['’]s)?"
-    r"|(?<![a-z0-9_])[a-z_][a-z0-9_]* *(?:[-+/*]=|:=|==|=) *[a-z0-9_.+-]+(?:\([^()\n]*+\)|\[[^\[\]\n]*+\])*+"
+    rf"|(?<![a-z0-9_])[a-z_][a-z0-9_]* *(?:[-+/*]=|:=|==|=) *[a-z0-9_.+-]+{_GROUPS}*+"
     r"|(?<![a-z0-9_])(?:[a-z]--(?![a-z0-9_\-])|(?-i:[A-Z]--[A-Z])(?![a-z0-9_]))"
     r"|(?<![a-z0-9_])[a-z_][a-z0-9_]*--(?= *(?:[;,+*/=)\]}]|和|的值|变量|自减))"
     r"|(?<![a-z0-9_])[a-z_][a-z0-9_]*--[a-z0-9_]+\.[a-z0-9]{1,12}\b"
@@ -47,9 +51,13 @@ _STRUCTURED = (
 # Preserve grouping and precedence. Do not remove parentheses from math, or
 # turn a variable expression into a negative number in the prose pass.
 # Already protected subscripts, calls and assignment operands are also atoms.
-_ATOM = r"(?:[a-z\ue000-\uf8ff]|[0-9]++(?:\.[0-9]++)?[%％]?|[(（][a-z0-9 .+*/×=÷−^%％-]{1,120}+[)）])"
+_VARIABLE = r"(?:[a-z][0-9]*+|[\u0370-\u03ff][a-z0-9]*+|[\U0001D400-\U0001D7FF\ue000-\uf8ff])"
+_ATOM = (
+    rf"(?:{_VARIABLE}|[0-9]++(?:\.[0-9]++)?[%％]?|[(（][a-z0-9 .+*/×=÷−^%％-]{{1,120}}+[)）])"
+    r"[²³¹⁰⁴-⁹]*+"
+)
 _FORMULA = re.compile(
-    rf"(?<![a-z0-9_.°])[-+−]?{_ATOM}(?: *[-+*/=×÷−－^] *[-+−]?{_ATOM})++(?![a-z0-9_])",
+    rf"(?<![a-z0-9_.°])[-+−]?{_ATOM}(?: *[-+*/=×÷−－^%] *[-+−]?{_ATOM})++(?![a-z0-9_])",
     re.IGNORECASE | re.ASCII,
 )
 _LITERAL = re.compile(
@@ -66,7 +74,7 @@ _LITERAL = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _BLOCK = re.compile(r"</?(?:p|br|div|li|h[1-6])\b", re.IGNORECASE)
-_EXPRESSION = re.compile(r"[a-zA-Z()（）]")
+_EXPRESSION = re.compile(r"[a-zA-Z()（）^²³¹⁰⁴-⁹\u0370-\u03ff\U0001D400-\U0001D7FF]|% *[0-9]")
 
 
 class Literals:

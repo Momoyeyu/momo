@@ -402,3 +402,47 @@ def test_technical_atoms_do_not_hide_adjacent_operators(script, expected):
 def test_repeated_dots_and_redundant_signs(lang, script, reading):
     assert spoken_text(script, lang) == reading
     assert spoken_text(reading, lang) == reading
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "list[items[0]][1]",
+        "momo.options[flags[1]]",
+        "call(foo(a), bar(-1))",
+        "v = foo(bar(1))",
+        "函数 f(g(x)) = 1",
+        '数据 {"values":[-1,2],"ok":true}',
+        'JSON {"momo":"x--x","sample":"hi...","n":-1}',
+        "int main() { return -1; }",
+        "x1 - x2 = y2",
+        "2² - 1 = 3",
+        "3 ^ 2 = 9",
+        "x² - y² = 0",
+        "𝑎 - 𝑏 = 1",
+        "Δt - Δt0",
+        "a % 2 = 1",
+        "5 % 2 = 1",
+    ],
+)
+def test_composite_literals_survive_inline_and_in_running_text(source):
+    for lang in ("zh", "en", "ja"):
+        assert spoken_text(source, lang) == source
+        assert source in spoken_text("保留 " + source + " ——先别改。", lang)
+
+
+@pytest.mark.parametrize(
+    "script,reading",
+    [
+        ("名字里有 —— 吗？", "名字里有破折号吗？"),
+        ("那个符号 —— 怎么读？", "那个符号破折号怎么读？"),
+        ("名字里有——星星吗？", "名字里有，星星吗？"),
+        ("我记得有——等一下。", "我记得有，等一下。"),
+        ("你还有——吗？", "你还有，吗？"),
+        ("可以在 \x60momo[0]\x60 里用 —— 吗？", "可以在 \x60momo[0]\x60 里用破折号吗？"),
+        ("名字里有『——』吗？", "名字里有破折号吗？"),
+        ("她说，破折号“——”就可以。", "她说，破折号就可以。"),
+    ],
+)
+def test_explicit_mentions_of_unquoted_dashes(script, reading):
+    assert spoken_text(script, "zh") == reading
