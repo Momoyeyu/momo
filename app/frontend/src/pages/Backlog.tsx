@@ -68,6 +68,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   const pageRequest = useRef<AbortController | null>(null);
   const preserveScroll = useRef<{height:number;top:number} | null>(null);
   const initialized = useRef(false);
+  const previousHeight = useRef(0);
   const messages = mergeHistory(saved, engine.history.slice(-100));
   const groups = groupTranscript(messages);
   const name = speakerName();
@@ -106,9 +107,11 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
       element.scrollTop = element.scrollHeight;
       initialized.current = true;
     }
+    // The next status tick must compare against the page just displayed.
+    // Its old height can be smaller than the entire prepended batch.
+    previousHeight.current = element.scrollHeight;
   }, [saved,loading,failed]);
   // Keep live additions visible only when already following the bottom.
-  const previousHeight = useRef(0);
   useLayoutEffect(() => {
     const element = listRef.current;
     if (!element || preserveScroll.current) return;
@@ -178,7 +181,6 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"
-                    sound={playing ? false : "tap"}
                     aria-busy={playing}
                     aria-disabled={playing || undefined}
                     aria-label={t("backlog.replay")}
