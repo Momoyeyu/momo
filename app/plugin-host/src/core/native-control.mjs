@@ -7,6 +7,7 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export const CAPTURE_TIMEOUT_MS = 12_000;
+const guideDrawn = '{"guideDrawn":1}\n';
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
@@ -74,18 +75,40 @@ export class NativeControl {
   }
   const pulse=input.action==='game';
   const leased=pulse||input.inputLease===true;
+  const early=leased && input.guideAckProtocol===1 && ['point','guide'].includes(input.action);
   const payload=JSON.stringify(input);
   return new Promise((resolve,reject)=>{
+   let acknowledged=false, guideDeadline;
    const child=execFile(binary,[],{timeout:pulse ? 4700 : CAPTURE_TIMEOUT_MS,maxBuffer:1024*1024},(error,stdout)=>{
     this.children.delete(child);
     this.pulses.delete(child);
+    if(this.guide===child)this.guide=null;
+    clearTimeout(guideDeadline);
+    if(acknowledged)return;
     let result;
     try { result=JSON.parse(stdout); }
     catch { reject(new Error(pulse?'GAME_INPUT_INTERRUPTED':'NATIVE_HELPER_FAILED')); return; }
     if(error||result.error)reject(new Error(result.error||(pulse?'GAME_INPUT_INTERRUPTED':'NATIVE_HELPER_FAILED')));
+    else if(early)reject(new Error('NATIVE_HELPER_FAILED'));
     else resolve(result);
    });
    this.children.add(child);
+   if(early) {
+    // Only the two non-input actions can acknowledge on paint. Keep the
+    // child and its EOF lease owned until it actually closes. Ordinary
+    // commands always require the final reply and successful process exit.
+    let line='';
+    child.stdout.on('data',chunk=>{
+     if(acknowledged||line===null||child.stdin.writableEnded)return;
+     line+=chunk;
+     if(!guideDrawn.startsWith(line)){line=null;return;}
+     if(line!==guideDrawn)return;
+     acknowledged=true;
+     this.guide=child;
+     guideDeadline=setTimeout(()=>child.kill('SIGKILL'),Math.max(0,Math.min(1600,input.expiresAt-Date.now())));
+     resolve({indicated:true,executed:false});
+    });
+   }
    // A one-line request keeps stdin open while the helper can deliver
    // input. Closing the pipe interrupts it even if the host exits.
    child.stdin.on('error',()=>{}); // An early helper exit is reported by the callback.
@@ -108,6 +131,7 @@ export class NativeControl {
   this.checkPermit(permit);
   const generation=this.generation;
   const check=()=>{if(generation!==this.generation)throw new Error('REVOKED');};
+  if(this.guide) { await this.stopChild(this.guide); check(); }
   const root=await mkdtemp(join(tmpdir(),'momo-screen-'));
   let checkCapture,frame;
   try{
@@ -130,7 +154,7 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
+         guideAckProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -150,6 +174,7 @@ export class NativeControl {
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
+  this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
           ...(this.liveWindow&&{liveWindowProtocol:1}),
@@ -217,6 +242,7 @@ export class NativeControl {
   this.busyBinding=binding;
   let root,baseTime;
   try {
+   if(this.guide) { await this.stopChild(this.guide); check(); }
    const reading=command.action==='observe';
    const game=binding.purpose==='minecraft';
    if(reading&&this.liveReadId&&this.liveReadId!==liveReadId) {
@@ -279,6 +305,7 @@ export class NativeControl {
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
+     if(indicating&&this.earlyGuide)input.guideAckProtocol=1;
      input.expiresAt=Math.min(permit.expiresAt,this.observed+15000);
     }
    }
@@ -324,7 +351,11 @@ export class NativeControl {
     input.liveUntil=Math.min(permit.expiresAt,at+2000);
    }
    const {signature,geometry,inputProof,...response}=await this.invoke(input);
-   check();
+   try { check(); }
+   catch(error) {
+    if(indicating&&this.binding===binding&&this.guide)await this.stopChild(this.guide);
+    throw error;
+   }
    const named=namedRead?controlEvidence(response, command.query):null;
    const result=named?named.evidence:reading&&view==='locate'?locateResult(response):response;
    const missed=named?!named.reference:reading&&view==='locate'&&result.match!=='unique';
@@ -391,6 +422,19 @@ export class NativeControl {
    finally { if(this.busyBinding===binding)this.busyBinding=null; }
   }
  }
+ stopChild(child) {
+  if(!this.children.has(child))return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
+   // A painted guide has no outstanding physical input pair. Bound even a
+   // hung panel's lifetime during revoke, handoff and replacement reads.
+   const force=child===this.guide?setTimeout(()=>child.kill('SIGKILL'),150):null;
+   child.once('close',()=>{clearTimeout(timer);clearTimeout(force);resolve();});
+   if(this.pulses.has(child)) {
+    if(!child.stdin.writableEnded)child.stdin.end();
+   } else child.kill('SIGKILL');
+  });
+ }
  async stop() {
   this.generation++;
   this.forgetBaseline();
@@ -405,17 +449,10 @@ export class NativeControl {
   this.reuseReads=false;
   this.liveWindow=false;
   this.liveReadId=undefined;
+  this.earlyGuide=false;
   const closing=this.reader?.close();
   this.reader=null;
-  const stopping=[...this.children].map(child=>new Promise((resolve,reject)=>{
-   if(child.exitCode!==null||child.signalCode!==null){resolve();return;}
-   const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
-   child.once('exit',()=>{clearTimeout(timer);resolve();});
-   // Finish an in-flight key/mouse pair before exiting. Remaining queued
-   // text and game movement are cancelled when the helper sees EOF.
-   if(this.pulses.has(child))child.stdin.end();
-   else child.kill('SIGKILL');
-  }));
+  const stopping=[...this.children].map(child=>this.stopChild(child));
   await Promise.all([closing,...stopping]);
   return {stopped:true};
  }
