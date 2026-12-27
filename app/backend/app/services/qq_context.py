@@ -19,7 +19,7 @@ def candidate(details, *, self_quote=False, text=""):
     if BROADCAST.match(unicodedata.normalize("NFKC", text).lstrip()):
         return False
     parts = details.get("parts", [])
-    if any(part["type"] in {"mention", "mention_all"} for part in parts):
+    if details.get("routingIncomplete") or any(part["type"] in {"mention", "mention_all"} for part in parts):
         return False
     quoted = details.get("replyMessageId") or details.get("replySequence") or any(p["type"] == "quote" for p in parts)
     return self_quote or not quoted
@@ -35,7 +35,7 @@ def metadata(event):
         value = event.get(key)
         if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", value):
             result[key] = value
-    for key, limit in (("quotedSequence", 25), ("quotedSenderId", 20)):
+    for key, limit in (("providerSequence", 25), ("quotedSequence", 25), ("quotedSenderId", 20)):
         value = event.get(key)
         if isinstance(value, str) and 0 < len(value) <= limit and re.fullmatch(r"[1-9][0-9]*", value):
             result[key] = value
@@ -43,6 +43,14 @@ def metadata(event):
         result["mentionedSelf"] = True
     segments = event.get("parts")
     if isinstance(segments, list):
+        # A later native address or second card cannot disappear just because
+        # the model-facing list is bounded. Do not infer intent from a prefix.
+        if event.get("routingIncomplete") is True or len(segments) > 128 or any(
+                isinstance(part, dict) and part.get("type") == "truncated" for part in segments):
+            result["routingIncomplete"] = True
+        if event.get("ambiguousForward") is True or sum(
+                isinstance(p, dict) and p.get("type") == "forward" for p in segments[:257]) > 1:
+            result["ambiguousForward"] = True
         parts, remaining = [], 10000
         truncated = len(segments) > 128
         for part in segments[:128]:
@@ -181,7 +189,7 @@ def envelope(account, row, *, body=None):
                    row["text"] if body is None else body, display, json.loads(row["attachments"]))
 
 
-def model_input(run_id, body, *, account=None):
+def model_input(run_id, body, *, account=None, forwarded=None):
     if not run_id or not db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='inbox'"):
         return encode(project({}, "", "", "", body, {}))
     rows = db.query("SELECT * FROM inbox WHERE source='qq' AND run_id=? ORDER BY seq DESC LIMIT 1", (run_id,))
@@ -190,4 +198,9 @@ def model_input(run_id, body, *, account=None):
     row = rows[0]
     if account is None:
         account = accounts._account("qq")
-    return encode(envelope(account, row, body=body))
+    message = envelope(account, row, body=body)
+    # Only this admitted input can include the opened page. History,
+    # compaction and memory continue to see the original message.
+    if forwarded is not None:
+        message["forwarded"] = forwarded
+    return encode(message)

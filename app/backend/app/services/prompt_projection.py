@@ -121,7 +121,11 @@ def build_messages(
                     "your final answer. Keep plans, tool-selection commentary and self-instructions out of it. "
                     "Final text goes to this conversation automatically. When sending a sticker or attachment, use qq_send "
                     "once with the returned ID. Do not repeat confirmed operations. If it fulfills the request, "
-                    "you may finish without more text.")
+                    "you may finish without more text."
+                    "\nFor a shared chat record, use the quoted forwarded.items. Read nextOffset or a nested "
+                    "forwardPath with qq_read operation forward. For earlier records, history_read can return "
+                    "forward or observedForwards references. If missing, check qq_read history or the quoted "
+                    "message in this conversation. A title or preview does not establish what anyone said.")
     if source in {"meeting", "qq"} and observation is None:
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if on_stage(presentation) and not (observation or playing or compact_performance):

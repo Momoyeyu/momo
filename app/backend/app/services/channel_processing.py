@@ -3,9 +3,9 @@
 from functools import partial
 import json
 
-from . import channel_ingress, channel_reply, dialogue_input, turn
+from . import channel_ingress, channel_reply, dialogue_input, qq_forwards, turn
 from .coordinator import Coordinator, ChannelAdmission
-from .run_context import current_run, CoordinationError
+from .run_context import audience_scope, current_run, CoordinationError
 
 
 def process_channel(session: Coordinator, row, admission: ChannelAdmission):
@@ -31,6 +31,9 @@ def process_channel(session: Coordinator, row, admission: ChannelAdmission):
     token = current_run.set(run_id)
     try:
         content = dialogue_input.from_inbox(row, partial(session.social_action, "media.incoming"))
+        if scope:
+            with audience_scope(row["audience"]):
+                content.forwarded = qq_forwards.current_page(row, session.social_action)
         if not session.admit_channel_input(row, admission, scope, begin_processing=False):
             return
         events = list(

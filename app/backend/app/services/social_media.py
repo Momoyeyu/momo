@@ -126,13 +126,15 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
     digest = hashlib.sha256(data).hexdigest()
     with social.lock, lock:
         root=_root(expected)
+        revision = social._account('qq')['policyRevision'] if source_ref else None
         if source_ref:
             for entry in root.glob('*.json'):
                 if not re.fullmatch('[a-f0-9]{32}', entry.stem):
                     continue
                 try:
                     old = _metadata(root, entry.stem)
-                    if (old.get('sourceRef') != source_ref or old.get('sha256') != digest
+                    if (old.get('sourceRef') != source_ref or old.get('sourceRevision') != revision
+                            or old.get('sha256') != digest
                             or old.get('audience') != audience or old.get('size') != len(data)
                             or _read(entry.with_suffix('.bin'), MAX_BYTES) != data):
                         continue
@@ -150,7 +152,7 @@ def store(name,mime,data,*,audience='owner',expected=None,source_ref=None):
         item={'mediaId':media_id,'name':name,'mime':mime,'size':len(data),'audience':audience,
               'sha256':digest}
         if source_ref:
-            item.update(sourceRef=source_ref)
+            item.update(sourceRef=source_ref, sourceRevision=revision)
         paths=[]
         try:
             for suffix,content in [('bin',data),('json',json.dumps(item,ensure_ascii=False).encode())]:
@@ -171,6 +173,10 @@ def payload(media_id,*,audience='owner',expected=None):
             # A linked player's private chat shares owner memories, never file
             # authority. A fetched attachment is bound to its exact source.
             origin = item.get('sourceRef')
+            # Downloads were admitted for one sender policy. Re-fetch after
+            # a settings change before the same file may be sent again.
+            if origin and expected is not None and item.get('sourceRevision') != expected['policyRevision']:
+                raise SocialError('Attachment authorization changed')
             if expected is not None and not expected.get('localOwner'):
                 if (origin and origin[0] != expected.get('peerId')) or (not origin and audience=='owner'):
                     raise SocialError('Attachment is not available in this conversation')
@@ -262,6 +268,11 @@ def store_result(result, *, audience, expected):
         except UnicodeDecodeError:
             pass
     params = expected['params']
-    source = [expected['peerId'], params['messageId'], params['elementId']]
+    element = params['elementId']
+    if 'forwardPath' in params:
+        # Child IDs are local to a single merged row. They are not interchangeable
+        # with the same element ID on the envelope or on another page.
+        element = json.dumps([params['forwardElementId'], params['forwardPath'], element], separators=(',', ':'))
+    source = [expected['peerId'], params['messageId'], element]
     saved = store(name, mime, data, audience=audience, expected=expected, source_ref=source)
     return {**saved, **metadata}

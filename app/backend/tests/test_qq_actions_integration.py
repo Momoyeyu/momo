@@ -36,7 +36,7 @@ def native_qq_environment(tmp_path,monkeypatch,qq_package):
     monkeypatch.setenv('MOMO_PLUGIN_HOST',str(ROOT/'plugin-host/test/fixtures/qq-full-host.mjs'))
     monkeypatch.delenv('MOMO_QQ_RUNTIME_CONFIG',raising=False)
     monkeypatch.setenv('QQ_FIXTURE_ROOT',str(tmp_path))
-    root, version = qq_package or (tmp_path, (1, 1, 9))
+    root, version = qq_package or (tmp_path, (1, 1, 18))
     if qq_package:
         monkeypatch.setenv('QQ_FIXTURE_SIGNED_ROOT', str(root))
     else:
@@ -1019,7 +1019,7 @@ def test_scoped_group_quote_uses_an_allowed_original_and_mentions_only_allowed_m
         assert invoke(core, 'qq_send', params)['ok'] is False
     assert '"method":"sendMsg"' not in trace.read_text()
 
-def test_native_forward_and_mp4_through_authorized_tools(monkeypatch, request):
+def test_native_forward_and_mp4_through_authorized_tools(monkeypatch, request, qq_package):
     monkeypatch.setenv('QQ_FIXTURE_MEDIA_LOOPBACK','1')
     core, trace = request.getfixturevalue('full_chain')
     peer = '20002'
@@ -1033,7 +1033,8 @@ def test_native_forward_and_mp4_through_authorized_tools(monkeypatch, request):
     assert fetched['mime'] == 'video/mp4'
     assert base64.b64decode(social_media.payload(fetched['mediaId'])['dataBase64']) == data
     forwarded = success(core,'qq_read',{'operation':'forward','peerId':peer,'messageId':'90097','forwardElementId':'72097'})
-    assert forwarded['result']['messages'][0]['forwarded']['items'] == [{'name':'Excerpt','text':'Quoted fixture'}]
+    name = '' if qq_package and qq_package[1] < (1, 1, 18) else 'Excerpt'
+    assert forwarded['result']['messages'][0]['forwarded']['items'] == [{'name':name,'text':'Quoted fixture'}]
     result = success(core,'qq_send',{'peerId':peer,'parts':[{'type':'forward','messageIds':['90097','90001']}]})
     assert result['receipt']['externalMessageId']=='90199'
     writes = [json.loads(line) for line in trace.read_text().splitlines() if '"multiForwardMsgWithComment"' in line]

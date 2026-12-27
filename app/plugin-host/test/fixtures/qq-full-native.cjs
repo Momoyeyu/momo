@@ -23,6 +23,8 @@ const stickerRecord = peer => ({...peer, msgId:'90011', senderUid:'u_peer', send
 const {createHash} = require('node:crypto');
 const loopback = new Map();
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAE0lEQVR4nGP8z0AYMBGhZpgrAgAwUAEPZ+AT8AAAAABJRU5ErkJggg==','base64');
+const forwarded = require('./qq-forward-records.cjs');
+const received = new Map();
 const msg = {
   addKernelMsgListener(listener) {msgListener=listener;},
   generateMsgUniqueId() {return String(++unique);},
@@ -71,11 +73,16 @@ const msg = {
   },
   getMultiMsg(peer,root,parent) {
     trace('getMultiMsg',{same:root===parent});
+    if(root===forwarded.root) return forwarded.records(peer,root,parent);
     if(root!=='90097'||parent!==root)return {result:1};
     return {result:0,msgList:[{sendMemberName:'Excerpt',elements:[{elementType:1,textElement:{content:'Quoted fixture'}}]}]};
   },
   getMsgsByMsgId(peer, ids) {
     trace('getMsgsByMsgId',{peerUid:peer.peerUid});
+    if(ids.includes(forwarded.root)) {
+      const envelope=received.get(peer.chatType+':'+peer.peerUid);
+      return {result:0,msgList:envelope?[structuredClone(envelope)]:[]};
+    }
     let records=history(peer);
     if (ids.includes('90098')) records=[{...peer,msgId:'90098',senderUid:'u_outside',senderUin:'40004',elements:[{elementType:10,arkElement:{}}]}];
     if (ids.includes('90097')) records=[...records,{...peer,msgId:'90097',senderUid:'u_peer',senderUin:'20002',
@@ -97,7 +104,7 @@ const msg = {
     return {result:0,msgList:records};
   },
   downloadRichMedia(args) {
-    trace('downloadRichMedia',{elementId:args.elementId});
+    trace('downloadRichMedia',{elementId:args.elementId, messageId:args.msgId});
     let data=Buffer.from('fixture bytes');
     if (args.elementId==='70002') data=png;
     if (args.elementId==='71001') data=animatedSticker;
@@ -162,12 +169,15 @@ const worker=createNativeWorker({api,dataRoot,send:write});
 // atomically published inside the fixture's temporary directory after login.
 if (process.env.QQ_FIXTURE_INCOMING === '1') {
   friends.add('u_request');
+  if(process.env.QQ_FIXTURE_UNMAPPED_FRIEND === '1')friends.add('u_unmapped');
   const incoming = path.join(dataRoot, 'incoming-message.json');
   fs.watchFile(incoming, {persistent:false, interval:20}, stat => {
     if (!stat.isFile() || !msgListener) return;
     const record = JSON.parse(fs.readFileSync(incoming, 'utf8'));
     fs.unlinkSync(incoming);
-    msgListener.onRecvMsg(Array.isArray(record) ? record : [record]);
+    const batch=Array.isArray(record) ? record : [record];
+    for(const row of batch)if(row.msgId===forwarded.root)received.set(row.chatType+':'+row.peerUid, row);
+    msgListener.onRecvMsg(batch);
   });
 }
 const input=readline.createInterface({input:process.stdin,crlfDelay:Infinity});

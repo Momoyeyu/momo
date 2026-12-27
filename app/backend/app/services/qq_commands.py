@@ -7,7 +7,7 @@ import sqlite3
 from threading import Condition
 from typing import Protocol
 
-from . import checkpoint, delivery_ledger, intro, social_media
+from . import checkpoint, delivery_ledger, intro, qq_forwards, social_media
 from .plugin_commands import Admission, CommandScope
 from .run_context import CoordinationError, current_run
 from .social import SocialError, social
@@ -119,6 +119,12 @@ def _project(session: Session, turn: Conversation, action: str, grant: dict, res
         if action not in MUTATIONS:
             turn.check_query(session, "QQ query result belongs to withdrawn attention")
         filtered = social.filter_action_result(grant, result.get("result", {}))
+        if action == "history.list" and "forwardElementId" in grant["params"]:
+            try:
+                qq_forwards.record_preview(grant, filtered["messages"][0])
+            except sqlite3.Error:
+                # An optional local preview cannot invalidate a confirmed native read.
+                pass
     if action == "media.fetch":
         filtered = social_media.store_result(filtered, audience=turn.admission.audience, expected=grant)
     elif action == "stickers.preview":

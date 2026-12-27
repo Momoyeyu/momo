@@ -20,6 +20,7 @@ class DialogueInput:
     images: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     speech: list[str] = field(default_factory=list)
+    forwarded: dict | None = None
 
 
 def transcribe(raw, lang):

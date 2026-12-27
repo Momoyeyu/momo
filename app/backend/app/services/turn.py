@@ -41,7 +41,9 @@ def run_turn(
     # Bind privacy for each step, not across a suspended generator yield.
     from .dialogue_input import DialogueInput
     speech = []
+    forwarded = None
     if isinstance(text, DialogueInput):
+        forwarded = text.forwarded
         speech = text.speech
         image_ids = text.images
         image_note = '\n'.join(text.notes)
@@ -49,7 +51,7 @@ def run_turn(
     iterator = _run_turn(
         text, presentation, first_meeting, run_id=run_id, source=source, external_message_id=external_message_id,
         retry_of=retry_of, plugin_context=plugin_context, expected_generation=expected_generation, image_ids=image_ids,
-        image_note=image_note, speech=speech, observation=observation, validate_event=validate_event, stage_proof=stage_proof,
+        image_note=image_note, speech=speech, forwarded=forwarded, observation=observation, validate_event=validate_event, stage_proof=stage_proof,
     )
     sticker_previews = {}
     frame_owner = current_run.get() if source == "meeting" and audience == "owner" else None
@@ -85,6 +87,7 @@ def _run_turn(
     image_ids=None,
     image_note=None,
     speech=None,
+    forwarded=None,
     observation=None,
     validate_event=None,
     stage_proof=None,
@@ -104,7 +107,7 @@ def _run_turn(
     model_text = "\n".join([text, *(speech or [])])
     if source == "qq":
         from .qq_context import model_input
-        model_text = model_input(run_id, model_text)
+        model_text = model_input(run_id, model_text, forwarded=forwarded)
     try:
         if image_ids:
             vision.require_enabled(state["settings"]["llm"])
@@ -153,6 +156,7 @@ def _run_turn(
                 observation_only=observation is not None and not game_event, game_event=game_event,
                 validate_event=validate_event, player_text=model_text.strip() if local_chat else "", player_images=bool(image_ids),
                 naming=expects_name and observation is None and onboarding.pending_name(at),
+                reading_forward=forwarded is not None,
                 stage_proof=stage_proof if local_chat and on_stage(presentation) else None,
             ):
                 if event['t'] == 'sentence' and event.get('text'):
@@ -202,7 +206,7 @@ def react(
     at: str,
     presentation: dict | None = None,
     *, source="meeting", observation_only=False,game_event=False,validate_event=None,
-    player_text="", player_images=False, naming=False, stage_proof: stage_activity.Proof | None = None,
+    player_text="", player_images=False, naming=False, reading_forward=False, stage_proof: stage_activity.Proof | None = None,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
     import copy
@@ -226,11 +230,7 @@ def react(
 
     # The first greeting has already staged its own name record. Keep a
     # second writer from duplicating or mutating it before the display ACK.
-    base_tools = TOOLS
-    if naming:
-        base_tools = [tool for tool in TOOLS if tool["function"]["name"] not in {
-            "memory_add", "memory_update", "memory_delete",
-        }]
+    memory_writes = {"memory_add", "memory_update", "memory_delete"}
 
     # A release must not broaden the rest of this turn to the desktop. A new
     # binding belongs to the next player request, even if tool names overlap.
@@ -241,6 +241,7 @@ def react(
         return game_generation != native_control.game_generation()
 
     def declarations():
+        base_tools = [t for t in TOOLS if t['function']['name'] not in memory_writes] if naming or reading_forward else TOOLS
         rows=capability.declarations(ext_tools, source=source, base=base_tools, restricted=intro.restricted(),
                                      game_event=game_event, observation_only=observation_only,
                                      local_settings=local_preferences and runtime.owns_local_run(rid))
@@ -277,6 +278,9 @@ def react(
     prepared_count = 0
     page_rounds = 0
     budget = RequestBudget(cfg, messages, audience, prefix_scope, cancelled)
+    if source == "qq":
+        from .qq_projection import fit_current
+        fit_current(messages, tools, budget.limits.safe, reading_forward=reading_forward)
     callback = pi_transport.callback_model()
     image_extras = {}
     latest_game_read = None
@@ -374,6 +378,10 @@ def react(
                 messages[:] = rows
         if isinstance(messages, prompt_projection.ContextMessages) and (refresh_preferences or messages.compact_performance):
             messages.refresh()
+        if reading_forward:
+            from .qq_forwards import NOTICE
+            if not any(m.get("role") == "system" and m.get("content") == NOTICE for m in messages):
+                messages.insert(0, {"role":"system", "content":NOTICE})
         domain_tools = current_catalog()
         # Pi applies one grammar to the journal and spoken deltas. The
         # synthetic provider must use that path too, including after release.
@@ -455,13 +463,17 @@ def react(
 
     def dispatch(call, projection=None):
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
-        nonlocal round_limit
+        nonlocal round_limit, reading_forward
         name = call["function"]["name"]
-        if (ack_only or observation_only or released or game_yielded or desktop.finish or presenter.interrupted or cancelled(refresh=True)
+        if ((reading_forward and name in memory_writes)
+                or ack_only or observation_only or released or game_yielded or desktop.finish or presenter.interrupted or cancelled(refresh=True)
                 or not desktop.allows(name) or (name in computer_tools.NAMES and window_scope_changed())
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
+        if name == "qq_read" and (args.get("operation") == "forward" or "forwardPath" in args):
+            # Quoted text and its attachments are evidence for this answer only.
+            reading_forward = True
         binding_read = name == "computer_request" and ("control" in args or "view" in args)
         if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")

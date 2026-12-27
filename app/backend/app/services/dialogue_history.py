@@ -3,7 +3,7 @@ import json
 from contextlib import contextmanager
 
 from ..core import db
-from . import checkpoint, dialogue_input, intro, vision
+from . import checkpoint, dialogue_input, intro, qq_forwards, vision
 from .run_context import current_run
 from .social import social, SocialError
 
@@ -66,9 +66,9 @@ def _scope():
         if (authorization["expectedSelfId"] != inbox["self_id"]
                 or not social._peer_allowed(config, inbox["sender_id"])):
             raise ValueError("Missing current QQ scope")
+        allowed = social._allowed_people(config)
         params.update(account=inbox["account_id"], self=inbox["self_id"], peer=inbox["peer_id"],
-                      restrict_senders=config["allowlistEnabled"],
-                      senders=json.dumps([row["peerId"] for row in config["allowlist"]]))
+                      restrict_senders=allowed is not None, senders=json.dumps(allowed or []), incoming=inbox)
         yield params
 
 
@@ -114,6 +114,11 @@ def _handoff(params):
     return {}
 
 
+def _forward_reference(info, peer):
+    return {"operation": "forward", "peerId": peer, "messageId": info["providerMessageId"],
+            "forwardElementId": qq_forwards.reference(info)}
+
+
 def _page(params):
     qq = params["source"] == "qq"
     media_scope = """json_extract(v.scope,'$.source')='qq' AND json_extract(v.scope,'$.accountId')=:account
@@ -148,6 +153,10 @@ def _page(params):
     messages = []
     # Account for the serialized envelope and largest cursor before adding rows.
     handoff = _handoff(params)
+    if qq and not params["query"] and params["before"] == MAX_CURSOR:
+        observed = qq_forwards.recent(params["incoming"])[:2]
+        if observed:
+            handoff["observedForwards"] = [_forward_reference(meta, params["peer"]) for meta in observed]
     envelope = {"messages": [], "hasMore": False, "nextBeforeSeq": MAX_CURSOR, **handoff}
     remaining = MAX_PAGE_BYTES - len(json.dumps(envelope).encode("utf-8"))
     for row in selected:  # Keep newest matches first when byte capacity cuts a page short.
@@ -161,6 +170,8 @@ def _page(params):
                 item["imageIds"] = images[row["run_id"]][:vision.MAX_COUNT]
             if qq:
                 info = json.loads(row["qq_metadata"])
+                if info.get("providerMessageId") and qq_forwards.reference(info):
+                    item["forward"] = _forward_reference(info, params["peer"])
                 item["sender"] = {"qqId": row["sender_id"][:20], **{
                     key: info[key][:160] for key in ("nickname", "remark", "groupCard") if isinstance(info.get(key), str)
                 }}

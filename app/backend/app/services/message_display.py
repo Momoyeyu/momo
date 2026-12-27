@@ -70,8 +70,23 @@ def display_parts(metadata):
     return metadata.get("displayParts") or _legacy_parts(metadata)
 
 
-def labels(metadata):
+def labels(metadata, *, row=None, account=None):
     parts = display_parts(metadata)
+    preview = metadata.get("forwardPreview")
+    if parts and preview and row is not None and account:
+        from .social import social
+        # A quote stays inside its bubble. Never expose an earlier account's
+        # preview after logout, a scope change or a sender revocation.
+        if (account.get("enabled") and not account.get("quarantined") and account.get("permissions", {}).get("history")
+                and account["accountId"] == row["account_id"] and account["expectedSelfId"] == row["self_id"]
+                and str(account["policyRevision"]) == row["policy_revision"]
+                and social._scope_allowed(account, row["peer_id"]) and social._peer_allowed(account, row["sender_id"])
+                and social._audience(account, row["peer_id"]) == row["audience"]):
+            for index, part in enumerate(parts):
+                if isinstance(part, dict) and part.get("type") == "forward":
+                    parts = [*parts[:index], {"type":"forward"}, *preview,
+                             *(["\n"] if index+1 < len(parts) else []), *parts[index+1:]]
+                    break
     return {"displayParts": parts} if parts else {}
 
 
@@ -121,7 +136,7 @@ def _inbox_for_runs(run_ids):
             SELECT retry_of AS target, seq FROM inbox
             WHERE source='qq' AND retry_of!='' AND retry_of IN requested
         )
-        SELECT target, i.seq, i.account_id, i.self_id, i.peer_id, i.sender_id,
+        SELECT target, i.seq, i.account_id, i.self_id, i.peer_id, i.sender_id, i.policy_revision, i.audience,
                i.text, i.display_text, i.attachments, i.qq_metadata
         FROM selected s CROSS JOIN inbox i ON i.seq=s.seq WHERE i.source='qq' ORDER BY i.seq
     """, (json.dumps(run_ids),))
@@ -163,6 +178,12 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
     qq_ids = [row["run_id"] for row in users if row["source"] == "qq"]
     if not for_model and inbox is None:
         inbox = _inbox_for_runs(qq_ids)
+    account = None
+    if not for_model and inbox and any(item["metadata"].get("forwardPreview") for item in inbox.values()):
+        from . import mods
+        from .social import social
+        if mods.integration_root("momo.qq"):
+            account = social._account("qq")
     transcripts = {}
     if for_model and qq_ids:
         # Only clips admitted by the media projection may supply speech.
@@ -185,7 +206,7 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
                 text = "\n".join([row["text"], *speech])
             else:
                 item = inbox.get(run_id)
-                original = {"text": incoming(item), **labels(item["metadata"])} if item else {"text": row["text"]}
+                original = {"text": incoming(item), **labels(item["metadata"], row=item, account=account)} if item else {"text": row["text"]}
         messages.append({
             **attachments, **_channel(row), "role": row["role"], "text": text, **original,
             "at": row["at"], "seq": int(row["seq"]), "eventId": row["event_id"],
