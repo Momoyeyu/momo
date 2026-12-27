@@ -645,6 +645,24 @@ final class GameWatchChannel {
   if task.isRunning {task.waitUntilExit()}
  }
 }
+
+// Ordinary windows only. Keep independently negotiated capabilities apart
+// from target metadata, system grants and the game's separate protocol.
+func windowProtocols() -> [String: Int] {
+    var result = [
+        "readSessionProtocol": 1,
+        "observationProtocol": 1,
+        "locateProtocol": 1,
+        "controlProtocol": 1,
+        "inputProtocol": 1,
+        "pointProtocol": 1,
+        "guideProtocol": 1,
+        "guideAckProtocol": 1,
+    ]
+    if #available(macOS 14.2, *) { result["liveWindowProtocol"] = 1 }
+    return result
+}
+
 // MARK: - Native command
 if CommandLine.arguments.dropFirst().elementsEqual(["--window-reads"]) {
     Task { @MainActor in await serveWindowReads() }
@@ -730,7 +748,24 @@ if action=="targets" {
           "screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted() && CGPreflightPostEventAccess()])
   exit(0)
  }
- output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"guideProtocol":1,"guideAckProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
+ var catalog: [String: Any] = windowProtocols()
+ catalog["screenPermission"] = CGPreflightScreenCaptureAccess()
+ catalog["inputPermission"] = AXIsProcessTrusted()
+ catalog["targets"] = rows.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.map { row in
+    let r = rect(row)
+    let owner = row[kCGWindowOwnerPID as String] as? Int ?? 0
+    let app = NSRunningApplication(processIdentifier: pid_t(owner))
+    return [
+        "bundleId": app?.bundleIdentifier ?? "",
+        "path": app?.bundleURL?.resolvingSymlinksInPath().path ?? "",
+        "windowId": row[kCGWindowNumber as String] as? Int ?? 0, "ownerPid": owner,
+        "name": row[kCGWindowOwnerName as String] as? String ?? "",
+        "title": row[kCGWindowName as String] as? String ?? "",
+        "bounds": ["x": r.minX, "y": r.minY, "width": r.width, "height": r.height],
+    ] as [String: Any]
+ }
+ output(catalog)
+ exit(0)
 }
 // Read the composited display, with the same occlusion/layering the player sees.
 // Input authorization remains exclusively in the window-bound path below.
