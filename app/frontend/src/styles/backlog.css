@@ -230,7 +230,7 @@
 .bl-replay[aria-busy=true] .bl-replay-label {visibility: hidden;}
 .bl-replay:focus-visible {outline: 2px dashed var(--ink-base); outline-offset: -4px;}
 .bl-replay:lang(en) {min-width: 6.8em;}
-.bl-replay:is(:hover, :focus-visible):not(:disabled),
+.bl-replay:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]),
 .bl-replay[aria-busy=true] {
   opacity: 1;
   color: var(--ink-base);

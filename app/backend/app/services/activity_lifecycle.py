@@ -20,6 +20,8 @@ class Controller:
     scope: Callable[[], str] | None = None
     window_only: Callable[[], bool] | None = None
     visit_changed: Callable[[object], None] | None = None
+    withdraw_for_focus: Callable[[], Callable[[], None] | None] | None = None
+    interrupt_desktop: Callable[[str], None] | None = None
 
 
 _controllers: dict[Activity, Controller] = {}
@@ -46,6 +48,21 @@ def desktop_visit_changed(visit: object) -> None:
     native = _controllers.get("native")
     if native and native.visit_changed:
         native.visit_changed(visit)
+
+
+def withdraw_desktop_for_focus() -> Callable[[], None] | None:
+    """Invalidate the visit now. Run the returned native cleanup after unlocking."""
+    controller = _controllers.get("computer")
+    if controller and controller.withdraw_for_focus:
+        return controller.withdraw_for_focus()
+    return None
+
+
+def interrupt_desktop(run_id: str) -> None:
+    """Hand off exactly the retired local turn, even before its first input."""
+    native = _controllers.get("native")
+    if native and native.interrupt_desktop:
+        native.interrupt_desktop(run_id)
 
 
 def disable(name: Activity) -> None:

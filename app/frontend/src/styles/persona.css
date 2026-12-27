@@ -31,7 +31,7 @@ button.danger {
   border-color: var(--danger-line);
 }
 
-button.danger:hover {
+button.danger:hover:where(:enabled:not([aria-disabled="true"])) {
   background: var(--danger-soft);
 }
 
@@ -98,11 +98,11 @@ button.danger:hover {
   height: 100%;
 }
 
-.mem-pinicon:hover {
+.mem-pinicon:hover:where(:enabled) {
   opacity: 0.9;
 }
 
-.mem-pinicon.on {
+.mem-pinicon.on:where(:enabled) {
   opacity: 1;
 }
 
@@ -160,7 +160,7 @@ button.danger:hover {
   transform-origin:top;
 }
 .memory-leaf[data-pinned=true] .list-head::after {transform:scaleY(1)}
-.mem-panel .memory-leaf .mem-pinicon:is(:hover,:focus-visible) {color:var(--ink-base);opacity:1;background:var(--ink-yellow)}
+.mem-panel .memory-leaf .mem-pinicon:is(:hover,:focus-visible):where(:enabled) {color:var(--ink-base);opacity:1;background:var(--ink-yellow)}
 @media(prefers-reduced-motion:no-preference) {
   .memory-leaf .list-head::after {transition:transform .36s cubic-bezier(.25,1.55,.4,1)}
   .mem-panel .memory-leaf .list-item {transition:box-shadow .22s,border-color .22s}

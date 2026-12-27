@@ -143,8 +143,7 @@ class Computer:
         # fresh input. The native controller rechecks local ownership itself.
         try:
             if interrupted:
-                from .native_control import native_control
-                native_control.interrupt_desktop(interrupted)
+                activity_lifecycle.interrupt_desktop(interrupted)
         finally:
             activity_lifecycle.desktop_visit_changed(accepted)
 
@@ -476,4 +475,5 @@ activity_lifecycle.register("computer", activity_lifecycle.Controller(
     busy=lambda: computer.observing, stop=lambda reason: computer.stop(reason),
     revoke=lambda reason: computer.revoke(reason),
     reload=lambda: computer.reload_preferences(),
+    withdraw_for_focus=lambda: computer.withdraw_for_focus(),
 ))

@@ -906,4 +906,5 @@ activity_lifecycle.register("native", activity_lifecycle.Controller(
     stop=lambda reason: native_control.stop(reason), scope=lambda: native_control.plugin,
     window_only=lambda: native_control.game_generation() is not None,
     visit_changed=lambda visit: native_control.end_visit(visit),
+    interrupt_desktop=lambda run_id: native_control.interrupt_desktop(run_id),
 ))
