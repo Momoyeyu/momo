@@ -1,3 +1,5 @@
+import {validateSelection} from './window-selection.mjs';
+
 // Named controls are bound to a single published window observation. Neither
 // the lookup text nor the helper's identity hash may come from an action.
 const misses = new Set(['missing', 'ambiguous', 'unavailable']);
@@ -5,6 +7,7 @@ const gestures = {double_click:['x','y'], right_click:['x','y'], hover:['x','y']
 export const isPointerGesture = action => typeof action === 'string' && Object.hasOwn(gestures, action);
 const fields = {
   ...gestures,
+  select_text: ['mode'],
   click: ['x', 'y'], scroll: ['x', 'y', 'delta'], type: ['text'],
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
@@ -23,7 +26,7 @@ function guideCommand(command) {
   return command;
 }
 
-export function desktopCommand(command, reference, canPoint, canGuide, canPointer) {
+export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect) {
   const action = command?.action;
   if (action === 'guide') {
     if (!canGuide || reference) throw Error('ACTION_DENIED');
@@ -40,6 +43,10 @@ export function desktopCommand(command, reference, canPoint, canGuide, canPointe
     return {...command, query: reference.query, controlToken: reference.token};
   }
   if (reference) throw Error('STALE_OBSERVATION');
+  if (action === 'select_text') {
+    if (!canSelect) throw Error('ACTION_DENIED');
+    validateSelection(command);
+  }
   if (isPointerGesture(action)) {
     if (!canPointer) throw Error('ACTION_DENIED');
     if (gestures[action].some(k => !Number.isFinite(command[k]) || command[k] < 0)) throw Error('INVALID_COORDINATE');

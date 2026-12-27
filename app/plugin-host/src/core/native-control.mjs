@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {WindowReader} from './window-reader.mjs';
+import {WindowSelection} from './window-selection.mjs';
 import {controlEvidence, controlReceipt, desktopCommand, isPointerGesture} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
@@ -212,8 +213,8 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,pointerProtocol,actionSpeedProtocol,gameInputProtocol,readSessionProtocol,
-         liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
+         guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,
+         gameInputProtocol,readSessionProtocol,liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -236,6 +237,7 @@ export class NativeControl {
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
   this.canPointer=this.guardInput&&pointerProtocol===1;
+  this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1 ? new WindowSelection() : undefined;
   this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
@@ -244,6 +246,7 @@ export class NativeControl {
           ...(this.liveWindow&&{liveWindowProtocol:1}),
           ...(this.changeWait&&{changeWaitProtocol:1}),
           ...(this.canPointer&&{pointerProtocol:1}),
+          ...(this.selection&&{textSelectionProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
@@ -315,7 +318,7 @@ export class NativeControl {
   if(this.liveHandoff&&this.binding?.bindingId===bindingId)throw Error('USER_TAKEOVER');
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -432,6 +435,7 @@ export class NativeControl {
     if(pixelAction&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
     if(this.inputSpent||Date.now()<this.observed||Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
     input.expectedGeometry=this.geometry;
+    this.selection?.begin(input);
     // Consume before calling the helper. A timeout may already have delivered input.
     this.inputSpent=true;
     this.expectChange=!indicating;
@@ -441,6 +445,7 @@ export class NativeControl {
     input.query=command.query;
    } else if(view==='status') {
     input.readFocus=binding.permissions.includes('interact');
+    if(this.selection)input.readSelection=true;
    } else {
     const previous=this.baseline;
     if(previous&&base===previous.version&&Date.now()-previous.at<=15000&&sameBounds(previous.bounds,target.bounds)) {
@@ -513,6 +518,14 @@ export class NativeControl {
    }
    check();
    if(reading&&(Date.now()-at>15000||(input.previous&&Date.now()-baseTime>15000)))throw new Error('STALE_OBSERVATION');
+   if(reading) {
+    delete result.selectable;
+    if(this.selection?.observe(view,result,inputProof,geometry)) {
+     result.selectable=true;
+     result.focusStatus='observed';
+    }
+   }
+   const selectionReceipt=!reading&&this.selection?.finish(input,result,at);
    this.version++;
    this.observed=at;
    binding.bounds=reading?result.bounds:target.bounds;
@@ -536,6 +549,7 @@ export class NativeControl {
      this.baselineExpiry.unref();
     }
    }
+   if(selectionReceipt)return selectionReceipt;
    if(namedWrite||guide||gesture)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
@@ -580,6 +594,7 @@ export class NativeControl {
   this.liveReadId=undefined;
   this.earlyGuide=false;
   this.canPointer=false;
+  this.selection=undefined;
   this.actionSpeed=undefined;
   const closing=this.reader?.close();
   this.reader=null;
@@ -590,5 +605,5 @@ export class NativeControl {
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.
-const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'REVIEW_SEND', 'REVIEW_DELETE', 'REVIEW_PAYMENT', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
+const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'REVIEW_SEND', 'REVIEW_DELETE', 'REVIEW_PAYMENT', 'SELECTION_UNCONFIRMED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
 export function nativeErrorCode(error) { return SAFE_NATIVE_CODES.has(error?.message) ? error.message : 'NATIVE_UNAVAILABLE'; }

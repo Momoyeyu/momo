@@ -66,6 +66,8 @@ def _window_status(result,can_interact):
     if (can_interact and status.get('appFrontmost') and result.get('windowFocused') is True
             and status.get('focusStatus') not in ('background','unavailable')):
         status['windowFocused'] = True
+        if result.get('selectable') is True:
+            status['selectable'] = True
         focus = result.get('focus')
         roles = ('AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXSlider')
         if isinstance(focus,dict) and focus.get('role') in roles:
@@ -151,6 +153,8 @@ class NativeControl:
         self.can_point=False
         self.can_guide=False
         self.can_pointer=False
+        self.can_select=False
+        self.selection_run=None
         self.live_window=False
         self.change_wait=False
         self.live_read=None
@@ -425,6 +429,7 @@ class NativeControl:
             started=runtime.host.request('native.start',{
                 **scope,
                 **({'liveWindow': True} if live else {}),
+                **({'textSelection': True} if not game and not text_only and 'interact' in capabilities else {}),
                 **({'actionSpeed': speed} if speed != 'balanced' else {}),
                 'windowId':window,'ownerPid':pid,'permissions':capabilities,
                 'bundleId':target['bundleId'],'path':target['path'],
@@ -463,6 +468,9 @@ class NativeControl:
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
             self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
                                 and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
+            self.can_select = (not game and not text_only and self.window_views and 'interact' in capabilities
+                               and type(started.get('textSelectionProtocol')) is int
+                               and started['textSelectionProtocol'] == 1)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
             self.change_wait = (self.live_window and type(started.get('changeWaitProtocol')) is int
@@ -473,6 +481,19 @@ class NativeControl:
             self.fingerprint=vision.fingerprint(state.load()['settings']['llm'])
             self.generation+=1
             return self.status()
+
+    def finish_selection(self, run_id):
+        """A pending replacement belongs only to the turn that selected the field."""
+        with self.lock:
+            if not run_id or self.selection_run != run_id or self.purpose:
+                return
+            generation = self.generation
+        try:
+            self.stop('selection-ended', desktop_generation=generation)
+        except Exception:
+            # As for live reads, a failed stop blocks re-entry without
+            # obscuring an earlier provider or cancellation failure.
+            pass
 
     def finish_live(self, run_id):
         """Retire this turn's single-window reader, not another turn's current window."""
@@ -647,6 +668,9 @@ class NativeControl:
                         (not reading and command['action'] not in ('focus', 'press', 'set_checked', 'point'))):
                     raise vision.VisionError('vision.disabled')
             previous=self.baseline
+            if self.selection_run and (self.selection_run != current_run.get() or
+                                       (not reading and command['action'] not in ('type','select_text'))):
+                raise ValueError('Invalid observation request')
             if not reading:
                 if 'interact' not in self.grant['capabilities']:
                     raise ValueError('Interaction not granted')
@@ -657,6 +681,11 @@ class NativeControl:
                              or not self._fresh(self.projection,version)):
                     raise ValueError('Observation mapping unavailable')
                 if not game:
+                    if command['action'] == 'select_text':
+                        if (not self.can_select or not current_run.get() or self.observation['view'] != 'status'
+                                or self.observation.get('selectable') is not True):
+                            raise ValueError('Observation mapping unavailable')
+                        self.selection_run = current_run.get()
                     if command['action'] == 'point' and not self.can_point:
                         raise ValueError('Invalid observation request')
                     if command['action'] == 'guide' and (not self.can_guide or self.baseline is not self.observation):
@@ -783,6 +812,8 @@ class NativeControl:
             unchanged=view=='changes' and result.get('changed') is False and 'base' in command
             if view=='status':
                 result=_window_status(result,'interact' in self.grant['capabilities'])
+                if not self.can_select or self.text_only:
+                    result.pop('selectable',None)
             elif view == 'control':
                 result = window_input.control_evidence(result)
                 if 'version' not in result:
@@ -802,6 +833,7 @@ class NativeControl:
                 result.setdefault("sourceRect", None)
                 _validate_box(result, "changedRect")
             self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
+                              'selectable':view=='status' and result.get('selectable') is True,
                               'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
                               'pending':for_projection, 'role':result.get('role') if view == 'control' else None,
                               'gameReady':game and game_window.ready(view,result),
@@ -845,6 +877,8 @@ class NativeControl:
             self.live_window=False
             self.change_wait=False
             self.can_pointer=False
+            self.can_select=False
+            self.selection_run=None
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True

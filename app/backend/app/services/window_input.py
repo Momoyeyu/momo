@@ -14,7 +14,8 @@ NAMED_FIELDS = {'press': (), 'set_checked': ('checked',), 'point': ()}
 POINTER_FIELDS = {'double_click': ('x','y'), 'right_click': ('x','y'), 'hover': ('x','y'),
                   'drag': ('x','y','toX','toY')}
 MUTATIONS = (*FIELDS, *POINTER_FIELDS)
-CONTROL_RECEIPTS = (*NAMED_FIELDS, 'guide')
+CONTROL_RECEIPTS = (*NAMED_FIELDS, 'guide', 'select_text')
+SELECTION_MODES = ('all', 'start', 'end', 'extend_start', 'extend_end', 'collapse_start', 'collapse_end')
 GUIDE_SHAPES = ('circle', 'arrow', 'box')
 READBACK = ('status', 'changes')
 
@@ -94,7 +95,8 @@ def application_match(targets, name):
             and row['name'].strip().casefold() == name.strip().casefold()]
 
 
-def declaration(add, *, views, controls, text_only, point, guide=False, live=False, pointer=False):
+def declaration(add, *, views, controls, text_only, point, guide=False, live=False, pointer=False,
+                select=False, editing=False):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
         'version': {'type': 'integer', 'minimum': 1},
@@ -132,6 +134,21 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
             'for AXCheckBox. Only a verified checkbox result confirms that state. No screenshots or typing.' + point_hint,
             fields, ['action', 'version'])
         return
+    if select and views:
+        fields['action']['enum'].append('select_text')
+        fields['mode'] = {'type':'string', 'enum':list(SELECTION_MODES)}
+        if editing:
+            fields = {k:fields[k] for k in ('action','version','mode','text')}
+            fields['action']['enum'] = ['select_text','type']
+            add('computer_action', 'Only adjust the current selection with select_text and mode, or insert '
+                'plain text using type and text with the returned status version. No submission, shortcuts '
+                'or additional readback. Stop if the selection is uncertain.', fields, ['action','version'])
+            return
+        evidence += (' To edit the current field, first get status with selectable=true. Select all only '
+                     'for an intended whole-field edit. Never guess the original text. '
+                     'select_text uses mode all, start/end for the caret, extend_start/end to extend the '
+                     'selection or collapse_start/end to collapse it. No after. Inspect the returned status '
+                     'before using type with its fresh version. No clipboard, submission or field text returned.')
     if pointer and views:
         fields['action']['enum'].extend(POINTER_FIELDS)
         fields['toX'] = {'type': 'number'}
@@ -156,12 +173,16 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
         'No shell or arbitrary code.', fields, ['action', 'version'])
 
 
-def parse(args, *, views, controls, point, guide=False, pointer=False):
+def parse(args, *, views, controls, point, guide=False, pointer=False, select=False):
     """Reject mixed operations before consuming a reference or dispatching an effect."""
     action = args.get('action')
     fields = FIELDS | NAMED_FIELDS if controls else FIELDS
     if pointer and views:
         fields = fields | POINTER_FIELDS
+    if action == 'select_text':
+        if not select or not views or args.get('mode') not in SELECTION_MODES or 'after' in args:
+            raise ValueError('Invalid observation request')
+        fields = {'select_text': ('mode',)}
     if action == 'guide':
         shape = args.get('shape', 'circle')
         if not guide or not views or shape not in GUIDE_SHAPES or 'after' in args:
@@ -270,6 +291,12 @@ def check_reference(command, observation, controls):
 
 
 def control_receipt(command, reply):
+    if command['action'] == 'select_text':
+        if reply.get('verified') is not True or any(type(reply.get(k)) is not bool for k in ('selected','executed')):
+            raise ValueError('Input outcome unknown')
+        if reply['selected'] and command['mode'] not in ('all','extend_start','extend_end'):
+            raise ValueError('Input outcome unknown')
+        return {key:reply[key] for key in ('selected','executed','verified')}
     if command['action'] in ('point', 'guide'):
         if reply.get('indicated') is not True or reply.get('executed') is not False:
             raise ValueError('Input outcome unknown')
@@ -307,6 +334,9 @@ class LastInput:
     checked: bool | None = None
 
     def acknowledge(self, receipt):
+        if self.action == 'select_text' and receipt.get('verified') is True:
+            self.outcome = 'verified'
+            return
         if self.action == 'set_checked' and receipt.get('verified') is True:
             self.outcome = 'verified'
             self.checked = receipt['checked']
@@ -327,15 +357,32 @@ class TurnGuard:
     def __init__(self):
         self.uncertain = False
         self.finish = None
+        self.editing = False
 
     def allows(self, name):
         if self.finish:
             return False
+        if self.editing:
+            return name in ('computer_action', 'computer_release')
         if self.uncertain:
             return name not in {'computer_action', 'computer_request', 'browser_action', 'browser_open'}
         return True
 
     def record(self, name, args, receipt):
+        if name == 'computer_action' and args.get('action') == 'select_text':
+            if (receipt.get('verified') is True and receipt.get('selectable') is True
+                    and receipt.get('view') == 'status' and type(receipt.get('version')) is int):
+                self.editing = True
+            else:
+                self.finish = ('The selection was not confirmed. Stop here and ask the player to check '
+                               'the field. Do not type, retry or submit anything.')
+            return
+        if self.editing and (name == 'computer_release' or
+                             (name == 'computer_action' and args.get('action') == 'type'
+                              and receipt.get('executed') is True)):
+            self.finish = ('The edit step is over. Report only what was confirmed. Do not submit, send or '
+                           'repeat anything. The selection receipt contains no original text.')
+            return
         if (name == 'computer_action' and receipt.get('ok') is False and receipt.get('executed') is False
                 and isinstance(receipt.get('code'), str) and receipt['code'] in PLAYER_REVIEWS):
             self.finish = review_notice(receipt['code'])
