@@ -1212,11 +1212,23 @@ test('merged record still opens if an optional friend remark hangs and its late 
   assert.doesNotMatch(JSON.stringify(f.frames),/late private remark/);
 });
 
+test('merged record ignores inconsistent group addresses without suppressing a later valid callback', async t=>{
+  const f = await mergedFixture(t);
+  f.messages().onRecvMsg([{...f.envelope,peerUin:'30004'}]);
+  await drainMerged();
+  assert.equal(inboundEvents(f).length,0);
+  f.messages().onRecvMsg([{...f.envelope,peerUin:'0'}]);
+  await drainMerged();
+  assert.equal(inboundEvents(f)[0].data.group_id,'30003');
+});
+
 test('merged record ingress recognizes Ark bytes, XML and QQNT cards, deduplicates callbacks and rechecks private references', async t=>{
   const f = await mergedFixture(t);
   const ark = detail => JSON.stringify({app:'com.tencent.multimsg',meta:detail,prompt:'chat preview'});
   const cards = [
     {elementType:10,arkElement:{bytesData:ark({detail:{resid:'hidden-ark'}})}},
+    {elementType:10,elementId:'0',arkElement:{bytesData:ark({detail:{},detail_1:{resId:'empty-alternate'}})}},
+    {elementType:10,arkElement:{bytesData:ark({detail:{resid:'',resId:'mixed-case'}})}},
     {elementType:10,elementId:'0',arkElement:{bytesData:new TextEncoder().encode(ark({detail_1:{resId:'hidden-bytes'}}))}},
     {elementType:13,structLongMsgElement:{xmlContent:'<?xml version="1.0"?>\n<msg m_resid="hidden-xml" serviceID = \'35\'><title>chat &amp; more</title></msg>'}},
     {elementType:13,structLongMsgElement:{resId:'hidden-field',xmlContent:'<msg serviceID="35"/>'}},
@@ -1291,6 +1303,18 @@ test('merged record revalidates the outer conversation and sender on every page 
   f.msg.getMsgsByMsgId = ()=>assert.fail('an unjoined group must not be queried');
   await f.read({},'PEER_UNVERIFIED');
   assert.equal(f.reads.length,1);
+});
+
+test('merged record cannot infer private ownership from a stale forward index', async t=>{
+  const f = await mergedFixture(t);
+  f.envelope = inboundRecord({elements:[mergedCard()]});
+  const params = {peerId:'654321', scopePeerIds:undefined};
+  for (const mapped of [undefined,'50005']) {
+    f.uix.getUin = () => ({uinInfo:new Map([['u_peer',mapped]])});
+    await f.read(params,'PEER_UNVERIFIED');
+    await f.read({...params,forwardPath:[0],elementId:'70002'},'PEER_UNVERIFIED');
+  }
+  assert.deepEqual(f.reads,[]);
 });
 
 test('merged record rejects conflicting private and group identities even with no sender allowlist', async t=>{
@@ -1372,6 +1396,16 @@ test('merged record cancellation stops traversal before the next nested lookup',
   await pending;
   assert.equal(f.reads.length,1);
   assert.doesNotMatch(JSON.stringify(f.frames),/first line|nested line/);
+});
+
+test('merged record includes media labels in its Unicode text budget', async t=>{
+  const f = await mergedFixture(t);
+  const photos = Array.from({length:10},(_,i)=>({elementType:2,elementId:String(711+i),picElement:{summary:'z'.repeat(160)}}));
+  f.rows = [mergedRow('701',...photos,mergedText('x'.repeat(14319)+'😀END'))];
+  const [item] = (await f.read()).items;
+  assert.equal(item.text.isWellFormed(),true);
+  assert.equal(item.truncated,true);
+  assert.equal(item.parts.filter(p=>p.type==='image').length,10);
 });
 
 test('merged record paginates across oversized UTF-8 text without dropping the following row or exceeding the row cap', async t=>{

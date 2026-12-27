@@ -128,10 +128,11 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
 
   function mergedCard(item, card) {
     const type = item?.elementType;
-    let resource;
+    let candidates;
     if (type === 10 && card?.app === 'com.tencent.multimsg') {
-      const meta = card.meta?.detail ?? card.meta?.detail_1;
-      resource = meta?.resid ?? meta?.resId;
+      // Both sections can coexist, and QQ may leave the first one empty.
+      const {detail, detail_1:alternate} = card.meta ?? {};
+      candidates = [detail?.resid, detail?.resId, alternate?.resid, alternate?.resId];
     } else if (type === 16 || type === 13) {
       const data = type === 16 ? item.multiForwardMsgElement : item.structLongMsgElement;
       const xml = data?.xmlContent;
@@ -139,10 +140,12 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       // or literal XML typed by a player is not a merged chat record.
       const attrs = xmlRecordHeader(xml);
       if (type === 13 && attrs?.serviceid !== '35') return;
-      resource = data?.resId || data?.resid || attrs?.m_resid;
+      candidates = [data?.resId, data?.resid, attrs?.m_resid];
     } else return;
-    const key = typeof resource === 'string' && resource.length <= 2048 && !/[\s\x00-\x1f]/.test(resource)
-      ? resource : '';
+    const keys = new Set(candidates.filter(value =>
+      typeof value === 'string' && value && value.length <= 2048 && !/[\s\x00-\x1f]/.test(value)));
+    if (keys.size > 1) return {id:'', handle:'', key:'', ambiguous:true};
+    const [key = ''] = keys;
     if (type === 13 && !key) return;
     // Some QQNT callbacks have a resource but no element ID. Recompute
     // its handle on the exact message at read time, even if QQ added an ID.
@@ -354,7 +357,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (!isUid(senderUid) || senderUid === self.uid || senderUin === self.uin) return;
     if (!isId(senderUin) && !missingUin(senderUin)) return;
     if (group) {
-      if (!isId(uid)) return;
+      if (!isId(uid) || (!missingUin(record.peerUin) && record.peerUin !== uid)) return;
     } else {
       if (uid !== senderUid || !canCheckFriend(uid) || (!isId(peerUin) && !missingUin(peerUin))) return;
       if (isId(peerUin) && isId(senderUin) && peerUin !== senderUin) return;
@@ -782,11 +785,16 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const attachments=[],segments=[],summary=[],parts=[];let remaining=15000,truncated=false;
     // Only generated labels have a display descriptor. The original text is
     // retained for the model, history tools and older hosts.
-    const add=(text,display)=>{
-      const bounded=trimText(text,remaining);remaining-=bounded.length;
-      if(bounded)segments.push({type:'text',data:{text:bounded},...(display && {display})});
-      if(bounded.length<String(text).length)truncated=true;
+    const summarize = text => {
+      const bounded = trimText(text, remaining);
+      remaining -= bounded.length;
+      if (bounded.length < text.length) truncated = true;
       summary.push(bounded);
+      return bounded;
+    };
+    const add = (text, display) => {
+      const bounded = summarize(text);
+      if (bounded) segments.push({type:'text',data:{text:bounded},...(display && {display})});
     };
     const labels={2:'图片',3:'文件',4:'语音',5:'视频',7:'回复引用',8:'系统提示',9:'红包或支付消息',10:'卡片',12:'礼物',13:'长消息',14:'Markdown',15:'动图',16:'转发消息',17:'按钮消息',18:'礼物',19:'日程',20:'互动游戏',21:'通话记录',22:'动态',23:'在线文件',24:'表情气泡',27:'表情气泡',28:'位置',29:'任务',30:'在线文件夹'};
     if(!Array.isArray(elements)||!elements.length)add('[QQ消息：内容暂无法读取]',{type:'unavailable'});
@@ -855,7 +863,8 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         if(typeof item.elementId==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(item.elementId)&&attachments.length<10){
           const attachment={elementId:item.elementId,kind,name,size:Number.isSafeInteger(size)&&size>=0?size:0};attachments.push(attachment);
           appendPart({ ...detail, elementId: attachment.elementId, size: attachment.size });
-          segments.push({type:kind,display,data:{element_id:attachment.elementId,name,size:attachment.size}});summary.push('[QQ'+label+': '+name+']');
+          segments.push({type:kind,display,data:{element_id:attachment.elementId,name,size:attachment.size}});
+          summarize('[QQ'+label+': '+name+']');
         } else {
           appendPart({ ...detail, ...(type === 6 && Number.isInteger(faceId) ? {} : { contentStatus: 'unavailable' }) });
           add('[QQ'+label+': '+name+']',display);
@@ -885,7 +894,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     }
     if(!segments.length)segments.push({type:'text',data:{text:'[QQ空白消息]'},display:{type:'empty'}});
     if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
-    return {text:summary.join('').slice(0,16000)||'[QQ消息]',attachments,segments,parts};
+    return {text:summary.join('')||'[QQ消息]',attachments,segments,parts};
   }
   async function normalizedHistory(rows,peer,requireConnection,partOffset=0,expandNames=true){
     if(!Array.isArray(rows)||rows.length>1000)throw issue('INPUT');const out=[];
@@ -975,7 +984,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     for (const element of record.elements) {
       const ref = mergedCard(element, element?.elementType === 10 ? arkContent(element.arkElement) : null);
       if (!ref) continue;
-      if (bundle) return; // getMultiMsg cannot distinguish two cards in one parent.
+      if (bundle || ref.ambiguous) return; // getMultiMsg cannot distinguish two cards in one parent.
       bundle = ref;
     }
     return bundle;
@@ -1018,6 +1027,13 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         !Array.isArray(path) || path.length > maxDepth + Number(media) ||
         !path.every(validPosition) || (media || p.forwardPath !== undefined) && !path.length) throw issue('INPUT');
 
+    if (peer.chatType === 1) {
+      // A cached forward lookup and isBuddy() cannot prove the owner of a
+      // UID-only message. Recheck the reverse mapping within this deadline.
+      const resolved = await session.getUixConvertService().getUin([peer.peerUid]);
+      requireConnection();
+      if (resolved?.uinInfo?.get(peer.peerUid) !== p.peerId) throw issue('PEER_UNVERIFIED');
+    }
     const [envelope] = await forwardRecords(peer, [p.messageId], scope, requireConnection, true);
     const own = envelope.senderUid === self.uid;
     const other = peer.chatType === 1 ? p.peerId : peer.peerUid;
