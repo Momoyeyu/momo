@@ -82,7 +82,12 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   window.momoDesktop={
    getRuntime:async()=>({baseUrl:base,token:'isolated-ui-fixture'}),
    getWindowState:async()=>state,
-   setPetPanel:async open=>{state={...state,panel:open?{width:292,petWidth:320}:undefined};listeners.forEach(fn=>fn(state));return state;},
+   setPetPanel:async open=>{
+    const panel=(window as any).__smallDisplay?{width:0,petWidth:innerWidth}:{width:292,petWidth:320};
+    state={...state,panel:open?panel:undefined};
+    listeners.forEach(fn=>fn(state));
+    return state;
+   },
    dragPetWindow:async phase=>{((window as any).__drag??=[]).push(phase);},
    setPetHitRegions:async regions=>{(window as any).__petRegions=regions;},
    onDesktopHandoff:fn=>{(window as any).__handoff=fn;return()=>{delete (window as any).__handoff;};},
@@ -95,8 +100,12 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.route('**/api/computer/access',r=>r.fulfill({json:{available:true,granted:true,blocked:[]}}));
  await page.route('**/api/computer/access/system',r=>r.fulfill({json:{screenPermission:true,inputPermission:true,applications:[]}}));
  await page.route('**/api/computer/access/precheck',r=>r.fulfill({json:{missing:[]}}));
- const presence: {mode:string;observation:boolean;leaseId:string;revision:number}[] = [];
- await page.route('**/api/computer/desktop/presence', r => {presence.push(r.request().postDataJSON());return r.fulfill({json:{ok:true}});});
+ const presence: {mode:string;observation:boolean;leaseId:string;revision:number;liveWindow?:boolean;actionSpeed?:string}[] = [];
+ await page.route('**/api/computer/desktop/presence', r => {
+  const body=r.request().postDataJSON();
+  presence.push(body);
+  return r.fulfill({json:body});
+ });
  let observing=false,allowed=true,desktopError='',reacting=false;let requests=0,frames=0;
  const computerStatus=()=>({observing:false,desktopAllowed:allowed,desktopAccessGranted:true,desktopError,proactive:reacting,reactions:reacting});
  await page.route('**/api/computer/settings',r=>{const data=r.request().postDataJSON();expect(data.proactive).toBe(data.reactions);reacting=data.proactive;return r.fulfill({json:computerStatus()});});
@@ -126,6 +135,40 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
  await page.setViewportSize({width:360,height:520});
  await expect(page.locator('html')).toHaveClass(/desktop-pet/);
  await expect.poll(()=>presence.at(-1)).toMatchObject({mode:'pet',observation:true});
+ expect(presence.at(-1)?.liveWindow).toBeUndefined();
+ const options=page.getByRole('button',{name:copy.windowSession.title,exact:true});
+ const sheet=page.getByRole('dialog',{name:copy.windowSession.title,exact:true});
+ await options.click();
+ await page.setViewportSize({width:612,height:440});
+ await expect(sheet).toHaveClass(/is-beside/);
+ await expect(sheet).toBeInViewport({ratio:1});
+ const follow=sheet.getByRole('switch',{name:copy.windowSession.live,exact:true});
+ await expect(follow).toHaveAttribute('aria-checked','false');
+ await follow.click();
+ await expect(follow).toHaveAttribute('aria-checked','true');
+ await expect.poll(()=>presence.at(-1)).toMatchObject({observation:true,liveWindow:true,actionSpeed:'balanced'});
+ for (const speed of ['deliberate','balanced','fast'] as const) {
+  const pick=sheet.getByRole('button',{name:copy.windowSession[speed],exact:true});
+  await pick.click();
+  await expect(pick).toHaveAttribute('aria-pressed','true');
+  expect(presence.at(-1)?.actionSpeed).toBe(speed);
+ }
+ await page.mouse.move(1,1);
+ await expect(sheet).toBeInViewport({ratio:1});
+ const side=await sheet.boundingBox();
+ expect(side!.x+side!.width).toBeLessThan(292);
+ await expect(page.getByRole('button',{name:copy.desktopHandoff.stop,exact:true})).toBeInViewport({ratio:1});
+ expect(await sheet.getByRole('group').locator('button').evaluateAll(elements =>
+   elements.every(button => button.scrollWidth <= button.clientWidth && button.scrollHeight <= button.clientHeight)
+ )).toBe(true);
+ await expect.poll(()=>sheet.getByRole('group').locator('button[aria-pressed=false]').evaluateAll(elements =>
+   elements.map(button => getComputedStyle(button).backgroundColor)
+ )).toEqual(['rgba(0, 0, 0, 0)','rgba(0, 0, 0, 0)']);
+ await page.screenshot({path:info.outputPath('pet-window-controls.png')});
+ await page.keyboard.press('Escape');
+ await expect(sheet).toBeHidden();
+ await expect(options).toBeFocused();
+ await page.setViewportSize({width:360,height:520});
  await expect(proactive).toHaveAttribute('aria-pressed','true');
  await proactive.click();await expect(proactive).toHaveAttribute('aria-pressed','false');
  const stoppedFrames=frames;await page.waitForTimeout(2800);expect(frames).toBe(stoppedFrames);
@@ -164,6 +207,21 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   expect(rail!.y+rail!.height).toBeLessThan(panel!.y);
   const handoff=page.getByRole('button',{name:copy.desktopHandoff.stop,exact:true});
   await expect(handoff).toBeInViewport({ratio:1});
+  await page.evaluate(()=>{(window as any).__smallDisplay=true;});
+  await options.click();
+  await expect(sheet).toBeInViewport({ratio:1});
+  await expect(follow).toHaveAttribute('aria-checked','true');
+  await expect(sheet.getByRole('button',{name:copy.windowSession.fast,exact:true})).toHaveAttribute('aria-pressed','true');
+  const menu=await sheet.boundingBox(), emergency=await handoff.boundingBox();
+  expect(menu!.y+menu!.height).toBeLessThanOrEqual(emergency!.y);
+  const cross=await sheet.getByRole('button',{name:copy.common.close,exact:true}).boundingBox();
+  const toggle=await follow.boundingBox();
+  expect(toggle!.x+toggle!.width).toBeLessThanOrEqual(cross!.x-4);
+  if(size.width===320)await page.screenshot({path:info.outputPath('pet-compact-controls.png')});
+  await handoff.click({trial:true});
+  await sheet.getByRole('button',{name:copy.common.close,exact:true}).click();
+  await page.evaluate(()=>{(window as any).__smallDisplay=false;});
+  await expect(sheet).toBeHidden();
   const stopBox=await handoff.boundingBox();
   expect(stopBox!.y+stopBox!.height).toBeLessThan(panel!.y);
   await handoff.click({trial:true});
@@ -216,6 +274,8 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   await stop.click();
   await expect(stop).toHaveCount(0);
   await expect.poll(()=>presence.at(-1)).toMatchObject({mode:'pet',observation:false});
+  expect(presence.at(-1)?.liveWindow).toBeUndefined();
+  await expect(page.getByRole('button',{name:copy.windowSession.off,exact:true})).toBeDisabled();
   expect(await stable.boundingBox()).toEqual(origin);
   await expect.poll(()=>interrupted).toEqual([sentId]);
  }finally{

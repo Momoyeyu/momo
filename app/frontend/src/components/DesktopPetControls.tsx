@@ -11,6 +11,7 @@ import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import MinecraftPetActivity from '../features/minecraft/MinecraftPetActivity';
 import ProactiveResponseToggle from './ProactiveResponseToggle';
+import WindowCollaboration from '../features/desktop/WindowCollaboration';
 
 type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void};
 export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt}:Props){
@@ -55,6 +56,9 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    <div className="tb-side">
     <Button className="tb tb-framing tip" aria-label={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip-detail={t('desktop.drag')} onClick={onFrame}><Icon name={closeUp?'frameFull':'frameClose'}/></Button>
     <ProactiveResponseToggle/>
+    {!playing && !sharingWindow && (enabled.computer || enabled.browser) &&
+      (visit ? <WindowCollaboration onError={()=>setError(true)}/> :
+       <Button className="tb tip" disabled aria-label={t('windowSession.off')}><Icon name="eyeOff"/></Button>)}
     <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
     <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')} data-tip={t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
     <Button className={`tb tip${!collapsed?' is-active':''}`} aria-expanded={!collapsed} aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} data-tip={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} onClick={onDialog}><Icon name="message"/></Button>

@@ -62,6 +62,12 @@ export const en: Dict = {
     "pending": "Unverified",
     "grantedOff": "Not granted"
   },
+  windowSession: {
+    off: "Window controls are off for this visit",
+    title: "Window controls", live: "Follow changes", speed: "Action speed",
+    liveHint: "Watch the approved foreground window in short bursts and send frames to your vision model as needed. Ends when you return to chat.",
+    deliberate: "Slow", balanced: "Steady", fast: "Fast",
+  },
   desktopHandoff: {stop: "Take over", hint: "Stop screen access, actions, and listening. In momo, you can also press Esc twice."},
   petObservation: {"title": "Let momo see your screen?", "description": "On your desktop, momo can send screenshots to your model as needed. This permission ends when you return to Chat.", "allow": "Allow this time", "companion": "Keep me company", "error": "Screen access is unavailable right now."},
   desktop: {"startObservation": "Start observing", "stopObservation": "Stop observing", "observe": "Observe desktop", "observing": "Observation on", "otherActivities": "Browser & games", "halfBody": "Waist up", "controls": "Desktop companion controls", "expandDialog": "Show chat box", "collapseDialog": "Hide chat box", "enter": "Move to desktop", "return": "Back to chat", "enterHint": "Keep momo on your desktop. Screen access alone doesn’t allow clicks or typing.", "drag": "Drag momo to move her.", "clickThrough": "Click-through", "clickThroughHint": "Clicks pass through momo and empty space. The toolbar and open chat box still work.", "error": "Couldn’t switch modes. Exit full screen if needed and try again.", "operate": "App control", "operateHint": "Desktop access lets momo view and use apps for a task.", "observeHint": "momo can look at the screen you currently see. Click to pause or resume. This does not allow clicks or typing.", "observationPaused": "Observation off", "observationUnavailable": "Screen view unavailable", "screenPermissionHint": "macOS screen recording permission is required. System Settings opens when first needed; click to retry after granting it.", "observationLoading": "Reading status", "pauseObservationHint": "Click to stop momo from seeing your screen. Application control permissions stay unchanged.", "resumeObservationHint": "Click to let momo see your screen. Clicking and typing still require separate application approval.", "retryObservationHint": "The screen could not be read. Click to retry; this does not request application control."},
