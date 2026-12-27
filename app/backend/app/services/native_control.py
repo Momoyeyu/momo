@@ -2,7 +2,6 @@
 import threading
 import math
 import time
-import unicodedata
 import uuid
 from .coordinator import runtime
 from .run_context import current_run
@@ -45,11 +44,9 @@ def observation_command(args, *, game=None):
     if view in ('locate', 'control'):
         if game:
             raise ValueError('Invalid observation request')
-        query = args.get('query')
-        if (set(args) != {'view', 'query'} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 64
-                or any(unicodedata.category(ch) in {'Cc','Cf','Cs','Zl','Zp'} for ch in query)):
+        if set(args) != {'view', 'query'}:
             raise ValueError('Invalid observation request')
-        return {'action':'observe', 'view':view, 'query':query.strip()}
+        return {'action':'observe', 'view':view, 'query':window_input.label_query(args['query'])}
     if view not in WINDOW_VIEWS or set(args) - keys:
         raise ValueError('Invalid observation request')
     return {'action': 'observe', **args}

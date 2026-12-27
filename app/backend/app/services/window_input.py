@@ -36,7 +36,9 @@ def review_notice(code):
 
 
 def request_declaration(add, scope, *, images):
-    first = ('Use view=overview for the first image, status for focus without pixels.'
+    first = ('Use view=overview for an image, status for focus without pixels. With an explicit app or window '
+             'and known visible text, use view=locate and query (exact line, no secrets) for its crop. '
+             'A unique labelRect marks text only, not the control state.'
              if images else 'Use view=status for focus without pixels.')
     add('computer_request',
         'For the window the player is looking at, use foreground=true with permissions ["observe"] and view. '
@@ -52,18 +54,31 @@ def request_declaration(add, scope, *, images):
             'permissions': {'type': 'array', 'items': {'type': 'string', 'enum': ['observe','interact']},
                             'minItems': 1, 'maxItems': 2, 'uniqueItems': True},
             'control': {'type': 'string', 'minLength': 1, 'maxLength': 64},
-            'view': {'type': 'string', 'enum': ['status', 'overview'] if images else ['status']},
+            'view': {'type': 'string', 'enum': ['status', 'overview', 'locate'] if images else ['status']},
+            **({'query': {'type': 'string', 'minLength': 1, 'maxLength': 64}} if images else {}),
             'plugin': scope,
         }, ['permissions'])
+
+
+def label_query(query):
+    if (not isinstance(query, str) or len(query) > 64 or not query.strip()
+            or any(unicodedata.category(ch) in {'Cc','Cf','Cs','Zl','Zp'} for ch in query)):
+        raise ValueError('Invalid observation request')
+    return query.strip()
 
 
 def parse_request(args):
     """Validate the whole selection before discovery. A lookup never posts input."""
     allowed = {'permissions', 'plugin', 'control'}
     if 'view' in args:
-        if 'control' in args or args['view'] not in ('status', 'overview'):
+        if 'control' in args or args['view'] not in ('status', 'overview', 'locate'):
             raise ValueError('Invalid observation request')
         allowed.add('view')
+        if args['view'] == 'locate':
+            if 'foreground' in args:
+                raise ValueError('Invalid observation request')
+            label_query(args.get('query'))
+            allowed.add('query')
     permissions = args.get('permissions')
     if (not isinstance(permissions, list) or not 1 <= len(permissions) <= 2
             or any(p not in ('observe', 'interact') for p in permissions)

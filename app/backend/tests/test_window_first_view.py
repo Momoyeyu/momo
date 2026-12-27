@@ -83,13 +83,17 @@ def test_reject_unsupported_first_views_before_selection(unbound, extra):
 
 def test_view_is_advertised_and_bounded_before_selection(unbound):
     tool = next(t['function'] for t in computer_tools.declarations() if t['function']['name'] == 'computer_request')
-    assert set(tool['parameters']['properties']['view']['enum']) == set(VIEWS)
+    assert set(tool['parameters']['properties']['view']['enum']) == {*VIEWS, 'locate'}
+    assert tool['parameters']['properties']['query']['maxLength'] == 64
     call = dict(application='Test', permissions=['observe'])
     for view in VIEWS:
         request = _window_call('select', 'computer_request', **call, view=view)
         observe = _window_call('read', 'computer_observe', view=view)
         assert computer_tools.capture_budget(request) == computer_tools.capture_budget(observe)
     assert not computer_tools.capture_budget(_window_call('select', 'computer_request', **call))
+    label = {'view':'locate', 'query':'Export'}
+    assert computer_tools.capture_budget(_window_call('select', 'computer_request', **call, **label)) == (
+        computer_tools.capture_budget(_window_call('read', 'computer_observe', **label)))
 
 
 def test_failed_first_view_does_not_leave_a_new_grant(unbound):
@@ -189,6 +193,7 @@ def test_text_only_first_view_keeps_focus_without_pixels(unbound, monkeypatch):
     monkeypatch.setattr(vision, 'require_enabled', text_only)
     tool = next(t['function'] for t in computer_tools.declarations() if t['function']['name'] == 'computer_request')
     assert tool['parameters']['properties']['view']['enum'] == ['status']
+    assert 'query' not in tool['parameters']['properties']
     args = dict(application='Test', permissions=['observe', 'interact'])
     assert json.loads(computer_tools.execute('computer_request', dict(args, view='overview')))['ok'] is False
     assert not unbound.calls

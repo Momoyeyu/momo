@@ -35,7 +35,7 @@ def _explain_label_miss(messages, latest_id):
             or reply.get("tool_call_id") != latest_id):
         return
     function = calls[0].get("function", {})
-    if function.get("name") != "computer_observe":
+    if function.get("name") not in ("computer_observe", "computer_request"):
         return
     try:
         args = function.get("arguments")
@@ -44,6 +44,13 @@ def _explain_label_miss(messages, latest_id):
         receipt = json.loads(reply.get("content"))
     except (ValueError, TypeError):
         return
+    if function.get("name") == "computer_request":
+        # Only a selected window can report a label miss. An ambiguous
+        # application name is a different failure with its own instructions.
+        if not isinstance(receipt, dict) or receipt.get("active") is not True:
+            return
+        selection = {"active", "plugin", "generation", "permissions", "target", "stopping", "stopUnconfirmed"}
+        receipt = {k: v for k, v in receipt.items() if k not in selection}
     if (not isinstance(args, dict) or args.get("view") != "locate"
             or not isinstance(receipt, dict) or set(receipt) != {"view", "match", "pixelsFollow"}
             or receipt["view"] != "locate" or receipt["pixelsFollow"] is not False):
@@ -196,7 +203,7 @@ def capture_budget(call,max_edge=1536):
             raw = function.get('arguments') or '{}'
             args = raw if isinstance(raw, dict) else json.loads(raw)
             if name == 'computer_request':
-                if args.get('view') != 'overview':
+                if args.get('view') not in ('overview', 'locate'):
                     return []
                 window_input.parse_request(args)
             else:
@@ -603,7 +610,7 @@ def _bind_window(control, args, visit):
     from .native_control import observation_command
 
     capabilities = window_input.parse_request(args)
-    if args.get('view') == 'overview':
+    if args.get('view') in ('overview', 'locate'):
         vision.require_enabled(state.load()['settings']['llm'])
     lookup = None
     if 'control' in args:
@@ -632,11 +639,13 @@ def _bind_window(control, args, visit):
             if lookup:
                 receipt = control.execute(lookup, expected_generation=generation, for_projection=True)
             else:
-                receipt = _window_result(control, 'computer_observe', {'view': args['view']}, None,
-                                         visit, bound_generation=generation)
+                view = {key: args[key] for key in ('view', 'query') if key in args}
+                receipt = _window_result(control, 'computer_observe', view, None, visit, bound_generation=generation)
                 # Never let helper metadata rewrite the scope of the grant.
                 keys = ('view', 'version', 'observedAt', 'imageWidth', 'imageHeight', 'coordinateSpace', 'pixelsFollow',
                         'focus', 'windowFocused', 'appFrontmost', 'focusStatus', 'selectable')
+                if args['view'] == 'locate':
+                    keys += ('match', 'labelRect')
                 receipt = {key: receipt[key] for key in keys if key in receipt}
             result.update(receipt)
         except Exception:
