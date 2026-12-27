@@ -659,6 +659,7 @@ class Coordinator:
 
     def control(self, client, lease, request_id, action, run_id=None, *, from_run=False):
         self.require_meeting(client, lease)
+        retire_desktop = None
         if action not in {"focus_on", "focus_off", "stop", "resume_phone", "use_phone"}:
             raise CoordinationError("Unsupported attention action")
         with self.condition:
@@ -675,6 +676,9 @@ class Coordinator:
             elif action == "stop": self.phone_paused = True
             else: self.phone_paused = False
             self._persist_attention_policy()
+            if action == "focus_on" and self is runtime:
+                from .computer import computer
+                retire_desktop = computer.withdraw_for_focus()
             self.controls[request_id] = action
             if len(self.controls) > 256:
                 self.controls.pop(next(iter(self.controls)))
@@ -684,11 +688,15 @@ class Coordinator:
             phone_events.changed("attention")
         if action == "focus_on":
             try:
-                activity_lifecycle.stop_game("user_focus")
+                try:
+                    if retire_desktop:
+                        retire_desktop()
+                finally:
+                    activity_lifecycle.stop_game("user_focus")
             except HostError as error:
                 with self.condition:
                     self.mode = "paused"
-                raise CoordinationError("Game input release could not be confirmed") from error
+                raise CoordinationError("Input release could not be confirmed") from error
         if stop_active:
             with self.transition:
                 try:

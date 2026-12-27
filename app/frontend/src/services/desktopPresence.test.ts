@@ -57,6 +57,58 @@ async function petSession() {
   return p;
 }
 
+it.each(["focus-denied", "malformed", "transport", "focus-changed", "old-command"])(
+  "a delayed %s grant never re-arms on a heartbeat", async reason => {
+    const p = await import("./desktopPresence");
+    p.desktopObservationAvailable(true);
+    await p.syncDesktopPresence();
+    let resolve!: (value:Response) => void, reject!: (error:Error) => void;
+    mock.post.mockImplementationOnce(() => new Promise((ok, fail) => {resolve=ok; reject=fail;}));
+    p.allowObservationForCurrentPet(true);
+    const grant = p.syncDesktopPresence();
+    const payload = sent().at(-1);
+    expect(payload.observation).toBe(true);
+    if (reason === "focus-denied") payload.observation = false;
+    if (reason === "malformed") payload.observation = "false";
+    if (reason === "focus-changed") mock.focus = true;
+    if (reason === "old-command") payload.revision++;
+    if (reason === "transport") reject(new Error("uncertain"));
+    else resolve(new Response(JSON.stringify(payload)));
+    await expect(grant).rejects.toThrow();
+    expect(p.currentDesktopVisit()).toBeUndefined();
+    expect(p.desktopCompanionOnly()).toBe(true);
+    mock.focus = false;
+    await p.syncDesktopPresence();
+    await p.syncDesktopPresence();
+    expect(sent().map(command=>command.observation)).toEqual([false,true,false]);
+    await expect(p.setWindowPreferences({liveWindow:true,actionSpeed:"fast"})).rejects.toThrow();
+    p.allowObservationForCurrentPet(true);
+    await p.syncDesktopPresence();
+    expect(p.currentDesktopVisit()!.revision).toBeGreaterThan(payload.revision);
+  },
+);
+
+it("a stale refusal cannot close an explicit replacement visit", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  let finish!: (response:Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise(resolve => {finish=resolve;}));
+  p.allowObservationForCurrentPet(true);
+  const old = p.syncDesktopPresence();
+  const refused = {...sent().at(-1),observation:false};
+  mock.focus = true;
+  await p.syncDesktopPresence();
+  mock.focus = false;
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  const current = p.currentDesktopVisit();
+  finish(new Response(JSON.stringify(refused)));
+  await old;
+  expect(p.currentDesktopVisit()).toBe(current);
+  expect(sent().at(-1).observation).toBe(true);
+});
+
 it("scopes window following and gesture speed to the confirmed visit only", async () => {
   const p = await petSession();
   const defaults = { liveWindow: false, actionSpeed: "balanced" };
@@ -348,6 +400,34 @@ it("orders reload after its pagehide revocation even if the wall clock moves bac
     vi.restoreAllMocks();
   }
 });
+
+it.each(["focus", "disconnect", "replacement"])(
+  "a pending native window switch cannot authorize after %s", async reason => {
+    const p = await import("./desktopPresence");
+    await p.nativeWindowModeChanged("chat");
+    p.desktopObservationAvailable(true);
+    await p.syncDesktopPresence();
+    let complete!: () => void;
+    const switchMode = vi.fn(() => new Promise(resolve => {
+      complete = () => resolve({mode:"pet", clickThrough:false});
+    }));
+    vi.stubGlobal("window", {momoDesktop:{setWindowMode:switchMode}});
+    const {setDesktopMode} = await import("./desktopWindow");
+    const starting = setDesktopMode("pet", true);
+    await vi.waitFor(() => expect(switchMode).toHaveBeenCalledOnce());
+    const owner = mock.owner!;
+    if (reason === "focus") mock.focus = true;
+    else mock.owner = reason === "disconnect" ? undefined : {...owner, clientId:"replacement"};
+    await p.syncDesktopPresence();
+    mock.focus = false;
+    mock.owner = owner;
+    await p.syncDesktopPresence();
+    complete();
+    await starting;
+    expect(p.currentDesktopVisit()).toBeUndefined();
+    expect(sent().some(message => message.observation)).toBe(false);
+  },
+);
 
 it("closes access before switching either way and restores normal chat only after the shell confirms it", async () => {
   const p = await import("./desktopPresence");

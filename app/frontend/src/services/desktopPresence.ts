@@ -22,6 +22,7 @@ let available: boolean | undefined;
 // Until the shell confirms its window, enforce the narrower companion policy.
 let mode: Mode = "pet";
 let observationOwner: Owner | undefined;
+let enteringOwner: Owner | undefined;
 let last: Presence | undefined;
 let pending: Promise<void> | undefined;
 let granting = false;
@@ -114,6 +115,12 @@ function send(value: Presence) {
     if (last !== value || !value.observation) return;
     if (value.visitRevision === undefined) {
       const receipt = response.body ? await response.json() : undefined;
+      if (last !== value) return;
+      if (meetingSnapshot().attention.focus || !sameOwner(value, meetingIdentity()) ||
+          (receipt?.observation !== undefined && receipt.observation !== true) || receipt?.ok === false ||
+          (receipt?.mode !== undefined && receipt.mode !== "pet") ||
+          (receipt?.revision !== undefined && receipt.revision !== sentRevision))
+        throw Error("Desktop observation was not granted");
       const issue = receipt?.liveWindowIssue;
       if (last === value && receipt?.revision === sentRevision && (issue === "system" || issue === "vision")) {
         followIssue = issue;
@@ -131,9 +138,11 @@ function send(value: Presence) {
 }
 
 export function syncDesktopPresence(): Promise<void> {
-  if (!available) return Promise.resolve();
   const owner = meetingIdentity();
-  if (!sameOwner(owner, observationOwner) || meetingSnapshot().attention.focus)
+  const focused = meetingSnapshot().attention.focus;
+  if (focused || !sameOwner(owner, enteringOwner)) enteringOwner = undefined;
+  if (!available) return Promise.resolve();
+  if (!sameOwner(owner, observationOwner) || focused)
     observationOwner = undefined;
   if (!owner) return releaseDesktopPresence();
   const observation = mode === "pet" && !!observationOwner;
@@ -160,7 +169,12 @@ export function syncDesktopPresence(): Promise<void> {
         last = undefined;
         granting = false;
         // Never let a heartbeat retry an ambiguous allow as a new grant.
-        if (value.observation) observationOwner = undefined;
+        if (value.observation) {
+          observationOwner = undefined;
+          // Clear the provisional stop target now. A lost reply may also
+          // need a real denial, but a heartbeat must never repeat an allow.
+          if (value.visitRevision === undefined) void syncDesktopPresence().catch(() => {});
+        }
       }
       throw error;
     },
@@ -170,6 +184,7 @@ export function syncDesktopPresence(): Promise<void> {
 }
 
 export function releaseDesktopPresence(): Promise<void> {
+  enteringOwner = undefined;
   observationOwner = undefined;
   const old = possiblyObserving;
   possiblyObserving = undefined;
@@ -187,20 +202,26 @@ export function desktopObservationAvailable(value: boolean) {
 
 export function nativeWindowModeChanged(value: Mode) {
   mode = value;
-  if (mode === "chat") observationOwner = undefined;
+  if (mode === "chat") enteringOwner = observationOwner = undefined;
   return syncDesktopPresence();
 }
 
-export async function preparePetTransition() {
+export async function preparePetTransition(allowObservation = false) {
   mode = "pet";
   observationOwner = undefined;
+  // The native mode change may finish after focus has come and gone. Keep
+  // this intent separate from authority and never restore a cancelled one.
+  const owner = allowObservation && !meetingSnapshot().attention.focus ? meetingIdentity() : undefined;
+  enteringOwner = owner;
   if (available === undefined) {
     const status = await readAccessPolicy();
     available = status.available === true;
   }
   await syncDesktopPresence();
+  return () => enteringOwner === owner && sameOwner(owner, meetingIdentity());
 }
 
 export function allowObservationForCurrentPet(allowed: boolean) {
+  enteringOwner = undefined;
   observationOwner = allowed && !meetingSnapshot().attention.focus ? meetingIdentity() : undefined;
 }

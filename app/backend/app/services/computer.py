@@ -1,5 +1,6 @@
 """Ephemeral selected-source observations; reasoning stays in Python's attention lane."""
 from dataclasses import dataclass, replace
+from functools import partial
 import base64
 import hashlib
 import io
@@ -90,9 +91,14 @@ class Computer:
                     # A preference can amend an existing grant only. Do not
                     # advance the watermark for a retired or unrelated visit.
                     raise ComputerError('computer.revoked')
-                if not same or revision > self._presence_revision:
+                # Focus wins even over the first grant. Record the denial at
+                # this revision so replaying it after focus cannot grant sight.
+                observing = mode == 'pet' and observation is True and not runtime.focus
+                # A higher preference sequence can't overrule a withdrawal of
+                # its own grant. It also can't block the next explicit grant.
+                withdraw = same and not observing and revision > old.revision
+                if not same or revision > self._presence_revision or withdraw:
                     self._presence_revision = revision
-                    observing = mode == 'pet' and observation is True
                     if updating:
                         successor = replace(old,
                             live_window=old.live_window if live_window is None else live_window,
@@ -118,6 +124,13 @@ class Computer:
         # Game-window grants have their own lifetime and must survive pet mode.
         if revoking:
             self._retire_visit(accepted, interrupted)
+            if accepted.observation:
+                # Native retirement may have overlapped a focus change or a
+                # new meeting. Never acknowledge the retired grant as current.
+                with runtime.condition, self.lock:
+                    if (self.visit is not accepted or runtime.focus or runtime.epoch != accepted.epoch
+                            or runtime.active_meeting_id() != lease):
+                        raise ComputerError('computer.revoked')
         return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': watermark,
                 **({'visitRevision': accepted.revision} if updating else {}),
                 **({'liveWindow': True} if accepted.live_window else {}),
@@ -148,6 +161,14 @@ class Computer:
             if self.visit and self.visit.observation:
                 self.visit = replace(self.visit, observation=False, live_window=False, action_speed='balanced')
                 self.visit.watch(False)
+
+    def withdraw_for_focus(self):
+        """Invalidate inside the attention transition, stop native work outside it."""
+        with self.lock:
+            if not self.visit or not self.visit.observation:
+                return None
+            self.revoke_pet_observation()
+            return partial(self._retire_visit, self.visit, runtime.active)
 
     def revoke(self, reason):
         with self.lock:
