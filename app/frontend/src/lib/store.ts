@@ -1,8 +1,9 @@
 /** Renderer projection of committed settings plus the player's uncommitted edits. */
-import type { GeneralConfig, LlmConfig, PersistedState, Settings, SettingsReceipt } from "./types";
+import type { GeneralConfig, LlmConfig, PersistedState, Settings, SettingsReceipt, TtsConfig } from "./types";
 import { defaults, DEFAULT_SETTINGS, normalize, SPEAKER_NAME } from "./settingsSchema";
 import { isPortrait, type PortraitId } from "../../../contracts/portraits";
 import { changesSince, rebase } from "./settingsDraft";
+import { voiceChoice } from "./voices";
 import { fetchState, patchState, putState, type StateSnapshot } from "../services/stateClient";
 
 export { SPEAKER_NAME } from "./settingsSchema";
@@ -48,6 +49,7 @@ export function startupLanguage(locale: string): GeneralConfig["lang"] {
   const language = locale.toLowerCase().split(/[-_]/)[0];
   return language === "en" || language === "ja" ? language : "zh";
 }
+let profileRead = false;
 let importingLegacy = false;
 let committed = state;
 let revision: number | null = null;
@@ -69,12 +71,15 @@ const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveInFlight: Promise<boolean> = Promise.resolve(true);
 let saveFailed = false;
-let choicePending = false;
+// An undo during a pending write can equal the old baseline. Keep just the
+// edited field names in memory, never another copy of service credentials.
+const pendingVoice = new Set<keyof TtsConfig>();
 let persistencePaused = 0;
 let saveQueued = false;
 let settingsTurnDone: Promise<void> | null = null;
 
 function cacheLocale(lang: GeneralConfig["lang"]) {
+  if (legacyCache && !profileRead && inBrowser()) return;
   cache(STORAGE_KEY, { settings: { general: { lang } } });
   legacyCache = false;
 }
@@ -88,7 +93,12 @@ function publish(next: PersistedState) {
 }
 
 function project(next: PersistedState) {
-  const merged = rebase(committed, state, next, pending, choicePending);
+  const merged = rebase(committed, state, next, pending, pendingVoice);
+  const previous = state.settings.tts;
+  const current = merged.settings.tts;
+  if (previous.voice !== current.voice || previous.referenceVersion !== current.referenceVersion) {
+    pendingVoice.delete("prompt");
+  }
   committed = next;
   publish(merged);
 }
@@ -103,7 +113,15 @@ function extraFields(raw: Partial<PersistedState>): Record<string, unknown> {
   return fields;
 }
 
-function accept(snapshot: StateSnapshot) {
+function accept(snapshot: StateSnapshot, writing = false) {
+  // The first successful read may be a retry after startup. Keep the old
+  // document intact until its migration is confirmed or the core has a profile.
+  const initial = !profileRead;
+  if (initial) {
+    profileRead = true;
+    importingLegacy = !snapshot.state.settings && legacyCache;
+    if (importingLegacy) committed = defaults();
+  }
   revision = snapshot.revision;
   if (revision === null) passthrough = extraFields(snapshot.state);
   const profile = normalize(snapshot.state);
@@ -115,9 +133,13 @@ function accept(snapshot: StateSnapshot) {
   }
   project(profile);
   needsRefresh = false;
+  if (initial) {
+    if (!importingLegacy) cacheLocale(state.settings.general.lang);
+    if (!writing && (importingLegacy || Object.keys(pending).length)) remoteSave();
+  }
 }
 
-async function refresh(signal?: AbortSignal): Promise<boolean> {
+async function refresh(signal?: AbortSignal, writing = false): Promise<boolean> {
   const baseline = committed;
   const snapshot = await fetchState(signal ?? AbortSignal.timeout(5000));
   // A guide read or turn reconciliation can finish after a newer edit.
@@ -129,7 +151,7 @@ async function refresh(signal?: AbortSignal): Promise<boolean> {
     needsRefresh = true;
     return false;
   }
-  accept(snapshot);
+  accept(snapshot, writing);
   return true;
 }
 
@@ -139,7 +161,9 @@ export { refresh as refreshSettings };
 /** A local acknowledgment only clears the values that were actually submitted. */
 function acknowledge(snapshot: PersistedState) {
   committed = snapshot;
-  if (state.settings.tts.voiceChoice === snapshot.settings.tts.voiceChoice) choicePending = false;
+  for (const key of pendingVoice) {
+    if (state.settings.tts[key] === snapshot.settings.tts[key]) pendingVoice.delete(key);
+  }
   if (importingLegacy) {
     importingLegacy = false;
     cacheLocale(state.settings.general.lang);
@@ -158,7 +182,7 @@ async function saveSnapshot(): Promise<boolean> {
 
 async function writeSnapshot(): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (needsRefresh && !await refresh()) return false;
+    if (needsRefresh && !await refresh(undefined, true)) return false;
     const snapshot = state;
     if (revision === null) {
       if (!await putState({ ...passthrough, ...snapshot })) return false;
@@ -261,15 +285,11 @@ export async function bootPersist(): Promise<void> {
     needsRefresh = true;
     return;
   }
-  importingLegacy = !snapshot.state.settings && legacyCache;
-  if (importingLegacy) committed = defaults();
   accept(snapshot);
-  // Retain only the startup locale. Model keys and MCP headers belong to the core.
-  if (!importingLegacy) cacheLocale(state.settings.general.lang);
   if (importingLegacy) {
-    saveInFlight = saveSnapshot();
+    writePendingState();
     await saveInFlight;
-  } else if (Object.keys(pending).length || revision === null) remoteSave();
+  } else if (revision === null) remoteSave();
   refreshEvents();
 }
 
@@ -317,7 +337,8 @@ async function flushSettings(scope: "all" | "speech"): Promise<number | null> {
       continue;
     }
     const draft = changesSince(committed, state);
-    if (scope === "speech" ? draft.tts || draft.avatarId : saveQueued || Object.keys(draft).length) {
+    const voiceDraft = draft.tts || (draft.avatarId && voiceChoice(state.settings.tts) === "follow");
+    if (scope === "speech" ? voiceDraft : saveQueued || Object.keys(draft).length) {
       throw new Error("Could not save configuration");
     }
     return revision;
@@ -436,9 +457,13 @@ export function update(patch: Partial<PersistedState>): void {
   if ("avatars" in patch || ("avatarId" in patch && !isPortrait(patch.avatarId))) {
     throw new Error("Invalid character selection");
   }
+  if (patch.settings && patch.settings.tts !== state.settings.tts && inBrowser()) {
+    const before = state.settings.tts, after = patch.settings.tts;
+    for (const key of Object.keys({ ...before, ...after }) as (keyof TtsConfig)[]) {
+      if (before[key] !== after[key]) pendingVoice.add(key);
+    }
+  }
   if (patch.settings && !persistencePaused && inBrowser()) {
-    // Retain an explicit switch back to the baseline while a PATCH is in flight.
-    if (patch.settings.tts.voiceChoice !== state.settings.tts.voiceChoice) choicePending = true;
     let changed = false;
     for (const key of Object.keys(DEFAULT_SETTINGS.general) as (keyof GeneralConfig)[]) {
       const value = patch.settings.general[key];

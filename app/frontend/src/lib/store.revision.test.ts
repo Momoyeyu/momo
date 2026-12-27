@@ -231,6 +231,58 @@ it("migrates a legacy local document only into an empty profile and removes cred
   expect(storage.get("momo-web.v1")).toBe(JSON.stringify({ settings: { general: { lang: "ja" } } }));
 });
 
+it("migrates a legacy voice on the first successful read after an offline launch", async () => {
+  const legacy = snapshot(1, { lang: "ja" }).state;
+  Object.assign(legacy.settings.tts, { voice: "legacy.wav", prompt: "legacy transcript" });
+  const { store, storage } = await editor(undefined, legacy);
+  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce({ state: {}, revision: 0 });
+  await store.bootPersist();
+  let confirm!: (version: number) => void;
+  vi.mocked(patchState).mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
+  const flushing = store.flushSettingsRevision();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(0, expect.objectContaining({
+    llm: legacy.settings.llm, tts: legacy.settings.tts,
+  }));
+  expect(JSON.parse(storage.get("momo-web.v1")!)).toEqual(legacy);
+  confirm(1);
+  expect(await flushing).toBe(1);
+  expect(store.getSettings().tts).toEqual(legacy.settings.tts);
+  expect(JSON.parse(storage.get("momo-web.v1")!)).toEqual({ settings: { general: { lang: "ja" } } });
+});
+
+it("uses an existing core profile when the first successful read follows a launch failure", async () => {
+  const legacy = snapshot(1).state;
+  Object.assign(legacy.settings.tts, { voice: "legacy.wav", prompt: "legacy transcript" });
+  const { store, storage } = await editor(undefined, legacy);
+  const core = snapshot(4, { lang: "en" });
+  core.state.settings.tts.voiceChoice = "follow";
+  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce(core);
+  await store.bootPersist();
+  expect(await store.flushSettingsRevision()).toBe(4);
+  expect(store.getSettings().tts).toEqual(core.state.settings.tts);
+  expect(storage.get("momo-web.v1")).not.toContain("legacy");
+  expect(patchState).not.toHaveBeenCalled();
+  expect(putState).not.toHaveBeenCalled();
+});
+
+it("keeps the legacy document across an offline edit and a lost migration receipt", async () => {
+  const legacy = snapshot(1).state;
+  Object.assign(legacy.settings.tts, { voice: "legacy.wav", prompt: "legacy transcript" });
+  const { store, storage } = await editor(undefined, legacy);
+  vi.mocked(fetchState).mockResolvedValueOnce(null).mockResolvedValueOnce({ state: {}, revision: 0 });
+  await store.bootPersist();
+  store.updateGeneral({ textSpeed: 18 });
+  vi.mocked(patchState).mockResolvedValueOnce(null);
+  await expect(store.flushSettingsRevision()).rejects.toThrow("Could not save");
+  expect(JSON.parse(storage.get("momo-web.v1")!)).toEqual(legacy);
+  expect(store.getSettings().tts).toEqual(legacy.settings.tts);
+  vi.mocked(fetchState).mockResolvedValueOnce({ state: store.getState(), revision: 1 });
+  expect(await store.flushSettingsRevision()).toBe(1);
+  expect(patchState).toHaveBeenCalledTimes(1);
+  expect(storage.get("momo-web.v1")).not.toContain("legacy");
+});
+
 it("does not replace the logged-in model until the first-meeting save succeeds", async () => {
   const { store, storage } = await editor(snapshot(1));
   const candidate = { ...store.getSettings().llm, key: "candidate-secret" };
@@ -524,6 +576,70 @@ it("keeps a switch back to the old choice when the first save loses its receipt"
   finish();
   expect(await saving).toBe(5);
   expect(patchState).toHaveBeenLastCalledWith(4, { tts: { ...latest.state.settings.tts, voiceChoice: "custom" } });
+});
+
+it.each([
+  { host: "desktop", edit: { url: "https://b.invalid" } },
+  { host: "web", edit: { url: "https://b.invalid" } },
+  { host: "desktop", edit: { key: "key-b", indexKey: "index-key-b" } },
+  { host: "web", edit: { engine: "index-tts" as const, indexUrl: "https://index-b.invalid" } },
+  { host: "desktop", edit: { prompt: "temporary transcript" } },
+  { host: "web", edit: { voice: "other.wav", referenceVersion: "v2", prompt: "other script" } },
+])("preserves the undo of $edit on $host after the first write loses its receipt", async ({host, edit}) => {
+  const initial = snapshot(1);
+  const original = Object.assign(initial.state.settings.tts, {
+    voiceChoice: "custom", voice: "private.wav", referenceVersion: "v1", prompt: "original script",
+    url: "https://a.invalid", key: "key-a", indexUrl: "https://index-a.invalid",
+  });
+  const store = host === "web" ? await webEditor(initial) : (await editor(initial)).store;
+  let loseReceipt!: () => void;
+  vi.mocked(patchState).mockReturnValueOnce(new Promise(resolve => { loseReceipt = () => resolve(null); })).mockResolvedValueOnce(3);
+  editVoice(store, edit);
+  const saving = store.flushSettingsRevision();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(patchState).toHaveBeenCalledExactlyOnceWith(1, { tts: { ...original, ...edit } });
+  editVoice(store, original);
+  const applied = snapshot(2);
+  Object.assign(applied.state.settings.tts, original, edit);
+  vi.mocked(fetchState).mockResolvedValueOnce(applied);
+  loseReceipt();
+  expect(await saving).toBe(3);
+  expect(patchState).toHaveBeenLastCalledWith(2, { tts: original });
+  expect(store.getSettings().tts).toEqual(original);
+  // A subsequent independent edit must win once the undo was acknowledged.
+  vi.mocked(fetchState).mockResolvedValueOnce({ ...applied, revision: 4 });
+  await store.refreshSettings();
+  expect(store.getSettings().tts).toEqual(applied.state.settings.tts);
+});
+
+it.each(["custom", "manual", undefined])("an unrelated portrait draft leaves %s speech usable", async voiceChoice => {
+  const initial = snapshot(1);
+  Object.assign(initial.state.settings.tts, { voiceChoice, voice: "fixture.wav" });
+  const { store } = await editor(initial);
+  const turn = await store.beginChatSettings();
+  store.update({ avatarId: "momo-k2" });
+  expect(await store.flushSettingsRevision()).toBe(1);
+  editVoice(store, { url: "https://draft.invalid" });
+  await expect(store.flushSettingsRevision()).rejects.toThrow("Could not save");
+  expect(patchState).not.toHaveBeenCalled();
+  turn.close();
+});
+
+it("discards a transcript undo when the remote clip changes under the same name", async () => {
+  const initial = snapshot(1);
+  Object.assign(initial.state.settings.tts, { voice: "clip.wav", referenceVersion: "v1", prompt: "original" });
+  const { store } = await editor(initial);
+  editVoice(store, { prompt: "temporary" });
+  editVoice(store, { prompt: "original" });
+  for (const revision of [2, 3]) {
+    const next = snapshot(revision);
+    Object.assign(next.state.settings.tts, { voice: "clip.wav", referenceVersion: "v2", prompt: "remote " + revision });
+    vi.mocked(fetchState).mockResolvedValueOnce(next);
+    await store.refreshSettings();
+    expect(store.getSettings().tts).toEqual(next.state.settings.tts);
+  }
+  expect(await store.flushSettingsRevision()).toBe(3);
+  expect(patchState).not.toHaveBeenCalled();
 });
 
 it("bounds repeated conflicts and retries against the current revision on a later request", async () => {

@@ -7,21 +7,22 @@ const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.s
 
 // The server replaces this whole section. Reapply only the local edits, always
 // taking an endpoint and its credential from the same window.
-function mergeVoiceChanges(base: TtsConfig, local: TtsConfig, remote: TtsConfig, choicePending: boolean) {
+function mergeVoiceChanges(base: TtsConfig, local: TtsConfig, remote: TtsConfig, pending?: ReadonlySet<keyof TtsConfig>) {
   const merged = { ...remote };
+  const edited = (...keys: (keyof TtsConfig)[]) => keys.some(key => pending?.has(key) || base[key] !== local[key]);
   function copy<K extends keyof TtsConfig>(...keys: K[]) {
     for (const key of keys) {
       if (local[key] === undefined) delete merged[key];
       else merged[key] = local[key];
     }
   }
-  if (choicePending || base.voiceChoice !== local.voiceChoice) copy("voiceChoice");
-  if (base.engine !== local.engine) copy("engine");
-  if (base.url !== local.url || base.key !== local.key) copy("url", "key");
-  if (base.indexUrl !== local.indexUrl || base.indexKey !== local.indexKey) copy("indexUrl", "indexKey");
-  if (base.voice !== local.voice || base.referenceVersion !== local.referenceVersion) {
+  if (edited("voiceChoice")) copy("voiceChoice");
+  if (edited("engine")) copy("engine");
+  if (edited("url", "key")) copy("url", "key");
+  if (edited("indexUrl", "indexKey")) copy("indexUrl", "indexKey");
+  if (edited("voice", "referenceVersion")) {
     copy("voice", "referenceVersion", "prompt");
-  } else if (base.prompt !== local.prompt && local.voice === remote.voice && local.referenceVersion === remote.referenceVersion) {
+  } else if (edited("prompt") && local.voice === remote.voice && local.referenceVersion === remote.referenceVersion) {
     // A transcript-only edit is valid only for the recording it described.
     copy("prompt");
   }
@@ -87,13 +88,13 @@ export function rebase(
   local: PersistedState,
   remote: PersistedState,
   pending: Partial<GeneralConfig>,
-  choicePending = false,
+  pendingVoice?: ReadonlySet<keyof TtsConfig>,
 ): PersistedState {
   const edits = changesSince(base, local);
   const settings = local.settings;
   const general = { ...remote.settings.general, ...edits.general, ...pending };
-  const tts = edits.tts || choicePending
-    ? mergeVoiceChanges(base.settings.tts, settings.tts, remote.settings.tts, choicePending)
+  const tts = edits.tts || pendingVoice?.size
+    ? mergeVoiceChanges(base.settings.tts, settings.tts, remote.settings.tts, pendingVoice)
     : remote.settings.tts;
   const extensions = mergeExtensionChanges(base.settings.extensions, settings.extensions, remote.settings.extensions);
   const avatarId = edits.avatarId ?? remote.avatarId;
