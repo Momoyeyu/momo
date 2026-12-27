@@ -142,6 +142,7 @@ class NativeControl:
         self.can_control=False
         self.can_point=False
         self.can_guide=False
+        self.can_pointer=False
         self.live_window=False
         self.live_read=None
         self.text_only=False
@@ -429,6 +430,8 @@ class NativeControl:
                               and started['pointProtocol'] == 1)
             self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
+            self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
+                                and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
             self.target=target
@@ -558,6 +561,13 @@ class NativeControl:
         sx = projection['bounds']['width'] / projection['sourceWidth']
         sy = projection['bounds']['height'] / projection['sourceHeight']
         mapped = {**command, 'x': (left + x*width/iw)*sx, 'y': (top + y*height/ih)*sy}
+        if command['action'] == 'drag':
+            dest_x, dest_y = command['toX'], command['toY']
+            if not (0 <= dest_x < iw and 0 <= dest_y < ih):
+                raise ValueError('Invalid observation coordinate')
+            mapped.update(toX=(left + dest_x*width/iw)*sx, toY=(top + dest_y*height/ih)*sy)
+            if not 6 <= math.hypot(mapped['toX']-mapped['x'], mapped['toY']-mapped['y']) <= 480:
+                raise ValueError('Invalid observation coordinate')
         if command['action'] == 'guide' and command['shape'] == 'box':
             # The whole selection must lie in the published crop, even for a
             # full-window baseline that produced only a small changed area.
@@ -618,8 +628,12 @@ class NativeControl:
                         raise ValueError('Invalid observation request')
                     if command['action'] == 'guide' and (not self.can_guide or self.baseline is not self.observation):
                         raise ValueError('Observation mapping unavailable')
+                    if command['action'] in window_input.POINTER_FIELDS and (
+                            not self.can_pointer or self.baseline is not self.observation):
+                        raise ValueError('Observation mapping unavailable')
                     window_input.check_reference(command, self.observation, self.can_control)
-                if command['action'] in ('click','scroll','guide'):command=self._map_coordinates(command,version)
+                if command['action'] in ('click','scroll','guide',*window_input.POINTER_FIELDS):
+                    command=self._map_coordinates(command,version)
             elif view in ('locate', 'control'):
                 supported = self.can_locate if view == 'locate' else self.can_control and 'interact' in self.grant['capabilities']
                 if not supported or not for_projection:
@@ -650,7 +664,7 @@ class NativeControl:
                     params['liveReadId'] = self.live_read[1]
                 if not reading:
                     self.last_input = None
-                    if (self.desktop_run and (command['action'] in window_input.FIELDS
+                    if (self.desktop_run and (command['action'] in window_input.MUTATIONS
                                               or command['action'] in window_input.CONTROL_RECEIPTS)):
                         lease = runtime.active_meeting_id()
                         if lease:
@@ -776,6 +790,7 @@ class NativeControl:
             self.session_id=None
             self.observation=self.projection=self.baseline=None
             self.live_window=False
+            self.can_pointer=False
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True

@@ -103,7 +103,7 @@ func tileDigest(_ bytes: UnsafePointer<UInt8>, stride: Int, bpp: Int, pixels: CG
 }
 
 func pointerStillMatches(_ image: CGImage, proof: [String: Any],
-                         local: CGPoint, bounds: CGRect, size: CGSize = .zero) -> Bool {
+                         local: CGPoint, bounds: CGRect, size: CGSize = .zero, through: CGPoint? = nil) -> Bool {
     let w = image.width, h = image.height, stride = image.bytesPerRow, bpp = image.bitsPerPixel / 8
     guard w > 0, h > 0, w <= 16384, h <= 16384, w*h <= 20_000_000,
           proof["w"] as? Int == w, proof["h"] as? Int == h,
@@ -115,14 +115,19 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
                             local.x + size.width <= bounds.width && local.y + size.height <= bounds.height),
           let data = image.dataProvider?.data, CFDataGetLength(data) >= stride*h,
           let bytes = CFDataGetBytePtr(data) else { return false }
-    // A pixel guide can span several tiles. Validate all of them from one
-    // fresh image; the right and bottom edges are exclusive.
-    let first = CGPoint(x: local.x / bounds.width * CGFloat(w), y: local.y / bounds.height * CGFloat(h))
-    let end = CGPoint(x: (local.x + size.width) / bounds.width * CGFloat(w),
-                      y: (local.y + size.height) / bounds.height * CGFloat(h))
+    // A box has exclusive right/bottom edges. A drag includes both endpoints
+    // in any direction, even if its last pixel is just over a tile boundary.
+    let other = through ?? CGPoint(x:local.x+size.width, y:local.y+size.height)
+    if through != nil && (size != .zero || !CGRect(origin:.zero, size:bounds.size).contains(other)) {
+        return false
+    }
+    let first = CGPoint(x: min(local.x,other.x) / bounds.width * CGFloat(w),
+                        y: min(local.y,other.y) / bounds.height * CGFloat(h))
+    let end = CGPoint(x: max(local.x,other.x) / bounds.width * CGFloat(w),
+                      y: max(local.y,other.y) / bounds.height * CGFloat(h))
     let x0 = min(w-1, Int(first.x)) / tileEdge, y0 = min(h-1, Int(first.y)) / tileEdge
-    let x1 = max(x0, (Int(ceil(end.x))-1) / tileEdge)
-    let y1 = max(y0, (Int(ceil(end.y))-1) / tileEdge)
+    let x1 = through != nil ? min(w-1,Int(end.x))/tileEdge : max(x0,(Int(ceil(end.x))-1)/tileEdge)
+    let y1 = through != nil ? min(h-1,Int(end.y))/tileEdge : max(y0,(Int(ceil(end.y))-1)/tileEdge)
     let partial = proof["partial"] as? [String: String]
     let tiles = proof["tiles"] as? [String]
     var coverage = CGRect(x: 0, y: 0, width: w, height: h)
@@ -132,6 +137,7 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
               l >= 0, t >= 0, width > 0, height > 0, width <= w-l, height <= h-t else { return false }
         coverage = CGRect(x: l, y: t, width: width, height: height)
         guard coverage.contains(first), end.x <= coverage.maxX, end.y <= coverage.maxY else { return false }
+        if through != nil && !coverage.contains(end) { return false }
     }
     return withExtendedLifetime(data) {
         for row in y0...y1 {
@@ -655,6 +661,7 @@ func windowProtocols() -> [String: Int] {
         "locateProtocol": 1,
         "controlProtocol": 1,
         "inputProtocol": 1,
+        "pointerProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
         "guideAckProtocol": 1,
@@ -1151,19 +1158,29 @@ func checkKeyboard() {
  checkInput(in:window)
 }
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
-func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil) {
- if approved == nil { check() }
+func visibleHit(_ point: CGPoint, in approved: AXUIElement? = nil) -> AXUIElement? {
  // HID routing supplies the window-server annotations Chromium requires.
  // Actual AX hit testing ignores click-through remote-control/Dock overlays;
  // their fullscreen rectangles alone do not tell us who receives the click.
  var hit:AXUIElement?
- guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,let hit else {fail("TARGET_WINDOW_NOT_FOCUSED")}
- var hitPid:pid_t=0;var focused:CFTypeRef?;var hitWindow:CFTypeRef?
- guard AXUIElementGetPid(hit,&hitPid) == .success,hitPid==pid_t(pid),
-       AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid_t(pid)),kAXFocusedWindowAttribute as CFString,&focused) == .success,let focused else {fail("TARGET_WINDOW_NOT_FOCUSED")}
- if let approved, !CFEqual(focused, approved) { fail("TARGET_WINDOW_NOT_FOCUSED") }
- if CFEqual(hit,focused) {return}
- guard AXUIElementCopyAttributeValue(hit,kAXWindowAttribute as CFString,&hitWindow) == .success,let hitWindow,CFEqual(hitWindow,focused) else {fail("TARGET_WINDOW_NOT_FOCUSED")}
+ let system = AXUIElementCreateSystemWide()
+ _ = AXUIElementSetMessagingTimeout(system, 0.045)
+ var hitPid: pid_t = 0
+ guard AXUIElementCopyElementAtPosition(system,Float(point.x),Float(point.y),&hit) == .success,
+       let hit, AXUIElementGetPid(hit,&hitPid) == .success,hitPid==pid_t(pid) else { return nil }
+ let app = AXUIElementCreateApplication(pid_t(pid))
+ _ = AXUIElementSetMessagingTimeout(app, 0.045)
+ _ = AXUIElementSetMessagingTimeout(hit, 0.045)
+ guard let focused = axElement(axAttribute(app,kAXFocusedWindowAttribute)),
+       approved == nil || CFEqual(focused,approved) else { return nil }
+ if CFEqual(hit,focused) { return hit }
+ guard let owner = axElement(axAttribute(hit,kAXWindowAttribute)), CFEqual(owner,focused) else { return nil }
+ return hit
+}
+
+func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil) {
+ if approved == nil { check() }
+ guard visibleHit(point,in:approved) != nil else { fail("TARGET_WINDOW_NOT_FOCUSED") }
 }
 func showPixelGuide(_ image: CGImage) -> Never {
     guard let guide = PixelGuide(input, window: initial),
@@ -1191,6 +1208,44 @@ func showPixelGuide(_ image: CGImage) -> Never {
     }
     guard shown else { fail("STALE_OBSERVATION") }
     finishGuide()
+}
+
+@MainActor
+func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async -> CGImage?) async -> Never {
+    guard let gesture = PointerGesture(input, size:initial.size) else { fail("INVALID_COORDINATE") }
+    guard let proof = input["pointerProof"] as? [String:Any],
+          pointerStillMatches(image, proof:proof, local:gesture.start, bounds:initial, through:gesture.destination)
+    else { fail("STALE_OBSERVATION") }
+    check()
+    checkInput()
+    guard let geometry = input["expectedGeometry"] as? String,
+          let app = NSRunningApplication(processIdentifier:pid_t(pid)),
+          let row = selectedWindow(id,pid), let window = focusedWindow(row,initial).0,
+          let first = visibleHit(p,in:window) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+    // These checks return a reason instead of exiting the process. Once a
+    // drag has started, runPointer must post its prepared release on any exit.
+    let driver = WindowPointerDriver(app:app, window:id, origin:initial.origin, validate:{ point in
+        guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return "REVOKED" }
+        guard CGPreflightPostEventAccess(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
+              let row = selectedWindow(id,pid), rect(row) == initial, liveGeometry(initial) == geometry,
+              let focused = focusedWindow(row,initial).0, CFEqual(focused,window),
+              let hit = visibleHit(point,in:window),
+              gesture.kind != .doubleClick || CFEqual(hit,first),
+              let current = request.desktopProof(initial) else { return "FOCUS_CHANGED" }
+        if let reason = current.failure(inputProof,keyboard:false) { return reason }
+        guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return "REVOKED" }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) else { return "FOCUS_CHANGED" }
+        return current.activity.permits(InputSample.current()) ? nil : "USER_TAKEOVER"
+    }, belongs:{ point in
+        inputLease.open() && Date().timeIntervalSince1970*1000 < expires && visibleHit(point,in:window) != nil
+    }, recapture:{
+        guard let fresh = await capture() else { return false }
+        return pointerStillMatches(fresh, proof:proof, local:gesture.start, bounds:initial)
+    })
+    guard let driver else { fail("EVENT_FAILED") }
+    if let reason = await runPointer(gesture,driver) { fail(reason) }
+    output(["executed":true])
+    exit(0)
 }
 
 func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
@@ -1228,30 +1283,40 @@ func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
     exit(0)
 }
 
-if action=="click" || action=="scroll" || action=="guide" {
- let p=point()
- check()
- if #available(macOS 14.2, *), let bundle=input["bundleId"] as? String {
-  Task { @MainActor in
-   do {
-    let source=try await WindowCapture.open(id:id,pid:pid_t(pid),bundle:bundle,bounds:initial)
-    checkInput()
-    performPixelAction(p,image:try await source.image())
-   } catch {fail("CAPTURE_FAILED")}
-  }
-  dispatchMain()
- }
+func legacyWindowImage() -> CGImage? {
  // Use the same capture method and scale as the original observation on 14.0/14.1.
  let path=FileManager.default.temporaryDirectory.appendingPathComponent("momo-check-"+UUID().uuidString+".png")
  let capture=Process()
  capture.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture")
  capture.arguments=windowCaptureArguments(id,path.path)
- do {try capture.run();capture.waitUntilExit()} catch {fail("CAPTURE_FAILED")}
+ do {try capture.run();capture.waitUntilExit()} catch {return nil}
  let png=try? Data(contentsOf:path)
- do {try FileManager.default.removeItem(at:path)} catch {fail("CAPTURE_FAILED")}
+ do {try FileManager.default.removeItem(at:path)} catch {return nil}
  guard capture.terminationStatus==0,let png,let source=CGImageSourceCreateWithData(png as CFData,nil),
-       let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {fail("CAPTURE_FAILED")}
- performPixelAction(p,image:image)
+       let image=CGImageSourceCreateImageAtIndex(source,0,nil) else {return nil}
+ return image
+}
+
+let isGesture = PointerGesture.Kind(rawValue:action) != nil
+if action=="click" || action=="scroll" || action=="guide" || isGesture {
+ let p=point()
+ check()
+ Task { @MainActor in
+  let capture: () async -> CGImage?
+  if #available(macOS 14.2, *), let bundle=input["bundleId"] as? String {
+   do {
+    let source=try await WindowCapture.open(id:id,pid:pid_t(pid),bundle:bundle,bounds:initial)
+    capture = { try? await source.image() }
+   } catch {fail("CAPTURE_FAILED")}
+  } else {
+   capture = { legacyWindowImage() }
+  }
+  checkInput()
+  guard let image = await capture() else { fail("CAPTURE_FAILED") }
+  if isGesture { await performGesture(p,image:image,capture:capture) }
+  performPixelAction(p,image:image)
+ }
+ dispatchMain()
 }
 else if action=="type" {
  guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}

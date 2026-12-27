@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {WindowReader} from './window-reader.mjs';
-import {controlEvidence, controlReceipt, desktopCommand} from './window-controls.mjs';
+import {controlEvidence, controlReceipt, desktopCommand, isPointerGesture} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -13,7 +13,7 @@ const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
 const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
-function checkGuideCoverage(command, {signature, bounds, sourceRect}) {
+function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
   // A delta carries full-window hashes, but the model saw only the returned crop.
   const {w,h} = signature;
   if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w*h > 20_000_000)
@@ -22,10 +22,13 @@ function checkGuideCoverage(command, {signature, bounds, sourceRect}) {
   if (!validBounds(area) || area.x < 0 || area.y < 0 || area.x + area.width > w ||
       area.y + area.height > h) throw Error('STALE_OBSERVATION');
   const {x,y,width=0,height=0} = command;
+  const left = area.x * bounds.width / w;
+  const top = area.y * bounds.height / h;
   const right = (area.x + area.width) * bounds.width / w;
   const bottom = (area.y + area.height) * bounds.height / h;
-  if (x < area.x * bounds.width / w || y < area.y * bounds.height / h ||
-      x >= right || y >= bottom || x + width > right || y + height > bottom)
+  const contains = (px,py) => px >= left && py >= top && px < right && py < bottom;
+  if (!contains(x,y) || x + width > right || y + height > bottom ||
+      (command.action === 'drag' && !contains(command.toX,command.toY)))
     throw Error('INVALID_COORDINATE');
 }
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
@@ -154,7 +157,7 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
+         guideAckProtocol,pointerProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -174,10 +177,12 @@ export class NativeControl {
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
+  this.canPointer=this.guardInput&&pointerProtocol===1;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
           ...(this.liveWindow&&{liveWindowProtocol:1}),
+          ...(this.canPointer&&{pointerProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
@@ -214,7 +219,7 @@ export class NativeControl {
  async action(command,permit,version,bindingId) {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -271,7 +276,8 @@ export class NativeControl {
    const namedWrite=!reading&&['press','set_checked','point'].includes(command.action);
    const guide=command.action==='guide';
    const indicating=guide||command.action==='point';
-   const pixelAction=guide||command.action==='click'||command.action==='scroll';
+   const gesture=isPointerGesture(command.action);
+   const pixelAction=guide||gesture||command.action==='click'||command.action==='scroll';
    // A failed replacement read also retires the previous input reference.
    if (reading) {
     this.observed=0;
@@ -301,7 +307,7 @@ export class NativeControl {
      input.inputProof=this.inputProof;
      if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
-      if(guide)checkGuideCoverage(command,this.baseline);
+      if(guide||gesture)checkPixelCoverage(command,this.baseline);
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
@@ -411,7 +417,7 @@ export class NativeControl {
      this.baselineExpiry.unref();
     }
    }
-   if(namedWrite||guide)return controlReceipt(command,result);
+   if(namedWrite||guide||gesture)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
     return {executed:true,version:this.version};
@@ -450,6 +456,7 @@ export class NativeControl {
   this.liveWindow=false;
   this.liveReadId=undefined;
   this.earlyGuide=false;
+  this.canPointer=false;
   const closing=this.reader?.close();
   this.reader=null;
   const stopping=[...this.children].map(child=>this.stopChild(child));
@@ -459,5 +466,5 @@ export class NativeControl {
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.
-const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
+const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
 export function nativeErrorCode(error) { return SAFE_NATIVE_CODES.has(error?.message) ? error.message : 'NATIVE_UNAVAILABLE'; }
