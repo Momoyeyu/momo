@@ -126,10 +126,13 @@
 @container (max-width:1000px) {
  .phone-surface {right:max(78px, 16%); --phone-h:min(76cqh,720px)}
 }
+@container (max-width:186px) {.phone-wallpaper {--clearance:31%}}
 @container (max-height:450px) {
  .phone-surface {top:calc(50% - 14px); --phone-h:min(354px, 100cqh - 48px)}
- .phone-field {width: min(100%, 100cqh - 185px); margin-inline:auto; bottom:8%}
- .phone-wallpaper {--clearance: 38%}
+ /* The phone header and home bar vary in height. Size the square against
+    the remaining wallpaper, below the app row and its keyboard ring. */
+ .phone-wallpaper {container-type:size; --clearance: max(38%, 84px)}
+ .phone-field {width:min(100%, 94cqh - 84px); margin-inline:auto; bottom:6%}
 }
 
 .phone-surface .phone-earlier{display:grid;place-items:center;width:32px;height:30px;min-height:0;padding:0;margin:0 auto 10px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text-dim)}
@@ -283,7 +286,6 @@
  .phone-dial .momo-clock-face p {margin-top:0; font-size:10px}
  .phone-home {padding-block:10px}
 }
-@container (max-width:186px){.phone-wallpaper{--clearance:31%}}
 @container (max-width:150px){
  /* The paper may lose a scrollbar's width. Keep the date inside its tab. */
  .phone-notes > h3{
