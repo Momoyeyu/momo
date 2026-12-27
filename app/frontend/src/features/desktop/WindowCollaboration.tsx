@@ -3,7 +3,7 @@ import {useEffect, useId, useRef, useState, useSyncExternalStore} from "react";
 import {createPortal} from "react-dom";
 import {setDesktopPanel, useDesktopWindow} from "../../services/desktopWindow";
 import {useT} from "../../i18n";
-import {currentWindowPreferences, setWindowPreferences, subscribeDesktopVisit,
+import {currentFollowIssue, currentWindowPreferences, setWindowPreferences, subscribeDesktopVisit,
   type WindowPreferences} from "../../services/desktopPresence";
 import Button from "../../ui/Button";
 import Icon from "../../ui/Icon";
@@ -17,6 +17,7 @@ const speeds = ["deliberate", "balanced", "fast"] as const;
 export default function WindowCollaboration({onError}: {onError: () => void}) {
   const t = useT();
   const value = useSyncExternalStore(subscribeDesktopVisit, currentWindowPreferences);
+  const issue = useSyncExternalStore(subscribeDesktopVisit, currentFollowIssue);
   const {panel: layout} = useDesktopWindow();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -73,8 +74,8 @@ export default function WindowCollaboration({onError}: {onError: () => void}) {
         <Button className="pet-icon" aria-label={t("common.close")} onClick={close}><Icon name="close"/></Button>
       </header>
       <div className="pet-window-follow">
-        <span>{live}<Hint text={t("windowSession.liveHint")} side="down"/></span>
-        <Switch title={live} on={value.liveWindow} disabled={saving}
+        <span>{live}<Hint text={t("windowSession." + (issue ?? "liveHint"))} side="down"/></span>
+        <Switch title={live} on={value.liveWindow} disabled={saving || !!issue}
           onChange={liveWindow => void update({liveWindow})}/>
       </div>
       <span className="pet-window-speed-label">{t("windowSession.speed")}</span>

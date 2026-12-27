@@ -64,6 +64,8 @@ export const ja: Dict = {
   },
   windowSession: {
     off: "ウィンドウ操作はオフです",
+    system: "この機能には macOS 14.2 以降が必要です。",
+    vision: "「モデル」で画像認識をテストしてオンにし、もう一度デスクトップに移動してください。",
     title: "ウィンドウ操作", live: "画面を追う", speed: "操作の速さ",
     liveHint: "今回だけ、許可した手前のウィンドウを短時間ずつ連続で確認し、必要な画像をモデルに送ります。会話に戻ると終了します。",
     deliberate: "ゆっくり", balanced: "ふつう", fast: "速い",

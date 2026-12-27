@@ -64,6 +64,8 @@ export const zh = {
   },
   windowSession: {
     off: "本次未开启窗口协作",
+    system: "实时跟随需要 macOS 14.2 或更高版本。",
+    vision: "请在「模型」里测试并开启识图，再重新进入桌宠。",
     title: "窗口协作", live: "实时跟随", speed: "操作速度",
     liveHint: "只在本次协作中短时连续查看已授权的前台窗口，按需把画面发给识图模型。返回对话后关闭。",
     deliberate: "从容", balanced: "均衡", fast: "快速",

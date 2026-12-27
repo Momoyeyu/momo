@@ -14,6 +14,18 @@ from app.services.run_context import current_run
 from test_local_computer_attention import local, window, _window_call, _window_turn
 
 
+@pytest.mark.parametrize("version, enabled, expected", [
+    ("", True, "system"), ("14.1.9", True, "system"), ("14.2", False, "vision"),
+    ("14.2.0", True, None), ("26.5", True, None), ("26.5.1", False, "vision"),
+])
+def test_live_hint_uses_only_the_os_version_and_existing_vision_proof(monkeypatch, version, enabled, expected):
+    from app.api import computer as route
+    from app.services import vision
+    monkeypatch.setattr(route.platform, "mac_ver", lambda: (version, (), "arm64"))
+    monkeypatch.setattr(vision, "enabled", lambda: enabled)
+    assert route._follow_issue() == expected
+
+
 @pytest.mark.parametrize("order", ["handoff-first", "update-first", "consent-first"])
 @pytest.mark.parametrize("live_window,speed", list(product([True, False], ["fast","deliberate","balanced"])))
 def test_preference_messages_can_never_grant_or_reopen_desktop_access(live, monkeypatch, order, live_window, speed):
