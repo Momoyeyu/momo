@@ -194,11 +194,32 @@ struct WindowRequest {
         return WindowControls(window: focused, pid: pid_t(pid), bounds: initial, query: query)
     }
 
+    // A background or covered window can still be read on demand under its
+    // usual policy, but must not reuse a source from the previous foreground.
     @MainActor
-    func observe(_ initial: CGRect) async throws -> [String: Any] {
+    private func sourceKey(_ bounds: CGRect, geometry: String, bundle: String) -> WindowSourceKey? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
+            !permissionSurfaces.contains(bundle.lowercased()),
+            let window = selectedWindow(id, pid), rect(window) == bounds,
+            (window[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+            let name = window[kCGWindowOwnerName as String] as? String,
+            !protectedInputs.contains(where: { name.lowercased().contains($0) }),
+            let above = CGWindowListCopyWindowInfo(
+                [.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(id)) as? [[String: Any]],
+            !above.contains(where: {
+                ($0[kCGWindowLayer as String] as? Int) == 0 &&
+                    (($0[kCGWindowOwnerPID as String] as? Int) == pid || rect($0).intersects(bounds))
+            })
+        else { return nil }
+        return WindowSourceKey(window: id, pid: pid, bundle: bundle, geometry: geometry)
+    }
+
+    @MainActor
+    func observe(_ initial: CGRect, sources: WindowSourceCache<WindowCapture>? = nil) async throws -> [String: Any] {
         guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
         guard action == "observe" else { fail("ACTION_DENIED") }
         let view = input["view"] as? String ?? "window"
+        if readingControl || view == "status" { sources?.invalidate() }
         let geometry = geometryKey(initial)
         let start = DispatchTime.now().uptimeNanoseconds
         let activity = gamePurpose ? gameActivity(initial, pid_t(pid)) : nil
@@ -267,7 +288,10 @@ struct WindowRequest {
         // Capture only this window. Never fall back to the display.
         guard let path = input["output"] as? String else { fail("OUTPUT_REQUIRED") }
         if #available(macOS 14.2, *), !gamePurpose, let bundle = input["bundleId"] as? String {
-            let source = try await WindowCapture.open(id: id, pid: pid_t(pid), bundle: bundle, bounds: initial)
+            let key = sources == nil ? nil : sourceKey(initial, geometry: geometry, bundle: bundle)
+            let source = try await (sources ?? WindowSourceCache()).source(for: key, at: start) {
+                try await WindowCapture.open(id: id, pid: pid_t(pid), bundle: bundle, bounds: initial)
+            }
             var wait = ChangeWait(started: DispatchTime.now().uptimeNanoseconds)
             while true {
                 guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
@@ -378,6 +402,7 @@ private struct ReadScope: Equatable {
 @MainActor
 func serveWindowReads() async -> Never {
     var scope: ReadScope?
+    let sources = WindowSourceCache<WindowCapture>()
     var sequence = 0
     while let data = await readFrame() {
         sequence += 1
@@ -389,7 +414,7 @@ func serveWindowReads() async -> Never {
         guard scope == nil || scope == current else { fail("ACTION_DENIED") }
         scope = current
         do {
-            let frame = try await request.observe(request.target(false))
+            let frame = try await request.observe(request.target(false), sources: sources)
             let payload = try JSONSerialization.data(withJSONObject: ["sequence": sequence, "frame": frame])
             try FileHandle.standardOutput.write(contentsOf: payload + Data([10]))
         } catch {
