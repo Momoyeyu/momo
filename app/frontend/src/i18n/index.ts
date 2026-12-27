@@ -66,6 +66,6 @@ export function tFor(
 
 /** React hook：语言变更触发重渲染。 */
 export function useT(): (key: string, vars?: Record<string, string>) => string {
-  useSyncExternalStore(subscribe, currentLang);
+  useSyncExternalStore(subscribe, currentLang, currentLang);
   return t;
 }

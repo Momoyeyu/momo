@@ -109,11 +109,10 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
       </FieldRow>;
     })}
     <div className="dictation-option">
-      <FieldRow label={t('settings.dictation')}>
+      <FieldRow label={t('settings.dictation')} hint={t('settings.dictationCost')}>
         <Switch title={t('settings.dictation')} on={general.asrCorrection === true}
           onChange={asrCorrection => updateGeneral({asrCorrection})}/>
       </FieldRow>
-      <p>{t('settings.dictationCost')}</p>
     </div>
     <span className="probe-announcement" role="status">{failure ? t(failure.key) : ''}</span>
   </>;

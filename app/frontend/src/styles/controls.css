@@ -278,34 +278,37 @@
   pointer-events: none;
 }
 
-/* 圈内问号（ui/Hint）：悬停/聚焦时给出解释。
-   图标自带圆环与问号（Lucide circle-help），所以这里不画 border/background；
-   尺寸按 em，比相邻文字略小一丢丢，且跟随所在位置的字号。 */
-.hint {
+/* Keep the printed mark small and give it a larger tap target. */
+button.hint {
   flex: none;
-  width: 0.95em;
-  height: 0.95em;
+  width: 1em;
+  height: 1em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 内联场景：下移 0.12em 让图标圆心落在文字的中轴上（纯 baseline 对齐会偏高） */
   vertical-align: -0.12em;
-  margin-left: 0.35em;
+  margin-inline-start: 0.35em;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
   color: var(--text-dim);
-  cursor: help;
+  background: transparent;
+  cursor: pointer;
 }
-
-.hint > svg {
-  width: 100%;
-  height: 100%;
-  display: block;
+button.hint:not(.intro-help) {position: relative;}
+button.hint::before {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc(50% - 12px));
+  border-radius: 50%;
 }
-
-.hint:hover,
-.hint:focus-visible {
+button.hint > svg {width: 100%; height: 100%; display: block; pointer-events: none;}
+button.hint:is(:hover, :focus-visible, [aria-expanded="true"]) {
   color: var(--accent);
-  outline: none;
+  background: transparent;
 }
+button.hint:focus-visible {outline: 2px solid var(--accent); outline-offset: 3px;}
+button.hint:active {transform: none;}
 
 /* ===== EditableItem：可编辑列表卡片 ===== */
 

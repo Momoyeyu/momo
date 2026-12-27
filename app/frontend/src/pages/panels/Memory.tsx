@@ -290,7 +290,7 @@ export default function MemoryPanel() {
               </Button>
               <span>{t("memory.pin")}</span>
               {/* 说明挂在问号上：图钉本身悬停不弹东西 */}
-              <Hint text={t("memory.pinTip")} />
+              <Hint label={t("memory.pin")} text={t("memory.pinTip")} />
             </div>
           }
         />

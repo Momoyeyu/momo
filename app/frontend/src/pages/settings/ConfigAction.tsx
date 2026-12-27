@@ -40,7 +40,7 @@ export default function ConfigAction({children, hint, open, onChange, ...entry}:
       <header className="config-modal-head settings-dialog-heading">
         <DialogBackButton onClick={close}/>
         <h2>{entry.label}</h2>
-        {hint && <Hint text={hint} side="down"/>}
+        {hint && <Hint label={entry.label} text={hint} side="down"/>}
         {entry.model && <b aria-hidden="true">{entry.model}</b>}
       </header>
       <div className="config-modal-body">{children}</div>

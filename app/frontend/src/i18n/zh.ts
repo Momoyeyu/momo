@@ -430,6 +430,7 @@ export const zh = {
     clearSearch: "清除搜索",
     prevPage: "上一页",
     nextPage: "下一页",
+    help: "说明",
     detailsName: "查看「{name}」详情",
     back: "返回",
     backTitle: "返回标题",

@@ -1,4 +1,4 @@
-import {Button as UiButton} from "@momoyeyu/momo-ui";
+import {HelpButton, useHelpDisclosure} from "../ui/Hint";
 import {ambient} from '../audio/ambient';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useIntro,refreshIntro,confirmIntroLanguage,finishIntro,completeIntroTts,skipIntroTts,confirmIntroMemory,acknowledgeIntro} from '../services/introClient';
@@ -42,8 +42,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const intro=useIntro(),route=useRoute(),t=useT();
  const [guideHeight,setGuideHeight]=useState(140);
  const [box,setBox]=useState<Box|null>(null);
- const [helpOpen,setHelpOpen]=useState(false);
- useEffect(()=>{if(intro.busy)setHelpOpen(false);},[intro.busy]);
+ const {open:helpOpen, setOpen:setHelpOpen, id:helpId, trigger:helpTrigger}=useHelpDisclosure();
  const [models,setModels]=useState(false);
  const [dataTab,setDataTab]=useState(false);
  const [retryNote,setRetryNote]=useState(false);
@@ -209,6 +208,9 @@ export default function IntroGuide({ready}:{ready:boolean}){
    let timer=setTimeout(finishOnTitle,800);
    return()=>{cancelled=true;clearTimeout(timer);};
  },[ready,phase,route,intro.busy,intro.error,intro.readFailed]);
+ useEffect(()=>{
+   if(!ready||!restricted||anchor!=='llm'||intro.busy||intro.readFailed)setHelpOpen(false);
+ },[ready,restricted,anchor,intro.busy,intro.readFailed,setHelpOpen]);
  if(!ready||!restricted)return null;
  const onReturn=phase==='return_title'&&route==='title';
  const shown=onReturn ? null
@@ -257,8 +259,12 @@ export default function IntroGuide({ready}:{ready:boolean}){
    <div className={`intro-guide${phase==='celebration'?' intro-celebration':''}${inHeader?' intro-guide-banner':''}`} data-step={anchor} data-ready={targetReady} style={style} ref={panel} tabIndex={-1} role="region" aria-label={t('intro.label')} aria-live="polite">
      {phase==='celebration'&&<div className="intro-fireworks" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{'--angle':`${i*137.5}deg`,'--delay':`${i%6*.12}s`,'--distance':`${65+i%5*22}px`} as React.CSSProperties}/>)}</div>}
      <span className="intro-guide-mark" aria-hidden="true">✦</span>
-     {displayedAnchor==='llm'&&<UiButton variant="bare" className="intro-help hint" aria-label={t('meeting.helpLabel')} aria-expanded={helpOpen} onClick={()=>setHelpOpen(value=>!value)}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 4M12 17h.01"/></svg></UiButton>}
-     {showHelp&&<div className="intro-model-help"><p>{t('meeting.connectBody')}</p><a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></div>}
+     {displayedAnchor==='llm'&&!intro.readFailed&&
+       <HelpButton className="intro-help" aria-label={t('meeting.helpLabel')} {...helpTrigger}/>}
+     {showHelp&&<div className="intro-model-help" id={helpId}>
+       <p>{t('meeting.connectBody')}</p>
+       <a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a>
+     </div>}
 
      {intro.readFailed ? <>
        <p role="alert" className="intro-error">{t('intro.readError')}</p>
@@ -271,7 +277,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
          {pinFailed?<span role="alert" className="intro-error">{t('intro.pinError')}</span>:t(`intro.${shown?.message||message||'loading'}`)}
          {displayedAnchor==='name-pin'&&<><br/>{t('intro.pinHelp')}</>}
        </p>}
-       {!pinFailed&&intro.error&&!(inHeader&&showHelp)&&<p role="alert" className="intro-error">{t(errorMessages[intro.error])}</p>}
+       {!pinFailed&&intro.error&&<p role="alert" className="intro-error">{t(errorMessages[intro.error])}</p>}
        {displayedAnchor==='tts'&&<>
          <Button size="sm" disabled={intro.busy||!box} onClick={()=>void completeIntroTts().catch(()=>{})}>{t('intro.continue')}</Button>
          <Button size="sm" variant="ghost" disabled={intro.busy||!box} onClick={()=>void skipIntroTts().catch(()=>{})}>{t('intro.skip')}</Button>

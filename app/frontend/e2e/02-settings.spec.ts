@@ -118,12 +118,12 @@ test("端点探测在原位显示等待、失败和成功，修改地址清除�
 test("工具章节：登记、停用并删除一条 MCP 连接", async ({ page }) => {
   await openCustomize(page);
   // 「说明书」性质的说明收进了问号浮窗：正文里不该再有那段长句，
-  // 但说明本身要能在浮窗里拿到（鼠标走 data-tip，读屏走 aria-label）。
+  // 但说明本身要能在浮窗里拿到（鼠标走 data-tip，读屏走 aria-description）。
   // 直接查内容而不是类名：以后就算换了类名，只要长句又排回版面上就会红
   await expect(page.locator(".ext-panel")).not.toContainText("下一轮对话起");
   const hint = page.locator(".ext-panel .hint").first();
   await expect(hint).toHaveAttribute("data-tip", /MCP/);
-  await expect(hint).toHaveAttribute("aria-label", /MCP/);
+  await expect(hint).toHaveAccessibleDescription(/MCP/);
   await expect(page.locator(".ext-panel .mcp-items")).toBeVisible();
 
   await page.locator(".ext-panel").getByRole("button",{name:"添加 MCP server",exact:true}).click();

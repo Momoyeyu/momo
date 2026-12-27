@@ -429,6 +429,7 @@ export const en: Dict = {
     clearSearch: "Clear search",
     prevPage: "Previous page",
     nextPage: "Next page",
+    help: "Help",
     detailsName: "More about {name}",
     back: "Back",
     backTitle: "Back to title",

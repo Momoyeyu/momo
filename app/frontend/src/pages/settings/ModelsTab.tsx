@@ -221,7 +221,6 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
 {section === "llm" && <section data-intro="llm" className="panel settings-col opt-list">
   {!embedded && <h3 className="opt-group">
     {t("settings.groups.llm")}
-    <Hint text={t("settings.llmHint")} side="down" />
   </h3>}
   {urlRow("llm", "settings.llmUrlPh", true)}
   {keyRow("llm")}
@@ -237,17 +236,16 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       onChange={(e) => patchEndpoint("llm", "model", e.target.value)}
     />
   </FieldRow>
-  <div inert={!!intro.data && intro.data.phase!=="completed"}><FieldRow label={t("settings.thinking")} hint={t("settings.thinkingHint")}>
+  <FieldRow label={t("settings.thinking")} hint={t("settings.thinkingHint")}>
     <Switch
       on={settings.llm.thinking && supportsThinking(settings.llm.url)}
-      disabled={!supportsThinking(settings.llm.url)}
+      disabled={introRestricted() || !supportsThinking(settings.llm.url)}
       title={t("settings.thinking")}
       onChange={(thinking) => update({
         settings: { ...settings, llm: { ...settings.llm, thinking } },
       })}
     />
   </FieldRow>
-</div>
 </section>}
 {section === "tts" && <section data-intro="tts" className="panel settings-col opt-list">
   {!embedded && <h3 className="opt-group">

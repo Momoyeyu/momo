@@ -86,7 +86,8 @@ for (const width of [640, 960, 1280]) {
         expect(statusToggle!.y + statusToggle!.height).toBeLessThan(proactiveToggle!.y);
       }
       await expect(dialogue.locator('.config-preview')).toBeVisible();
-      await expect(dialogue.getByRole('button')).toHaveCount(0);
+      await expect(dialogue.getByRole('button')).toHaveCount(1);
+      await expect(dialogue.getByRole('button')).toHaveClass(/\bhint\b/);
       const left = (await cards.first().boundingBox())!;
       const right = (await cards.last().boundingBox())!;
       const modBox = (await manageMods.boundingBox())!;
@@ -120,7 +121,7 @@ for (const width of [640, 960, 1280]) {
       const dataRows = page.locator('#config-data > .config-card > :is(.settings-entry,.opt-row)');
       await expect(dataRows).toHaveCount(2);
       await expect(dataRows.first().locator('.opt-label')).toHaveText({zh:'记忆',en:'Memory',ja:'記憶'}[lang]!);
-      const transferActions = dataRows.last().getByRole('button');
+      const transferActions = dataRows.last().locator('.opt-ctl').getByRole('button');
       await expect(transferActions).toHaveCount(2);
       const [exportTip, importTip] = {zh:['导出','导入'],en:['Export','Import'],ja:['書き出し','読み込み']}[lang]!;
       await expect(transferActions.first()).toHaveAttribute('data-tip', exportTip);

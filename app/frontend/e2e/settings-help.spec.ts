@@ -1,0 +1,149 @@
+import type {Locator} from '@playwright/test';
+import {test, expect, type Page} from './fixtures';
+import {zh} from '../src/i18n/zh';
+import {en} from '../src/i18n/en';
+import {ja} from '../src/i18n/ja';
+
+const languages = {zh, en, ja};
+type Language = keyof typeof languages;
+
+async function openSettings(page: Page, lang: Language) {
+  const state = {settings:{general:{lang, musicMuted:true, voiceMuted:true, sfxMuted:true, asrCorrection:false}}};
+  await page.route('**/api/state', route => route.fulfill({json:state, headers:{'x-momo-settings-revision':'0'}}));
+  await page.route('**/api/intro', route => route.fulfill({
+    json:{phase:'completed',configurationValid:true,languageConfirmed:true},
+  }));
+  await page.goto('/#/settings');
+  await expect(page.locator('#startup')).toHaveCount(0, {timeout:30_000});
+}
+
+async function checkHint(page: Page, mark: Locator, text: string) {
+  const tip = page.getByRole('tooltip');
+  await expect(mark).toHaveAccessibleDescription(text);
+  await expect(mark).toHaveAttribute('aria-expanded','true');
+  await expect(tip).toHaveText(text);
+  await expect(tip).toHaveAttribute('id', (await mark.getAttribute('aria-controls'))!);
+  const rects = await mark.evaluate(el => {
+    const stage = document.querySelector('.app-stage')!.getBoundingClientRect();
+    const bubble = document.getElementById(el.getAttribute('aria-controls')!)!;
+    const tip = bubble.getBoundingClientRect();
+    const row = el.closest('.opt-row') ?? el;
+    const hits = [...row.querySelectorAll('button, input:not([hidden])')].filter(control => {
+      const rect = control.getBoundingClientRect();
+      return rect.left < tip.right && rect.right > tip.left && rect.top < tip.bottom && rect.bottom > tip.top;
+    });
+    return {
+      overflow: Math.max(0, stage.top - tip.top, stage.left - tip.left, tip.bottom - stage.bottom,
+        tip.right - stage.right, bubble.scrollWidth - bubble.clientWidth, bubble.scrollHeight - bubble.clientHeight),
+      overlapped: hits.map(control=>control.getAttribute('aria-label')),
+    };
+  });
+  expect(rects.overflow).toBeLessThanOrEqual(1);
+  expect(rects.overlapped).toEqual([]);
+}
+
+async function closed(page: Page, mark: Locator) {
+  await expect(mark).toHaveAttribute('aria-expanded','false');
+  await expect(mark).not.toHaveAttribute('aria-controls',/.+/);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+}
+
+for (const lang of ['zh','en','ja'] as const) {
+  const copy = languages[lang];
+  test.describe(`settings help in ${lang}`, () => {
+    test.use({viewport:{width:640,height:360}, deviceScaleFactor:1.5, hasTouch:true, reducedMotion:'reduce'});
+
+    test('tapping the explanation never changes speech correction or saves settings', async ({page},info) => {
+      const writes: string[] = [];
+      page.on('request', request=>{
+        if (request.method() !== 'GET' && new URL(request.url()).pathname === '/api/state') writes.push(request.method());
+      });
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-sound]').click();
+      const row = page.locator('#config-sound .dictation-option');
+      const hint = row.getByRole('button');
+      const toggle = row.getByRole('switch');
+      await expect(toggle).toBeInViewport({ratio:1});
+      await expect(row).toHaveText(copy.settings.dictation);
+      await expect(hint).toHaveAccessibleName(copy.common.detailsName.replace('{name}', copy.settings.dictation));
+      await closed(page,hint);
+      const before = await row.boundingBox();
+      await hint.tap();
+      await checkHint(page,hint,copy.settings.dictationCost);
+      expect(await row.boundingBox()).toEqual(before);
+      await page.screenshot({path:info.outputPath('privacy-' + lang + '.png')});
+      await hint.tap();
+      await closed(page,hint);
+      await hint.tap();
+      await page.locator('#heading-sound').tap();
+      await closed(page,hint);
+      await expect(toggle).toHaveAttribute('aria-checked','false');
+      expect(writes).toEqual([]);
+    });
+
+    test('keyboard focus, dismissal and scrolling keep the help attached to one row', async ({page}) => {
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-sound]').click();
+      const row = page.locator('#config-sound .dictation-option');
+      const hint = row.getByRole('button');
+      const toggle = row.getByRole('switch');
+      await toggle.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(hint).toBeFocused();
+      await checkHint(page,hint,copy.settings.dictationCost);
+      await page.keyboard.press('Escape');
+      await closed(page,hint);
+      await expect(hint).toBeFocused();
+      await page.keyboard.press('Enter');
+      await checkHint(page,hint,copy.settings.dictationCost);
+      await page.keyboard.press('Space');
+      await closed(page,hint);
+      await page.keyboard.press('Space');
+      await checkHint(page,hint,copy.settings.dictationCost);
+      await page.keyboard.press('Tab');
+      await closed(page,hint);
+      await expect(toggle).toBeFocused();
+      await hint.click();
+      await page.locator('.config-scroll').evaluate(el=>{el.scrollTop += 32});
+      await closed(page,hint);
+      // Keyboard navigation may scroll a previously hidden help button into view.
+      await page.locator('.config-scroll').evaluate(el=>{el.scrollTop=0});
+      await toggle.evaluate(el=>(el as HTMLElement).focus({preventScroll:true}));
+      await page.keyboard.press('Shift+Tab');
+      await expect(hint).toBeFocused();
+      await checkHint(page,hint,copy.settings.dictationCost);
+      await page.keyboard.press('Escape');
+      await closed(page,hint);
+      await page.locator('[data-intro=tab-data]').click();
+      const backup = page.locator('#config-data .hint');
+      await backup.hover();
+      await checkHint(page,backup,copy.config.backupHint);
+      await page.setViewportSize({width:800,height:450});
+      await closed(page,backup);
+      await expect(toggle).toHaveAttribute('aria-checked','false');
+    });
+
+    test('Escape dismisses help before leaving the model dialog', async ({page}) => {
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-models]').click();
+      const entry = page.locator('[data-model=LLM]');
+      await entry.click();
+      const dialog = page.locator('.config-modal');
+      const heading = dialog.locator('.config-modal-head .hint');
+      await heading.click();
+      await checkHint(page,heading,copy.settings.llmHint);
+      await heading.press('Escape');
+      await closed(page,heading);
+      await expect(dialog).toBeVisible();
+      const vision = dialog.locator('.vision-settings .hint');
+      await vision.click();
+      await checkHint(page,vision,copy.vision.hint);
+      await page.keyboard.press('Escape');
+      await closed(page,vision);
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(entry).toBeFocused();
+    });
+  });
+}

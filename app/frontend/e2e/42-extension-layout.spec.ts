@@ -19,7 +19,8 @@ for(const lang of ['zh','en','ja'])for(const size of [{width:1280,height:720},{w
  const search=panel.getByRole('searchbox');
  await expect(search).toHaveCount(1);
  await expect(panel.getByRole('heading',{name:'MCP',exact:true})).toBeVisible();
- await expect(panel.locator('.mcp-heading button')).toHaveCount(2);
+ await expect(panel.locator('.mcp-heading button.hint')).toHaveCount(1);
+ await expect(panel.locator('.mcp-heading .mcp-actions button')).toHaveCount(2);
  const box=(await search.boundingBox())!;
  expect(box.width).toBeLessThanOrEqual(156);
  expect(box.height).toBeLessThan(42);

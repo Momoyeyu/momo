@@ -429,6 +429,7 @@ export const ja: Dict = {
     clearSearch: "検索をクリア",
     prevPage: "前のページ",
     nextPage: "次のページ",
+    help: "説明",
     detailsName: "「{name}」の詳細",
     back: "戻る",
     backTitle: "タイトルに戻る",

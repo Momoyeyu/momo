@@ -1,7 +1,10 @@
 import {test,expect} from './fixtures';
 import {useStateRestore} from './helpers';
+import {zh} from '../src/i18n/zh';
+import {en} from '../src/i18n/en';
+import {ja} from '../src/i18n/ja';
 test.afterEach(useStateRestore());
-for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,async({page,request},info)=>{
+for(const lang of ['zh','en','ja'] as const)test(`environment audio controls ${lang}`,async({page,request},info)=>{
  await page.setViewportSize({width:1280,height:720});
  const state=await(await request.get('/api/state')).json();Object.assign(state.settings.general,{lang,asrCorrection:false,voiceVolume:71,sfxVolume:43,musicVolume:29,voiceMuted:false,sfxMuted:false,musicMuted:false});
  await request.put('/api/state',{data:state});
@@ -14,7 +17,23 @@ for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,asy
  const correction=panel.getByRole('switch');
  await expect(correction).toHaveCount(1);
  await expect(correction).toHaveAttribute('aria-checked','false');
- await expect(panel.locator('.dictation-option p')).toContainText(/计费|cost extra|追加料金/);
+ const {dictation, dictationCost} = {zh,en,ja}[lang].settings;
+ const row = panel.locator('.dictation-option');
+ const help = row.getByRole('button', {name:{zh,en,ja}[lang].common.detailsName.replace('{name}', dictation), exact:true});
+ await expect(help).toHaveAccessibleDescription(dictationCost);
+ const explanation = page.getByRole('tooltip', {name:dictationCost, exact:true});
+ await expect(correction).toHaveAccessibleName(dictation);
+ await expect(row).toHaveText(dictation);
+ await expect(help).toHaveAttribute('aria-expanded', 'false');
+ await help.click();
+ await expect(explanation).toHaveText(dictationCost);
+ await expect(help).toHaveAttribute('aria-expanded', 'true');
+ await expect(correction).toHaveAttribute('aria-checked', 'false');
+ await expect.poll(async()=> (await (await request.get('/api/state')).json()).settings.general.asrCorrection).toBe(false);
+ await page.keyboard.press('Escape');
+ await expect(explanation).toHaveCount(0);
+ await expect(help).toHaveAttribute('aria-expanded', 'false');
+ await expect(help).toBeFocused();
  await correction.click();
  const mute=panel.locator('button[aria-pressed]');
  await expect(mute).toHaveCount(3);
@@ -32,7 +51,12 @@ for(const lang of ['zh','en','ja'])test(`environment audio controls ${lang}`,asy
  await page.screenshot({path:info.outputPath('audio-settings-muted.png')});
  await page.reload();
  await expect(correction).toHaveAttribute('aria-checked','true');
+ await help.scrollIntoViewIfNeeded();
+ await help.click();
+ await expect(explanation).toHaveText(dictationCost);
+ await expect(correction).toHaveAttribute('aria-checked','true');
  await correction.click();
+ await expect(explanation).toHaveCount(0);
  await expect.poll(saved).toMatchObject({asrCorrection:false});
  await expect(mute.first()).toHaveAttribute('aria-pressed','true');
  await expect(sliders.first()).toHaveValue('71');

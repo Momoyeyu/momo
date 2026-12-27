@@ -43,11 +43,12 @@ test('backup restores K2, preferences and memory and preserves opaque files from
   await page.keyboard.press('Escape');
   await openTab(page,'数据');
   const backupRow = page.locator('#config-data .opt-row').filter({has:page.getByText('备份',{exact:true})});
-  await expect(backupRow.getByRole('button')).toHaveCount(2);
+  await expect(backupRow.locator('.opt-ctl').getByRole('button')).toHaveCount(2);
   await expect(backupRow.getByRole('button',{name:'导出备份',exact:true})).toHaveAttribute('data-tip','导出');
   await expect(backupRow.getByRole('button',{name:'导入备份',exact:true})).toHaveAttribute('data-tip','导入');
   await expect(backupRow).not.toContainText('备份包含聊天');
-  const backupHint = backupRow.getByRole('img',{name:/备份包含聊天.*恢复会替换当前数据/});
+  const backupHint = backupRow.getByRole('button',{name:'查看「备份」详情',exact:true});
+  await expect(backupHint).toHaveAccessibleDescription(/备份包含聊天.*恢复会替换当前数据/);
   await backupHint.hover();
   await expect(page.locator('.tooltip-bubble')).toContainText('恢复会替换当前数据');
   const download = page.waitForEvent('download');

@@ -7,8 +7,8 @@
 .intro-guide-mark {display:block;color:var(--accent);margin-bottom:5px;font-size:16px;}
 .intro-guide button+button {margin-left:8px;}.intro-error {color:var(--danger-text);}
 
-.intro-help {position:absolute;right:18px;top:18px;padding:0;border:0;background:transparent;color:var(--text-dim);width:18px;height:18px;}
-.intro-help svg {width:100%;height:100%;}.intro-model-help {padding:12px 0;margin-bottom:12px;border-bottom:1px solid var(--line);font-size:12px;}
+button.intro-help {position:absolute;right:18px;top:18px;width:18px;height:18px;}
+.intro-model-help {padding:12px 0;margin-bottom:12px;border-bottom:1px solid var(--line);font-size:12px;}
 .intro-model-help a {color:var(--accent);text-decoration:underline;text-underline-offset:3px;}
 
 /* The header keeps its place while the player tests or corrects the form. */
@@ -26,7 +26,7 @@
 }
 .intro-guide-banner p, .intro-guide-banner .intro-guide-mark {margin:0;}
 .intro-guide-banner p, .intro-guide-banner .intro-model-help {flex:1;min-width:0;}
-.intro-guide-banner .intro-help {position:static;order:1;flex:none;}
+.intro-guide-banner .intro-help {position:relative;inset:auto;order:1;flex:none;}
 .intro-guide-banner .intro-model-help {
   display:flex;
   align-items:center;
@@ -36,6 +36,20 @@
   margin:0;
   font:inherit;
 }
+/* A failed connection and its help must both remain readable above the form. */
+.intro-guide-banner:has(.intro-model-help):has(.intro-error) {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:2px 12px;
+  padding-block:6px;
+  font-size:12px;
+  line-height:1.4;
+}
+.intro-guide-banner:has(.intro-model-help) .intro-guide-mark {grid-area:1 / 1 / 3 / 2;}
+.intro-guide-banner:has(.intro-model-help) .intro-help {grid-area:1 / 3 / 3 / 4;}
+.intro-guide-banner:has(.intro-model-help) .intro-error {grid-area:1 / 2;}
+.intro-guide-banner .intro-model-help {grid-area:2 / 2;}
+.intro-guide-banner .intro-model-help a {flex:none;}
 .intro-guide-banner button {flex:none;}
 .intro-guide-banner button+button {margin-left:0;}
 @container (max-height: 490px) {

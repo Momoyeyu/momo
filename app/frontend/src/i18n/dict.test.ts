@@ -36,6 +36,19 @@ describe("三语字典", () => {
     expect(keyPaths(en).sort()).toEqual(base);
   });
 
+  it("语音纠错说明保留发送范围、接收方、录音去向和费用", () => {
+    const disclosures = {
+      zh: ["识别文本", "候选词", "匹配的称呼", "对话模型", "不会发送录音", "可能计费"],
+      en: ["transcript", "suggested spellings", "matching names", "chat model", "Audio stays local", "may cost extra"],
+      ja: ["文字起こし", "候補", "呼び名", "会話モデル", "録音は送信しません", "追加料金"],
+    };
+    for (const lang of ["zh", "en", "ja"] as const) {
+      for (const phrase of disclosures[lang]) {
+        expect(DICTS[lang].settings.dictationCost, lang).toContain(phrase);
+      }
+    }
+  });
+
   it("界面用到的关键键不会退化成 key 本身", () => {
     // 这几条是曾经出过问题的位置：工具条、backlog 标题、卡片操作
     const keys = ["settings.title", "backlog.title", "common.edit", "common.del", "social.login.title", "social.login.states.qr_pending", "social.login.errors.RESOURCE_UNAVAILABLE", "social.login.errors.LOCAL_AUTH_REQUIRED"];

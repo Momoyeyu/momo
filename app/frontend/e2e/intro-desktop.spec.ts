@@ -129,7 +129,8 @@ for (const [lang, scale] of [
         await expect(toggle).toBeDisabled();
       await expect(area).not.toContainText(copy.desktopAccess.screen);
       await expect(area).not.toContainText(copy.desktopAccess.input);
-      await expect(area.getByRole("button")).toHaveCount(0);
+      await expect(area.locator(".opt-ctl").getByRole("button")).toHaveCount(0);
+      await expect(area.locator("button.hint")).toHaveCount(2);
       await expect(area.getByRole("alert")).toHaveCount(0);
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(area.getByRole("status")).toBeInViewport({ ratio: 1 });
@@ -145,7 +146,7 @@ for (const [lang, scale] of [
       await expect(
         area.getByRole("group", { name: copy.desktopAccess.system }),
       ).toBeVisible();
-      await expect(area.getByRole("button")).toHaveCount(2);
+      await expect(area.locator(".opt-ctl").getByRole("button")).toHaveCount(2);
       expect(systemReads).toBeGreaterThan(0);
     });
 

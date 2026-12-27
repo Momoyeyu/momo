@@ -1,81 +1,157 @@
-import {Button as UiButton} from "@momoyeyu/momo-ui";
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { Button as UiButton } from "@momoyeyu/momo-ui";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {t} from "../i18n";
+import { t } from "../i18n";
 import "../styles/controls.css";
+
+const hintSelector = "button.hint[data-tip]";
+const trigger = (target: EventTarget | null) => target instanceof Element
+  ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
 
 /** One transient layer, outside transformed pages and scroll containers. */
 export default function TooltipLayer() {
+  const id = useId();
   const [expanded, setExpanded] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const bubble = useRef<HTMLDivElement>(null);
+  const pinned = useRef<HTMLElement | null>(null);
   const [, refreshContent] = useReducer((version: number) => version + 1, 0);
   const tip = anchor?.dataset.tip;
   const detail = anchor?.dataset.tipDetail;
+
   useLayoutEffect(() => {
     if (!anchor) return;
-    const observer = new MutationObserver(refreshContent);
-    observer.observe(anchor, {attributes: true, attributeFilter: ["data-tip", "data-tip-detail"]});
-    return () => observer.disconnect();
-  }, [anchor]);
+    const hint = anchor.matches(hintSelector);
+    if (hint) {
+      anchor.setAttribute("aria-expanded", "true");
+      anchor.setAttribute("aria-controls", id);
+    }
+    // A data refresh may remove a control without a blur or pointer event.
+    // Watch only its ancestor chain, not the animated contents of the stage.
+    const observer = new MutationObserver(records => {
+      if (!anchor.isConnected || anchor.closest('[hidden],[inert],[aria-hidden="true"]')) {
+        setAnchor(null);
+      } else if (records.some(record => record.target === anchor)) {
+        refreshContent();
+      }
+    });
+    observer.observe(anchor, {attributes:true, attributeFilter:["data-tip", "data-tip-detail", "hidden", "inert", "aria-hidden"]});
+    for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
+      observer.observe(parent, {childList:true, attributes:true, attributeFilter:["hidden", "inert", "aria-hidden"]});
+    }
+    return () => {
+      observer.disconnect();
+      if (pinned.current === anchor) pinned.current = null;
+      if (hint) {
+        anchor.setAttribute("aria-expanded", "false");
+        anchor.removeAttribute("aria-controls");
+      }
+    };
+  }, [anchor, id]);
+
   useEffect(() => {
-    const trigger = (target: EventTarget | null) => target instanceof Element
-      ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
-    let timer:ReturnType<typeof setTimeout>;
-    // Treat the trigger, the card and its transparent bridge as one hover region.
-    // A background mouseover must not bypass the delayed close on mouseout.
-    const closeSoon = () => {
+    let timer: ReturnType<typeof setTimeout>;
+    // Hover and keyboard focus preview the text. A tap keeps it open until
+    // the next activation, an outside interaction or a change of context.
+    let focusFrame = 0;
+    const inBubble = (target: EventTarget | null) =>
+      target instanceof Node && bubble.current?.contains(target);
+    const hide = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => setAnchor(null), 300);
+      cancelAnimationFrame(focusFrame);
+      pinned.current = null;
+      setAnchor(null);
+    };
+    const show = (next: HTMLElement) => {
+      clearTimeout(timer);
+      cancelAnimationFrame(focusFrame);
+      setAnchor(next);
+    };
+    const closeSoon = () => {
+      if (pinned.current) return;
+      clearTimeout(timer);
+      timer = setTimeout(hide, 300);
     };
     const over = (event: MouseEvent) => {
-      if(event.target instanceof Node&&bubble.current?.contains(event.target)){
+      if (inBubble(event.target)) {
         clearTimeout(timer);
         return;
       }
+      if (pinned.current) return;
       const next = trigger(event.target);
-      if(next){ clearTimeout(timer); setAnchor(next); }
+      if (next) show(next);
       else closeSoon();
     };
     const out = (event: MouseEvent) => {
-      const next = trigger(event.relatedTarget);
-      if(event.relatedTarget instanceof Node&&bubble.current?.contains(event.relatedTarget))return;
-      if(next)return;
+      if (inBubble(event.relatedTarget) || trigger(event.relatedTarget)) return;
       closeSoon();
     };
     const focus = (event: FocusEvent) => {
       clearTimeout(timer);
       const el = trigger(event.target);
-      if (el?.matches(":focus-visible")) setAnchor(el);
+      if (inBubble(event.target)) return;
+      hide();
+      if (el?.matches(":focus-visible")) {
+        // The browser scrolls the tab stop into view before this frame.
+        // Measure there so the focus-induced scroll cannot dismiss the hint.
+        focusFrame = requestAnimationFrame(() => {
+          if (el.isConnected && el === document.activeElement) show(el);
+        });
+      }
     };
-    const hide = (event?:Event) => {
-      if(event?.target instanceof Node&&bubble.current?.contains(event.target))return;
-      if(event instanceof FocusEvent&&event.relatedTarget instanceof Node&&bubble.current?.contains(event.relatedTarget))return;
-      clearTimeout(timer);
-      setAnchor(null);
+    const blur = (event: FocusEvent) => {
+      if (!inBubble(event.relatedTarget)) hide();
     };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setAnchor(null); };
+    const outside = (event: PointerEvent) => {
+      if (pinned.current && !inBubble(event.target) && trigger(event.target) !== pinned.current) hide();
+    };
+    const click = (event: MouseEvent) => {
+      if (inBubble(event.target)) return;
+      const next = trigger(event.target);
+      if (!next?.matches(hintSelector) || pinned.current === next) {
+        hide();
+        return;
+      }
+      pinned.current = next;
+      show(next);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || !bubble.current) return;
+      // Escape on an explanation must not also dismiss its parent dialog.
+      if (bubble.current.id === id) event.preventDefault();
+      hide();
+    };
+    const scroll = (event: Event) => {
+      if (bubble.current && !inBubble(event.target)) hide();
+    };
     document.addEventListener("mouseover", over);
     document.addEventListener("mouseout", out);
     document.addEventListener("focusin", focus);
-    document.addEventListener("focusout", hide);
-    document.addEventListener("scroll", hide, true);
-    document.addEventListener("click", hide);
-    document.addEventListener("keydown", key);
+    document.addEventListener("focusout", blur);
+    document.addEventListener("scroll", scroll, true);
+    document.addEventListener("pointerdown", outside, true);
+    // Modal backdrops stop bubbling clicks. Catch the hint before that boundary.
+    document.addEventListener("click", click, true);
+    document.addEventListener("keydown", key, true);
     window.addEventListener("resize", hide);
+    window.addEventListener("blur", hide);
     return () => {
       clearTimeout(timer);
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener("mouseover", over);
       document.removeEventListener("mouseout", out);
       document.removeEventListener("focusin", focus);
-      document.removeEventListener("focusout", hide);
-      document.removeEventListener("scroll", hide, true);
-      document.removeEventListener("click", hide);
-      document.removeEventListener("keydown", key);
+      document.removeEventListener("focusout", blur);
+      document.removeEventListener("scroll", scroll, true);
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", hide);
+      window.removeEventListener("blur", hide);
     };
-  }, []);
-  useEffect(()=>setExpanded(false),[anchor]);
+  }, [id]);
+
+  useEffect(() => setExpanded(false), [anchor]);
   useLayoutEffect(() => {
     const el = bubble.current;
     if (!anchor || !el) return;
@@ -84,7 +160,13 @@ export default function TooltipLayer() {
     const a = anchor.getBoundingClientRect();
     el.style.maxWidth = `${Math.min(262, bounds.width - 16)}px`;
     const b = el.getBoundingClientRect();
-    const above = a.top - b.height - 8, below = a.bottom + 8;
+    // Prefer leaving the entire setting accessible, including the taller
+    // switch or slider alongside its label. Fall back to the icon on short screens.
+    const row = anchor.matches(hintSelector) && anchor.closest(".opt-row");
+    const rect = row ? row.getBoundingClientRect() : a;
+    const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
+    const gap = fitsRow ? rect : a;
+    const above = gap.top - b.height - 8, below = gap.bottom + 8;
     const preferBelow = anchor.classList.contains("tip-b");
     const top = preferBelow
       ? (below + b.height <= bounds.bottom - 8 ? below : above)
@@ -97,12 +179,14 @@ export default function TooltipLayer() {
     el.style.top = `${Math.max(bounds.top + 8, Math.min(sideRail ? railTop : top, bounds.bottom - b.height - 8))}px`;
     el.dataset.side = sideRail ? "left" : top >= a.bottom ? "bottom" : "top";
     el.style.visibility = "visible";
-  }, [anchor,expanded,tip,detail]);
+  }, [anchor, expanded, tip, detail]);
   return anchor?.isConnected && tip ? createPortal(
-    <div key={tip} ref={bubble} role={detail?"dialog":"tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
+    <div id={anchor.matches(hintSelector) ? id : undefined} key={tip} ref={bubble}
+      role={detail ? "dialog" : "tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
       <span>{tip}</span>
-      {detail&&<UiButton variant="bare" type="button" className="tooltip-help" aria-expanded={expanded} aria-label={t("common.detailsName", {name:tip})} onClick={()=>setExpanded(v=>!v)}>?</UiButton>}
-      {expanded&&detail&&<p className="tooltip-detail">{detail}</p>}
+      {detail && <UiButton variant="bare" type="button" className="tooltip-help" aria-expanded={expanded}
+        aria-label={t("common.detailsName", {name:tip})} onClick={() => setExpanded(value => !value)}>?</UiButton>}
+      {expanded && detail && <p className="tooltip-detail">{detail}</p>}
     </div>, document.body,
   ) : null;
 }

@@ -15,7 +15,7 @@ export default function FieldRow({label, htmlFor, hint, extra, required, top, ch
     classes={{root: top ? "opt-row top" : "opt-row", label:"opt-label", control:"opt-ctl"}}
     aside={<>
       {required && <span className="req">*</span>}
-      {hint && <Hint text={hint} side="down" />}
+      {hint && <Hint label={label} text={hint} side="down" />}
     </>}>
     {children}
     {extra && <span className="opt-extra">{extra}</span>}

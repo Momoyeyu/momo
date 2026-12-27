@@ -84,16 +84,35 @@ test('unconfigured player sees a small connection gate and can continue', async 
   await dialog.getByRole('button', {name:'关于模型连接', exact: true}).click();
   await expect(dialog).toContainText('兼容 OpenAI API');
   await expect(dialog.getByRole('link', {name:'DeepSeek 开放平台'})).toHaveAttribute('href', 'https://platform.deepseek.com/');
-  await dialog.getByRole('button', {name:'关于模型连接', exact: true}).click();
+  await dialog.getByRole('link', {name:'DeepSeek 开放平台'}).press('Escape');
+  await expect(dialog.getByRole('button', {name:'关于模型连接', exact: true})).toBeFocused();
+  await expect(dialog.getByRole('link', {name:'DeepSeek 开放平台'})).toBeHidden();
   await dialog.locator('label[for="first-meeting-key"]').locator('..').locator('.hint').hover();
   await expect(page.getByRole('tooltip')).toContainText('可留空');
   await page.mouse.move(0, 0);
   await page.screenshot({path:info.outputPath('connect.png')});
   await dialog.getByRole('textbox', {name:'模型 API 地址', exact:true}).fill('https://preview.test');
   await dialog.getByRole('textbox', {name:'模型名称', exact:true}).fill('test-model');
-  await dialog.getByRole('button', {name:'连接', exact:true}).click();
+  // A slow connection leaves time to reopen help. Once the form is gone,
+  // it must not intercept Escape intended for the rest of the app.
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => {release = resolve;});
+  await page.route('**/api/probe/llm', async route => {
+    await pending;
+    await route.fallback();
+  });
+  try {
+    const checking = page.waitForRequest('**/api/probe/llm');
+    await dialog.getByRole('button', {name:'连接', exact:true}).click();
+    await checking;
+    await dialog.getByRole('button', {name:'关于模型连接', exact:true}).click();
+    await expect(dialog.getByRole('link')).toBeVisible();
+  } finally {release();}
   await expect(dialog).not.toBeVisible();
   await expect(page.locator('.subtitle')).toHaveText('我该怎么称呼你呀？');
+  expect(await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', {
+    key:'Escape', cancelable:true, bubbles:true,
+  })))).toBe(true);
 });
 
 test('a rejected model leaves setup and its draft intact without saving or starting the meeting', async ({page}) => {
