@@ -196,5 +196,38 @@ for (const lang of ['zh','en','ja'] as const) {
       await expect(message).toHaveCount(0);
       await expect(probe).toHaveAttribute('data-probe-state','idle');
     });
+
+    test('failed changes leave proactive replies readable and in the same column', async ({page}) => {
+      const writes: boolean[] = [];
+      await page.route('**/api/computer/status', route =>
+        route.fulfill({json:{proactive:false,reactions:false}}));
+      await page.route('**/api/computer/settings', route => {
+        const data = route.request().postDataJSON();
+        writes.push(data.proactive);
+        return route.fulfill(writes.length === 1 ? {status:503,json:{detail:'mock'}} : {json:data});
+      });
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-dialogue]').click();
+      const area = page.locator('.dialogue-switches');
+      const toggle = area.getByRole('switch', {name:copy.chat.proactive, exact:true});
+      const hint = area.locator('button.hint');
+      const error = area.getByRole('alert');
+      await expect(toggle).toBeEnabled();
+      const before = await toggle.boundingBox();
+      await toggle.tap();
+      await expect(error).toHaveText(copy.chat.proactiveError);
+      await expect(error).toBeInViewport({ratio:1});
+      await expect(toggle).toHaveAttribute('aria-checked','false');
+      const after = await toggle.boundingBox();
+      expect(after!.x).toBeCloseTo(before!.x, 0);
+      expect((await hint.boundingBox())!.x).toBeLessThan(after!.x);
+      await hint.tap();
+      await checkHint(page,hint,copy.chat.proactiveHint);
+      await expect(error).toBeVisible();
+      await toggle.tap();
+      await expect(toggle).toHaveAttribute('aria-checked','true');
+      await expect(error).toHaveCount(0);
+      expect(writes).toEqual([true,true]);
+    });
   });
 }
