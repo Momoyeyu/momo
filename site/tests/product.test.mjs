@@ -28,6 +28,9 @@ test('help is generated from actual usage documents and shipped with the site', 
       else assert.deepEqual(anchors, ids)
       if (path === helpLinks.voice) {
         assert.ok(anchors.includes('microphone'))
+        const voiceChoice = { zh: '选择声线', en: 'Choose a voice', ja: '声を選ぶ' }[code]
+        assert.ok(text.includes('## ' + voiceChoice + ' {#voice-choice}'))
+        assert.deepEqual(anchors.slice(-3), ['部署语音引擎', '网页管理', 'cli'])
         assert.ok(text.includes('850'))
         assert.ok(text.includes({zh: '语音轻纠错', en: 'Voice corrections', ja: '音声入力の補正'}[code]))
         assert.ok(text.includes('https://github.com/Momoyeyu/momo-tts#readme'))
