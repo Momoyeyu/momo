@@ -16,7 +16,12 @@ export function bindPetInputToggle(toggle: () => boolean, focusEditor: () => voi
     if (document.hidden || !document.hasFocus()) return false;
     return !Array.from(document.querySelectorAll<HTMLElement>(
       'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-    )).some(node => !node.closest("[inert]") && node.getClientRects().length > 0);
+    )).some(node => {
+      // A toolbar hint with expandable details uses dialog semantics too.
+      // It cannot block the shortcut it describes. A real panel still wins.
+      if (node.matches('.tooltip-bubble[role="dialog"]:not([aria-modal="true"])')) return false;
+      return !node.closest("[inert]") && node.getClientRects().length > 0;
+    });
   }
   const press = (event: KeyboardEvent) => {
     if (!event.isTrusted || event.defaultPrevented || event.isComposing ||

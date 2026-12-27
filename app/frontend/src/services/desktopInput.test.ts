@@ -27,7 +27,7 @@ beforeEach(() => {
   });
   vi.stubGlobal("document",{
     hidden:false, hasFocus:()=>focused,
-    querySelectorAll:()=>modal?[{closest:()=>null,getClientRects:()=>[{}]}]:[],
+    querySelectorAll:()=>modal?[{closest:()=>null,matches:()=>false,getClientRects:()=>[{}]}]:[],
   });
   vi.stubGlobal("requestAnimationFrame",(fn:()=>void)=>{frame=fn;return 1;});
   vi.stubGlobal("cancelAnimationFrame",()=>{frame=undefined;});
@@ -44,6 +44,20 @@ it("handles one focused, trusted press, then returns focus to the editor",()=>{
   unbind?.();
   press();
   expect(toggle).toHaveBeenCalledOnce();
+});
+
+it("keeps the shortcut available over a help bubble but not an open panel",()=>{
+  const unbind=bindPetInputToggle(toggle,focusEditor);
+  const bubble={closest:()=>null, getClientRects:()=>[{}], matches:(selector:string)=>selector.includes(".tooltip-bubble")};
+  const dialog={...bubble,matches:()=>false};
+  vi.stubGlobal("document",{hasFocus:()=>true,querySelectorAll:()=>[bubble]});
+  expect(press()).toHaveBeenCalledOnce();
+  vi.stubGlobal("document",{hasFocus:()=>true,querySelectorAll:()=>[bubble,dialog]});
+  frame?.();
+  expect(focusEditor).not.toHaveBeenCalled();
+  expect(press()).not.toHaveBeenCalled();
+  expect(toggle).toHaveBeenCalledOnce();
+  unbind?.();
 });
 
 it("does not listen in the browser, another app, a modal, or an unapproved visit",()=>{

@@ -103,7 +103,7 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
     <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
     <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')}
       aria-keyshortcuts={visit && supportsPetInputToggle()?'Meta+D':undefined}
-      data-tip-detail={visit && supportsPetInputToggle()?'⌘D':undefined} onClick={onMic}><Icon name="mic"/></Button>
+      data-tip={visit && supportsPetInputToggle()?t('chat.mic')+' · ⌘D':t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
     <Button className={`tb tip${!collapsed?' is-active':draftNotice?' has-warning':''}`} aria-expanded={!collapsed}
       aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} aria-description={collapsed?draftNotice:undefined}
       data-tip-detail={collapsed?draftNotice:undefined} onClick={onDialog}><Icon name="message"/></Button>
