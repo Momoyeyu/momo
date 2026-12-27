@@ -226,6 +226,12 @@ export default function TooltipLayer() {
           // Expanding may move this card away from the pointer. Keep its
           // owner until dismissal instead of hovering a key underneath.
           pinned.current = expanded ? null : anchor;
+          // A collapsed card can be replaced by a plain tooltip on the next
+          // hover. Return focus before removing its button so its late blur
+          // cannot dismiss the new control's shortcut.
+          if (expanded && bubble.current?.contains(document.activeElement)) {
+            anchor.focus({preventScroll:true});
+          }
           setExpanded(!expanded);
         }}>?</UiButton>}
       {expanded && detail && <p className="tooltip-detail">{detail}</p>}

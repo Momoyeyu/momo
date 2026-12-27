@@ -268,6 +268,7 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   // Close it before checking the next control's hover shortcut.
   await card.locator('.tooltip-help').click();
   await expect(card.locator('.tooltip-detail')).toHaveCount(0);
+  await expect(through).toBeFocused();
   await handoff.hover();
   const shortcut = page.getByRole('tooltip',{name:'Esc × 2'});
   await expect(shortcut).toBeVisible();
@@ -314,8 +315,14 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   const origin=await stable.boundingBox();
   await page.mouse.move(1,1);
   await page.screenshot({path:info.outputPath('pet-handoff.png')});
+  // An emergency handoff must work directly from an expanded explanation.
+  await clickThroughToggle.hover();
+  await page.locator('.tooltip-bubble .tooltip-help').click();
+  await expect(page.locator('.tooltip-detail')).toHaveText(copy.desktop.clickThroughHint);
   await stop.click();
   await expect(stop).toHaveCount(0);
+  await expect(page.locator('.tooltip-detail')).toHaveCount(0);
+  await expect(clickThroughToggle).toHaveAttribute('aria-pressed','true');
   await expect.poll(()=>presence.at(-1)).toMatchObject({mode:'pet',observation:false});
   expect(presence.at(-1)?.liveWindow).toBeUndefined();
   await expect(page.getByRole('button',{name:copy.windowSession.off,exact:true})).toBeDisabled();
