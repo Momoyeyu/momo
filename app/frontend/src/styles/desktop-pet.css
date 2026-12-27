@@ -107,7 +107,52 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 .desktop-pet .dialog-drawer{width:calc(100% - 20px);left:10px;right:10px;bottom:10px}
 .desktop-pet .dialog-zone{padding:0}
 .desktop-pet .chat-page .dialog-box{width:100%;min-height:0;padding:10px 12px}
-.desktop-pet .subtitle{font-size:13px;line-height:1.5;min-height:3em;max-height:72px;overflow-y:auto;column-gap:6px;grid-template-columns:10px minmax(0,1fr)}
+.desktop-pet .subtitle {
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 2lh;
+  max-height: 3lh;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+  overflow-y: auto;
+  column-gap: 6px;
+  grid-template-columns: 10px minmax(0, 1fr);
+}
+.desktop-pet .image-drafts {gap: 6px;}
+.desktop-pet .image-draft > small {
+  padding: 1px;
+  font: 10px/1.1 var(--font-ui);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.desktop-pet .image-draft-error {
+  margin-bottom: 4px;
+  color: var(--danger-text);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* Give the preview and its actions one row, regardless of attachment count. */
+@container (max-height: 504px) {
+  .desktop-pet .chat-page .dialog-box:has(.image-drafts) {padding-block: 6px;}
+  .desktop-pet .dialog-box:has(.image-drafts) .nameplate-row {padding-bottom: 2px;}
+  .desktop-pet .dialog-box:has(.image-drafts) .subtitle {max-height: 2lh; margin-bottom: 0;}
+  .desktop-pet .dialog-box:has(.image-drafts) .input-row {padding-top: 4px;}
+  .desktop-pet .image-drafts {padding-block: 4px;}
+  .desktop-pet .image-draft {height: 54px;}
+}
+@container (max-width: 270px) {
+  .desktop-pet .chat-page .dialog-box {padding-inline: 7px;}
+  .desktop-pet .image-drafts {gap: 4px;}
+  .desktop-pet .image-draft .image-retry {font: 11px/1 var(--font-ui);}
+  .desktop-pet .image-draft-error {font-size: 11px;}
+}
+@container (max-height: 360px) {
+  .desktop-pet .chat-page .dialog-box {padding-block: 6px;}
+  .desktop-pet .dialog-box:has(.image-drafts) .subtitle {min-height: 1lh; max-height: 1lh;}
+  .desktop-pet .nameplate-row {gap: 7px;}
+}
 .desktop-pet .nameplate{font-size:12px}
 .desktop-pet .input-row{gap:6px}
 .desktop-pet .input-row input{font-size:12px;height:32px}
@@ -154,7 +199,53 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 /* Small scene controls; utility content owns a separate column, not the avatar's space. */
 .desktop-pet .desktop-pet-controls{padding:6px;border-radius:18px}
 .desktop-pet .desktop-pet-controls .tb-side{gap:3px}
-.desktop-pet .desktop-pet-controls .tb{width:28px;height:28px;min-width:28px;min-height:28px;padding:5px;border-radius:7px}
+.desktop-pet .desktop-pet-controls .tb {
+  width: 28px;
+  height: var(--pet-key-height, 28px);
+  min-width: 28px;
+  min-height: 24px;
+  padding: 3px 5px;
+  border-radius: 7px;
+}
+.desktop-pet .desktop-pet-controls:is([data-columns="2"],[data-columns="4"]) {
+  width: max-content;
+  padding: 5px;
+  border-radius: 12px;
+}
+.desktop-pet-controls[data-columns="2"] .tb-side,
+.desktop-pet-controls[data-columns="4"] .tb-side {
+  display: grid;
+  grid-template-columns: repeat(2, 28px);
+}
+.desktop-pet-controls[data-columns="4"] .tb-side {grid-template-columns: repeat(4, 28px);}
+.desktop-pet .desktop-pet-controls:is([data-columns="2"],[data-columns="4"]) .tb-framing {margin: 0;}
+.desktop-pet-controls:is([data-columns="2"],[data-columns="4"]) .tb-framing::after {display: none;}
+.desktop-pet-controls:is([data-columns="2"],[data-columns="4"]) .tb::before {display: none;}
+.desktop-pet .desktop-pet-controls .tb:focus-visible {outline-offset: -2px;}
+/* In the shortest view the stop action still needs its own hit region.
+   Retain its accessible name when only the stop glyph fits beside the rail. */
+/* An expanded drawer owns the area below the rail. */
+.desktop-pet:has(.chat-page:not(.pet-dialog-collapsed)) .desktop-pet-controls .pet-interrupt {
+  top: auto;
+  right: calc(100% + 8px);
+  bottom: 0;
+}
+.desktop-pet .desktop-pet-controls[data-columns="4"] .pet-interrupt {
+  top: auto;
+  right: calc(100% + 8px);
+  bottom: 0;
+  width: 32px;
+  justify-content: center;
+  padding: 0;
+}
+.desktop-pet .desktop-pet-controls[data-columns="4"] .pet-interrupt span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
 .desktop-pet .desktop-pet-controls .tb svg{width:18px;height:18px}
 .desktop-pet .desktop-pet-controls .tb-framing{margin-bottom:7px}
 .desktop-pet .desktop-pet-controls .has-warning::before{content:'';position:absolute;width:5px;height:5px;right:3px;top:3px;border-radius:50%;background:var(--accent)}

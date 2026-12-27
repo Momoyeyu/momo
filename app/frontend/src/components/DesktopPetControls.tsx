@@ -40,9 +40,38 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
   if(state.mode!=='pet')return;
   const rail=document.querySelector<HTMLElement>('.desktop-pet-controls'),dialog=document.querySelector<HTMLElement>('.dialog-box');
   if(!rail||!dialog)return;
-  const place=()=>{const bottom=Math.min(dialog.offsetHeight+24,Math.max(12,innerHeight-rail.offsetHeight-8));rail.style.bottom=`${bottom}px`;};
-  const observer=new ResizeObserver(place);observer.observe(dialog);observer.observe(rail);window.addEventListener('resize',place);place();
-  return()=>{observer.disconnect();window.removeEventListener('resize',place);};
+  const keys = rail.querySelector<HTMLElement>('.tb-side');
+  if (!keys) return;
+  // Leave 10px below the sheet, 14px between it and the rail and 8px at the top.
+  // A game or a permission can change the number of buttons independently.
+  const place = () => {
+   const count = keys.querySelectorAll(':scope > .tb').length;
+   if (!count) return;
+   const bottom = dialog.offsetHeight + 24;
+   const room = innerHeight - bottom - 8;
+   // Grid rows share a 3px gap. A single column also has a framing divider.
+   const fit = (columns: number) => {
+    const reserved = columns === 1 ? 18 : 9;
+    return Math.floor((room - reserved) / Math.ceil(count / columns)) - 3;
+   };
+   const columns = fit(1) >= 24 ? 1 : fit(2) >= 24 ? 2 : 4;
+   rail.dataset.columns = String(columns);
+   rail.style.setProperty('--pet-key-height', Math.max(24, Math.min(28, fit(columns))) + 'px');
+   rail.style.bottom = Math.min(bottom, Math.max(8, innerHeight - rail.offsetHeight - 8)) + 'px';
+  };
+  // Resizing our own rail from a ResizeObserver callback creates a WebKit
+  // notification loop. Observe its actual inputs instead.
+  const size = new ResizeObserver(place);
+  size.observe(dialog);
+  const buttons = new MutationObserver(place);
+  buttons.observe(keys, {childList: true});
+  window.addEventListener('resize', place);
+  place();
+  return () => {
+   size.disconnect();
+   buttons.disconnect();
+   window.removeEventListener('resize', place);
+  };
  },[state.mode,host]);
  if(state.mode!=='pet')return null;
  const run=async(action:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError(false);try{await action();}catch{setError(true);}finally{setBusy(false);}};
