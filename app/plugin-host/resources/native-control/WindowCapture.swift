@@ -103,11 +103,12 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
     private var latest: Value?
     private var stamp: UInt64 = 0
     private var stopped = false
+    private var lost = false
     private var paused = false
     private var sleeper: Task<Void, Never>?
 
     func offer(_ value: Value, status: SCFrameStatus, displayed: UInt64, now: UInt64) {
-        if status == .blank || status == .suspended || status == .stopped { stop(); return }
+        if status == .blank || status == .suspended || status == .stopped { stop(interrupted: true); return }
         guard status == .complete, displayed <= now else { return }
         lock.withLock {
             guard !stopped, !paused, displayed > stamp else { return }
@@ -137,6 +138,7 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
     }
 
     var active: Bool { lock.withLock { !stopped } }
+    var interrupted: Bool { lock.withLock { lost } }
 
     // No pixels are held between read requests. A stopped feed cannot resume.
     func pause() {
@@ -149,8 +151,11 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
 
     func resume() { lock.withLock { paused = false } }
 
-    func stop() {
+    func stop(interrupted: Bool = false) {
         lock.withLock {
+            // An explicit close may itself produce a stopped callback. Keep
+            // the first cause even if the expiry timer and the OS race.
+            if !stopped { lost = interrupted }
             stopped = true
             latest = nil
             sleeper?.cancel()
@@ -167,6 +172,7 @@ enum WindowSample {
 
 protocol WindowFeed: AnyObject {
     var active: Bool { get }
+    var interrupted: Bool { get }
     func renew(_ lease: WindowLease) -> Bool
     func stop()
 }
@@ -174,6 +180,7 @@ protocol WindowFeed: AnyObject {
 final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, WindowFeed, @unchecked Sendable {
     let frames = FreshWindowFrames<WindowSample>()
     var active: Bool { frames.active }
+    var interrupted: Bool { frames.interrupted }
     private let live: Bool
     private let lock = NSLock()
     private var capture: SCStream?
@@ -206,7 +213,8 @@ final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, Window
             feed.lock.withLock { feed.starting = false }
             // A stop issued while starting may arrive before the system has
             // opened the stream. Reconfirm on a late start completion.
-            if error != nil || !feed.frames.active { feed.stop() }
+            if error != nil { feed.frames.stop(interrupted: true) }
+            if !feed.frames.active { feed.stop() }
         }
         feed.scheduleStop(at: deadline)
         return feed
@@ -250,7 +258,10 @@ final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, Window
         if !frames.active { stop() }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { stop() }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        frames.stop(interrupted: true)
+        stop()
+    }
 
     func stop() {
         frames.stop()
@@ -355,12 +366,13 @@ final class WindowReadSession<Feed: WindowFeed> {
         monitor?.cancel()
         monitor = nil
         live?.feed.stop()
+        if live?.feed.interrupted == true { interrupted = true }
         live = nil
     }
 
-    func revalidate() {
+    func revalidate(at instant: DispatchTime = .now()) {
         guard let live else { return }
-        guard live.lease.isActive() else { stop(); return }
+        guard live.lease.isActive(at: instant) else { stop(); return }
         if !live.feed.active || !live.approved() {
             interrupted = true
             stop()
@@ -381,6 +393,7 @@ final class WindowReadSession<Feed: WindowFeed> {
             monitor?.cancel()
         } else {
             stop()
+            guard !interrupted else { throw WindowReadError.revoked }
             guard let opened = start() else { return nil }
             feed = opened
         }

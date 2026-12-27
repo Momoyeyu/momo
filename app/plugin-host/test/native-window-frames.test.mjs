@@ -33,6 +33,7 @@ func fail(_ reason: String) -> Never { fatalError(reason) }
 
 final class FakeFeed: WindowFeed {
     var active = true
+    var interrupted = false
     var eligible = true
     var renewals = 0
     func renew(_ lease: WindowLease) -> Bool {
@@ -158,6 +159,21 @@ final class FakeFeed: WindowFeed {
         let before = try closed.follow(key, lease: currentLease(), approved: { true }) { FakeFeed() }
         closed.stop()
         precondition(before?.active == false)
+        // The OS event can arrive just before the deadline and the next
+        // authorization check just after it. Only a clean expiry may reopen.
+        for systemStop in [false, true] {
+            let overlap = WindowReadSession<FakeFeed>()
+            let first = currentLease()
+            let feed = try overlap.follow(key, lease: first, approved: { true }) { FakeFeed() }!
+            feed.interrupted = systemStop
+            feed.stop()
+            overlap.revalidate(at: first.deadline)
+            do {
+                _ = try overlap.follow(key, lease: currentLease(), approved: { true }) { FakeFeed() }
+                if systemStop { print("REOPENED_AFTER_STOP"); exit(2) }
+                overlap.stop()
+            } catch WindowReadError.revoked { precondition(systemStop) }
+        }
         let raced = WindowReadSession<FakeFeed>()
         let stale = FakeFeed()
         _ = try raced.follow(key, lease: currentLease(), approved: { stale.eligible }) { stale }
@@ -218,6 +234,8 @@ final class FakeFeed: WindowFeed {
             let interrupted = FreshWindowFrames<Int>()
             interrupted.offer(1, status: .complete, displayed: 2, now: 3)
             interrupted.offer(1, status: status, displayed: 3, now: 4)
+            interrupted.stop()
+            precondition(interrupted.interrupted)
             interrupted.offer(1, status: .complete, displayed: 4, now: 5)
             do {
                 _ = try await interrupted.next(after: 1, timeout: 0)
@@ -227,6 +245,8 @@ final class FakeFeed: WindowFeed {
         async let waiting = frames.next(after: 10006, timeout: 10_000_000_000)
         try await Task.sleep(nanoseconds: 1_000_000)
         frames.stop()
+        frames.offer(1, status: .stopped, displayed: 10009, now: 11000)
+        precondition(!frames.interrupted)
         do {
             _ = try await waiting
             fatalError("stop must wake a pending read and retire it")
