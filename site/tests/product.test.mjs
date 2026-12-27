@@ -42,6 +42,8 @@ test('help is generated from actual usage documents and shipped with the site', 
         assert.match(text, /v0\.3\.2/)
         assert.match(text, /Rust \+ Tauri/)
         assert.ok(text.includes({zh: '暂不开启', en: 'Not now', ja: '今は許可しない'}[code]))
+        const languageStep = text.split('\n').find(line => line.startsWith('1. '))
+        assert.ok(languageStep?.includes({zh: '「继续」', en: '**Continue**', ja: '「次へ」'}[code]))
         assert.ok(text.includes({zh: '跟随立绘', en: 'Match portrait', ja: '立ち絵に合わせる'}[code]))
         assert.match(text, /\]\(\.\/voice\)/)
         assert.match(text, /\]\(\.\/data\)/)

@@ -8,7 +8,7 @@ Four letters are tucked into the paper heart on the title screen. They spell mom
 
 On a Mac, choose **Not now** if you just want to chat. You can do this even while momo checks system permissions. To enable desktop access later, open **Settings → App access**.
 
-1. Open **Settings → Language**. Choose a display language. Chat uses the same language during setup. Afterward, you can set the two separately.
+1. In **Settings → Language**, choose a display language and select **Continue**. Chat uses the same language during setup. Afterward, you can set the two separately.
 2. Open **Models**. Enter the API URL, key and model name for an OpenAI-compatible service that supports tool calls. Leave the key blank if your local service doesn’t need one. Select **Test** beside the URL.
 3. To start with text, choose **Skip for now**. Speech recognition comes with the app. You can [set up TTS](tts.md) later to hear momo speak.
 4. Go back to the title screen and choose **Start**. Tell momo what to call you. A nickname is fine, and you can change it later.
