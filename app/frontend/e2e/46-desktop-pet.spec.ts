@@ -249,9 +249,9 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   await through.hover();
   const card=page.locator('.tooltip-bubble');
   await card.locator('.tooltip-help').click();
-  await expect(card.locator('.tooltip-detail')).toHaveText(copy.desktop.clickThroughHint);
   for(const viewport of [size, {width:340,height:480}, size]){
    await page.setViewportSize(viewport);
+   await expect(card.locator('.tooltip-detail')).toHaveText(copy.desktop.clickThroughHint);
    await expect(card).toBeInViewport({ratio:1});
    await expect.poll(()=>handoff.evaluate(button=>{
     const box=button.getBoundingClientRect();
@@ -264,6 +264,8 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
    await handoff.click({trial:true,timeout:3000});
   }
   await expect(through).toHaveAttribute('aria-pressed','false');
+  // A pinned explanation survives hover while the stop remains clickable.
+  // Close it before checking the next control's hover shortcut.
   await card.locator('.tooltip-help').click();
   await expect(card.locator('.tooltip-detail')).toHaveCount(0);
   await handoff.hover();
