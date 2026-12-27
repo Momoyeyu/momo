@@ -8,6 +8,41 @@ test.beforeEach(async({page})=>{
   await page.route('**/api/intro',r=>r.fulfill({json:{phase:'completed',configurationValid:true}}));
 });
 
+test.describe('picker focus inside settings dialogs',()=>{
+  test.use({hasTouch:true});
+
+  test('mouse and touch leave navigation on the picker before Escape reaches its dialog',async({page,browserName})=>{
+    const state=defaults();
+    state.settings.extensions=[{name:'Fixture',enabled:false,transport:'stdio',command:'demo',args:[],env:{},endpoint:'',headers:{}}];
+    await page.route('**/api/state',r=>r.fulfill({json:state}));
+    await page.route('**/api/mods',r=>r.fulfill({json:{mods:[]}}));
+    await openCustomize(page);
+    await page.locator('.mcp-row').filter({hasText:'Fixture'}).getByRole('button',{name:'编辑',exact:true}).click();
+    const editor=page.locator('.ext-modal');
+    const face=editor.locator('.sel-face');
+    const command=editor.getByRole('textbox',{name:'命令',exact:true});
+    await command.focus();
+    // Reproduce WebKit's unfocused button click in the default Chromium suite too.
+    if(browserName==='chromium')await face.evaluate(el=>el.addEventListener('mousedown',e=>e.preventDefault(),{capture:true,once:true}));
+    await face.locator('span').first().click();
+    await expect(face).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(editor.locator('[role="option"][data-highlighted]')).toHaveText('SSE');
+    await page.keyboard.press('Tab');
+    await expect(command).toBeFocused();
+    await expect(face).toHaveAttribute('aria-expanded','false');
+    await face.tap();
+    await expect(face).toBeFocused();
+    await expect(face).toHaveAttribute('aria-expanded','true');
+    await page.keyboard.press('Escape');
+    await expect(face).toHaveAttribute('aria-expanded','false');
+    await expect(face).toBeFocused();
+    await expect(face).toContainText('stdio');
+    await page.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+  });
+});
+
 test('MCP actions stay paired beside search and a failed probe remains readable in the editor',async({page})=>{
   const state=defaults();
   state.settings.extensions=Array.from({length:9},(_,i)=>({
