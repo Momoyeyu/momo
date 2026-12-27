@@ -33,7 +33,7 @@
   text-overflow: ellipsis;
 }
 
-.sel-face:hover {
+.sel-face:hover:where(:enabled:not([aria-disabled="true"])) {
   background: var(--input-bg);
   border-color: var(--line-strong);
   box-shadow: none;
@@ -234,7 +234,7 @@
   height: 16px;
 }
 
-.icon-btn:hover:not(:disabled) {
+.icon-btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: transparent;
   box-shadow: none;
   color: var(--accent);
@@ -242,11 +242,11 @@
 }
 
 /* hover 描边加粗（与翻页箭头同理，不铺底色）。 */
-.icon-btn:hover:not(:disabled) svg path {
+.icon-btn:hover:not(:disabled, [aria-disabled="true"]) svg path {
   stroke-width: 2.6;
 }
 
-.icon-btn.danger:hover:not(:disabled) {
+.icon-btn.danger:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 55%, transparent);
 }

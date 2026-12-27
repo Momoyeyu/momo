@@ -1,9 +1,33 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { MouseEvent } from "react";
+import { ambient } from "../audio/ambient";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Button from "./Button";
 
 type Props = Parameters<typeof Button>[0];
+
+describe("Button 的可操作状态", () => {
+  it.each([true, "true", false, "false", undefined] as const)(
+    "aria-disabled=%s 保留键盘焦点，禁用时屏蔽回调、冒泡和音效", disabled => {
+      const sound = vi.spyOn(ambient, "sound").mockImplementation(() => {});
+      try {
+        const onClick = vi.fn();
+        const button = Button({ "aria-disabled": disabled, onClick, children: "下一步" });
+        expect(button.props.disabled).toBeUndefined();
+        const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+        button.props.onClick(event as unknown as MouseEvent<HTMLButtonElement>);
+        const inactive = disabled === true || disabled === "true";
+        expect(onClick).toHaveBeenCalledTimes(inactive ? 0 : 1);
+        expect(sound).toHaveBeenCalledTimes(inactive ? 0 : 1);
+        expect(event.preventDefault).toHaveBeenCalledTimes(inactive ? 1 : 0);
+        expect(event.stopPropagation).toHaveBeenCalledTimes(inactive ? 1 : 0);
+      } finally {
+        sound.mockRestore();
+      }
+    },
+  );
+});
 
 const cls = (props: Props): string | undefined => {
   const html = renderToStaticMarkup(

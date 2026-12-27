@@ -33,5 +33,15 @@ export default function Button({
   ]
     .filter(Boolean)
     .join(" ");
-  return <UiButton variant="bare" type={type} className={cls || undefined} {...rest} onClick={e=>{onClick?.(e);if(sound&&onClick&&!e.defaultPrevented)ambient.sound(sound);}} />;
+  const inactive = rest.disabled || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+  return <UiButton variant="bare" type={type} className={cls || undefined} {...rest} onClick={event => {
+    // A temporarily unavailable action can stay focusable for its description.
+    if (inactive) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+    if (sound && onClick && !event.defaultPrevented) ambient.sound(sound);
+  }} />;
 }

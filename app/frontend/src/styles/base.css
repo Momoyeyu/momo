@@ -324,7 +324,7 @@ button {
 }
 
 /* Disabled controls must stay still. Keep the base selector's specificity. */
-button:hover:where(:enabled) {
+button:hover:where(:enabled:not([aria-disabled="true"])) {
   background: var(--accent-hover);
   box-shadow: none;
 }
@@ -335,7 +335,7 @@ a:focus-visible {
   outline-offset: 3px;
 }
 
-button:active:where(:enabled) {
+button:active:where(:enabled:not([aria-disabled="true"])) {
   transform: translateY(1px);
 }
 
@@ -360,7 +360,7 @@ button.ghost {
   font-weight: 500;
 }
 
-button.ghost:hover:where(:enabled) {
+button.ghost:hover:where(:enabled:not([aria-disabled="true"])) {
   background: var(--accent-soft);
   border-color: var(--line-strong);
   color: var(--text);
