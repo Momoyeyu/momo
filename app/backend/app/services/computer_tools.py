@@ -12,7 +12,7 @@ from ..core.plugin_host import HostError
 from .context_policy import Budget, PrefixUpperBound, estimate_request
 
 NAMES = {'computer_targets','computer_request','computer_observe','computer_action','computer_release','screen_observe','browser_observe','browser_inspect','browser_action','browser_open','minecraft_action','minecraft_goal'}
-NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
+NATIVE_ERROR_CODES = frozenset(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'INVALID_PERMIT', 'STALE_PERMIT', 'PAUSED', *window_input.PLAYER_REVIEWS, 'SELECTION_UNCONFIRMED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED'])
 GAME_EVENT_PREFIX = 'This is a gameplay decision event, not a player utterance. Continue or reconsider your durable goal using current evidence and granted skills. You may remain silent, but keep local gameplay purposeful. Do not claim pending actions are complete. Newly observed game data: '
 
 
@@ -170,6 +170,17 @@ class _WindowPixels:
         self.control.validate_projection(self.generation,self.observed,publish=publish)
 
 
+def _readback(args, control):
+    """Use the same policy when reserving visual context and dispatching the input."""
+    if control.selection_run and args.get('action') == 'type':
+        return None
+    if 'after' in args:
+        return args['after']
+    if control.live_window and args.get('action') in window_input.MUTATIONS:
+        return 'changes'
+    return None
+
+
 def capture_budget(call,max_edge=1536):
     """Reserve bounded pixels and receipt space before an observation is captured."""
     function=call.get('function') or {}
@@ -183,8 +194,10 @@ def capture_budget(call,max_edge=1536):
                 if args.get('view') != 'overview':
                     return []
                 window_input.parse_request(args)
-            elif args.get('after') != 'changes':
-                return []
+            else:
+                from .native_control import native_control
+                if _readback(args, native_control) != 'changes':
+                    return []
         except (ValueError, TypeError, AttributeError):
             return []
         max_edge = 512
@@ -457,6 +470,10 @@ def declarations(source='meeting'):
                 hint+=(' For known text use locate + query (exact visible line, no secrets). labelRect marks text only. '
                        'Check the requested state separately. Without a unique match, explain the result or ask for clarification before acting.')
             props['version']={'type':'integer','minimum':1}
+            if native_control.change_wait:
+                props['waitMs']={'type':'integer','minimum':50,'maximum':1000}
+                hint+=(' For a pending update, use changes + version + waitMs to wait briefly for new pixels '
+                       'instead of polling. A timeout is not success. Never repeat an input to elicit a change.')
             props.update({k:{'type':'integer','minimum':0 if k in ('x','y') else 1,'maximum':1536} for k in ('x','y','width','height')})
             hint+=(' Status may include focused control state. After acting use changes + prior observation version '
                    'for a changed area (changedRect marks tiles in image pixels), unchanged receipt or fresh overview. '
@@ -466,7 +483,10 @@ def declarations(source='meeting'):
         add('computer_release','Release the current application window binding when the task is done or before switching windows.')
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
-                                     text_only=native_control.text_only, point=native_control.can_point)
+                                     text_only=native_control.text_only, point=native_control.can_point,
+                                     guide=native_control.can_guide, live=native_control.live_window,
+                                     pointer=native_control.can_pointer, select=native_control.can_select,
+                                     editing=bool(native_control.selection_run))
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
     if not minecraft.binding and not companion_only and not native_control.text_only and can_observe:
         reaction = ' If a relevant change is seen while working, mention it when helpful.' if computer.proactive and computer.reactions else ''
@@ -510,7 +530,12 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     elif game:
         command = game_window.pulse(args)
     else:
-        command, after = window_input.parse(args, views=control.window_views, controls=control.can_control, point=control.can_point)
+        command, _ = window_input.parse(args, views=control.window_views, controls=control.can_control,
+                                        point=control.can_point, guide=control.can_guide, pointer=control.can_pointer,
+                                        select=control.can_select)
+        if control.selection_run and (command['action'] not in ('type','select_text') or 'after' in args):
+            raise ValueError('Invalid observation request')
+        after = _readback(args, control)
         if control.text_only and (after or not control.can_control):
             raise vision.VisionError('vision.disabled')
 
@@ -519,8 +544,24 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
         check_visit()
         if name == 'computer_action':
             result = control.execute(command, version, expected_generation=generation)
+            if not game and command['action'] == 'select_text':
+                # Require a second, independent read of the same editor. The
+                # follow-up status is pending until Pi receives this result.
+                try:
+                    check_visit()
+                    status = control.execute({'action':'observe','view':'status'},
+                                             expected_generation=generation, for_projection=True)
+                    check_visit()
+                    if status.get('selectable') is not True or type(status.get('version')) is not int:
+                        raise ValueError('Observation mapping unavailable')
+                    return {**status, **result}
+                except Exception:
+                    with control.lock:
+                        if generation == control.generation:
+                            control.retire_input(desktop=True)
+                    raise
             if after is None:
-                if not game and command['action'] not in window_input.NAMED_FIELDS:
+                if not game and command['action'] not in window_input.CONTROL_RECEIPTS:
                     return window_input.dispatch_receipt(result)
                 return result
             window_input.dispatch_receipt(result)
@@ -565,7 +606,7 @@ def _bind_window(control, args, visit):
     plugin = args.get('plugin')
     if plugin is None:
         plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
-    selector = {'application': args['application']} if 'application' in args else {}
+    selector = {key: args[key] for key in ('application', 'foreground') if key in args}
     before = control.generation
     result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
                            expected_generation=before, **selector)
@@ -590,7 +631,7 @@ def _bind_window(control, args, visit):
                                          visit, bound_generation=generation)
                 # Never let helper metadata rewrite the scope of the grant.
                 keys = ('view', 'version', 'observedAt', 'imageWidth', 'imageHeight', 'coordinateSpace', 'pixelsFollow',
-                        'focus', 'windowFocused', 'appFrontmost', 'focusStatus')
+                        'focus', 'windowFocused', 'appFrontmost', 'focusStatus', 'selectable')
                 receipt = {key: receipt[key] for key in keys if key in receipt}
             result.update(receipt)
         except Exception:
@@ -799,6 +840,9 @@ def execute(name,args):
                         'Observation mapping unavailable':'STALE_OBSERVATION',
                         'Invalid observation request':'INVALID_OBSERVATION',
                         'Invalid observation coordinate':'INVALID_COORDINATE'}.get(str(error),code)
+            if name == 'computer_action' and code in window_input.PLAYER_REVIEWS:
+                return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
+                                   'notice': window_input.review_notice(code)})
             if code in ('USER_TAKEOVER', 'FOCUS_CHANGED') or str(error) == 'Desktop returned to player':
                 return json.dumps({'ok': False, 'code': code if code == 'FOCUS_CHANGED' else 'USER_TAKEOVER',
                                    'error': 'Desktop input stopped. The player took over or focus changed. '

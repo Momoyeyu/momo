@@ -107,6 +107,11 @@ def _saved_name() -> str:
     return ""
 
 
+def prewarm():
+    """Load only the static pronunciation table. No profile or model call."""
+    from pypinyin import lazy_pinyin  # noqa: F401
+
+
 def candidates(text: str, name: str = "") -> list[Edit]:
     """Offsets refer to the original transcript, even after a longer edit."""
     if not 1 <= len(text) <= 192 or _PROTECTED.search(text):

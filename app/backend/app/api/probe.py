@@ -5,7 +5,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from ..contracts.errors import LlmError
-from ..services.llm import apply_thinking
+from ..services.llm import apply_thinking, realtime_probe, uses_realtime
 
 router = APIRouter()
 class Probe(BaseModel):
@@ -31,6 +31,19 @@ async def llm_probe(cfg: Probe):
     url = urlunsplit((parsed.scheme, parsed.netloc, path + '/models', '', ''))
     started = time.monotonic()
     try:
+        if uses_realtime(cfg.url):
+            if not cfg.model.strip():
+                return {'ok': False, 'detail': 'unconfigured'}
+            payload = {'model': cfg.model, 'messages': [{'role': 'user', 'content': 'Reply only OK.'}],
+                       'stream': False, 'max_tokens': 64}
+            apply_thinking(cfg.model_dump(), payload)
+            try:
+                reply = await realtime_probe(cfg.model_dump(), payload, 20)
+            except LlmError:
+                return {'ok': False, 'detail': 'unreachable'}
+            if not reply['content'].strip():
+                return {'ok': False, 'detail': 'invalid response'}
+            return {'ok': True, 'detail': f'{round((time.monotonic()-started)*1000)}ms'}
         async with httpx.AsyncClient(timeout=20 if cfg.model else 5, follow_redirects=False, trust_env=False) as client:
             headers = {'Authorization': f'Bearer {cfg.key}'} if cfg.key else {}
             if cfg.model:

@@ -15,7 +15,12 @@ const rl = createInterface({input: process.stdin});
 rl.on('line', line => {
   const m = JSON.parse(line);
   const frame = {seq: m.sequence, pid: process.pid, flag: process.argv.includes('--window-reads')};
+  if (m.action === 'confirm_live') {
+    if (Object.keys(m).length !== 2 || m.sequence !== 2) return process.exit(3);
+    return process.stdout.write(JSON.stringify({sequence:m.sequence, frame:{current:true}}) + '\\n');
+  }
   const lineOut = JSON.stringify({sequence: m.sequence, frame}) + '\\n';
+  if (m.mode === 'stop-after-frame') return process.stdout.write(lineOut, () => process.exit(0));
   if (m.mode === 'hang') return;
   if (m.mode === 'tooLarge') return process.stdout.write('x'.repeat(1024 * 1024 + 1));
   if (m.mode === 'second') return process.stdout.write(lineOut + lineOut);
@@ -54,6 +59,37 @@ test('sequential reads reuse one short-lived process', async t => {
   assert.equal(a.pid, b.pid);
   assert.equal(a.flag, true);
   assert.equal(reader.closed, false);
+});
+
+test('a live confirmation is ordered and cannot carry a caller-supplied action', async t => {
+  let losses = 0;
+  const {reader} = await makeReader(t, {onLoss:()=>{losses++;}});
+  await reader.read({action:'observe'});
+  await assert.rejects(reader.read({action:'confirm_live', output:'injected'}), /ACTION_DENIED/);
+  assert.deepEqual(await reader.confirmLive(), {current:true});
+  await reader.close();
+  assert.equal(losses,0);
+});
+
+test('an unexpected stop between replies is delivered once even while idle', async t => {
+  const stopped = Promise.withResolvers();
+  let losses = 0;
+  const {reader} = await makeReader(t, {onLoss:()=>{losses++;stopped.resolve();}});
+  await reader.read({action:'observe',mode:'stop-after-frame'});
+  await stopped.promise;
+  assert.ok(reader.closed);
+  await reader.close();
+  assert.equal(losses,1);
+});
+
+test('a broken pipe or malformed reply while reading is never a clean expiry', async t=>{
+  for(const mode of ['disconnect','second']){
+    let losses=0;
+    const {reader}=await makeReader(t,{onLoss:()=>{losses++;}});
+    await assert.rejects(reader.read({action:'observe',mode}),/NATIVE_HELPER_FAILED/);
+    await reader.close();
+    assert.equal(losses,1);
+  }
 });
 
 test('a fragmented response is resolved only after its delimiter', async t => {

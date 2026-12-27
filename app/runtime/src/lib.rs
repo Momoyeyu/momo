@@ -9,7 +9,7 @@ mod settings;
 mod workers;
 
 pub use process::Resources;
-pub use runtime::{Connection, Runtime, Status, read_frame};
+pub use runtime::{Connection, DesktopVisit, Runtime, Status, read_frame};
 
 use momo_sdk::{FrameError, ReadModel, Snapshot};
 use serde_json::Value;

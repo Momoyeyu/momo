@@ -221,6 +221,7 @@
 }
 
 /* 行尾图标按几何居中，与终端的小圆角边框呼应。 */
+.input-row .held-draft,
 .input-row .mic-btn,
 .input-row .send-btn {
   width: 34px;

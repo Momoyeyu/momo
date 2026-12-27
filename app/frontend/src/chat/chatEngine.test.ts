@@ -10,6 +10,11 @@ vi.mock("../services/chatClient", () => ({
   interrupt: vi.fn(() => Promise.resolve()),
   acknowledgeDisplay: vi.fn(() => Promise.resolve()),
 }));
+vi.mock("../services/desktopPresence", () => ({
+  currentDesktopVisit: vi.fn<() => {leaseId:string; revision:number}|undefined>(() => undefined),
+  desktopCompanionOnly: vi.fn(() => false),
+}));
+vi.mock("../services/desktopHandoff", () => ({ takeBackDesktop: vi.fn() }));
 vi.mock("../services/meetingClient", () => ({
   meetingIdentity: vi.fn<() => {clientId:string;leaseId:string}|undefined>(() => undefined),
   meetingSnapshot: vi.fn(() => ({attention:{activity:null}})),
@@ -66,6 +71,8 @@ import { createAsr } from "../services/asrClient";
 import { chat, interrupt, acknowledgeDisplay } from "../services/chatClient";
 import { acknowledgePresentation, meetingIdentity, meetingSnapshot, subscribeMeeting } from "../services/meetingClient";
 import { ChatEngine } from "./chatEngine";
+import { currentDesktopVisit, desktopCompanionOnly } from "../services/desktopPresence";
+import { takeBackDesktop } from "../services/desktopHandoff";
 import { getSettings, update } from "../lib/store";
 import type { ChatMessage } from "../lib/types";
 
@@ -129,7 +136,177 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+  vi.mocked(desktopCompanionOnly).mockReturnValue(false);
   vi.mocked(meetingIdentity).mockReturnValue(undefined);
+});
+
+describe("desktop speech priority", () => {
+  const owner = {clientId:"player", leaseId:"visit"};
+  const grant = {leaseId:owner.leaseId, revision:12};
+  beforeEach(() => {
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+    chatMock.mockImplementation(async function*(_text, signal) { await untilAborted(signal); });
+  });
+
+  it("keeps an old typed command out of the model when the player corrects it while waiting", async () => {
+    const { eng } = makeEngine();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      eng.sendText("first");
+      await tick();
+      interruptMock.mockImplementationOnce(() => pending);
+      eng.sendText("click");
+      await tick();
+      input.onSpeechStarted?.();
+      // The draft is available immediately even while the interrupted
+      // turn is still waiting for its exact visible-text receipt.
+      expect(eng.heldDrafts).toBe(1);
+      release();
+      await tick();
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first"]);
+      input.onTranscript?.("just show me where it is");
+      await tick();
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first","just show me where it is"]);
+      expect(eng.heldDrafts).toBe(1);
+      expect(eng.restoreDraft("still editing")).toBe("click");
+      expect(eng.restoreDraft("")).toBe("still editing");
+      expect(eng.heldDrafts).toBe(0);
+      expect(eng.history.some(message => message.text === "click")).toBe(false);
+    } finally { release(); eng.dispose(); }
+  });
+
+  it("holds new typing until the current utterance ends and never joins it to a correction", async () => {
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      eng.sendText("send it");
+      input.onDraft?.("click it", 12);
+      input.onDraft?.("another visit", 11);
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      input.onTranscript?.("先不要点击，告诉我在哪里");
+      await tick();
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["先不要点击，告诉我在哪里"]);
+      expect(eng.restoreDraft("")).toBe("send it");
+      expect(eng.restoreDraft("")).toBe("click it");
+      expect(eng.heldDrafts).toBe(0);
+      input.onSpeechStarted?.();
+      input.onDiscarded?.(12);
+      input.onTranscript?.("stale text from discarded speech");
+      await tick();
+      expect(chatMock).toHaveBeenCalledTimes(1);
+      eng.sendText("new command");
+      await tick();
+      expect(chatMock.mock.calls.at(-1)?.[0]).toBe("new command");
+    } finally { eng.dispose(); }
+  });
+
+  it("returns pending attachments to the editor and removes held text when a lease ends", async () => {
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      const result = vi.fn();
+      input.onSpeechStarted?.();
+      eng.sendText("image with text", [], result);
+      input.onDraft?.("held", 12);
+      await tick();
+      expect(result).toHaveBeenCalledExactlyOnceWith(false);
+      expect(eng.heldDrafts).toBe(1);
+      vi.mocked(meetingIdentity).mockReturnValue({...owner,leaseId:"another"});
+      expect(eng.heldDrafts).toBe(0);
+      expect(eng.restoreDraft("new draft")).toBe("new draft");
+      expect(chatMock).not.toHaveBeenCalled();
+    } finally { eng.dispose(); }
+  });
+
+  it.each(["取消操作。", "按下确认，不，别点了。", "Please stop!", "やめてください。", "停止操作，然后点确定。"])(
+    "does not submit a direct stop to a model with desktop authority (%s)", async text => {
+      const { eng } = makeEngine();
+      try {
+        await eng.startListening();
+        const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+        input.onSpeechStarted?.(); input.onTranscript?.(text);
+        await tick();
+        expect(takeBackDesktop).toHaveBeenCalledExactlyOnceWith(grant);
+        expect(chatMock).not.toHaveBeenCalled();
+      } finally { eng.dispose(); }
+    });
+
+  it("keeps quoted stops and independent final sentences as separate inputs", async () => {
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      for (const text of ["解释一下“取消操作”。", "听一下", "how do I stop?", "ここを見せて"]) {
+        input.onSpeechStarted?.(); input.onTranscript?.(text);
+        await tick(5);
+      }
+      expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["解释一下“取消操作”。","听一下","how do I stop?","ここを見せて"]);
+      expect(takeBackDesktop).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(0);
+    } finally { eng.dispose(); }
+  });
+
+  it("an earlier confirmed stop outranks a new authorization even when its spelling was delayed", async () => {
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      input.onDraft?.("停止操作", 12);
+      input.onTranscript?.("confirm");
+      await tick();
+      expect(takeBackDesktop).toHaveBeenCalledExactlyOnceWith(grant);
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(0);
+    } finally { eng.dispose(); }
+  });
+
+  it("a grant approved while speaking cannot turn the in-flight phrase into desktop authority", async () => {
+    vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+    const { eng } = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+      input.onTranscript?.("select all");
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.restoreDraft("")).toBe("select all");
+    } finally { eng.dispose(); }
+  });
+
+  it("does not let a queued command cross a lease change before the window state refreshes", async () => {
+    const { eng } = makeEngine();
+    try {
+      eng.sendText("stale");
+      vi.mocked(meetingIdentity).mockReturnValue({...owner, leaseId:"new lease"});
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(0);
+    } finally { eng.dispose(); }
+  });
+
+  it("keeps typing queued before a desktop grant as a local draft", async () => {
+    const { eng } = makeEngine();
+    try {
+      vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+      eng.sendText("earlier intent");
+      vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.restoreDraft("")).toBe("earlier intent");
+    } finally { eng.dispose(); }
+  });
 });
 
 describe("initial player reply frame", () => {
@@ -214,6 +391,66 @@ describe("initial player reply frame", () => {
   });
 });
 
+it("desktop handoff cancels typed work waiting for the previous receipt and allows new input", async () => {
+  const { eng } = makeEngine();
+  vi.mocked(meetingIdentity).mockReturnValue({clientId:"player", leaseId:"visit"});
+  const imageResult = vi.fn();
+  let release!: () => void;
+  interruptMock.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  chatMock.mockImplementation(async function*(_text, signal) {
+    await untilAborted(signal);
+  });
+  try {
+    eng.sendText("first");
+    await tick();
+    eng.sendText("queued", [], imageResult);
+    await tick();
+    expect(interruptMock).toHaveBeenCalledTimes(1);
+    eng.handBackDesktop();
+    release();
+    await tick();
+    expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first"]);
+    expect(imageResult).toHaveBeenCalledExactlyOnceWith(false);
+    eng.sendText("new request");
+    await tick();
+    expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first", "new request"]);
+  } finally { eng.dispose(); }
+});
+
+it.each([false,true])("desktop handoff retires the microphone, local playback and the right receipt (caption=%s)", async caption => {
+  const { eng } = makeEngine();
+  const owner = {clientId:"player", leaseId:"visit"};
+  vi.mocked(meetingIdentity).mockReturnValue(owner);
+  const stop = vi.spyOn(TtsPlayer.prototype, "stop");
+  const cancel = vi.spyOn(MicStreamer.prototype, "cancel");
+  chatMock.mockImplementation(async function*(_text, signal) {
+    if (caption) yield {t:"sentence",no:0,text:"已经看到了。",cues:[],at:"t",runId:"active",generation:4};
+    await untilAborted(signal);
+  });
+  try {
+    await eng.startListening();
+    const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+    eng.sendText("what is here?");
+    await tick();
+    eng.handBackDesktop();
+    expect(stop).toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(eng.microphoneActive).toBe(false);
+    eng.resumeMic();
+    expect(eng.microphoneActive).toBe(false);
+    input.onSpeechStarted?.();
+    input.onTranscript?.("late transcript");
+    await tick();
+    expect(chatMock).toHaveBeenCalledTimes(1);
+    expect(interruptMock).toHaveBeenCalledTimes(1);
+    expect(interruptMock.mock.calls[0]?.[4]).toEqual(owner);
+    if (caption) expect(interruptMock.mock.calls[0]?.[3]).toBe("active");
+    else expect(interruptMock.mock.calls[0]?.[5]).toBeTruthy();
+    await eng.startListening();
+    expect(eng.microphoneActive).toBe(true);
+  } finally { eng.dispose(); stop.mockRestore(); cancel.mockRestore(); }
+});
+
 describe("打断落账一致性（seenText）", () => {
   it("打断时本地落账与回传都是用户实际看到的文本", async () => {
     chatMock.mockImplementation(async function* () {
@@ -242,14 +479,20 @@ describe("打断落账一致性（seenText）", () => {
   });
 
   it("一个字都没看到就不落账（assistant 可空）", async () => {
+    // Synchronize with the consumed sentence, before its first paint. A few
+    // real zero-delay timers can outlast the reveal on a busy machine.
+    let consumed!: () => void;
+    const ready = new Promise<void>(resolve => { consumed = resolve; });
     chatMock.mockImplementation(async function* (_text, signal) {
       yield { t: "sentence" as const, no: 0, text: "还没来得及看。", cues: [], at: "" };
+      consumed();
       await untilAborted(signal);
     });
     const { eng, done } = makeEngine();
     eng.sendText("你好");
-    await tick();
-    expect(internals(eng).turn).toBeTruthy();
+    await ready;
+    expect(internals(eng).turn?.sentences).toHaveLength(1);
+    expect(internals(eng).turn?.disp.reveal).toBe(0);
 
     eng.interrupt();
     await tick();
@@ -1052,6 +1295,94 @@ describe('QQ follow-ups', () => {
     vi.mocked(meetingSnapshot).mockReset();
     vi.mocked(subscribeMeeting).mockReset();
   });
+  const first = {leaseId:"boot", revision:1}, replacement = {leaseId:"boot", revision:2};
+  function scope(value: "chat" | "companion" | "first" | "replacement") {
+    vi.mocked(desktopCompanionOnly).mockReturnValue(value === "companion");
+    vi.mocked(currentDesktopVisit).mockReturnValue(
+      value === "first" ? first : value === "replacement" ? replacement : undefined);
+  }
+
+  it.each([
+    ["companion","first"], ["first","replacement"], ["first","companion"],
+    ["companion","chat"], ["chat","first"], ["first","chat"],
+  ] as const)("an unsent follow-up cannot inherit another desktop scope (%s → %s)",async(before, after)=>{
+    const {eng} = makeEngine();
+    const photo = vi.fn();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope(before);
+      eng.sendText("earlier instruction");
+      eng.sendText("earlier attachment", [], photo);
+      scope(after);
+      eng.sendText("new instruction");
+      busy=false;notify?.();
+      await vi.waitFor(() => expect(notify).toBeUndefined());
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["new instruction"]);
+      expect(eng.restoreDraft("")).toBe("earlier instruction");
+      expect(photo).toHaveBeenCalledExactlyOnceWith(false);
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally {eng.dispose();}
+  });
+
+  it.each(["typed", "spoken"])("a %s local stop cannot interrupt the phone or discard follow-ups", async kind=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){yield {t:"done"};});
+    try {
+      scope("companion");
+      eng.sendText("already waiting");
+      scope("first");
+      eng.sendText("previous grant");
+      vi.mocked(takeBackDesktop).mockImplementationOnce(() => {
+        scope("companion");
+        eng.handBackDesktop();
+      });
+      if (kind === "typed") eng.sendText("停止操作");
+      else {
+        await eng.startListening();
+        const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+        input.onSpeechStarted?.();
+        input.onTranscript?.("停止操作");
+      }
+      expect(takeBackDesktop).toHaveBeenCalledExactlyOnceWith(first);
+      expect(chatMock).not.toHaveBeenCalled();
+      busy=false;notify?.();
+      await vi.waitFor(() => expect(notify).toBeUndefined());
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["already waiting"]);
+      expect(eng.restoreDraft("")).toBe("previous grant");
+      expect(interruptMock).not.toHaveBeenCalled();
+    } finally {vi.mocked(takeBackDesktop).mockReset();eng.dispose();}
+  });
+
+  it("a voice follow-up cannot acquire permission between onset and confirmation",async()=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope("companion");
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      scope("first");
+      input.onTranscript?.("pending phrase");
+      busy=false;notify?.();
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.restoreDraft("")).toBe("pending phrase");
+    } finally {eng.dispose();}
+  });
+
+  it("the meeting client is checked even if a lease string is reused",async()=>{
+    const {eng}=makeEngine();
+    chatMock.mockImplementation(async function*(){ yield {t:"done"}; });
+    try {
+      scope("first");
+      eng.sendText("private");
+      vi.mocked(meetingIdentity).mockReturnValue({clientId:"another", leaseId:"boot"});
+      busy=false;notify?.();
+      await tick();
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(0);
+    } finally {eng.dispose();}
+  });
   it('keeps the current QQ task, serializes text and drains without extra activity events',async()=>{
     let finish!:()=>void;
     const ready = new Promise<void>(resolve=>{finish=resolve;});
@@ -1146,7 +1477,8 @@ describe('QQ follow-ups', () => {
       eng.dispose();
     }
   });
-  it("keeps two voice transcripts in followUp FIFO without interrupting QQ",async()=>{
+  it.each([false, true])("keeps two voice transcripts in followUp FIFO without interrupting QQ (desktop=%s)",async armed=>{
+    if (armed) vi.mocked(currentDesktopVisit).mockReturnValue({leaseId:"boot", revision:12});
     let finishFirst!:()=>void;
     const firstGate = new Promise<void>(resolve=>{finishFirst=resolve;});
     chatMock.mockImplementation(async function*(text){

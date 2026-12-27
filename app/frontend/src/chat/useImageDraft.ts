@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ImageRef } from "../lib/types";
 import { deleteImage, readImage, uploadImage } from "../services/visionClient";
 
@@ -22,6 +22,14 @@ function discard(item: ImageDraft, remove = true) {
   if (remove && item.image) removeDraftImage(item.image);
 }
 
+export function releaseImageDrafts(batch: { current: ImageDraft[] }, accepted = false) {
+  // Detach before aborting. An old upload or animated preview can never
+  // republish its contents (or clear a new batch) in the replacement editor.
+  const old = batch.current;
+  batch.current = [];
+  for (const item of old) discard(item, !accepted);
+}
+
 /** Draft lifetime is independent of server turns. Removed or replaced uploads never return. */
 export function useImageDraft() {
   const [items, setItems] = useState<ImageDraft[]>([]);
@@ -29,13 +37,13 @@ export function useImageDraft() {
   const current = useRef<ImageDraft[]>([]);
   const publish = () => setItems([...current.current]);
 
-  useEffect(
-    () => () => {
-      for (const item of current.current) discard(item);
-      current.current = [];
-    },
-    [],
-  );
+  const reset = useCallback(() => {
+    releaseImageDrafts(current);
+    setItems([]);
+    setError("");
+  }, []);
+
+  useEffect(() => () => releaseImageDrafts(current), []);
 
   async function upload(item: ImageDraft) {
     const { signal } = item.abort;
@@ -116,8 +124,7 @@ export function useImageDraft() {
 
   function accepted() {
     // The accepted turn owns these server assets from here on.
-    for (const item of current.current) discard(item, false);
-    current.current = [];
+    releaseImageDrafts(current, true);
     setError("");
     publish();
   }
@@ -125,5 +132,5 @@ export function useImageDraft() {
   const ready =
     items.length > 0 &&
     items.every((item) => item.image && !item.pending && !item.error);
-  return { items, error, add, remove, retry, accepted, ready };
+  return { items, error, add, remove, retry, accepted, ready, reset };
 }

@@ -138,7 +138,8 @@ for title in ["Minecraft Launcher","Minecraft 1.21.1 - Launcher","Minecraft 1.21
  precondition(identity("java",title)==nil)
 }
 precondition(gameAllows(action:"observe",view:"changes"))
-for action in ["permissions","screen","key","type","focus","click","scroll","attack","chat"] {
+for action in ["permissions","screen","key","type","focus","click","scroll","attack","chat",
+               "double_click","right_click","hover","drag","point","guide"] {
  precondition(!gameAllows(action:action,view:nil))
 }
 precondition(!gameAllows(action:"observe",view:"locate"))

@@ -1,13 +1,37 @@
+import {validateSelection} from './window-selection.mjs';
+
 // Named controls are bound to a single published window observation. Neither
 // the lookup text nor the helper's identity hash may come from an action.
 const misses = new Set(['missing', 'ambiguous', 'unavailable']);
+const gestures = {double_click:['x','y'], right_click:['x','y'], hover:['x','y'], drag:['x','y','toX','toY']};
+export const isPointerGesture = action => typeof action === 'string' && Object.hasOwn(gestures, action);
 const fields = {
+  ...gestures,
+  select_text: ['mode'],
   click: ['x', 'y'], scroll: ['x', 'y', 'delta'], type: ['text'],
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
 
-export function desktopCommand(command, reference, canPoint) {
+// The helper never accepts freehand paths, text, colour, timing or a screen
+// position. The host sees logical points relative to the approved window.
+function guideCommand(command) {
+  const {shape, x, y, width, height} = command;
+  const box = shape === 'box';
+  const keys = box ? ['action','shape','x','y','width','height'] : ['action','shape','x','y'];
+  if (!['circle','arrow','box'].includes(shape) || Object.keys(command).length !== keys.length ||
+      !keys.every(k => Object.hasOwn(command, k))) throw Error('ACTION_DENIED');
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
+      (box && (![width,height].every(n => Number.isFinite(n) && n >= 4 && n <= 320) ||
+               width * height > 49152))) throw Error('INVALID_COORDINATE');
+  return command;
+}
+
+export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect) {
   const action = command?.action;
+  if (action === 'guide') {
+    if (!canGuide || reference) throw Error('ACTION_DENIED');
+    return guideCommand(command);
+  }
   if (typeof action !== 'string' || !Object.hasOwn(fields, action) ||
       Object.keys(command).some(key => key !== 'action' && !fields[action].includes(key)) ||
       fields[action].some(key => !Object.hasOwn(command, key))) throw Error('ACTION_DENIED');
@@ -19,6 +43,18 @@ export function desktopCommand(command, reference, canPoint) {
     return {...command, query: reference.query, controlToken: reference.token};
   }
   if (reference) throw Error('STALE_OBSERVATION');
+  if (action === 'select_text') {
+    if (!canSelect) throw Error('ACTION_DENIED');
+    validateSelection(command);
+  }
+  if (isPointerGesture(action)) {
+    if (!canPointer) throw Error('ACTION_DENIED');
+    if (gestures[action].some(k => !Number.isFinite(command[k]) || command[k] < 0)) throw Error('INVALID_COORDINATE');
+    if (action === 'drag') {
+      const length = Math.hypot(command.toX-command.x, command.toY-command.y);
+      if (length < 6 || length > 480) throw Error('INVALID_COORDINATE');
+    }
+  }
   return command;
 }
 
@@ -41,11 +77,11 @@ export function controlEvidence(result, query) {
 }
 
 export function controlReceipt(command, result) {
-  if (command.action === 'point') {
+  if (command.action === 'point' || command.action === 'guide') {
     if (result.indicated !== true || result.executed !== false) throw Error('NATIVE_HELPER_FAILED');
     return {indicated: true, executed: false, verified: false};
   }
-  if (command.action === 'press') {
+  if (command.action === 'press' || isPointerGesture(command.action)) {
     if (result.executed !== true) throw Error('NATIVE_HELPER_FAILED');
     return {executed: true, verified: false};
   }

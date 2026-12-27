@@ -32,6 +32,15 @@ pub struct Connection {
     pub document: String,
 }
 
+/// Opaque receipt issued by the local service. The window can only return
+/// control on an existing visit. It cannot mint or extend one.
+#[derive(Clone, PartialEq, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesktopVisit {
+    lease_id: String,
+    revision: u64,
+}
+
 type Client = Box<dyn Fn(Frame) -> bool + Send>;
 enum Command {
     Connect {
@@ -51,6 +60,8 @@ pub struct Runtime {
     status: watch::Receiver<Status>,
     language: watch::Receiver<String>,
     stop: watch::Sender<bool>,
+    visits: watch::Receiver<Option<DesktopVisit>>,
+    handoff: watch::Sender<Option<DesktopVisit>>,
 }
 
 impl Runtime {
@@ -61,8 +72,10 @@ impl Runtime {
         let (language, lang) = watch::channel(String::new());
         let (commands, input) = mpsc::channel(128);
         let (stop, cancel) = watch::channel(false);
+        let (desktop, visits) = watch::channel(None);
+        let (handoff, requests) = watch::channel(None);
         tokio::spawn(async move {
-            let result = run(paths, input, &status, language, cancel).await;
+            let result = run(paths, input, &status, language, cancel, desktop, requests).await;
             status.send_replace(match result {
                 Ok(()) => Status::Stopped,
                 Err(e) => Status::Failed(e.to_string()),
@@ -73,6 +86,8 @@ impl Runtime {
             status: rx,
             language: lang,
             stop,
+            visits,
+            handoff,
         }
     }
 
@@ -81,6 +96,17 @@ impl Runtime {
     }
     pub fn language(&self) -> watch::Receiver<String> {
         self.language.clone()
+    }
+
+    pub fn desktop_visits(&self) -> watch::Receiver<Option<DesktopVisit>> {
+        self.visits.clone()
+    }
+
+    /// Use a separate signal so a busy WebView upload queue cannot delay stop.
+    pub fn hand_back(&self, visit: DesktopVisit) {
+        if self.visits.borrow().as_ref() == Some(&visit) {
+            self.handoff.send_replace(Some(visit));
+        }
     }
 
     pub async fn ready(&self) -> Result<u32, Error> {
@@ -161,6 +187,7 @@ struct Host {
     phone: Option<Value>,
     settings: Option<Value>,
     language: watch::Sender<String>,
+    desktop: watch::Sender<Option<DesktopVisit>>,
     outgoing: mpsc::Sender<Vec<u8>>,
 }
 
@@ -173,10 +200,23 @@ impl Host {
 
     fn disconnect(&mut self) -> Result<(), Error> {
         self.client = None;
+        self.hand_back()?;
         for frame in self.document.disconnect() {
             self.send(frame)?;
         }
         Ok(())
+    }
+
+    fn hand_back(&mut self) -> Result<(), Error> {
+        let Some(visit) = self.desktop.send_replace(None) else {
+            return Ok(());
+        };
+        self.send(Frame::new(json!({
+            "type":"desktop.handoff", "leaseId":visit.lease_id, "revision":visit.revision,
+        })))?;
+        self.deliver(Frame::new(json!({
+            "type":"event", "topic":"desktop.handoff", "payload":visit,
+        })))
     }
 
     fn deliver(&mut self, frame: Frame) -> Result<(), Error> {
@@ -231,6 +271,26 @@ impl Host {
         };
         let event = json!({"type":"event","topic":topic,"payload":payload});
         match topic {
+            "desktop.watch" => {
+                // This event is private to the core. Do not replay a previous
+                // document's state or forward any of its credentials.
+                let Some(lease) = payload["leaseId"].as_str().filter(|id| !id.is_empty()) else {
+                    return Ok(());
+                };
+                let visit = DesktopVisit {
+                    lease_id: lease.to_owned(),
+                    revision,
+                };
+                if payload["active"] == true && revision > 0 {
+                    self.desktop.send_replace(Some(visit));
+                    if self.client.is_none() {
+                        self.hand_back()?;
+                    }
+                } else if self.desktop.borrow().as_ref() == Some(&visit) {
+                    self.desktop.send_replace(None);
+                }
+                return Ok(());
+            }
             "settings.changed" => self.settings = Some(event.clone()),
             "phone.changed" => {
                 if let Some(last) = &self.phone
@@ -301,6 +361,8 @@ async fn run(
     status: &watch::Sender<Status>,
     language: watch::Sender<String>,
     mut stop: watch::Receiver<bool>,
+    desktop: watch::Sender<Option<DesktopVisit>>,
+    mut handoff: watch::Receiver<Option<DesktopVisit>>,
 ) -> Result<(), Error> {
     let nonce = secret()?;
     let instance = secret()?;
@@ -335,6 +397,7 @@ async fn run(
         phone: None,
         settings: None,
         language,
+        desktop,
         outgoing,
     };
     let mut ready = false;
@@ -343,6 +406,12 @@ async fn run(
         loop {
             tokio::select! {
                 _=stop.changed()=>break,
+                changed=handoff.changed()=>{
+                    if changed.is_err() { break; }
+                    if *handoff.borrow_and_update() == *host.desktop.borrow() {
+                        host.hand_back()?;
+                    }
+                },
                 _=sleep_until(deadline), if !ready=>return Err(Error::Timeout),
                 _=&mut writer=>return Err(Error::Stopped),
                 command=input.recv()=>match command {

@@ -20,6 +20,8 @@ interface Recording {
 interface InputEvents {
   speechStarted(): void;
   transcript(text: string): void;
+  draft?(text: string, revision: number): void;
+  discarded?(revision: number): void;
   statusChanged(): void;
   error(reason: unknown): void;
 }
@@ -50,6 +52,8 @@ export class Microphone {
     const asr = createAsr({
       onSpeechStarted: () => { if (current()) this.events.speechStarted(); },
       onTranscript: text => { if (current() && text.trim()) this.events.transcript(text); },
+      onDraft: (text, revision) => { if (current()) this.events.draft?.(text, revision); },
+      onDiscarded: revision => { if (current()) this.events.discarded?.(revision); },
       onError: reason => { if (current()) this.events.error(reason); },
       onClose: () => { if (current()) this.stop(); },
     });

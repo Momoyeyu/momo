@@ -31,6 +31,36 @@ def test_ring_wrap_preserves_sample_order(monkeypatch):
     np.testing.assert_array_equal(window.take(seg(6, [6])), np.arange(2, 9))
 
 
+def test_short_pauses_in_a_longer_command_prepare_the_whole_confirmed_phrase(monkeypatch):
+    monkeypatch.setattr(SpeechWindow, "LEAD", 4)
+    monkeypatch.setattr(SpeechWindow, "TAIL", 2)
+    samples = np.arange(1, 129, dtype=np.float32)
+    ring = SpeechWindow(160, microphone=True)
+    ring.push(samples)
+    # The early endpoint mistakes both short pauses for the end of the
+    # instruction. The final endpoint hears "wait ... don't ... click".
+    for start in (4, 34):
+        ring.take(seg(start, samples[start:start + 20]), preview=True)
+    preview = ring.take(seg(67, samples[67:87]), preview=True)
+    final = ring.take(seg(4, samples[4:87]))
+    np.testing.assert_array_equal(final, samples[:89])
+    np.testing.assert_array_equal(preview, final)
+    np.testing.assert_array_equal(ring.take(seg(96, samples[96:116]), preview=True), samples[92:118])
+
+
+def test_a_prior_syllable_never_validates_a_silent_preview_or_another_session(monkeypatch):
+    monkeypatch.setattr(SpeechWindow, "LEAD", 4)
+    monkeypatch.setattr(SpeechWindow, "TAIL", 2)
+    ring = SpeechWindow(96, microphone=True)
+    samples = np.r_[np.ones(30), np.zeros(32)].astype(np.float32)
+    ring.push(samples)
+    ring.take(seg(4, samples[4:28]), preview=True)
+    assert not ring.take(seg(34, samples[34:55]), preview=True).size
+    ring.finish()
+    ring.push(np.ones(32, dtype=np.float32))
+    assert ring.take(seg(71, np.ones(18)), preview=True).size == 24
+
+
 def test_finish_excludes_old_audio_from_later_segments(monkeypatch):
     monkeypatch.setattr(SpeechWindow, "LEAD", 4)
     monkeypatch.setattr(SpeechWindow, "TAIL", 2)
