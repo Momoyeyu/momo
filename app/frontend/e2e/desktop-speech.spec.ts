@@ -104,6 +104,19 @@ for (const copy of [zh, en, ja]) {
     await fold.click();
     await expect(expand).toHaveClass(/has-warning/);
     await expect(expand).toHaveAttribute("aria-description", copy.chat.restoreDraft.replace("{count}", "2"));
+    // The hover strip is hidden at rest. The draft dot must remain visible
+    // independently, including when the toolbar changes to multiple columns.
+    await page.mouse.move(1, 1);
+    await expand.evaluate(el => el.blur());
+    for (const [width, height] of [[320,440], [240,320]]) {
+      await page.setViewportSize({width, height});
+      await expect.poll(() => expand.evaluate(el => {
+        const dot = getComputedStyle(el, "::after");
+        return dot.content !== "none" && dot.display !== "none" && dot.transform === "none" &&
+          parseFloat(dot.width) >= 5 && parseFloat(dot.height) >= 5 && Number(dot.opacity) > 0;
+      })).toBe(true);
+    }
+    await page.setViewportSize({width:320,height:440});
     await expand.click();
     await expect(input).toHaveValue("still editing");
     for (const item of ["held keyboard command", "held voice command", "still editing"]) {
