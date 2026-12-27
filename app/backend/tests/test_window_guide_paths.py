@@ -3,7 +3,7 @@ import itertools
 
 import pytest
 
-from app.services import computer_tools
+from app.services import computer_tools, window_input
 from test_local_computer_attention import local, window, _window_call, _window_turn
 from test_window_guides import guided, SHOWN
 
@@ -13,6 +13,14 @@ def points(*pairs):
 
 
 PATH = points((26,28),(126,28),(126,142),(306,142))
+
+
+def test_explain_order_only_after_confirmed_paint_and_never_send_input():
+    for receipt in [SHOWN, {}, {'indicated':True,'executed':True}, {'ok':False,'code':'REVOKED'}]:
+        guard=window_input.TurnGuard()
+        guard.record('computer_action',{'action':'guide','shape':'path','points':PATH},receipt)
+        assert ('from the ring to the arrow' in guard.finish) == (receipt == SHOWN)
+        assert not guard.allows('computer_action') and not guard.allows('computer_request')
 
 
 def properties():

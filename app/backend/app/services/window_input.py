@@ -425,8 +425,12 @@ class TurnGuard:
                            'field before continuing. Do not repeat the text or claim it was inserted.')
         elif name == 'computer_action' and args.get('action') in ('point', 'guide'):
             shown = receipt.get('indicated') is True and receipt.get('executed') is False
-            outcome = ('The guide was shown. Explain the location briefly.' if shown else
-                       'The guide could not be confirmed. Do not claim it appeared or guess the location.')
+            if not shown:
+                outcome = 'The guide could not be confirmed. Do not claim it appeared or guess the location.'
+            elif args.get('shape') == 'path':
+                outcome = 'The route was shown. Explain the steps briefly in order from the ring to the arrow.'
+            else:
+                outcome = 'The guide was shown. Explain the location briefly.'
             self.finish = outcome + ' Never click or change the control to demonstrate it.'
         elif name == 'computer_request' and receipt.get('active') is False and receipt.get('match') == 'ambiguous':
             self.finish = ('More than one window matches that application. Ask the player which window they mean. '
