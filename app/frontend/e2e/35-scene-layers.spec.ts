@@ -78,3 +78,54 @@ test('the ink edge grows and recedes without moving the settings sheet', async (
   await hold.evaluate(element => element.remove());
   await expect(page.locator('[data-intro=settings]')).toBeEnabled();
 });
+
+test('the first Windows settings reveal survives a route change and releases its first click', async ({page, baseURL}) => {
+  await page.addInitScript(baseUrl => {
+    Object.defineProperty(navigator, 'platform', {value: 'Win32'});
+    window.momoDesktop = {
+      getRuntime: async () => ({baseUrl, token: 'isolated-first-sheet'}),
+      getWindowState: async () => ({mode: 'chat', clickThrough: false}),
+      setWindowMode: async mode => ({mode, clickThrough: false}),
+      onWindowStateChanged: () => () => {},
+    };
+  }, baseURL!);
+  await page.route('**/api/intro', route => route.fulfill({
+    json: {phase: 'completed', languageConfirmed: true, configurationValid: true},
+  }));
+  const settings = page.locator('.page-wrap:not([inert]) [data-intro=settings]');
+  const back = page.locator('.page-wrap:not([inert]) [data-intro=settings-back]');
+  const trigger = page.locator('.page-wrap:not([inert]) [data-intro=language] .sel-face');
+  const reveal = async () => {
+    await expect(settings).toBeVisible();
+    const state = page.evaluate(() => new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        const layer = document.querySelector('.page-wrap.is-front.is-bloom');
+        if (!layer) return;
+        observer.disconnect();
+        const mask = layer.getAnimations().find(a => a instanceof CSSAnimation && a.animationName === 'page-bloom');
+        resolve([mask?.playState, layer.hasAttribute('inert')]);
+      });
+      observer.observe(document.querySelector('.app-stage')!, {childList: true});
+    }));
+    await settings.click();
+    return state;
+  };
+  await page.goto('/#/title');
+  expect(await reveal()).toEqual(['paused', true]);
+  await trigger.click();
+  await expect(page.locator('[data-intro=language] [role=option]')).toHaveCount(3);
+  await trigger.click();
+  await back.click();
+  expect(await reveal()).toEqual(['running', true]);
+  await expect(back).toBeVisible();
+  await back.click();
+  await expect(settings).toBeVisible();
+
+  // A true restart has a fresh first paint. A hash-only visit does not.
+  await page.reload();
+  expect(await reveal()).toEqual(['paused', true]);
+  await page.evaluate(() => {location.hash = '#/title';});
+  await expect(settings).toBeVisible();
+  await expect(page.locator('.page-wrap')).toHaveCount(1);
+  await expect(page.locator('.settings-page')).toHaveCount(0);
+});

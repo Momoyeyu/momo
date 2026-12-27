@@ -24,6 +24,7 @@ import {renderRoute} from './shell/renderRoute';
 import GridBackdrop from "./components/GridBackdrop";
 import ChatEntryTransition from "./components/ChatEntryTransition";
 import GlassReturn from "./effects/GlassReturn";
+import {paceSettingsBloom} from "./effects/settingsBloom";
 import {captureStage,prepareTitle} from "./effects/captureStage";
 import { blobForward, chatBurnClips } from "./lib/blobMask";
 import { setRopeFrom } from "./lib/ropeAngle";
@@ -101,6 +102,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   // front = 新页正在从落点向外"漫开"（临时盖上不规则遮罩）。
   const [front, setFront] = useState(false);
   const transitionLayer = useRef<HTMLDivElement>(null);
+  const settingsOpened = useRef(false);
   const frontId = front ? stack.at(-1)?.id : undefined;
   const returningToChat = front && stack.at(-1)?.resumeChat === true;
   // rev = 往回走（层级向上）：洞口收拢、涟漪向内
@@ -241,6 +243,15 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
       animation instanceof CSSAnimation &&
       (animation.animationName === "page-bloom" || animation.animationName === "page-bloom-rev" ||
        animation.animationName === "page-chat-burn-in"));
+    let stopBloom: (() => void) | undefined;
+    if (!settingsOpened.current && curRef.current === "settings" && desktopWindowAvailable() &&
+        navigator.platform.startsWith("Win")) {
+      const mask = animations.find(a => a instanceof CSSAnimation && a.animationName === "page-bloom");
+      if (mask) {
+        settingsOpened.current = true;
+        stopBloom = paceSettingsBloom(mask, stageRef.current?.querySelector(".tx-fx") ?? null, BLOOM_MS);
+      }
+    }
     let cancelled = false;
     void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
       if (cancelled) return;
@@ -248,7 +259,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
       setBooting(false);
       setStack(previous => previous.slice(-1));
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; stopBloom?.(); };
   }, [frontId]);
 
   const stageStyle = {

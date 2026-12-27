@@ -415,6 +415,16 @@ async function verify() {
     "momo-k2",
   );
   await page.$("[data-intro=chat-settings]").click();
+  // The first click after the ink clears must reach the real settings sheet.
+  const language = '.page-wrap:not([inert]) [data-intro="language"]';
+  const trigger = page.$(language + " .sel-face");
+  await trigger.click();
+  const choices = page.$(language + ' [role="listbox"]');
+  await choices.waitForDisplayed();
+  await expect(choices.$$('[role="option"]')).toBeElementsArrayOfSize(3);
+  await trigger.click();
+  await choices.waitForExist({ reverse: true });
+  console.log("PASS first settings click opens and closes the language list");
   await page.$(".page-wrap:not([inert]) [data-intro=settings-back]").click();
   await page
     .$(".page-wrap:not([inert]) .chat-page:not([inert]) .input-row input")
