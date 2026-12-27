@@ -200,8 +200,12 @@ export default function TooltipLayer() {
     // switch or slider alongside its label. Fall back to the icon on short screens.
     const row = anchor.matches(fieldSelector) ? anchor.closest(".opt-row") : null;
     const rect = panel ?? row?.getBoundingClientRect() ?? a;
+    // The emergency stop can sit immediately below the compact pet panel.
+    // The top gap may be a few pixels short for a multi-line translation.
+    // Use the follow row as a fallback before considering the area below.
+    const follow = panel && anchor.closest(".pet-window-follow")?.getBoundingClientRect();
     const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
-    const gap = fitsRow ? rect : a;
+    const gap = follow && panel.top < b.height + 16 ? follow : fitsRow ? rect : a;
     const above = gap.top - b.height - 8, below = gap.bottom + 8;
     const preferBelow = anchor.classList.contains("tip-b");
     const top = preferBelow
