@@ -4,6 +4,7 @@ import {computerSnapshot, subscribeComputer, configureComputer, readComputer} fr
 import {meetingSnapshot, subscribeMeeting} from '../services/meetingClient';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import IconButton from '../ui/IconButton';
 import FieldRow from '../ui/FieldRow';
 import Switch from '../ui/Switch';
 
@@ -14,47 +15,61 @@ export default function ProactiveResponseToggle({placement = 'toolbar'}: {placem
   const {attention} = useSyncExternalStore(subscribeMeeting, meetingSnapshot);
   const inSettings = placement === 'settings';
   const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'read' | 'write'>();
   const notice = useRef<HTMLParagraphElement>(null);
   const enabled = !!(status?.proactive && status.reactions);
   const disabled = saving || !status || (!inSettings && attention.focus);
   const label = t('chat.proactive');
-  const description = t(failed ? 'chat.proactiveError' : 'chat.proactiveHint');
+  const hint = t('chat.proactiveHint');
+  const unreadable = failure === 'read' && !status;
+  const error = unreadable ? t('config.unavailable') : failure === 'write' ? t('chat.proactiveError') : null;
 
   useEffect(() => {
-    void readComputer().catch(() => setFailed(true));
+    let active = true;
+    void readComputer().catch(() => {if (active) setFailure('read');});
+    return () => {active = false;};
   }, []);
 
   useEffect(() => {
     // A startup read can fail before the player even visits this section.
     // Only reveal an error for a change made in the visible row.
-    const error = notice.current;
-    if (!failed || !status || !error) return;
-    const pane = error.closest('.config-scroll')?.getBoundingClientRect();
-    const control = error.previousElementSibling?.getBoundingClientRect();
+    const message = notice.current;
+    if (failure !== 'write' || !message) return;
+    const pane = message.closest('.config-scroll')?.getBoundingClientRect();
+    const control = message.previousElementSibling?.getBoundingClientRect();
     if (pane && control && control.bottom > pane.top && control.top < pane.bottom) {
-      error.scrollIntoView({block: 'nearest'});
+      message.scrollIntoView({block: 'nearest'});
     }
-  }, [failed, status]);
+  }, [failure]);
+
+  async function retryRead() {
+    if (saving) return;
+    setSaving(true);
+    try { await readComputer(); }
+    catch { setFailure('read'); }
+    finally { setSaving(false); }
+  }
 
   async function setEnabled(on: boolean) {
     if (disabled) return;
     setSaving(true);
-    setFailed(false);
+    setFailure(undefined);
     try { await configureComputer(on, on); }
-    catch { setFailed(true); }
+    catch { setFailure('write'); }
     finally { setSaving(false); }
   }
 
   if (inSettings) return <div className="proactive-setting">
-    <FieldRow label={label} hint={t('chat.proactiveHint')}>
+    <FieldRow label={label} hint={hint}>
+      {unreadable && <IconButton icon="retry" label={t('meeting.retry')} tip={t('meeting.retry')}
+        disabled={saving} onClick={() => void retryRead()}/>}
       <Switch title={label} on={enabled} disabled={disabled} onChange={on => void setEnabled(on)}/>
     </FieldRow>
-    {failed && <p ref={notice} role="alert">{status ? description : t('config.unavailable')}</p>}
+    {error && <p ref={notice} role="alert">{error}</p>}
   </div>;
 
   return <Button className={`tb tb-proactive tip${enabled ? ' is-active' : ''}`} aria-label={label} aria-pressed={enabled}
-    data-tip={label} data-tip-detail={description} disabled={disabled} onClick={() => void setEnabled(!enabled)}>
+    data-tip={label} data-tip-detail={error ?? hint} disabled={disabled} onClick={() => void setEnabled(!enabled)}>
     <Icon name="proactive"/>
   </Button>;
 }

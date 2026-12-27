@@ -233,5 +233,31 @@ for (const lang of ['zh','en','ja'] as const) {
       await expect(error).toHaveCount(0);
       expect(writes).toEqual([true,true]);
     });
+
+    test('retrying an unavailable preference only reads the saved value', async ({page}) => {
+      let unavailable = true;
+      let writes = 0;
+      await page.route('**/api/computer/status', route => route.fulfill(unavailable
+        ? {status:503,json:{}}
+        : {json:{proactive:true,reactions:true}}));
+      await page.route('**/api/computer/settings', route => {
+        writes++;
+        return route.fulfill({status:500,json:{}});
+      });
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-dialogue]').click();
+      const area = page.locator('.dialogue-switches');
+      const toggle = area.getByRole('switch', {name:copy.chat.proactive, exact:true});
+      const retry = area.getByRole('button', {name:copy.meeting.retry, exact:true});
+      await expect(area.getByRole('alert')).toHaveText(copy.config.unavailable);
+      await expect(toggle).toBeDisabled();
+      unavailable = false;
+      await retry.press('Enter');
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute('aria-checked','true');
+      await expect(retry).toHaveCount(0);
+      await expect(area.getByRole('alert')).toHaveCount(0);
+      expect(writes).toBe(0);
+    });
   });
 }
