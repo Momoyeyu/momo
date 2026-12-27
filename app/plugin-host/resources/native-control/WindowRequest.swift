@@ -17,6 +17,7 @@ let protectedInputs = [
 struct WindowRequest {
     let input: [String: Any]
     let action: String
+    let foreground: Bool
     let gamePurpose: Bool
     let id: Int
     let pid: Int
@@ -30,6 +31,8 @@ struct WindowRequest {
         self.input = input
         guard let action = input["action"] as? String else { fail("INVALID_INPUT") }
         self.action = action
+        foreground = input["foreground"] != nil
+        if foreground && !ForegroundQuery.isRead(input) { fail("ACTION_DENIED") }
         gamePurpose = input["purpose"] as? String == "minecraft"
         self.id = input["windowId"] as? Int ?? 0
         self.pid = input["ownerPid"] as? Int ?? 0
@@ -137,7 +140,7 @@ struct WindowRequest {
         }
         let bundle = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier?.lowercased() ?? ""
         let name = (w[kCGWindowOwnerName as String] as? String ?? "").lowercased()
-        if (action != "observe" || searching)
+        if (action != "observe" || searching || foreground)
             && (permissionSurfaces.contains(bundle) || protectedInputs.contains(where: { name.contains($0) }))
         {
             fail("TARGET_DENIED")
@@ -206,6 +209,8 @@ struct WindowRequest {
             session?.stop()
         }
         if readingControl || view == "status" { session?.sources.invalidate() }
+        let focus = foreground ? ForegroundWitness.current(
+            pid: pid, bundle: input["bundleId"] as? String, path: input["path"] as? String) : nil
         let geometry = geometryKey(initial)
         let start = DispatchTime.now().uptimeNanoseconds
         let activity = gamePurpose ? gameActivity(initial, pid_t(pid)) : nil
@@ -218,6 +223,7 @@ struct WindowRequest {
             "geometry": geometry,
         ]
         func finishObservation() -> [String: Any] {
+            focus?.verify(id: id, bounds: initial)
             guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
             guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
             if let before = activity {
@@ -254,6 +260,7 @@ struct WindowRequest {
             return finishObservation()
         }
         if view == "status" {
+            focus?.verify(id: id, bounds: initial)
             let front = NSRunningApplication(processIdentifier: pid_t(pid))?.isActive == true
             result["view"] = view
             result["appFrontmost"] = front
@@ -301,9 +308,10 @@ struct WindowRequest {
                 }
             }
             if let lease, let session, let key {
+                focus?.verify(id: id, bounds: initial)
                 if input["guardInput"] as? Bool == true && beforeInput == nil { fail("ACTION_DENIED") }
-                live = try session.follow(key, lease: lease, approved: { [activity = beforeInput?.activity] in
-                    CGPreflightScreenCaptureAccess() && front.visible() &&
+                live = try session.follow(key, lease: lease, approved: { [activity = beforeInput?.activity, foreground] in
+                    CGPreflightScreenCaptureAccess() && (!foreground || AXIsProcessTrusted()) && front.visible() &&
                         (activity.map { AXIsProcessTrusted() && $0.permits(InputSample.current()) } ?? true)
                 }) {
                     WindowChangeFeed.start(source, until: lease.deadline, live: true)
@@ -316,6 +324,7 @@ struct WindowRequest {
                 guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
                 guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
                 if lease != nil || changes != nil { checkForeground() }
+                focus?.verify(id: id, bounds: initial)
                 let boundary = mach_absolute_time()
                 let image = try await source.image(sample)
                 sample = nil
@@ -356,6 +365,7 @@ struct WindowRequest {
                 return finishObservation()
             }
         }
+        focus?.verify(id: id, bounds: initial)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = windowCaptureArguments(id, path)
@@ -390,7 +400,7 @@ struct WindowRequest {
 // Keep only structural identity for the brief guard between reads. Never
 // capture a request (including output paths, old hashes or query strings)
 // in the background task. The pet floats above normal layer-zero windows.
-private struct ForegroundWindow {
+struct ForegroundWindow {
     let key: WindowSourceKey
     let bounds: CGRect
     let path: String?
@@ -441,6 +451,7 @@ private struct ReadScope: Equatable {
     let bundle: String
     let path: String
     let interaction: Bool
+    let foreground: Bool
 
     init(_ request: WindowRequest) {
         let input = request.input
@@ -449,6 +460,7 @@ private struct ReadScope: Equatable {
             let path = input["path"] as? String, path.hasPrefix("/")
         else { fail("ACTION_DENIED") }
         interaction = input["guardInput"] as? Bool == true
+        foreground = request.foreground
         if !interaction && (request.readingControl || input["readFocus"] as? Bool == true) {
             fail("ACTION_DENIED")
         }

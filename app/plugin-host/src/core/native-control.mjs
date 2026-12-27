@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {WindowReader} from './window-reader.mjs';
-import {controlEvidence, controlReceipt, desktopCommand} from './window-controls.mjs';
+import {controlEvidence, controlReceipt, desktopCommand, isPointerGesture} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
@@ -8,12 +8,42 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export const CAPTURE_TIMEOUT_MS = 12_000;
 const guideDrawn = '{"guideDrawn":1}\n';
+const actionSpeeds = ['deliberate','balanced','fast'];
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
+const validWindowId = value => Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff;
+const validBundle = value => typeof value === 'string' && /^[a-z\d][a-z\d._-]{0,199}$/i.test(value);
+
+/** Use a separate helper action so older helpers cannot silently return all window titles. */
+async function foregroundTarget(control, {foreground,blocked,purpose,windowId,ownerPid}) {
+  const pinned=windowId!==undefined||ownerPid!==undefined;
+  if(foreground!==true||purpose!==undefined||!Array.isArray(blocked)||blocked.length>256||
+     !blocked.every(validBundle)||pinned&&(!validWindowId(windowId)||!validWindowId(ownerPid)))
+    throw Error('INVALID_SCOPE');
+  const excluded=blocked.map(name=>name.toLowerCase());
+  const result=await control.invoke({action:'foreground',foreground:true,blocked:excluded,
+                                     ...(pinned&&{windowId,ownerPid})});
+  if(result?.foregroundProtocol!==1||result.observationProtocol!==1)throw Error('NATIVE_UNAVAILABLE');
+  if(result.screenPermission!==true)throw Error('SCREEN_PERMISSION_REQUIRED');
+  if(result.inputPermission!==true)throw Error('INPUT_PERMISSION_REQUIRED');
+  if(!Array.isArray(result.targets)||result.targets.length!==1)throw Error('FOCUSED_WINDOW_UNAVAILABLE');
+  const target=result.targets[0];
+  if(!validWindowId(target?.windowId)||!validWindowId(target.ownerPid)||!validBounds(target.bounds)||
+     !validBundle(target.bundleId)||excluded.includes(target.bundleId.toLowerCase())||
+     typeof target.path!=='string'||!target.path.startsWith('/')||target.gameInstance!==undefined)
+    throw Error('TARGET_DENIED');
+  if(pinned&&(windowId!==target.windowId||ownerPid!==target.ownerPid))throw Error('TARGET_NOT_FOREGROUND');
+  const {name,path,bundleId,bounds}=target;
+  const only={windowId:target.windowId,ownerPid:target.ownerPid,name,path,bundleId,bounds};
+  const features={foregroundProtocol:1,observationProtocol:1,screenPermission:true,inputPermission:true};
+  for(const key of ['readSessionProtocol','locateProtocol','liveWindowProtocol'])
+    if(result[key]===1)features[key]=1;
+  return {...features,targets:[only]};
+}
 const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
-function checkGuideCoverage(command, {signature, bounds, sourceRect}) {
+function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
   // A delta carries full-window hashes, but the model saw only the returned crop.
   const {w,h} = signature;
   if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w*h > 20_000_000)
@@ -22,11 +52,15 @@ function checkGuideCoverage(command, {signature, bounds, sourceRect}) {
   if (!validBounds(area) || area.x < 0 || area.y < 0 || area.x + area.width > w ||
       area.y + area.height > h) throw Error('STALE_OBSERVATION');
   const {x,y,width=0,height=0} = command;
+  const left = area.x * bounds.width / w;
+  const top = area.y * bounds.height / h;
   const right = (area.x + area.width) * bounds.width / w;
   const bottom = (area.y + area.height) * bounds.height / h;
-  if (x < area.x * bounds.width / w || y < area.y * bounds.height / h ||
-      x >= right || y >= bottom || x + width > right || y + height > bottom)
+  const contains = (px,py) => px >= left && py >= top && px < right && py < bottom;
+  if (!contains(x,y) || x + width > right || y + height > bottom ||
+      (command.action === 'drag' && !contains(command.toX,command.toY)))
     throw Error('INVALID_COORDINATE');
+  return {x:left,y:top,width:right-left,height:bottom-top};
 }
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
   text.trim().length > 0 && Array.from(text.trim()).length <= 64;
@@ -119,6 +153,7 @@ export class NativeControl {
   });
  }
  async targets(scope={}) {
+  if('foreground' in scope)return foregroundTarget(this,scope);
   const {windowId,ownerPid}=scope;
   const options=gameScope(scope.purpose);
   if(windowId===undefined&&ownerPid===undefined)return this.invoke({action:'targets',...options});
@@ -150,11 +185,14 @@ export class NativeControl {
 
  async start(params) {
   await this.stop();
+  if('foreground' in params&&(params.foreground!==true||params.permissions?.length!==1||
+      params.permissions[0]!=='observe'||params.purpose!==undefined))throw Error('INVALID_SCOPE');
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
+     (params.actionSpeed!==undefined&&!actionSpeeds.includes(params.actionSpeed))||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
+         guideAckProtocol,pointerProtocol,actionSpeedProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -167,6 +205,7 @@ export class NativeControl {
   } else if (target.gameInstance!==undefined) throw new Error('INVALID_SCOPE');
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
+  this.foregroundOnly=params.foreground===true;
   this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
   this.liveWindow=this.reuseReads&&params.liveWindow===true&&liveWindowProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
@@ -174,10 +213,14 @@ export class NativeControl {
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
+  this.canPointer=this.guardInput&&pointerProtocol===1;
+  this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
+          ...(this.foregroundOnly&&{foregroundProtocol:1}),
           ...(this.liveWindow&&{liveWindowProtocol:1}),
+          ...(this.canPointer&&{pointerProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
@@ -214,7 +257,7 @@ export class NativeControl {
  async action(command,permit,version,bindingId) {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -271,7 +314,8 @@ export class NativeControl {
    const namedWrite=!reading&&['press','set_checked','point'].includes(command.action);
    const guide=command.action==='guide';
    const indicating=guide||command.action==='point';
-   const pixelAction=guide||command.action==='click'||command.action==='scroll';
+   const gesture=isPointerGesture(command.action);
+   const pixelAction=guide||gesture||command.action==='click'||command.action==='scroll';
    // A failed replacement read also retires the previous input reference.
    if (reading) {
     this.observed=0;
@@ -290,6 +334,10 @@ export class NativeControl {
    }
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
+   if(this.foregroundOnly){
+    if(!reading||game||namedRead)throw Error('ACTION_DENIED');
+    input.foreground=true;
+   }
    if(game&&reading&&view==='overview'&&command.waitForGame===true)input.waitForGame=true;
    if(!direct||!reading||view==='region')input.expectedBounds=target.bounds;
    if(reading&&view==='locate')input.query=command.query;
@@ -299,9 +347,16 @@ export class NativeControl {
      if(!this.inputProof)throw Error('STALE_OBSERVATION');
      if(this.inputProof.ready!==true)throw Error('USER_TAKEOVER');
      input.inputProof=this.inputProof;
+     // Speed belongs to the owner's binding. desktopCommand rejects any
+     // model-supplied timing fields before this trusted setting is applied.
+     if(this.actionSpeed&&(gesture||command.action==='click'||command.action==='type'))
+      input.actionSpeed=this.actionSpeed;
      if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
-      if(guide)checkGuideCoverage(command,this.baseline);
+      if(guide||gesture) {
+       const area=checkPixelCoverage(command,this.baseline);
+       if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
+      }
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
@@ -411,7 +466,7 @@ export class NativeControl {
      this.baselineExpiry.unref();
     }
    }
-   if(namedWrite||guide)return controlReceipt(command,result);
+   if(namedWrite||guide||gesture)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
     return {executed:true,version:this.version};
@@ -448,8 +503,11 @@ export class NativeControl {
   this.observed=0;
   this.reuseReads=false;
   this.liveWindow=false;
+  this.foregroundOnly=false;
   this.liveReadId=undefined;
   this.earlyGuide=false;
+  this.canPointer=false;
+  this.actionSpeed=undefined;
   const closing=this.reader?.close();
   this.reader=null;
   const stopping=[...this.children].map(child=>this.stopChild(child));
@@ -459,5 +517,5 @@ export class NativeControl {
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.
-const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
+const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'REVIEW_SEND', 'REVIEW_DELETE', 'REVIEW_PAYMENT', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
 export function nativeErrorCode(error) { return SAFE_NATIVE_CODES.has(error?.message) ? error.message : 'NATIVE_UNAVAILABLE'; }

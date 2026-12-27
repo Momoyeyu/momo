@@ -142,6 +142,7 @@ class NativeControl:
         self.can_control=False
         self.can_point=False
         self.can_guide=False
+        self.can_pointer=False
         self.live_window=False
         self.live_read=None
         self.text_only=False
@@ -175,7 +176,7 @@ class NativeControl:
         self.stop('desktop-mode', desktop_generation=generation)
 
     def handed_back(self, run_id=None):
-        """A physical takeover suspends desktop tools until the next player turn."""
+        """Physical takeover or a final-step review retires this turn's tools."""
         rid = run_id or current_run.get()
         with self.lock:
             return bool(rid and self.handoff_run == rid)
@@ -313,8 +314,11 @@ class NativeControl:
                     'stopUnconfirmed': self.stop_unconfirmed, 'stopping': self.stopping}
 
     def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,
-              application=None, expected_generation=None):
+              application=None, expected_generation=None, foreground=False):
         game=purpose==game_window.PURPOSE
+        if foreground is not False and (foreground is not True or game or application is not None
+                or any(v is not None for v in (window, pid, client, lease)) or capabilities != ['observe']):
+            raise ValueError('Invalid application scope')
         if application is not None and (game or window is not None or pid is not None or client is not None):
             raise ValueError('Invalid application scope')
         if (purpose is not None and (not game or not client or not lease or not selection or plugin!='computer')
@@ -361,7 +365,23 @@ class NativeControl:
                 text_only = True
             version,blocked=permissions.before_action(plugin=plugin)
             scope={'purpose':purpose} if game else {}
-            if application is not None:
+            if foreground:
+                scope = {'foreground': True, 'blocked': blocked}
+                # The helper must select exactly one focused window. Do not
+                # infer foreground from z-order, titles or the first allowed row.
+                result = runtime.host.request('native.targets', scope)
+                permissions.before_action(version=version, plugin=plugin)
+                require_system_permissions('control', result)  # AX focus + screen. No input is granted.
+                rows = result.get('targets')
+                if (not _foreground_protocol(result) or not isinstance(rows, list) or len(rows) != 1
+                        or not isinstance(rows[0], dict)):
+                    raise ValueError('Application grant changed')
+                target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
+                          if key in rows[0]}
+                window, pid = target.get('windowId'), target.get('ownerPid')
+                if any(type(v) is not int or not 1 <= v <= 0xffffffff for v in (window, pid)):
+                    raise ValueError('Application grant changed')
+            elif application is not None:
                 # Exact selection stays inside the host boundary. Only this
                 # one window will reach Pi, and native.start rechecks identity.
                 result = self.available_targets(plugin)
@@ -401,7 +421,8 @@ class NativeControl:
             })
             self.game_tickets.clear()
             try:
-                if not started.get('bindingId') or (game and not game_window.compatible(started)):
+                if (not started.get('bindingId') or (game and not game_window.compatible(started))
+                        or (foreground and not _foreground_protocol(started))):
                     raise ValueError('Game window unavailable' if game else 'Application grant changed')
                 self.gate(client, lease, allow_text=text_only)
                 permissions.before_action(target, version, plugin=plugin)
@@ -429,6 +450,8 @@ class NativeControl:
                               and started['pointProtocol'] == 1)
             self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
+            self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
+                                and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
             self.target=target
@@ -558,6 +581,13 @@ class NativeControl:
         sx = projection['bounds']['width'] / projection['sourceWidth']
         sy = projection['bounds']['height'] / projection['sourceHeight']
         mapped = {**command, 'x': (left + x*width/iw)*sx, 'y': (top + y*height/ih)*sy}
+        if command['action'] == 'drag':
+            dest_x, dest_y = command['toX'], command['toY']
+            if not (0 <= dest_x < iw and 0 <= dest_y < ih):
+                raise ValueError('Invalid observation coordinate')
+            mapped.update(toX=(left + dest_x*width/iw)*sx, toY=(top + dest_y*height/ih)*sy)
+            if not 6 <= math.hypot(mapped['toX']-mapped['x'], mapped['toY']-mapped['y']) <= 480:
+                raise ValueError('Invalid observation coordinate')
         if command['action'] == 'guide' and command['shape'] == 'box':
             # The whole selection must lie in the published crop, even for a
             # full-window baseline that produced only a small changed area.
@@ -618,8 +648,12 @@ class NativeControl:
                         raise ValueError('Invalid observation request')
                     if command['action'] == 'guide' and (not self.can_guide or self.baseline is not self.observation):
                         raise ValueError('Observation mapping unavailable')
+                    if command['action'] in window_input.POINTER_FIELDS and (
+                            not self.can_pointer or self.baseline is not self.observation):
+                        raise ValueError('Observation mapping unavailable')
                     window_input.check_reference(command, self.observation, self.can_control)
-                if command['action'] in ('click','scroll','guide'):command=self._map_coordinates(command,version)
+                if command['action'] in ('click','scroll','guide',*window_input.POINTER_FIELDS):
+                    command=self._map_coordinates(command,version)
             elif view in ('locate', 'control'):
                 supported = self.can_locate if view == 'locate' else self.can_control and 'interact' in self.grant['capabilities']
                 if not supported or not for_projection:
@@ -650,7 +684,7 @@ class NativeControl:
                     params['liveReadId'] = self.live_read[1]
                 if not reading:
                     self.last_input = None
-                    if (self.desktop_run and (command['action'] in window_input.FIELDS
+                    if (self.desktop_run and (command['action'] in window_input.MUTATIONS
                                               or command['action'] in window_input.CONTROL_RECEIPTS)):
                         lease = runtime.active_meeting_id()
                         if lease:
@@ -662,6 +696,19 @@ class NativeControl:
             if game and not reading and result.get('executed') is not True:
                 raise ValueError('Game input interrupted')
         except Exception as error:
+            if not game and method == 'native.action' and str(error) in window_input.PLAYER_REVIEWS:
+                # A review is a terminal refusal, not an input attempt. A
+                # future interaction must start from a fresh binding and image.
+                with self.lock:
+                    if generation == self.generation:
+                        self.last_input = None
+                        self.handoff_run = current_run.get()
+                try:
+                    self.stop('player-review', desktop_generation=generation)
+                except Exception:
+                    # A failed stop latches stop_unconfirmed. Preserve the
+                    # reason for the refusal and never replay this action.
+                    pass
             if not game and str(error) in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
                 try:
                     self.interrupt_desktop(current_run.get())
@@ -776,6 +823,7 @@ class NativeControl:
             self.session_id=None
             self.observation=self.projection=self.baseline=None
             self.live_window=False
+            self.can_pointer=False
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True
@@ -791,6 +839,11 @@ class NativeControl:
         finally:
             with self.lock:self.stopping=False
         return self.status()
+
+def _foreground_protocol(reply):
+    return all(type(reply.get(key)) is int and reply[key] == 1
+               for key in ('foregroundProtocol', 'observationProtocol'))
+
 
 native_control=NativeControl()
 activity_lifecycle.register("native", activity_lifecycle.Controller(
