@@ -1,0 +1,103 @@
+import { test, expect } from "./fixtures";
+import { bootChat, readState, writeState } from "./helpers";
+import { zh } from "../src/i18n/zh";
+import { en } from "../src/i18n/en";
+import { ja } from "../src/i18n/ja";
+
+for (const copy of [zh, en, ja]) {
+  const lang = copy === zh ? "zh" : copy === en ? "en" : "ja";
+  test("desktop dictation keeps superseded text editable without sending it (" + lang + ")", async ({page, request, baseURL}, info) => {
+    const saved = await readState(request);
+    Object.assign((saved as any).settings.general, {lang, voiceMuted: true, sfxMuted: true, musicMuted: true,
+      microphoneEnabled: false, petDialogCollapsed: false, petClickThrough: false});
+    await writeState(request, saved);
+    await page.addInitScript(base => {
+      let state: {mode:"chat"|"pet"; clickThrough:boolean} = {mode:"chat", clickThrough:false};
+      const listeners = new Set<(next:typeof state) => void>();
+      window.momoDesktop = {
+        getRuntime: async () => ({baseUrl:base,token:"fixture"}),
+        getWindowState: async () => state,
+        setWindowMode: async mode => {
+          state = {mode,clickThrough:false};
+          listeners.forEach(fn => fn(state));
+          return state;
+        },
+        onWindowStateChanged: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+      };
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {value: async () => {
+        const context = new AudioContext();
+        const sink = context.createMediaStreamDestination();
+        const silence = context.createConstantSource();
+        silence.offset.value = 0;
+        silence.connect(sink);
+        silence.start();
+        await context.resume();
+        return sink.stream;
+      }});
+      const Original = window.WebSocket;
+      class Socket {
+        static OPEN = 1;
+        readyState = 1;
+        onmessage?: (event: {data:string}) => void;
+        constructor(url: string) {
+          if (!url.includes("/api/asr/stream")) return new Original(url) as unknown as Socket;
+          const emit = (event: object) => this.onmessage?.({data:JSON.stringify(event)});
+          (window as any).emitVoice = emit;
+          setTimeout(() => emit({type:"ready"}), 10);
+        }
+        send() {}
+        close() { this.readyState = 3; }
+      }
+      window.WebSocket = Socket as unknown as typeof WebSocket;
+    }, baseURL!);
+    await page.route("**/api/extensions/activities", route => route.fulfill({json:{enabled:{computer:true}}}));
+    await page.route("**/api/computer/access", route => route.fulfill({json:{available:true,granted:true,blocked:[]}}));
+    await page.route("**/api/computer/access/precheck", route => route.fulfill({json:{missing:[]}}));
+    let revision = 0;
+    await page.route("**/api/computer/desktop/presence", route => {
+      const record = route.request().postDataJSON();
+      revision = record.observation ? record.revision : 0;
+      return route.fulfill({json:{ok:true}});
+    });
+    const requests: string[] = [];
+    await page.route("**/api/chat", route => {
+      requests.push(route.request().postDataJSON().text);
+      return route.fulfill({contentType:"text/event-stream", body:'data: {"t":"done"}\n\n'});
+    });
+    await bootChat(page);
+    await page.getByRole("button", {name:copy.desktop.enter,exact:true}).click();
+    await page.setViewportSize({width:320,height:440});
+    await expect.poll(() => revision).toBeGreaterThan(0);
+    const mic = page.locator(".input-row .mic-btn");
+    await mic.click();
+    await expect(mic).toHaveClass(/mic-on/);
+    const emit = (msg: object) => page.evaluate(event => (window as any).emitVoice(event),msg);
+    const input = page.locator(".input-row input");
+    const restore = page.locator(".input-row .held-draft");
+    await expect(restore).toHaveCount(0);
+    await emit({type:"speech_started"});
+    await input.fill("held keyboard command");
+    await input.press("Enter");
+    await expect(restore).toBeVisible();
+    await input.fill("still editing");
+    await emit({type:"speech_draft",text:"held voice command",sequence:1,revision});
+    await emit({type:"transcript",text:"only show me where",sequence:2});
+    await expect.poll(() => requests).toEqual(["only show me where"]);
+    await expect(input).toHaveValue("still editing");
+    await expect(restore).toHaveAttribute("aria-label", copy.chat.restoreDraft.replace("{count}", "2"));
+    await expect(restore).toBeInViewport({ratio:1});
+    await page.screenshot({path:info.outputPath("held-drafts.png")});
+    for (const item of ["held keyboard command", "held voice command", "still editing"]) {
+      await restore.click();
+      await expect(input).toHaveValue(item);
+      await expect(input).toBeFocused();
+      await input.fill("");
+    }
+    await expect(restore).toHaveCount(0);
+    await emit({type:"speech_started"});
+    await emit({type:"transcript",text:"取消操作。",sequence:3});
+    await expect.poll(() => revision).toBe(0);
+    await expect(mic).not.toHaveClass(/mic-on/);
+    expect(requests).toEqual(["only show me where"]);
+  });
+}

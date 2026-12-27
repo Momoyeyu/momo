@@ -112,7 +112,7 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 .desktop-pet .input-row{gap:6px}
 .desktop-pet .input-row input{font-size:12px;height:32px}
 .desktop-pet .terminal-input-prompt{height:32px;width:10px}
-.desktop-pet .input-row .send-btn,.desktop-pet .input-row .mic-btn{width:28px;height:28px;min-height:28px}
+.desktop-pet .input-row .send-btn,.desktop-pet .input-row .mic-btn,.desktop-pet .input-row .held-draft{width:28px;height:28px;min-height:28px}
 .desktop-pet .modal-overlay{width:100vw;height:100vh}
 /* Same rail, icon geometry and progressive tooltips as chat. */
 .desktop-pet .chat-toolbar.desktop-pet-controls{display:block;position:fixed;top:auto;bottom:160px;transform:none;right:10px;z-index:30;animation:none}

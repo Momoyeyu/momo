@@ -57,6 +57,7 @@ export function getChatEngine(): ChatEngine {
         bump();
       },
       onUserMessage: bump,
+      onDraftChanged: bump,
       onAssistantStart: (id) => {
         handlers.onAssistantStart?.(id);
         bump();

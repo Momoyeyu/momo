@@ -38,6 +38,27 @@ class FakeSocket {
   constructor(readonly url: string) { FakeSocket.current = this; }
   emit(data: object) { this.onmessage?.({data: JSON.stringify(data)}); }
 }
+
+it("never treats an interrupted desktop draft or discarded audio as a command", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("location", {protocol:"http:",host:"localhost"});
+  const onTranscript = vi.fn(), onDraft = vi.fn(), onDiscarded = vi.fn();
+  const asr = createAsr({onTranscript,onDraft,onDiscarded});
+  const pending=asr.connect();
+  const socket=FakeSocket.current;
+  socket.emit({type:"ready"});
+  await pending;
+  for (const revision of [undefined, -1, 1.25, 7, 7]) {
+    socket.emit({type:"speech_draft",text:"old",sequence:1,revision});
+  }
+  socket.emit({type:"speech_discarded",revision:7});
+  socket.emit({type:"transcript",text:"old",sequence:1});
+  socket.emit({type:"transcript",text:"new",sequence:2});
+  expect(onDraft).toHaveBeenCalledExactlyOnceWith("old",7);
+  expect(onDiscarded).toHaveBeenCalledExactlyOnceWith(7);
+  expect(onTranscript).toHaveBeenCalledExactlyOnceWith("new");
+  asr.close();
+});
 afterEach(() => {vi.unstubAllGlobals(); vi.useRealTimers();});
 it("uses only the builtin socket, and stop discards late transcription", async () => {
   vi.useFakeTimers();

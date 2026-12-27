@@ -80,6 +80,9 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const [error, setError] = useState<Error | "vision.disabled" | "attention.controlError" | null>(null);
   const [modelError, setModelError] = useState(false);
   const [input, setInput] = useState("");
+  const editor = useRef<HTMLInputElement>(null);
+  const held = useSyncExternalStore(subscribeTranscript, () => getChatEngine().heldDrafts);
+  const restoreDraftLabel = t("chat.restoreDraft",{count:String(held)});
   const drafts=useImageDraft();
   const [imageSending,setImageSending]=useState(false);
   const imagesEnabled=!!getState().settings.llm.vision&&!introActive;
@@ -168,6 +171,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     if ((!text&&!drafts.items.length)||imageSending||drafts.items.length&&!drafts.ready) return;
     if(drafts.items.length&&!imagesEnabled){setError('vision.disabled');return;}
     setModelError(false);
+    // A spoken correction may return a pending image draft synchronously.
+    setInput("");
     if(drafts.items.length){
       setImageSending(true);
       getChatEngine().sendText(text,drafts.items.flatMap(item=>item.image?[item.image]:[]),ok=>{
@@ -176,7 +181,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
         else setInput(current=>current||text);
       });
     }else getChatEngine().sendText(text);
-    setInput("");
   };
 
   const toggleMic = (): void => {
@@ -243,6 +247,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           <div data-intro="name-input" className="input-row" inert={collapsed}>
             <span className="terminal-input-prompt" aria-hidden="true"><TerminalPrompt/></span>
             <input
+              ref={editor}
               value={input}
               placeholder={t("chat.placeholder", { name })}
               onChange={(e) => setInput(e.target.value)}
@@ -259,6 +264,13 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
               }}
             />
+            {held > 0 && !drafts.items.length && !imageSending && (
+              <Button className="held-draft tip" variant="ghost"
+                aria-label={restoreDraftLabel} data-tip={restoreDraftLabel}
+                onClick={() => {setInput(getChatEngine().restoreDraft(input));editor.current?.focus();}}>
+                <Icon name="edit" size={16}/>
+              </Button>
+            )}
             <Button
               variant={micOn ? "solid" : "ghost"}
               className={`mic-btn${micOn ? " mic-on" : ""}`}
