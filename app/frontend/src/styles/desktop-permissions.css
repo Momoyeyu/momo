@@ -6,6 +6,14 @@
   min-height: 50px;
 }
 .config-card .desktop-config-column > .opt-row + .opt-row {border-top: 1px solid var(--line-soft);}
+.desktop-config-column > p[role="alert"] {margin: 0; padding-bottom: 6px;}
+.desktop-config-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+}
 .desktop-permission-action {
   width: var(--action-width, 112px);
   min-height: 34px;
@@ -61,4 +69,12 @@
 }
 .desktop-permission-buttons {display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto;}
 .desktop-permission-buttons button {min-height: 34px; padding: 5px 12px; font-size: 14px;}
-.desktop-permission-error {color: var(--danger-text); font-size: 13px; margin: 4px 20px 12px;}
+.desktop-permission-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--danger-text);
+  font-size: 13px;
+  margin: 4px 20px 12px;
+}

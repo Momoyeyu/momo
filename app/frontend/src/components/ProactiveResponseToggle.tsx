@@ -61,11 +61,14 @@ export default function ProactiveResponseToggle({placement = 'toolbar'}: {placem
 
   if (inSettings) return <div className="proactive-setting">
     <FieldRow label={label} hint={hint}>
-      {unreadable && <IconButton icon="retry" label={t('meeting.retry')} tip={t('meeting.retry')}
-        disabled={saving} onClick={() => void retryRead()}/>}
+      {unreadable && <>
+        <span className="config-read-error" role="alert">{error}</span>
+        <IconButton icon="retry" label={t('meeting.retry')} tip={t('meeting.retry')}
+          disabled={saving} onClick={() => void retryRead()}/>
+      </>}
       <Switch title={label} on={enabled} disabled={disabled} onChange={on => void setEnabled(on)}/>
     </FieldRow>
-    {error && <p ref={notice} role="alert">{error}</p>}
+    {failure === 'write' && <p ref={notice} role="alert">{error}</p>}
   </div>;
 
   return <Button className={`tb tb-proactive tip${enabled ? ' is-active' : ''}`} aria-label={label} aria-pressed={enabled}

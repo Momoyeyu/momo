@@ -1,27 +1,28 @@
 name: ci-site
 
-# Product website uses local fonts and local artwork.
-
 on:
+  # The Pages manual entry calls this same verification and deployment path.
+  workflow_call:
   push:
     branches: [master]
-    paths:
+    paths: &site-inputs
       - 'site/**'
       - 'app/frontend/public/audio/*-ost.mp3'
       - 'app/frontend/public/audio/manifest.json'
       - 'app/frontend/src/art/**'
       - 'app/frontend/public/stage/**'
-      - 'docs/**'
+      - 'docs/usage/**'
       - '.github/workflows/ci-site.yml'
+      - '.github/workflows/pages.yml'
   pull_request:
-    paths:
-      - 'site/**'
-      - 'app/frontend/public/audio/*-ost.mp3'
-      - 'app/frontend/public/audio/manifest.json'
-      - 'app/frontend/src/art/**'
-      - 'app/frontend/public/stage/**'
-      - 'docs/**'
-      - '.github/workflows/ci-site.yml'
+    paths: *site-inputs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('site-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -44,3 +45,22 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:browser
+      - name: Upload the site tested in Chromium
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/docs/.vitepress/dist
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

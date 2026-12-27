@@ -137,6 +137,30 @@ for (const lang of ['zh','en','ja'] as const) {
       await expect(toggle).toHaveAttribute('aria-checked','false');
     });
 
+    test('the voice picker leaves room for the disclosure and every switch', async ({page}) => {
+      let sampleRequests = 0;
+      await page.route('**/api/tts/voices', route => route.fulfill({json:{
+        portraits:{'momo-k1':'first','momo-k2':'first'},
+        voices:[{id:'first',language:'zh',names:{zh:'样本一',en:'First',ja:'サンプル一'}}],
+      }}));
+      await page.route('**/api/tts/voices/*', route => {sampleRequests++; return route.abort();});
+      await openSettings(page,lang);
+      await page.locator('[data-intro=tab-sound]').click();
+      const area = page.locator('#config-sound');
+      await expect(area.locator('.voice-picker')).toBeInViewport({ratio:1});
+      const toggle = area.getByRole('switch', {name:copy.settings.dictation, exact:true});
+      await expect(toggle).toBeInViewport({ratio:1});
+      for (const mark of await area.locator('button.hint').all()) {
+        await expect(mark).toBeInViewport({ratio:1});
+        await mark.tap();
+        await checkHint(page,mark,(await mark.getAttribute('data-tip'))!);
+        await mark.tap();
+        await closed(page,mark);
+      }
+      await expect(toggle).toHaveAttribute('aria-checked','false');
+      expect(sampleRequests).toBe(0);
+    });
+
     test('Escape dismisses help before leaving the model dialog', async ({page}) => {
       await openSettings(page,lang);
       await page.locator('[data-intro=tab-models]').click();
@@ -250,6 +274,8 @@ for (const lang of ['zh','en','ja'] as const) {
       const toggle = area.getByRole('switch', {name:copy.chat.proactive, exact:true});
       const retry = area.getByRole('button', {name:copy.meeting.retry, exact:true});
       await expect(area.getByRole('alert')).toHaveText(copy.config.unavailable);
+      await expect(area.getByRole('alert')).toBeInViewport({ratio:1});
+      await expect(retry).toBeInViewport({ratio:1});
       await expect(toggle).toBeDisabled();
       unavailable = false;
       await retry.press('Enter');

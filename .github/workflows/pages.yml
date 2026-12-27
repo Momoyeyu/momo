@@ -1,16 +1,6 @@
 name: Deploy Pages
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - 'site/**'
-      - 'app/frontend/public/audio/*-ost.mp3'
-      - 'app/frontend/public/audio/manifest.json'
-      - 'app/frontend/src/art/**'
-      - 'app/frontend/public/stage/**'
-      - 'docs/**'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -18,39 +8,6 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: site/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-        working-directory: site
-      - run: pnpm test
-        working-directory: site
-      - run: pnpm build
-        working-directory: site
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site/docs/.vitepress/dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+  publish:
+    uses: ./.github/workflows/ci-site.yml
