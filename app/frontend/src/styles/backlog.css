@@ -122,6 +122,8 @@
   scrollbar-color: var(--line-strong) transparent;
 }
 
+.backlog-list:focus-visible {outline: 2px dashed var(--ink-mint); outline-offset: -2px;}
+
 .backlog-empty {
   display: grid;
   place-items: center;
