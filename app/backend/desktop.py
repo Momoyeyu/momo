@@ -31,6 +31,11 @@ def main():
         from app.core.e5 import serve as encode
         raise SystemExit(encode())
 
+    if sys.argv[1:] == ["--qq-media-stdio"]:
+        # No profile or native QQ session is opened by the codec.
+        from app.services.qq_codec import serve
+        raise SystemExit(serve())
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--resources-dir", required=True)

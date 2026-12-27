@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from app.core import db
+from app.core import db, qq_media
 from app.services import dialogue_input, llm, qq_audio, social_media
-from test_qq_actions_integration import full_chain, native_qq_environment, qq_package, sdk_incoming_record, success
+from app.services.social import social
+from test_qq_actions_integration import full_chain, invoke, native_qq_environment, qq_package, sdk_incoming_record, success
 from test_qq_forwards import call, group, process, record, result, sdk_calls
 from test_qq_provider_matrix import decoded_image
 from test_vision import configured
@@ -95,3 +96,28 @@ def test_nested_qq_media_reaches_the_model_only_after_explicit_read(
         ("30003", [native_type]), ("30003", [1])]
     for phrase in ("Meet at the blue gate", "The key is under the map", spoken):
         assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE ?", (f"%{phrase}%",)), phrase
+
+
+@pytest.mark.parametrize("change", ["scope", "epoch"])
+def test_video_preparation_never_reserves_a_send_before_its_final_grant(group, monkeypatch, change):
+    core, trace = group
+    clip = Path(__file__).parent / "fixtures/qq-color-pattern.mp4"
+    video = social_media.store("clip.mp4", "video/mp4", clip.read_bytes())
+    decode = qq_media.read
+    finished = []
+
+    def withdraw(op, data):
+        result = decode(op, data)
+        finished.append(op)
+        if change == "scope":
+            social.put("qq", {"groupAllowlist":[]})
+        else:
+            core.event("host.paused", {"reason":"heartbeat_expired", "activityEpoch":core.epoch})
+        return result
+
+    monkeypatch.setattr(qq_media, "read", withdraw)
+    args = {"peerId":"group:30003", "parts":[{"type":"video","mediaId":video["mediaId"]}]}
+    assert invoke(core,"qq_send",args)["ok"] is False
+    assert finished == ["cover"] and not sdk_calls(trace,"sendMsg")
+    assert not db.query("SELECT 1 FROM outbox")
+    assert not social._account("qq").get("proactiveAttempts")
