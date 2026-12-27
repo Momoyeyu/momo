@@ -185,6 +185,7 @@ export class AgentSession extends SessionHooks {
           const sameInput = this.dialogueWire && initialRequest && params.plainTextStart === true &&
             !update.messages && isDeepStrictEqual(rows, params.messages);
           initialRequest = false;
+          if (!params.callbackModel) await this.realtime.beforeProjection(params.config, signal);
           p = await rpc("prepare", {
             ...(this.dialogueWire && {dialogueWire: 2}),
             ...(sameInput ? {initialMessages: true} : {messages: rows}),

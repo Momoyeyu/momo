@@ -24,7 +24,7 @@ function address(config) {
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   check(isRealtime(url) && (url.protocol === "https:" || (url.protocol === "http:" && loopback)));
   check(!url.username && !url.password && !url.hash && !url.search);
-  check(typeof config.model === "string" && config.model.trim().length > 0);
+  check(!config.thinking && typeof config.model === "string" && config.model.trim().length > 0);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = url.pathname.replace(/\/+$/, "");
   url.searchParams.set("model", config.model);
@@ -175,20 +175,19 @@ function finish(response, names) {
 export class RealtimeTurn {
   private socket?: WebSocket;
   private ready = false;
+  private ended = false;
   private destination?: string;
   private key?: string;
   private inflight?: { receive: (event: any) => void; fail: (reason: string) => void; id?: string };
 
+  private connection(url: string, key: string) {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) throw new Error("llm unreachable");
+    check(this.destination === url && this.key === key);
+    return this.socket;
+  }
+
   private connect(url: string, key: string) {
-    if (this.socket) {
-      check(
-        this.destination === url &&
-          this.key === key &&
-          this.socket.readyState === WebSocket.OPEN &&
-          this.ready,
-      );
-      return;
-    }
+    check(!this.ended && !this.socket);
     this.destination = url;
     this.key = key;
     const socket = (this.socket = new WebSocket(url, {
@@ -221,7 +220,55 @@ export class RealtimeTurn {
     socket.on("close", lost);
   }
 
+  /** The host's prepare callback checks grants and consumes single-use pixels.
+   * Never hold that projection across a handshake, even on a screen reaction
+   * where the very first step may already include an image. */
+  async beforeProjection(config, signal: AbortSignal) {
+    if (!config.url || !isRealtime(new URL(config.url))) return;
+    signal.throwIfAborted();
+    if (this.ended) throw new Error("llm unreachable");
+    const url = address(config);
+    const key = config.key ?? "";
+    check(!this.inflight);
+    if (this.ready) {
+      this.connection(url, key);
+      return;
+    }
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => this.close("cancelled");
+      const timeout = setTimeout(() => this.close("llm timeout"), TIMEOUT);
+      timeout.unref();
+      const clear = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+        this.inflight = undefined;
+      };
+      this.inflight = {
+        receive: (event) => {
+          check(event.type === "session.created");
+          clear();
+          resolve();
+        },
+        fail: (reason) => {
+          clear();
+          reject(new Error(reason));
+        },
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        this.connect(url, key);
+      } catch {
+        this.close("llm unreachable");
+      }
+    });
+    if (signal.aborted) this.close();
+    signal.throwIfAborted();
+  }
+
   close(reason = "cancelled") {
+    // An idle disconnect also retires this turn. A new session requires a
+    // fresh host projection, never a retry with the old tool receipts.
+    this.ended = true;
     const socket = this.socket,
       active = this.inflight;
     this.socket = this.inflight = this.destination = this.key = undefined;
@@ -249,6 +296,14 @@ export class RealtimeTurn {
       const { json, names } = prepare(payload, tag);
       const abort = AbortSignal.any([signal, init.signal].filter(Boolean));
       abort.throwIfAborted();
+      // One-shot diagnostics validate their complete payload before dialing.
+      // An agent may only use the socket established before host projection.
+      if (once) {
+        await this.beforeProjection(config, abort);
+        if (abort.aborted) this.close();
+      }
+      abort.throwIfAborted();
+      const socket = this.connection(url, config.key ?? "");
       check(!this.inflight);
       const body = new ReadableStream({
         start: (controller) => {
@@ -269,7 +324,6 @@ export class RealtimeTurn {
             const chunk = { choices: [{ index: 0, delta, finish_reason }], usage };
             controller.enqueue(encoder.encode("data: " + JSON.stringify(chunk) + "\n\n"));
           };
-          const send = () => this.socket!.send(json);
           const pending = (this.inflight = {
             id: undefined as string | undefined,
             fail: (reason) => {
@@ -279,10 +333,6 @@ export class RealtimeTurn {
             receive: (event) => {
               bytes += Buffer.byteLength(JSON.stringify(event));
               check(bytes <= MAX_BYTES);
-              if (event.type === "session.created") {
-                send();
-                return;
-              }
               if (event.type === "response.created") {
                 check(!pending.id && event.response?.metadata?.request === tag);
                 check(typeof event.response?.id === "string" && event.response.id.length);
@@ -313,8 +363,7 @@ export class RealtimeTurn {
           abort.addEventListener("abort", cancel, { once: true });
           reset();
           try {
-            this.connect(url, config.key ?? "");
-            if (this.ready) send();
+            socket.send(json);
           } catch {
             this.close("llm unreachable");
           }

@@ -40,7 +40,7 @@ const result = {
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
 };
 
-async function fixture(t, respond) {
+async function fixture(t, respond, beforeReady = () => {}) {
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   const trace = { requests: [], commands: [], headers: [], sockets: [], events: [], dispatches: [] };
   t.after(async () => {
@@ -54,6 +54,7 @@ async function fixture(t, respond) {
       socket.send(JSON.stringify(event));
     }
     socket.on("error", () => {});
+    beforeReady();
     send({ type: "session.created", session: { id: "synthetic" } });
     socket.on("message", (data) => {
       const row = JSON.parse(data.toString());
@@ -109,7 +110,7 @@ async function fixture(t, respond) {
       params,
       async (method, args) => {
         if (method === "prepare")
-          return { messages: args.messages, tools: args.tools, callbackModel: false, ...prepare(args) };
+          return { messages: args.messages, tools: args.tools, callbackModel: false, ...(await prepare(args)) };
         if (method === "authorize_session_read") return { allowed: false };
         if (method === "tool") {
           trace.dispatches.push(args.call);
@@ -206,6 +207,46 @@ test("Realtime reuses one connection across a tool and gets fresh authorized con
     .map((e) => e.delta);
   assert.equal(deltas.join(""), "It is here.");
   assert.deepEqual(trace.commands, ["response.create", "response.create"]);
+});
+
+function screenRead(args) {
+  const content = [{ type: "image_url", image_url: { url: result.image } }];
+  return { tools: [], messages: [...args.messages, { role: "user", content }] };
+}
+
+test("the first observation is authorized after the handshake, including a revoked screen reaction", async (t) => {
+  let allowed = true, preparations = 0;
+  const trace = await fixture(t, ({ done }) => done([reply("unexpected")]), () => { allowed = false; });
+  await trace.run((args) => {
+    preparations++;
+    return allowed ? screenRead(args) : { stop: true };
+  });
+  assert.equal(preparations, 1);
+  assert.equal(trace.sockets.length, 1);
+  assert.equal(trace.requests.length, 0);
+  assert.equal(trace.dispatches.length, 0);
+});
+
+test("an idle disconnect during preparation cannot replay a tool receipt or frame on a new connection", async (t) => {
+  const trace = await fixture(t, ({ index, done }) => done(index === 1 ? [call] : [reply("unexpected")]));
+  let projected = false;
+  const reason = await trace.run(async (args) => {
+    if (!args.messages.some((m) => m.role === "tool")) return {};
+    const socket = trace.sockets[0];
+    const closed = once(socket, "close");
+    socket.close();
+    await closed;
+    // The server can observe the FIN one poll before the local client.
+    await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+    projected = true;
+    return screenRead(args);
+  }).catch(() => "error");
+  assert.ok(projected);
+  assert.equal(reason, "error");
+  assert.equal(trace.sockets.length, 1);
+  assert.equal(trace.requests.length, 1);
+  assert.equal(trace.dispatches.length, 1);
+  assert.ok(!JSON.stringify(trace.requests).includes(result.image));
 });
 
 test("standalone completion and visual verification are stateless and account for all tokens", async (t) => {
@@ -328,13 +369,24 @@ test("a cancelled request must not leave a socket waiting for session.created", 
   const trace = await fixture(t, () => assert.fail("unexpected destination"));
   trace.config.url = "http://127.0.0.1:" + pending.address().port + "/v1/realtime";
   const connected = once(pending, "connection");
-  const running = trace.run().catch(() => "aborted");
+  let preparations = 0;
+  const running = trace.run((args) => { preparations++; return screenRead(args); }).catch(() => "aborted");
   const [socket] = await connected;
   const ended = once(socket, "close");
   trace.abort.abort();
   await ended;
   await running;
+  assert.equal(preparations, 0);
   assert.equal(trace.dispatches.length, 0);
+});
+
+test("unsupported settings do not open a foreground connection or consume a frame", async (t) => {
+  const trace = await fixture(t, ({ done }) => done([reply("unexpected")]));
+  trace.config.thinking = true;
+  let projections = 0;
+  await trace.run((args) => { projections++; return screenRead(args); }).catch(() => {});
+  assert.equal(projections, 0);
+  assert.equal(trace.sockets.length, 0);
 });
 
 test("an upgrade redirect never forwards a key or a message", async (t) => {

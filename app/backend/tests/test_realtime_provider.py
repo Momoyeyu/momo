@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import threading
+import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -20,12 +21,14 @@ from test_local_computer_attention import local, window
 
 @pytest.fixture
 def realtime():
-    trace = SimpleNamespace(sessions=[], reply='OK', mode='simple')
+    trace = SimpleNamespace(sessions=[], reply='OK', mode='simple', before_ready=None)
 
     def endpoint(connection):
         req = connection.request
         session = SimpleNamespace(url=urlsplit(req.path), auth=req.headers.get('Authorization'), rounds=[])
         trace.sessions.append(session)
+        if trace.before_ready:
+            trace.before_ready()
         connection.send(json.dumps({'type':'session.created', 'session':{'id':'fixture'}}))
         for data in connection:
             event = json.loads(data)
@@ -133,6 +136,47 @@ def test_cancelling_a_probe_also_cancels_the_pending_pi_request(monkeypatch):
             stopped.set()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('withdraw', [False, True])
+def test_screen_reaction_checks_the_same_visit_after_connecting(window, local, realtime, monkeypatch, withdraw):
+    from app.services import computer_tools, turn
+    from app.services.run_context import current_run
+
+    window.native.stop()
+    cfg = state.load()
+    cfg['settings']['llm'].update({**realtime.config, 'vision':True})
+    state.write_state(cfg)
+    monkeypatch.setattr(pi_transport, 'callback_model', lambda:False)
+    screen = local[2]
+    raw = io.BytesIO()
+    Image.new('RGB', (32, 32), 'red').save(raw, 'PNG')
+    monkeypatch.setattr(screen, 'gate', lambda:{})
+    monkeypatch.setattr(screen, 'validate_frame', lambda:None)
+    screen.frame, screen.last, screen.source, screen.observed = raw.getvalue(), time.monotonic(), 'screen', 'now'
+    screen.observing = screen.proactive = screen.reactions = True
+    screen.analyses = 0
+    observation = screen.stage_reaction(screen.generation)
+    assert computer_tools.observation_budget()
+
+    def new_visit():
+        # No turn abort. Only the frame's original grant becomes invalid.
+        with screen.lock:
+            screen.generation += 1
+
+    if withdraw:
+        realtime.before_ready = new_visit
+    events = list(turn.run_turn('', run_id=current_run.get(), observation=observation))
+    session, = realtime.sessions
+    assert not computer_tools.observation_budget()
+    if withdraw:
+        assert session.rounds == []
+        assert not any(event['t'] == 'sentence' for event in events)
+    else:
+        request, = session.rounds
+        assert [part['type'] for row in request['input'] for part in row.get('content', [])
+                if part['type'] == 'input_image'] == ['input_image']
+        assert [event['text'] for event in events if event['t']=='sentence'] == ['OK']
 
 
 def test_actual_pi_turn_uses_one_socket_and_one_authorized_window_image(window, local, realtime, monkeypatch):
