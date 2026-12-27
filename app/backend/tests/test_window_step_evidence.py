@@ -95,3 +95,66 @@ def test_expiry_between_read_and_prepare_never_advertises_an_absent_image(window
     assert len(provider_calls) == 1
     assert any(e.get('message') == 'computer.observationExpired' for e in events)
     assert not clicks(window)
+
+
+@pytest.mark.parametrize("expiry", [False, True])
+def test_page_reference_cannot_authorize_input_or_replace_a_missing_frame(window, local, monkeypatch, expiry):
+    """Pi can page a large receipt in between capture and its first projection."""
+    import re
+    from app.services import computer_tools, llm, turn
+    from app.services.run_context import current_run
+
+    window.native.stop()
+    window.calls.clear()
+    host = local[0].host
+    original = host.request
+
+    def start(method, params=None):
+        result = original(method, params)
+        if method == 'native.start':
+            result['observationProtocol'] = 1
+        return result
+
+    prepare = turn.RequestBudget.prepare
+    compacted = []
+    requests = []
+
+    def budget(self, tools, **kwargs):
+        if not compacted and computer_tools.observation_budget():
+            compacted.append(True)
+            if expiry:
+                computer_tools.discard_observation()
+            return 4, False
+        return prepare(self, tools, **kwargs)
+
+    def provider(_cfg, messages, **_kwargs):
+        requests.append(messages)
+        if len(requests) == 1:
+            yield {'type':'tool_calls', 'calls':[_window_call('pic', 'computer_request', application='Test',
+                                                              permissions=['observe','interact'], view='overview')]}
+        elif len(requests) == 2 and not expiry:
+            assert window.native.observation is None
+            pointer, = [row['content'] for row in messages if row['role'] == 'tool']
+            entry = re.search(r'entryId=([a-f0-9-]+)', pointer).group(1)
+            yield {'type':'tool_calls', 'calls':[_window_call('page', 'harness_result_read', entryId=entry)]}
+        else:
+            yield {'type':'text', 'delta':'Done.'}
+
+    monkeypatch.setattr(host, 'request', start)
+    monkeypatch.setattr(turn.RequestBudget, 'prepare', budget)
+    monkeypatch.setattr(llm, 'chat_stream', provider)
+    events = list(turn.run_turn('Inspect the synthetic window.', run_id=current_run.get()))
+    assert compacted and not clicks(window)
+    assert not computer_tools.observation_budget()
+    if expiry:
+        assert len(requests) == 1
+        assert any(e.get('message') == 'computer.observationExpired' for e in events)
+    else:
+        assert len(requests) == 3
+        receipt, = [row['content'] for row in requests[1] if row['role'] == 'tool']
+        assert re.search(r'entryId=[a-f0-9-]+', receipt)
+        assert 'image_url' in str(requests[1])
+        assert 'image_url' not in str(requests[2])
+        page, = [row['content'] for row in requests[2] if row.get('tool_call_id') == 'page']
+        assert 'version' in page
+        assert window.native.observation is None
