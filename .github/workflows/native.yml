@@ -43,6 +43,10 @@ jobs:
         working-directory: app
         env:
           CSC_NAME: '-'
+      - name: Verify QQ media decoding inside the packaged backend
+        run: |
+          app/backend/.venv/bin/python app/scripts/check-qq-media.py \
+            "$GITHUB_WORKSPACE/app/out/momo-darwin-arm64/momo.app/Contents/Resources/backend/momo-backend"
       - uses: actions/upload-artifact@v4
         with:
           name: momo-macos-arm64-unsigned-candidate
