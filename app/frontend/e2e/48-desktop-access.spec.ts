@@ -87,6 +87,71 @@ test('a late system check cannot bring back the guide after Not now', async ({pa
   expect(decisions).toEqual([false]);
 });
 
+for (const slow of ['retry', 'grant', 'denial', 'error'] as const) {
+  test('desktop permission status ignores a late ' + slow, async ({page, baseURL}) => {
+    await page.addInitScript(base => {
+      window.momoDesktop = {getRuntime: async () => ({baseUrl:base,token:'isolated-check'})};
+    }, baseURL!);
+    const access = '**/api/computer/access';
+    const system = access + '/system';
+    await page.route('**/api/intro', r => r.fulfill({json:{phase:'setup',languageConfirmed:false}}));
+    await page.route(access, r => r.fulfill({json:{available:true,granted:null}}));
+    const decisions:boolean[] = [];
+    await page.route(access + '/consent', r => {
+      decisions.push(r.request().postDataJSON().granted);
+      return r.fulfill({json:{granted:false}});
+    });
+    const release = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<void>();
+    let reads = 0;
+    const result = (granted:boolean) => ({json:{screenPermission:granted,inputPermission:granted}});
+    const error = {status:503,json:{}};
+    await page.route(system, async route => {
+      reads++;
+      if (slow === 'retry' && reads === 1) return route.fulfill(error);
+      if (reads === (slow === 'retry' ? 2 : 1)) {
+        pending.resolve();
+        await release.promise;
+        return route.fulfill(slow === 'error' ? error : result(slow !== 'denial'));
+      }
+      return route.fulfill(result(slow !== 'grant'));
+    });
+    const dialog = page.locator('.desktop-permission-modal');
+    const later = dialog.getByRole('button',{name:'暂不开启',exact:true});
+    const enable = dialog.getByRole('button',{name:'启用桌面访问',exact:true});
+    try {
+      await page.goto('/');
+      await expect(dialog).toBeVisible({timeout:30000});
+      if (slow === 'retry') await dialog.getByRole('button',{name:'重试',exact:true}).click();
+      await pending.promise;
+      if (slow === 'retry') {
+        await expect(later).toBeEnabled();
+        await later.click();
+        await expect(dialog).toHaveCount(0);
+      } else {
+        const fresh = page.waitForResponse(system);
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await (await fresh).finished();
+        await expect(dialog.getByRole('button',{name:/已授权$/})).toHaveCount(slow === 'grant' ? 0 : 2);
+      }
+      const stale = page.waitForResponse(system);
+      release.resolve();
+      await (await stale).finished();
+      await page.evaluate(() => new Promise<void>(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+      if (slow === 'retry') {
+        await expect(dialog).toHaveCount(0);
+        expect(decisions).toEqual([false]);
+      } else {
+        await expect(enable).toBeEnabled({enabled:slow !== 'grant'});
+        await expect(dialog.getByRole('alert')).toHaveCount(0);
+        expect(decisions).toEqual([]);
+      }
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 async function delayAccess(page: Page, baseUrl: string) {
   await page.addInitScript(baseUrl => {
     window.momoDesktop = {
