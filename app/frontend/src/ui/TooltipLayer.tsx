@@ -2,11 +2,11 @@ import { Button as UiButton } from "@momoyeyu/momo-ui";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
+import { positionTooltip } from "./tooltipPlacement";
 import "../styles/controls.css";
 
 const hintSelector = "button.hint[data-tip]";
 const feedbackSelector = "[data-tip-on-activate]";
-const fieldSelector = `${hintSelector},${feedbackSelector}`;
 const trigger = (target: EventTarget | null) => target instanceof Element
   ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
 
@@ -165,7 +165,10 @@ export default function TooltipLayer() {
     // Modal backdrops stop bubbling clicks. Catch the hint before that boundary.
     document.addEventListener("click", click, true);
     document.addEventListener("keydown", key, true);
-    window.addEventListener("resize", hide);
+    const resize = () => {
+      if (!active.current?.closest(".desktop-pet")) hide();
+    };
+    window.addEventListener("resize", resize);
     window.addEventListener("blur", hide);
     return () => {
       clearTimeout(timer);
@@ -178,7 +181,7 @@ export default function TooltipLayer() {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("click", click, true);
       document.removeEventListener("keydown", key, true);
-      window.removeEventListener("resize", hide);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("blur", hide);
     };
   }, [id]);
@@ -187,39 +190,26 @@ export default function TooltipLayer() {
   useLayoutEffect(() => {
     const el = bubble.current;
     if (!anchor || !el) return;
-    // In pet mode the controls can occupy a separate column outside the
-    // portrait stage, or sit inside the rail on a narrow display.
-    const panel = anchor.closest('[data-pet-interactive][role="dialog"]')?.getBoundingClientRect();
-    const stage = document.querySelector(".app-stage")?.getBoundingClientRect();
-    const viewport = {left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth};
-    const bounds = panel ? {...viewport, left: panel.left, right: panel.right, width: panel.width} : stage ?? viewport;
-    const a = anchor.getBoundingClientRect();
-    el.style.maxWidth = `${Math.min(262, bounds.width - (panel ? 0 : 16))}px`;
-    const b = el.getBoundingClientRect();
-    // Prefer leaving the entire setting accessible, including the taller
-    // switch or slider alongside its label. Fall back to the icon on short screens.
-    const row = anchor.matches(fieldSelector) ? anchor.closest(".opt-row") : null;
-    const rect = panel ?? row?.getBoundingClientRect() ?? a;
-    // The emergency stop can sit immediately below the compact pet panel.
-    // The top gap may be a few pixels short for a multi-line translation.
-    // Use the follow row as a fallback before considering the area below.
-    const follow = panel && anchor.closest(".pet-window-follow")?.getBoundingClientRect();
-    const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
-    const gap = follow && panel.top < b.height + 16 ? follow : fitsRow ? rect : a;
-    const above = gap.top - b.height - 8, below = gap.bottom + 8;
-    const preferBelow = anchor.classList.contains("tip-b");
-    const top = preferBelow
-      ? (below + b.height <= bounds.bottom - 8 ? below : above)
-      : (above >= bounds.top + 8 ? above : below);
-    const sideRail = !panel && !!anchor.closest(".chat-toolbar");
-    const railTop = a.top + (a.height - b.height) / 2;
-    const left = sideRail ? a.left - b.width - 12 : anchor.classList.contains("tip-l") ? a.left
-      : anchor.classList.contains("tip-r") ? a.right - b.width : a.left + (a.width - b.width) / 2;
-    el.style.left = `${panel ? panel.left + (panel.width - b.width) / 2
-      : Math.max(bounds.left + 8, Math.min(left, bounds.right - b.width - 8))}px`;
-    el.style.top = `${Math.max(bounds.top + 8, Math.min(sideRail ? railTop : top, bounds.bottom - b.height - 8))}px`;
-    el.dataset.side = sideRail ? "left" : top >= a.bottom ? "bottom" : "top";
-    el.style.visibility = "visible";
+    const position = () => positionTooltip(el, anchor, !!detail);
+    position();
+    if (!anchor.closest(".desktop-pet")) return;
+    // A pet rail can reflow after the drawer, the grant or the available
+    // tools change, even if the viewport itself hasn't resized.
+    const size = new ResizeObserver(position);
+    size.observe(anchor);
+    size.observe(el);
+    for (const node of document.querySelectorAll(".desktop-pet-controls, .pet-interrupt, [data-pet-interactive][role=dialog]")) {
+      size.observe(node);
+    }
+    const rail = document.querySelector(".desktop-pet-controls");
+    const layout = new MutationObserver(position);
+    if (rail) layout.observe(rail, {childList:true, attributes:true, attributeFilter:["style", "data-stack", "data-columns"]});
+    window.addEventListener("resize", position);
+    return () => {
+      size.disconnect();
+      layout.disconnect();
+      window.removeEventListener("resize", position);
+    };
   }, [anchor, expanded, tip, detail]);
   return anchor?.isConnected && tip ? createPortal(
     <div id={anchor.matches(hintSelector) ? id : undefined} data-feedback={anchor.matches(feedbackSelector) || undefined} ref={bubble}
