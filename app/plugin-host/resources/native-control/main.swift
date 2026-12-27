@@ -157,6 +157,46 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
     }
 }
 
+// Each invocation owns an immutable provider snapshot. Only the two completed
+// row ranges are shared and they are published under lock in source order.
+private final class WindowTileRows: @unchecked Sendable {
+    typealias Entry = (index: Int, area: CGRect, digest: String)
+    private let snapshot: CFData
+    private let lock = NSLock()
+    private var halves: [[Entry]] = [[], []]
+
+    init(_ snapshot: CFData) { self.snapshot = snapshot }
+
+    func read(_ rect: CGRect, width: Int, stride: Int, bpp: Int) -> [Entry] {
+        let columns = (width + tileEdge - 1) / tileEdge
+        let x0 = Int(rect.minX) / tileEdge, x1 = (Int(ceil(rect.maxX)) + tileEdge - 1) / tileEdge
+        let y0 = Int(rect.minY) / tileEdge, y1 = (Int(ceil(rect.maxY)) + tileEdge - 1) / tileEdge
+        let band: @Sendable (Range<Int>) -> [Entry] = { rows in
+            guard let bytes = CFDataGetBytePtr(self.snapshot) else { fail("CAPTURE_FAILED") }
+            var result: [Entry] = []
+            result.reserveCapacity(rows.count * (x1 - x0))
+            for y in rows {
+                for x in x0..<x1 {
+                    let area = CGRect(x: x * tileEdge, y: y * tileEdge, width: tileEdge, height: tileEdge)
+                        .intersection(rect)
+                    let digest = tileDigest(bytes, stride: stride, bpp: bpp, pixels: area)
+                    result.append((y * columns + x, area, digest))
+                }
+            }
+            return result
+        }
+        // A small view should not start another worker. For larger windows,
+        // bound the work to two lanes, even on a many-core machine.
+        guard rect.width * rect.height >= 2_000_000, y1 - y0 > 1 else { return band(y0..<y1) }
+        let middle = (y0 + y1) / 2
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            let values = band(i == 0 ? y0..<middle : middle..<y1)
+            self.lock.withLock { self.halves[i] = values }
+        }
+        return halves[0] + halves[1]
+    }
+}
+
 // This code processes only an already authorized window. Hash source pixels
 // before resizing so that a one-pixel state change survives the comparison.
 func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[String:Any]?,
@@ -188,30 +228,24 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
   rect=CGRect(x:x,y:y,width:width,height:height)
  }
  var tiles=[String](), changed=CGRect.null
- let tile=tileEdge
  var partial=[String:String]()
  let detail = view=="region" || view=="locate"
  // A detail read says nothing about changes outside the selected rectangle.
  // Keep its transform for nested crops, without promoting it to a full baseline.
  if !detail || guardPointer {
-  guard let data=image.dataProvider?.data, CFDataGetLength(data)>=stride*h,
-        let bytes=CFDataGetBytePtr(data) else {fail("CAPTURE_FAILED")}
-  withExtendedLifetime(data) {
-   for y in Swift.stride(from:0,to:h,by:tile) {
-    for x in Swift.stride(from:0,to:w,by:tile) {
-     let width=min(tile,w-x), height=min(tile,h-y)
-     let pixels=CGRect(x:x,y:y,width:width,height:height).intersection(rect)
-     guard !pixels.isEmpty else {continue}
-     let hash=tileDigest(bytes,stride:stride,bpp:bpp,pixels:pixels)
-     if detail {
-      partial[String(y/tile*((w+tile-1)/tile)+x/tile)]=hash
-      continue
-     }
-     if let old, tiles.count<old.count, old[tiles.count] != hash {
-      changed=changed.union(CGRect(x:x,y:y,width:width,height:height))
-     }
-     tiles.append(hash)
+  guard !rect.isEmpty, full.contains(rect), let data=image.dataProvider?.data,
+        CFDataGetLength(data)/h >= stride else {fail("CAPTURE_FAILED")}
+  let proof = withExtendedLifetime(data) {
+   WindowTileRows(data).read(rect, width:w, stride:stride, bpp:bpp)
+  }
+  for entry in proof {
+   if detail {
+    partial[String(entry.index)] = entry.digest
+   } else {
+    if let old, entry.index < old.count, old[entry.index] != entry.digest {
+     changed = changed.union(entry.area)
     }
+    tiles.append(entry.digest)
    }
   }
  }
