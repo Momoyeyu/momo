@@ -23,11 +23,14 @@ def request_declaration(add, scope, *, images):
     first = ('Use view=overview for the first image, status for focus without pixels.'
              if images else 'Use view=status for focus without pixels.')
     add('computer_request',
-        'Select by exact application name or windowId and ownerPid from computer_targets. '
+        'For the window the player is looking at, use foreground=true with permissions ["observe"] and view. '
+        'This never lists other windows or allows input. Otherwise select the exact application name '
+        'or windowId and ownerPid from computer_targets. '
         'Include the first read here. ' + first + ' For a named button or checkbox use control instead of view '
         '(exact label, permissions ["observe","interact"]). Inspect the result before acting. Release before switching.',
         {
             'application': {'type': 'string', 'minLength': 1, 'maxLength': 128},
+            'foreground': {'type': 'boolean', 'enum': [True]},
             'windowId': {'type': 'integer', 'minimum': 1},
             'ownerPid': {'type': 'integer', 'minimum': 1},
             'permissions': {'type': 'array', 'items': {'type': 'string', 'enum': ['observe','interact']},
@@ -51,7 +54,11 @@ def parse_request(args):
             or len(set(permissions)) != len(permissions) or 'observe' not in permissions
             or args.get('plugin', 'computer') not in ('computer', 'browser')):
         raise ValueError('Invalid observation request')
-    if 'application' in args:
+    if 'foreground' in args:
+        if args['foreground'] is not True or permissions != ['observe'] or 'view' not in args:
+            raise ValueError('Invalid observation request')
+        allowed.add('foreground')
+    elif 'application' in args:
         allowed.add('application')
         application = args['application']
         if (not isinstance(application, str) or not application.strip() or len(application) > 128
@@ -328,6 +335,9 @@ class TurnGuard:
         elif name == 'computer_request' and receipt.get('active') is False and receipt.get('match') == 'ambiguous':
             self.finish = ('More than one window matches that application. Ask the player which window they mean. '
                            'No window was selected. Do not guess or claim completion.')
+        elif name == 'computer_request' and args.get('foreground') is True and receipt.get('ok') is False:
+            self.finish = ('Could not verify the foreground window. Ask the player to focus the desired window '
+                           'or name it. Do not enumerate other windows, capture the desktop, or act.')
         elif (name in ('computer_observe', 'computer_request') and receipt.get('view') == 'control'
               and receipt.get('match') == 'ambiguous'):
             self.finish = ('The control name is ambiguous. No input was sent to it. '

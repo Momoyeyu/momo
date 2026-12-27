@@ -580,7 +580,7 @@ def _bind_window(control, args, visit):
     plugin = args.get('plugin')
     if plugin is None:
         plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
-    selector = {'application': args['application']} if 'application' in args else {}
+    selector = {key: args[key] for key in ('application', 'foreground') if key in args}
     before = control.generation
     result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
                            expected_generation=before, **selector)

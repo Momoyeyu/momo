@@ -12,6 +12,35 @@ const actionSpeeds = ['deliberate','balanced','fast'];
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
+const validWindowId = value => Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff;
+const validBundle = value => typeof value === 'string' && /^[a-z\d][a-z\d._-]{0,199}$/i.test(value);
+
+/** Use a separate helper action so older helpers cannot silently return all window titles. */
+async function foregroundTarget(control, {foreground,blocked,purpose,windowId,ownerPid}) {
+  const pinned=windowId!==undefined||ownerPid!==undefined;
+  if(foreground!==true||purpose!==undefined||!Array.isArray(blocked)||blocked.length>256||
+     !blocked.every(validBundle)||pinned&&(!validWindowId(windowId)||!validWindowId(ownerPid)))
+    throw Error('INVALID_SCOPE');
+  const excluded=blocked.map(name=>name.toLowerCase());
+  const result=await control.invoke({action:'foreground',foreground:true,blocked:excluded,
+                                     ...(pinned&&{windowId,ownerPid})});
+  if(result?.foregroundProtocol!==1||result.observationProtocol!==1)throw Error('NATIVE_UNAVAILABLE');
+  if(result.screenPermission!==true)throw Error('SCREEN_PERMISSION_REQUIRED');
+  if(result.inputPermission!==true)throw Error('INPUT_PERMISSION_REQUIRED');
+  if(!Array.isArray(result.targets)||result.targets.length!==1)throw Error('FOCUSED_WINDOW_UNAVAILABLE');
+  const target=result.targets[0];
+  if(!validWindowId(target?.windowId)||!validWindowId(target.ownerPid)||!validBounds(target.bounds)||
+     !validBundle(target.bundleId)||excluded.includes(target.bundleId.toLowerCase())||
+     typeof target.path!=='string'||!target.path.startsWith('/')||target.gameInstance!==undefined)
+    throw Error('TARGET_DENIED');
+  if(pinned&&(windowId!==target.windowId||ownerPid!==target.ownerPid))throw Error('TARGET_NOT_FOREGROUND');
+  const {name,path,bundleId,bounds}=target;
+  const only={windowId:target.windowId,ownerPid:target.ownerPid,name,path,bundleId,bounds};
+  const features={foregroundProtocol:1,observationProtocol:1,screenPermission:true,inputPermission:true};
+  for(const key of ['readSessionProtocol','locateProtocol','liveWindowProtocol'])
+    if(result[key]===1)features[key]=1;
+  return {...features,targets:[only]};
+}
 const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
 function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
@@ -124,6 +153,7 @@ export class NativeControl {
   });
  }
  async targets(scope={}) {
+  if('foreground' in scope)return foregroundTarget(this,scope);
   const {windowId,ownerPid}=scope;
   const options=gameScope(scope.purpose);
   if(windowId===undefined&&ownerPid===undefined)return this.invoke({action:'targets',...options});
@@ -155,6 +185,8 @@ export class NativeControl {
 
  async start(params) {
   await this.stop();
+  if('foreground' in params&&(params.foreground!==true||params.permissions?.length!==1||
+      params.permissions[0]!=='observe'||params.purpose!==undefined))throw Error('INVALID_SCOPE');
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
      (params.actionSpeed!==undefined&&!actionSpeeds.includes(params.actionSpeed))||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
@@ -173,6 +205,7 @@ export class NativeControl {
   } else if (target.gameInstance!==undefined) throw new Error('INVALID_SCOPE');
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
+  this.foregroundOnly=params.foreground===true;
   this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
   this.liveWindow=this.reuseReads&&params.liveWindow===true&&liveWindowProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
@@ -185,6 +218,7 @@ export class NativeControl {
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
+          ...(this.foregroundOnly&&{foregroundProtocol:1}),
           ...(this.liveWindow&&{liveWindowProtocol:1}),
           ...(this.canPointer&&{pointerProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
@@ -300,6 +334,10 @@ export class NativeControl {
    }
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
+   if(this.foregroundOnly){
+    if(!reading||game||namedRead)throw Error('ACTION_DENIED');
+    input.foreground=true;
+   }
    if(game&&reading&&view==='overview'&&command.waitForGame===true)input.waitForGame=true;
    if(!direct||!reading||view==='region')input.expectedBounds=target.bounds;
    if(reading&&view==='locate')input.query=command.query;
@@ -465,6 +503,7 @@ export class NativeControl {
   this.observed=0;
   this.reuseReads=false;
   this.liveWindow=false;
+  this.foregroundOnly=false;
   this.liveReadId=undefined;
   this.earlyGuide=false;
   this.canPointer=false;

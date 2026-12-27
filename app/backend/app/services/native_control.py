@@ -314,8 +314,11 @@ class NativeControl:
                     'stopUnconfirmed': self.stop_unconfirmed, 'stopping': self.stopping}
 
     def start(self,window,pid,capabilities,client,lease,plugin='computer',*,purpose=None,selection=None,
-              application=None, expected_generation=None):
+              application=None, expected_generation=None, foreground=False):
         game=purpose==game_window.PURPOSE
+        if foreground is not False and (foreground is not True or game or application is not None
+                or any(v is not None for v in (window, pid, client, lease)) or capabilities != ['observe']):
+            raise ValueError('Invalid application scope')
         if application is not None and (game or window is not None or pid is not None or client is not None):
             raise ValueError('Invalid application scope')
         if (purpose is not None and (not game or not client or not lease or not selection or plugin!='computer')
@@ -362,7 +365,23 @@ class NativeControl:
                 text_only = True
             version,blocked=permissions.before_action(plugin=plugin)
             scope={'purpose':purpose} if game else {}
-            if application is not None:
+            if foreground:
+                scope = {'foreground': True, 'blocked': blocked}
+                # The helper must select exactly one focused window. Do not
+                # infer foreground from z-order, titles or the first allowed row.
+                result = runtime.host.request('native.targets', scope)
+                permissions.before_action(version=version, plugin=plugin)
+                require_system_permissions('control', result)  # AX focus + screen. No input is granted.
+                rows = result.get('targets')
+                if (not _foreground_protocol(result) or not isinstance(rows, list) or len(rows) != 1
+                        or not isinstance(rows[0], dict)):
+                    raise ValueError('Application grant changed')
+                target = {key: rows[0][key] for key in ('name', 'windowId', 'ownerPid', 'bundleId', 'path', 'bounds')
+                          if key in rows[0]}
+                window, pid = target.get('windowId'), target.get('ownerPid')
+                if any(type(v) is not int or not 1 <= v <= 0xffffffff for v in (window, pid)):
+                    raise ValueError('Application grant changed')
+            elif application is not None:
                 # Exact selection stays inside the host boundary. Only this
                 # one window will reach Pi, and native.start rechecks identity.
                 result = self.available_targets(plugin)
@@ -402,7 +421,8 @@ class NativeControl:
             })
             self.game_tickets.clear()
             try:
-                if not started.get('bindingId') or (game and not game_window.compatible(started)):
+                if (not started.get('bindingId') or (game and not game_window.compatible(started))
+                        or (foreground and not _foreground_protocol(started))):
                     raise ValueError('Game window unavailable' if game else 'Application grant changed')
                 self.gate(client, lease, allow_text=text_only)
                 permissions.before_action(target, version, plugin=plugin)
@@ -806,6 +826,11 @@ class NativeControl:
         finally:
             with self.lock:self.stopping=False
         return self.status()
+
+def _foreground_protocol(reply):
+    return all(type(reply.get(key)) is int and reply[key] == 1
+               for key in ('foregroundProtocol', 'observationProtocol'))
+
 
 native_control=NativeControl()
 activity_lifecycle.register("native", activity_lifecycle.Controller(
