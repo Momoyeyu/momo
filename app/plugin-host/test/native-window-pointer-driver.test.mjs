@@ -26,10 +26,12 @@ import AppKit
     var fresh = true, latency: TimeInterval = 0, captures = 0
     var messages = [String](), moves = [CGPoint](), releases = [CGPoint]()
     var held = false, drop: Int?, allowDown = true
+    var guarded: CGPoint?, reason = "REVIEW_SEND"
 
-    func failure(at point: CGPoint) -> String? {
+    func failure(at point: CGPoint, activating: Bool) -> String? {
         checks += 1
         checkedAt.append(point)
+        if activating && point == guarded { return reason }
         return checks == refuse ? error : nil
     }
     func visible(at point: CGPoint) -> Bool { point != hiddenAt }
@@ -133,6 +135,30 @@ import AppKit
             precondition(d.messages == ["left1","up"])
         }
         let drag=gesture("drag")!
+        // Revocation on the first move turns a drag into a down/up at its
+        // origin. A guarded origin must never even receive the down.
+        for speed: ActionSpeed in [.deliberate, .balanced, .fast] {
+            for reason in ["REVIEW_SEND", "REVIEW_DELETE", "REVIEW_PAYMENT"] {
+                for gesture in [drag, twice] {
+                    let d = Synthetic()
+                    d.guarded = gesture.start
+                    d.reason = reason
+                    d.refuse = 2
+                    let result = await runPointer(gesture, d, speed: speed)
+                    precondition(result == reason && d.messages.isEmpty && !d.held)
+                }
+                // If a control appears along an in-progress route, release
+                // at the last safe point, never at the guarded point.
+                for (index, point) in drag.path.enumerated() {
+                    let d = Synthetic()
+                    d.guarded = point
+                    d.reason = reason
+                    let result = await runPointer(drag, d, speed: speed)
+                    precondition(result == "POINTER_INTERRUPTED" && !d.held)
+                    precondition(d.moves.count == index && d.releases == [d.moves.last ?? drag.start])
+                }
+            }
+        }
         precondition(ActionSpeed(setting:nil) == .balanced)
         precondition(ActionSpeed(setting:"deliberate") == .deliberate)
         precondition(ActionSpeed(setting:"fast") == .fast)

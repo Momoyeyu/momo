@@ -111,7 +111,7 @@ struct PointerGesture {
 protocol PointerDriver {
     var now: TimeInterval { get }
     var doubleClickInterval: TimeInterval { get }
-    func failure(at point: CGPoint) -> String?
+    func failure(at point: CGPoint, activating: Bool) -> String?
     func visible(at point: CGPoint) -> Bool
     func pixelsStillMatch() async -> Bool
     func hover(at point: CGPoint) -> Bool
@@ -138,7 +138,10 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: Actio
 
     let path = gesture.path
     guard path.allSatisfy({ driver.visible(at:$0) }) else { return "TARGET_WINDOW_NOT_FOCUSED" }
-    if let error = driver.failure(at:start) { return error }
+    // A drag cancelled before the first move releases at its origin. Every
+    // later point can likewise become the final drop after an interruption.
+    let activates = gesture.kind == .doubleClick || gesture.kind == .drag
+    if let error = driver.failure(at:start, activating:activates) { return error }
     switch gesture.kind {
     case .hover:
         guard let from = hoverFrom else { return driver.hover(at:start) ? nil : "EVENT_FAILED" }
@@ -150,7 +153,7 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: Actio
         for (i, point) in steps.enumerated() {
             let wait = began + duration * Double(i+1) / Double(steps.count) - driver.now
             if wait > 0 { driver.pause(wait) }
-            if let reason = driver.failure(at:point) { return partial(reason) }
+            if let reason = driver.failure(at:point, activating:false) { return partial(reason) }
             guard driver.now >= began, driver.now-began < 0.60, driver.hover(at:point) else { return interrupted }
         }
         return nil
@@ -164,9 +167,9 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: Actio
         driver.pause(speed.doubleGap)
         // A menu, sheet, newly selected row or different control must never
         // inherit the second click. Check both the window and a fresh image.
-        if let reason = driver.failure(at:start) { return partial(reason) }
+        if let reason = driver.failure(at:start, activating:true) { return partial(reason) }
         guard await driver.pixelsStillMatch() else { return interrupted }
-        if let reason = driver.failure(at:start) { return partial(reason) }
+        if let reason = driver.failure(at:start, activating:true) { return partial(reason) }
         guard driver.now >= began, driver.now-began < interval else { return interrupted }
         return click(right:false, count:2) ? nil : interrupted
     case .drag:
@@ -179,7 +182,7 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: Actio
             let expected = began + duration * Double(i+1) / Double(path.count)
             let wait = expected-driver.now
             if wait > 0 { driver.pause(wait) }
-            if let reason = driver.failure(at:point) { return partial(reason) }
+            if let reason = driver.failure(at:point, activating:true) { return partial(reason) }
             guard driver.now >= began, driver.now-began < 0.60,
                   driver.drag(to:point) else { return interrupted }
             last = point
@@ -196,13 +199,13 @@ final class WindowPointerDriver: PointerDriver {
     private let app: NSRunningApplication
     private let window: Int64
     private let origin: CGPoint
-    private let validate: (CGPoint) -> String?
+    private let validate: (CGPoint, Bool) -> String?
     private let belongs: (CGPoint) -> Bool
     private let recapture: () async -> Bool
     private var pendingRelease: CGEvent?
 
     init?(app: NSRunningApplication, window: Int, origin: CGPoint,
-          validate: @escaping (CGPoint) -> String?,
+          validate: @escaping (CGPoint, Bool) -> String?,
           belongs: @escaping (CGPoint) -> Bool,
           recapture: @escaping () async -> Bool) {
         guard let source = CGEventSource(stateID:.privateState) else { return nil }
@@ -220,9 +223,9 @@ final class WindowPointerDriver: PointerDriver {
     var doubleClickInterval: TimeInterval { NSEvent.doubleClickInterval }
     func pause(_ seconds: TimeInterval) { usleep(useconds_t(min(0.1, max(0,seconds))*1_000_000)) }
     private func global(_ point: CGPoint) -> CGPoint { CGPoint(x:origin.x+point.x, y:origin.y+point.y) }
-    func failure(at point: CGPoint) -> String? {
+    func failure(at point: CGPoint, activating: Bool) -> String? {
         if app.isTerminated || !app.isActive { return "FOCUS_CHANGED" }
-        return validate(global(point))
+        return validate(global(point), activating)
     }
     func visible(at point: CGPoint) -> Bool { belongs(global(point)) }
     func pixelsStillMatch() async -> Bool { await recapture() }
