@@ -92,12 +92,13 @@ export default function AppPermissions({ready, onChecked, onGuideVisibility}: {
   // after dismissal, but can never open a dialog or change consent.
   useEffect(() => {
     if (!guideVisible || policy?.granted !== null) return;
-    const controller = new AbortController();
-    void refreshSystem(controller.signal).catch(() => {
-      if (!controller.signal.aborted) setError(current => current ?? 'desktopAccess.checkError');
-    });
-    return () => controller.abort();
-  }, [guideVisible, policy?.granted, refreshSystem]);
+    let active = true;
+    void readSystemAccess().then(
+      current => { if (active) setSystem(current); },
+      () => { if (active) setError(current => current ?? 'desktopAccess.checkError'); },
+    );
+    return () => { active = false; };
+  }, [guideVisible, policy?.granted]);
 
   useEffect(() => {
     if (!ready || !window.momoDesktop) return;
