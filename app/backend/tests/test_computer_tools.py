@@ -189,7 +189,7 @@ def test_reaction_downsampling_preserves_original_deadline_and_authorization(mon
 
 def test_discard_observation_does_not_remove_another_runs_frame():
     token=current_run.set('discard-this')
-    own,other=object(),object()
+    own,other=((time.monotonic()+15, b'fixture', 1, 1, None, object()) for _ in range(2))
     try:
         tools._pending['discard-this']=own
         tools._pending['keep-other']=other
