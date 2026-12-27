@@ -59,6 +59,7 @@ function installEchoLine({ delay, gain, player, wav }) {
         delete stats.drained;
         stats.playerAt = performance.now();
         stats.echoOnly = stats.voiced;
+        stats.gapBeforePlayerMs = window.voiceClip.gapMs;
         source.start();
       };
     };
@@ -114,10 +115,15 @@ function installEchoLine({ delay, gain, player, wav }) {
         this.port.postMessage = (packet, ...args) => {
           if (packet.type === "clear" && stats.playerAt && !stats.cleared) {
             stats.cleared = performance.now();
+            stats.gapAtClearMs = window.voiceClip.gapMs;
             queueMicrotask(() => {
               stats.clearedBeforeStart = stats.onset === undefined;
             });
           }
+          // A successful correction may start a new answer, but only after
+          // the final transcript. A cancelled utterance gets no new audio.
+          if (packet.type === "push" && stats.cleared && !stats.final)
+            stats.stalePush = true;
           return send(packet, ...args);
         };
         this.port.addEventListener("message", ({ data }) => {
@@ -240,6 +246,9 @@ export async function observeEcho(page, order, wav) {
         "clearedOnStart",
         "playerAt",
         "echoOnly",
+        "gapBeforePlayerMs",
+        "gapAtClearMs",
+        "stalePush",
         "drained",
         "onset",
         "final",
@@ -291,6 +300,7 @@ export async function observeEcho(page, order, wav) {
     const result = await read();
     expect(result.starts - prior.starts).toBe(1);
     expect(result.transcripts - prior.transcripts).toBe(cancel ? 0 : 1);
+    expect(result.stalePush).toBeUndefined();
     if (!cancel) {
       expect(result.sequence).toBe(1);
       expect(result.negation).toBe(true);
@@ -304,7 +314,8 @@ export async function observeEcho(page, order, wav) {
         ...line,
         gainPlayer: player,
         echoOnly: result.echoOnly - prior.voiced,
-        gapMs: await page.execute(() => window.voiceClip.gapMs),
+        gapBeforePlayerMs: result.gapBeforePlayerMs,
+        gapMs: result.gapAtClearMs,
         onsetMs: result.onset - result.playerAt,
         clearedOnStart: result.clearedOnStart,
         finalMs: result.final ? result.final - result.playerAt : null,
