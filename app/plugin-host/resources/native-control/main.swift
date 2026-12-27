@@ -662,6 +662,7 @@ func windowProtocols() -> [String: Int] {
         "controlProtocol": 1,
         "inputProtocol": 1,
         "pointerProtocol": 1,
+        "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
         "guideAckProtocol": 1,
@@ -1034,6 +1035,7 @@ guard openInputChannel, input["inputLease"] as? Bool == true,
       let inputProof=input["inputProof"] as? [String:Any],
       let expires=input["expiresAt"] as? Double else {fail("STALE_OBSERVATION")}
 let inputLease=GameLease()
+guard let actionSpeed = ActionSpeed(setting:input["actionSpeed"]) else { fail("ACTION_DENIED") }
 let keyboard=action=="type" || action=="key"
 func checkInput(in verifiedWindow: AXUIElement? = nil) {
  guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
@@ -1243,7 +1245,14 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
         return pointerStillMatches(fresh, proof:proof, local:gesture.start, bounds:initial)
     })
     guard let driver else { fail("EVENT_FAILED") }
-    if let reason = await runPointer(gesture,driver) { fail(reason) }
+    var motionStart: CGPoint?
+    if gesture.kind == .hover, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+       let cursor = CGEvent(source:nil)?.location,
+       let origin = hoverOrigin(input,cursor:cursor,window:initial,target:gesture.start),
+       pointerStillMatches(image,proof:proof,local:gesture.start,bounds:initial,through:origin) {
+        motionStart = origin
+    }
+    if let reason = await runPointer(gesture,driver,speed:actionSpeed,hoverFrom:motionStart) { fail(reason) }
     output(["executed":true])
     exit(0)
 }
@@ -1268,7 +1277,7 @@ func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
         checkVisible(p)
         checkInput()
         down.post(tap: .cghidEventTap)
-        usleep(20_000)
+        usleep(useconds_t(actionSpeed.clickDelay*1_000_000))
         up.post(tap: .cghidEventTap)
     } else {
         guard let delta = input["delta"] as? Int, (-768...768).contains(delta), delta != 0 else { fail("INVALID_SCROLL") }
@@ -1323,7 +1332,7 @@ else if action=="type" {
  let complete=typeChunks(chunks,permitted:{
   checkKeyboard()
   return inputLease.open()
- },post:{postText($0,to:pid_t(pid))},pause:{usleep(12_000)})
+ },post:{postText($0,to:pid_t(pid))},pause:{usleep(actionSpeed.textDelay)})
  if !complete {fail("EVENT_FAILED")}
 }
 else if action=="key" {

@@ -2,6 +2,55 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+// Tempo changes only spacing. Every speed retains the same proof, lease,
+// takeover checks, crop, action limits and button-release guarantees.
+enum ActionSpeed: String {
+    case deliberate, balanced, fast
+
+    init?(setting: Any?) {
+        guard let setting else { self = .balanced; return }
+        guard let name = setting as? String, let speed = ActionSpeed(rawValue:name) else { return nil }
+        self = speed
+    }
+
+    var textDelay: UInt32 {
+        switch self { case .deliberate: 24_000; case .balanced: 12_000; case .fast: 4_000 }
+    }
+    var clickDelay: TimeInterval {
+        switch self { case .deliberate: 0.026; case .balanced: 0.016; case .fast: 0.010 }
+    }
+    var doubleGap: TimeInterval {
+        switch self { case .deliberate: 0.042; case .balanced: 0.025; case .fast: 0.016 }
+    }
+    func dragDuration(_ count: Int) -> TimeInterval {
+        switch self {
+        case .deliberate: min(0.35, max(0.12, Double(count)*0.020))
+        case .balanced: min(0.22, max(0.09, Double(count)*0.012))
+        case .fast: min(0.13, max(0.06, Double(count)*0.008))
+        }
+    }
+    func hoverDuration(_ distance: CGFloat) -> TimeInterval {
+        switch self {
+        case .deliberate: min(0.25, max(0.080, distance/1800))
+        case .balanced: min(0.14, max(0.045, distance/3600))
+        case .fast: min(0.055, max(0.020, distance/7800))
+        }
+    }
+}
+
+// Interpolate only inside the image actually delivered to the model. If the
+// cursor is elsewhere, never sweep through another app on the way in.
+func hoverOrigin(_ input: [String:Any], cursor: CGPoint, window: CGRect, target: CGPoint) -> CGPoint? {
+    guard let bounds = input["motionBounds"] as? [String:Double],
+          let x=bounds["x"], let y=bounds["y"], let w=bounds["width"], let h=bounds["height"],
+          [x,y,w,h].allSatisfy(\.isFinite), w>0, h>0 else { return nil }
+    let area=CGRect(x:x,y:y,width:w,height:h)
+    let start=CGPoint(x:cursor.x-window.minX, y:cursor.y-window.minY)
+    guard CGRect(origin:.zero,size:window.size).contains(area), area.contains(start), area.contains(target),
+          (6...480).contains(hypot(start.x-target.x,start.y-target.y)) else { return nil }
+    return start
+}
+
 // The caller submits one gesture. It cannot request a persistent button-down,
 // freehand sequence, modifier, window switch, timing, or independent release.
 struct PointerGesture {
@@ -41,6 +90,11 @@ struct PointerGesture {
         guard let end = destination else { return [] }
         let dx = end.x-start.x, dy = end.y-start.y
         let count = max(5, Int(ceil(hypot(dx,dy)/24)))
+        return Self.steps(from:start, to:end, count:count)
+    }
+
+    static func steps(from start: CGPoint, to end: CGPoint, count: Int) -> [CGPoint] {
+        let dx = end.x-start.x, dy = end.y-start.y
         return (1...count).map { index in
             if index == count { return end }
             let t = CGFloat(index)/CGFloat(count)
@@ -68,7 +122,8 @@ protocol PointerDriver {
 }
 
 @MainActor
-func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver) async -> String? {
+func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: ActionSpeed = .balanced,
+                hoverFrom: CGPoint? = nil) async -> String? {
     let start = gesture.start
     let interrupted = "POINTER_INTERRUPTED"
     func partial(_ reason: String) -> String {
@@ -77,7 +132,7 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver) async -> Str
     func click(right: Bool, count: Int) -> Bool {
         guard driver.down(at:start, right:right, clicks:count) else { return false }
         defer { driver.release(at:start) }
-        driver.pause(0.016)
+        driver.pause(speed.clickDelay)
         return true
     }
 
@@ -86,7 +141,19 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver) async -> Str
     if let error = driver.failure(at:start) { return error }
     switch gesture.kind {
     case .hover:
-        return driver.hover(at:start) ? nil : "EVENT_FAILED"
+        guard let from = hoverFrom else { return driver.hover(at:start) ? nil : "EVENT_FAILED" }
+        let duration = speed.hoverDuration(hypot(start.x-from.x, start.y-from.y))
+        let steps = PointerGesture.steps(from:from, to:start, count:Int(ceil(duration*60)))
+        guard driver.visible(at:from), steps.allSatisfy({ driver.visible(at:$0) })
+        else { return "TARGET_WINDOW_NOT_FOCUSED" }
+        let began = driver.now
+        for (i, point) in steps.enumerated() {
+            let wait = began + duration * Double(i+1) / Double(steps.count) - driver.now
+            if wait > 0 { driver.pause(wait) }
+            if let reason = driver.failure(at:point) { return partial(reason) }
+            guard driver.now >= began, driver.now-began < 0.60, driver.hover(at:point) else { return interrupted }
+        }
+        return nil
     case .rightClick:
         return click(right:true, count:1) ? nil : "EVENT_FAILED"
     case .doubleClick:
@@ -94,7 +161,7 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver) async -> Str
         let interval = min(0.5,driver.doubleClickInterval)
         guard interval >= 0.075 else { return "ACTION_DENIED" }
         guard click(right:false, count:1) else { return "EVENT_FAILED" }
-        driver.pause(0.025)
+        driver.pause(speed.doubleGap)
         // A menu, sheet, newly selected row or different control must never
         // inherit the second click. Check both the window and a fresh image.
         if let reason = driver.failure(at:start) { return partial(reason) }
@@ -107,7 +174,7 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver) async -> Str
         var last = start
         guard driver.down(at:start, right:false, clicks:1) else { return "EVENT_FAILED" }
         defer { driver.release(at:last) }
-        let duration = min(0.22, max(0.09, Double(path.count)*0.012))
+        let duration = speed.dragDuration(path.count)
         for (i, point) in path.enumerated() {
             let expected = began + duration * Double(i+1) / Double(path.count)
             let wait = expected-driver.now

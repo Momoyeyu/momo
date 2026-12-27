@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export const CAPTURE_TIMEOUT_MS = 12_000;
 const guideDrawn = '{"guideDrawn":1}\n';
+const actionSpeeds = ['deliberate','balanced','fast'];
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
@@ -30,6 +31,7 @@ function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
   if (!contains(x,y) || x + width > right || y + height > bottom ||
       (command.action === 'drag' && !contains(command.toX,command.toY)))
     throw Error('INVALID_COORDINATE');
+  return {x:left,y:top,width:right-left,height:bottom-top};
 }
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
   text.trim().length > 0 && Array.from(text.trim()).length <= 64;
@@ -154,10 +156,11 @@ export class NativeControl {
  async start(params) {
   await this.stop();
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
+     (params.actionSpeed!==undefined&&!actionSpeeds.includes(params.actionSpeed))||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,pointerProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
+         guideAckProtocol,pointerProtocol,actionSpeedProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -178,6 +181,7 @@ export class NativeControl {
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
   this.canGuide=this.guardInput&&guideProtocol===1;
   this.canPointer=this.guardInput&&pointerProtocol===1;
+  this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
@@ -305,9 +309,16 @@ export class NativeControl {
      if(!this.inputProof)throw Error('STALE_OBSERVATION');
      if(this.inputProof.ready!==true)throw Error('USER_TAKEOVER');
      input.inputProof=this.inputProof;
+     // Speed belongs to the owner's binding. desktopCommand rejects any
+     // model-supplied timing fields before this trusted setting is applied.
+     if(this.actionSpeed&&(gesture||command.action==='click'||command.action==='type'))
+      input.actionSpeed=this.actionSpeed;
      if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
-      if(guide||gesture)checkPixelCoverage(command,this.baseline);
+      if(guide||gesture) {
+       const area=checkPixelCoverage(command,this.baseline);
+       if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
+      }
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
@@ -457,6 +468,7 @@ export class NativeControl {
   this.liveReadId=undefined;
   this.earlyGuide=false;
   this.canPointer=false;
+  this.actionSpeed=undefined;
   const closing=this.reader?.close();
   this.reader=null;
   const stopping=[...this.children].map(child=>this.stopChild(child));

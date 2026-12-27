@@ -129,7 +129,8 @@ import Darwin
 func fail(_ reason:String)->Never {exit(90)}
 `+query+common+String.raw`
 let protocols = windowProtocols()
-for name in ["readSession", "observation", "locate", "control", "input", "pointer", "point", "guide", "guideAck"] {
+for name in ["readSession", "observation", "locate", "control", "input", "pointer",
+             "point", "guide", "guideAck", "actionSpeed"] {
     precondition(protocols[name+"Protocol"] == 1)
 }
 if #available(macOS 14.2, *) { precondition(protocols["liveWindowProtocol"] == 1) }
