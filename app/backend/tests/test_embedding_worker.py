@@ -255,7 +255,7 @@ def test_warm_deadline_replaces_a_cold_deadline_and_does_not_kill_a_replacement(
 def test_frozen_inference_child_keeps_runtime_paths_and_omits_desktop_secrets(monkeypatch, tmp_path):
     model = tmp_path / '模型 日本語'
     model.mkdir()
-    monkeypatch.setattr(embed.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
     monkeypatch.setenv('SystemRoot', r'C:\Windows')
     monkeypatch.setenv('_PYI_APPLICATION_HOME_DIR', str(tmp_path))
     monkeypatch.setenv('MOMO_DESKTOP_TOKEN', 'secret')
