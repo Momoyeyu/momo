@@ -1,6 +1,6 @@
 import {Button as UiButton} from "@momoyeyu/momo-ui";
 import {qqDisplayName} from '../../lib/qqDisplayName';
-import {useEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useT} from '../../i18n';
 import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialRecord} from '../../services/socialClient';
 import type {EditableSocialPermission,SocialPreferencePatch} from '../../services/socialPreferences';
@@ -45,6 +45,21 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
   const [draft,setDraft]=useState(()=>preferences(account));
   const [tab,setTab]=useState<(typeof TABS)[number]>('account');
   const [more,setMore]=useState(false);
+  const details=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    // Reveal as many whole switch rows as fit below the disclosure and its focus ring.
+    const pane=details.current?.parentElement, button=details.current?.previousElementSibling;
+    if(!more||!pane||!button||!details.current)return;
+    const clip=pane.getBoundingClientRect();
+    const room=button.getBoundingClientRect().top-clip.top-6;
+    let reveal=0;
+    for(const row of details.current.querySelectorAll('.social-permission-grid > .opt-row')){
+      const hidden=row.getBoundingClientRect().bottom-clip.bottom;
+      if(hidden>room)break;
+      reveal=hidden;
+    }
+    if(reveal>0)pane.scrollTop+=Math.ceil(reveal);
+  },[more]);
   const people=draft.ownerOnly?'onlyMe':draft.allowlistEnabled?'listed':'everyone';
   const trigger=!draft.permissions.groups?'off':draft.permissions.groupProactiveReply?'relevant':'mentions';
   const [saving,setSaving]=useState(false);const [saveError,setSaveError]=useState(false);const [saved,setSaved]=useState(false);
@@ -140,7 +155,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         </section>
         <Button variant="ghost" size="sm" className="qq-more" aria-expanded={more}
           aria-controls="qq-more" onClick={()=>setMore(!more)}>{t('social.more')}<i aria-hidden="true"/></Button>
-        <div id="qq-more" hidden={!more}>
+        <div id="qq-more" ref={details} hidden={!more}>
           <div className="social-permission-group social-permission-grid">
             {permissionSwitch('friendRequests')}
             {permissionSwitch('groupManagement',!draft.permissions.groups)}
@@ -159,7 +174,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
           {more&&account.expectedSelfId&&<QQMediaLibrary key={account.expectedSelfId}/>}
         </div>
       </section>
-      <section id="social-panel-records" role="tabpanel" aria-labelledby="social-tab-records" aria-hidden={tab!=='records'} inert={tab!=='records'} className="social-pane">
+      <section id="social-panel-records" role="tabpanel" tabIndex={0} aria-labelledby="social-tab-records" aria-hidden={tab!=='records'} inert={tab!=='records'} className="social-pane">
         <div className="social-record-heading"><h3>{t('social.operationRecords')}</h3></div>
         {recordError?<p role="alert" className="social-error">{t('social.recordsError')}</p>:null}
         {loadingRecords?<p className="muted">{t('social.loading')}</p>:records.length===0?<p className="social-empty-records">{t('social.noRecords')}</p>:records.map(record=><article className="social-record" key={record.commandId}>
