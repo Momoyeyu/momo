@@ -191,6 +191,20 @@ precondition(mark("box",3,3,["width":true,"height":40])==nil)
 precondition(mark("box",635,3,["width":8,"height":8])==nil)
 precondition(mark("box",5,5,["width":40,"height":321])==nil)
 precondition(mark("arrow",5,5,["x":true])==nil)
+// Drawing starts at 80 ms. Real input or occlusion before then must not
+// produce a success, and there is no second receipt when the panel closes.
+func simulate(stop:Int=100, paint:Int=2, accept:Bool=true) -> [Int] {
+    var tick=0, calls=[Int]()
+    let shown = maintainGuide(now:{ Double(tick)*0.04 }, stillCurrent:{ tick<stop },
+      painted:{ tick>=paint }, onPaint:{ calls.append(tick); return accept },
+      advance:{ _ in tick+=1 })
+    return [shown ? 1:0, tick] + calls
+}
+precondition(simulate()==[1,32,2])
+precondition(simulate(stop:2)==[0,2])
+precondition(simulate(stop:4)==[1,4,2])
+precondition(simulate(paint:100)==[0,32])
+precondition(simulate(accept:false)==[0,2,2])
 print("guides-ok")
 `;
   const root=mkdtempSync(join(tmpdir(),'momo-guide-test-'));

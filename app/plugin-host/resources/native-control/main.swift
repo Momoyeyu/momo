@@ -730,7 +730,7 @@ if action=="targets" {
           "screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted() && CGPreflightPostEventAccess()])
   exit(0)
  }
- output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"guideProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
+ output(["readSessionProtocol":1,"observationProtocol":1,"locateProtocol":1,"controlProtocol":1,"inputProtocol":1,"pointProtocol":1,"guideProtocol":1,"guideAckProtocol":1,"screenPermission":CGPreflightScreenCaptureAccess(),"inputPermission":AXIsProcessTrusted(),"targets":rows.filter{($0[kCGWindowLayer as String] as? Int)==0}.map{ w in let r=rect(w);return ["bundleId":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleIdentifier ?? "","path":NSRunningApplication(processIdentifier:pid_t(w[kCGWindowOwnerPID as String] as? Int ?? 0))?.bundleURL?.resolvingSymlinksInPath().path ?? "","windowId":w[kCGWindowNumber as String] as? Int ?? 0,"ownerPid":w[kCGWindowOwnerPID as String] as? Int ?? 0,"name":w[kCGWindowOwnerName as String] as? String ?? "","title":w[kCGWindowName as String] as? String ?? "","bounds":["x":r.minX,"y":r.minY,"width":r.width,"height":r.height]] as [String:Any] }]);exit(0)
 }
 // Read the composited display, with the same occlusion/layering the player sees.
 // Input authorization remains exclusively in the window-bound path below.
@@ -1005,6 +1005,21 @@ func checkInput(in verifiedWindow: AXUIElement? = nil) {
  guard proof.activity.permits(InputSample.current()) else {fail("USER_TAKEOVER")}
 }
 if !keyboard {checkInput()}
+// Old hosts parse one result on exit. A host that negotiated the early
+// receipt keeps stdin open until withdrawal and waits for exit on stop.
+let earlyGuide = input["guideAckProtocol"] as? Int == 1
+func acknowledgePaint() -> Bool {
+    guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return false }
+    if !earlyGuide { return true }
+    do {
+        try FileHandle.standardOutput.write(contentsOf: Data("{\"guideDrawn\":1}\n".utf8))
+        return true
+    } catch { return false }
+}
+func finishGuide() -> Never {
+    if !earlyGuide { output(["indicated":true,"executed":false]) }
+    exit(0)
+}
 if writingControl {
  guard let token=input["controlToken"] as? String else {fail("ACTION_DENIED")}
  let controls=namedControls()
@@ -1015,7 +1030,7 @@ if writingControl {
   checkInput()
   let activity=InputSample.current()
   // The same short-lived observation must still be valid as the guide opens.
-  let shown=MainActor.assumeIsolated { indicateControl(frame,stillCurrent:{
+  let shown=MainActor.assumeIsolated { indicateControl(frame,onPaint:acknowledgePaint,stillCurrent:{
    guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
          activity.permits(InputSample.current()), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
          NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid),
@@ -1025,7 +1040,7 @@ if writingControl {
    return controls.belongs(item)
   }) }
   guard shown else {fail("STALE_OBSERVATION")}
-  output(["indicated":true,"executed":false]);exit(0)
+  finishGuide()
  }
  let operation:ControlOperation
  if action=="press" {
@@ -1128,7 +1143,7 @@ func showPixelGuide(_ image: CGImage) -> Never {
     for point in guide.visibilityPoints { checkVisible(point, in: window) }
     checkInput()
     let shown = MainActor.assumeIsolated {
-        indicateControl(initial, guide: guide, stillCurrent: {
+        indicateControl(initial, guide: guide, onPaint: acknowledgePaint, stillCurrent: {
             guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
                   AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
@@ -1140,8 +1155,7 @@ func showPixelGuide(_ image: CGImage) -> Never {
         })
     }
     guard shown else { fail("STALE_OBSERVATION") }
-    output(["indicated":true, "executed":false])
-    exit(0)
+    finishGuide()
 }
 
 func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {

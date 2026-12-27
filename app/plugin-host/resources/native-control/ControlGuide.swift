@@ -97,6 +97,23 @@ struct PixelGuide {
     }
 }
 
+// Report an actual painted, non-occluded guide at most once. Continue pumping
+// the event loop only while this same local owner still holds the lease.
+func maintainGuide(now: () -> TimeInterval, stillCurrent: () -> Bool,
+                   painted: () -> Bool, onPaint: () -> Bool, advance: (TimeInterval) -> Void) -> Bool {
+    let start = now()
+    var shown = false
+    while true {
+        let elapsed = now() - start
+        guard elapsed >= 0, elapsed < 1.25, stillCurrent() else { return shown }
+        if !shown && painted() {
+            guard onPaint() else { return false }
+            shown = true
+        }
+        advance(elapsed)
+    }
+}
+
 private final class GuidePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -104,6 +121,7 @@ private final class GuidePanel: NSPanel {
 
 private final class GuideStroke: NSView {
     var guide: PixelGuide?
+    private(set) var drew = false
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         let area = bounds.insetBy(dx: 5, dy: 5)
@@ -115,12 +133,14 @@ private final class GuideStroke: NSView {
         NSColor(srgbRed: 1.0, green: 0.82, blue: 0.46, alpha: 1).setStroke()
         path.lineWidth = 2.5
         path.stroke()
+        drew = true
     }
 }
 
 // The helper owns the panel and removes it on lease loss, takeover or exit.
 @MainActor
-func indicateControl(_ frame: CGRect, guide: PixelGuide? = nil, stillCurrent: () -> Bool) -> Bool {
+func indicateControl(_ frame: CGRect, guide: PixelGuide? = nil,
+                     onPaint: () -> Bool, stillCurrent: () -> Bool) -> Bool {
     let app = NSApplication.shared
     guard app.setActivationPolicy(.accessory), let primary = NSScreen.screens.first,
           let region = guide?.panelBounds(primaryHeight: primary.frame.height) ??
@@ -146,14 +166,14 @@ func indicateControl(_ frame: CGRect, guide: PixelGuide? = nil, stillCurrent: ()
     panel.orderFrontRegardless()
     defer { panel.orderOut(nil) }
     guard panel.isVisible else { return false }
-    let start = ProcessInfo.processInfo.systemUptime
-    while true {
-        let elapsed = ProcessInfo.processInfo.systemUptime - start
-        if elapsed >= 1.25 || !stillCurrent() { break }
+    panel.displayIfNeeded()
+    return maintainGuide(now: { ProcessInfo.processInfo.systemUptime },
+                         stillCurrent: { panel.isVisible && stillCurrent() },
+                         painted: { stroke.drew && panel.occlusionState.contains(.visible) },
+                         onPaint: onPaint) { elapsed in
         if !reduceMotion {
             panel.alphaValue = CGFloat(min(1, (1.25 - elapsed) / 0.18))
         }
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.04))
     }
-    return true
 }
