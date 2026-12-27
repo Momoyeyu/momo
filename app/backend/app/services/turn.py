@@ -452,7 +452,7 @@ def react(
         nonlocal round_limit
         name = call["function"]["name"]
         if (ack_only or observation_only or released or game_yielded or desktop.finish or presenter.interrupted or cancelled(refresh=True)
-                or (name in computer_tools.NAMES and (window_scope_changed() or not desktop.allows(name)))
+                or not desktop.allows(name) or (name in computer_tools.NAMES and window_scope_changed())
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
@@ -527,10 +527,12 @@ def react(
                     released = True
                 if "accepted" in content and (content.get("task") or {}).get("state") in {"queued","running","paused"}:
                     game_yielded = True
-            elif (name == "computer_action" and content.get("executed") is True
+            elif (name == "computer_action"
+                  and (content.get("executed") is True
+                       or (args.get("action") == "select_text" and content.get("verified") is True))
                   and (args.get("after") or "pixelsFollow" in content)):
-                # Advance only after a successful dispatch, never on a guessed
-                # version rejected before input. The old pixels are now stale.
+                # Even a no-op selection returns an independently rechecked
+                # status. As with an input, only its delivered version is live.
                 latest_window_read = call["id"]
                 latest_window_source = "computer_observe"
             elif name == "computer_release" and latest_window_source == "computer_observe":
@@ -687,6 +689,7 @@ def react(
         if held_lock:
             runtime.reasoning_lock.release()
         if direct_owner:
+            native_control.finish_selection(rid)
             native_control.finish_live(rid)
 
 

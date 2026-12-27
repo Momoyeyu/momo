@@ -662,6 +662,7 @@ func windowProtocols() -> [String: Int] {
         "controlProtocol": 1,
         "inputProtocol": 1,
         "pointerProtocol": 1,
+        "textSelectionProtocol": 1,
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
@@ -1050,7 +1051,7 @@ guard openInputChannel, input["inputLease"] as? Bool == true,
       let expires=input["expiresAt"] as? Double else {fail("STALE_OBSERVATION")}
 let inputLease=GameLease()
 guard let actionSpeed = ActionSpeed(setting:input["actionSpeed"]) else { fail("ACTION_DENIED") }
-let keyboard=action=="type" || action=="key"
+let keyboard=action=="type" || action=="key" || action=="select_text"
 func checkInput(in verifiedWindow: AXUIElement? = nil) {
  guard inputLease.open(),Date().timeIntervalSince1970*1000 < expires else {fail("REVOKED")}
  guard CGPreflightScreenCaptureAccess(),let proof=request.desktopProof(initial,in:verifiedWindow) else {fail("STALE_OBSERVATION")}
@@ -1169,7 +1170,8 @@ if action=="focus" {
  output(["ok":true]);exit(0)
 }
 func check() { let now=target(true);if now != initial { fail("TARGET_MOVED") } }
-func checkKeyboard(key: String? = nil) {
+@discardableResult
+func checkKeyboard(key: String? = nil) -> AXUIElement {
  guard target(false)==initial, let row=selectedWindow(id,pid), rect(row)==initial,
        NSWorkspace.shared.frontmostApplication?.processIdentifier==pid_t(pid) else {fail("TARGET_NOT_FOREGROUND")}
  // A field can be busy applying a text chunk. Wait for the read only.
@@ -1184,6 +1186,26 @@ func checkKeyboard(key: String? = nil) {
         let current=focusedWindow(fresh,initial).0, CFEqual(current,window) else { fail("FOCUS_CHANGED") }
   checkInput(in:current)
  }
+ return window
+}
+
+// An action can use a selection only if the same approved field, selection
+// and length were witnessed before the model decided to act. No fallback to
+// a key combination, window-wide select-all, clipboard or editor value.
+func checkedEditor() -> (FocusedEditor,String) {
+ let window=checkKeyboard()
+ guard let stamp=inputProof["editor"] as? String, let focus=inputProof["focus"] as? String,
+       let editor=FocusedEditor(pid:pid_t(pid),window:window,focus:focus)
+ else { fail("FOCUS_CHANGED") }
+ return (editor,stamp)
+}
+
+func readSelection(_ editor: FocusedEditor) -> SelectionState? {
+ guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
+       AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), let state=editor.read()
+ else { return nil }
+ checkKeyboard()
+ return state
 }
 func point()->CGPoint { guard let x=input["x"] as? Double,let y=input["y"] as? Double,x.isFinite,y.isFinite,x>=0,y>=0,x<initial.width,y<initial.height else { fail("INVALID_COORDINATE") };return CGPoint(x:initial.minX+x,y:initial.minY+y) }
 func visibleHit(_ point: CGPoint, in approved: AXUIElement? = nil) -> AXUIElement? {
@@ -1369,8 +1391,30 @@ if action=="click" || action=="scroll" || action=="guide" || isGesture {
  }
  dispatchMain()
 }
+else if action=="select_text" {
+ guard let raw=input["mode"] as? String, let mode=SelectionMode(rawValue:raw) else {fail("ACTION_DENIED")}
+ let (editor,stamp)=checkedEditor()
+ guard let receipt=selectText(mode,observed:stamp,focus:editor.focus,read:{ readSelection(editor) },
+                              write:{ range in editor.write(range,permitted:{
+                                checkKeyboard()
+                                return inputLease.open()
+                              }) })
+ else {fail("SELECTION_UNCONFIRMED")}
+ output(["executed":receipt.executed,"verified":true,"selected":receipt.actual.range.length>0,
+         "editorStamp":receipt.actual.stamp(editor.focus)])
+ exit(0)
+}
 else if action=="type" {
  guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}
+ if input["replaceSelection"] as? Bool == true {
+  let (editor,stamp)=checkedEditor()
+  guard typeIntoSelection(chunks,observed:stamp,focus:editor.focus,
+          read:{ readSelection(editor) },post:{ postText($0,to:pid_t(pid)) },
+          pause:{usleep(actionSpeed.textDelay)},wait:{usleep(5_000)})
+  else { fail("FOCUS_CHANGED") }
+  output(["executed":true])
+  exit(0)
+ }
  let complete=typeChunks(chunks,permitted:{
   checkKeyboard()
   return inputLease.open()

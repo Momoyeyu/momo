@@ -29,6 +29,7 @@ class MacSdk(unittest.TestCase):
             self.assertEqual(first.args[0].count("ForegroundSelection.swift"), 1)
             self.assertEqual(first.args[0].count("PointerInput.swift"), 1)
             self.assertEqual(first.args[0].count("ActionReview.swift"), 1)
+            self.assertEqual(first.args[0].count("TextSelection.swift"), 1)
             self.assertEqual(second.args[0][2], str(fallback))
             self.assertEqual(first.args[0][3:], second.args[0][3:])
             self.assertTrue(second.kwargs["check"])
@@ -104,7 +105,8 @@ class CoreResources(unittest.TestCase):
                 check=True, timeout=30,
             )
             for name in ('main.swift', 'WindowControls.swift', 'DesktopInput.swift', 'PointerInput.swift', 'ActionReview.swift',
-                         'WindowCapture.swift', 'ControlGuide.swift', 'WindowRequest.swift', 'ForegroundSelection.swift'):
+                         'WindowCapture.swift', 'ControlGuide.swift', 'WindowRequest.swift', 'ForegroundSelection.swift',
+                         'TextSelection.swift'):
                 self.assertTrue((host / 'resources/native-control' / name).is_file())
             self.assertFalse(any('minecraft' in p.name or 'qq-' in p.name for p in host.rglob('*')))
             self.assertFalse((host / 'node_modules').exists())
