@@ -113,40 +113,54 @@ body {
   pointer-events: none;
 }
 
-/* Resizing the filtered SVG every frame stalls WKWebView. Scale a fixed mask
-   instead. Only the mask and its immediate page animate, with reciprocal
-   transforms on the same clock. Do not invalidate every control by inheritance. */
+/* Keep the same feathered edge, timing and direction on both compositors.
+   WebView2 can composite mask-size directly without rerasterizing the text. */
+.page-wrap.is-bloom {
+  z-index: 2;
+  mask: var(--blob-forward) center / 100% 100% no-repeat;
+  animation: page-bloom var(--tx-bloom-ms, 560ms)
+    cubic-bezier(0.33, 0.06, 0.36, 1) forwards;
+}
+
+.page-wrap.is-back.is-bloom { animation-name: page-bloom-rev; }
+
+@keyframes page-bloom {
+  from { mask-size: 2% 2%; }
+  to { mask-size: 300% 300%; }
+}
+
+@keyframes page-bloom-rev {
+  from { mask-size: 320% 320%; }
+  to { mask-size: 0% 0%; }
+}
+
+/* WKWebView instead repaints a progressively larger SVG filter every frame.
+   Give only the mask and the sheet the same clock. The sheet's reciprocal
+   transform keeps text still. No descendant inherits the changing scale. */
 @property --bloom-scale {
   syntax: "<number>";
   inherits: false;
   initial-value: 1;
 }
 
-.page-wrap.is-bloom {
-  z-index: 2;
-  mask: var(--blob-forward) center / 100% 100% no-repeat;
-  transform: scale(var(--bloom-scale));
-  animation: page-bloom var(--tx-bloom-ms, 560ms)
-    cubic-bezier(0.33, 0.06, 0.36, 1) forwards;
-}
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  .page-wrap.is-bloom { transform: scale(var(--bloom-scale)); }
+  .page-wrap.is-bloom > :first-child {
+    transform: scale(calc(1 / var(--bloom-scale)));
+    animation: inherit;
+  }
 
-.page-wrap.is-bloom > :first-child {
-  transform: scale(calc(1 / var(--bloom-scale)));
-  animation: inherit;
-}
+  @keyframes page-bloom {
+    from { --bloom-scale: .02; }
+    to { --bloom-scale: 3; }
+  }
 
-@keyframes page-bloom {
-  from { --bloom-scale: .02; }
-  to { --bloom-scale: 3; }
-}
-
-.page-wrap.is-back.is-bloom { animation-name: page-bloom-rev; }
-
-@keyframes page-bloom-rev {
-  from { --bloom-scale: 3.2; }
-  98% { opacity: 1; }
-  /* Keep the inverse finite as the last few pixels disappear. */
-  to { --bloom-scale: .02; opacity: 0; }
+  @keyframes page-bloom-rev {
+    from { --bloom-scale: 3.2; }
+    98% { opacity: 1; }
+    /* Keep the inverse finite as the last few pixels disappear. */
+    to { --bloom-scale: .02; opacity: 0; }
+  }
 }
 
 /* Share the expanding edge without rasterizing two large animated masks.

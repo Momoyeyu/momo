@@ -44,15 +44,15 @@ test('the ink edge grows and recedes without moving the settings sheet', async (
     const frames = await sheet.evaluate(element => {
       const mask = element.parentElement!;
       const stage = mask.parentElement!;
-      const actions = [mask, element, stage.querySelector('.is-front')!]
-        .flatMap(layer => layer.getAnimations());
+      const actions = [...mask.getAnimations(), ...element.getAnimations()];
       return [95, 200, 375].map(time => {
         for (const action of actions) action.currentTime = time;
+        const css = getComputedStyle(mask);
         const rect = element.getBoundingClientRect();
         const bounds = stage.getBoundingClientRect();
         return {
-          mask: getComputedStyle(mask).maskImage.startsWith('url('),
-          zoom: mask.getBoundingClientRect().width / bounds.width,
+          mask: css.maskImage.startsWith('url('),
+          zoom: mask.getBoundingClientRect().width / bounds.width * parseFloat(css.maskSize) / 100,
           offset: Math.max(Math.abs(rect.x - bounds.x), Math.abs(rect.y - bounds.y),
             Math.abs(rect.width - bounds.width), Math.abs(rect.height - bounds.height)),
         };
@@ -66,8 +66,8 @@ test('the ink edge grows and recedes without moving the settings sheet', async (
     expect(radii[1]).toBeLessThan(radii[2]);
     expect(radii[2]).toBeGreaterThan(2.5);
     await page.screenshot({path: info.outputPath(back ? 'fold.png' : 'open.png')});
-    await page.evaluate(() => {
-      for (const layer of document.querySelectorAll('.page-wrap, .page-wrap > :first-child')) {
+    await sheet.evaluate(element => {
+      for (const layer of [element, element.parentElement!]) {
         for (const action of layer.getAnimations()) action.finish();
       }
     });
