@@ -25,7 +25,7 @@ import {
 import type { EngineHandlers } from "../chat/engineInstance";
 import { lastLocalAssistant } from "../chat/transcript";
 import type { ChatStatus } from "../lib/types";
-import { navigate } from "../router";
+import { consumeKeyboardFocus, navigate } from "../router";
 import { useT, resolveChatLang } from "../i18n";
 import { chatErrorText } from "../i18n/chatError";
 import { ServiceError } from "../lib/errors";
@@ -179,6 +179,11 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     return () => { cancelled = true; };
   }, [active]);
   const interactive = active && entered;
+  useEffect(() => {
+    if (interactive && consumeKeyboardFocus("chat")) {
+      dialog.current?.closest(".chat-page")?.querySelector<HTMLButtonElement>(".tb-backlog")?.focus({preventScroll:true});
+    }
+  }, [interactive]);
   useScene('welcome', interactive && (intro.data?.phase === 'naming' || intro.data?.phase === 'celebration'));
   // Input and toolbar failures share the lifetime of engine notifications.
   useEffect(() => {
@@ -414,10 +419,10 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           {!introActive&&desktopWindow.mode!=='pet'&&<ProactiveResponseToggle/>}
           {!introActive&&<PhoneSurface active={interactive&&desktopWindow.mode!=='pet'} attention={attention} leaseId={leaseId} onVisibilityChange={setPhoneOpen} closeSignal={phoneClose}/>}
           <Button
-            className="tb"
+            className="tb tb-backlog"
             aria-label={t("chat.backlog")}
             title={t("chat.backlog")}
-            onClick={() => navigate("backlog")}
+            onClick={event => navigate("backlog", event.detail === 0 ? "keyboard" : undefined)}
           >
             <Icon name="backlog" />
           </Button>

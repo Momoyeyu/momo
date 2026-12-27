@@ -155,7 +155,7 @@
   linear-gradient(to right,transparent 13px,var(--margin) 13px 14px,transparent 14px) local,
   var(--sky-grain,none) local,var(--ink-paper);
 }
-.phone-notes:focus-visible {outline: 2px dashed var(--ink-teal); outline-offset: -4px}
+.phone-notes:focus-visible {outline: 2px dashed var(--ink-mint); outline-offset: 0}
 .phone-notes h3{
  position:relative;isolation:isolate;width:fit-content;max-width:100%;
  margin:15px 0 6px;padding:4px 9px;color:var(--ink-base);
@@ -247,7 +247,11 @@
  .phone-app-title{font-size:12px}
  .phone-app-header h2.phone-app-title{font-size:clamp(11px,8cqi,12px)}
  .phone-home-bar{margin:10px 0}
- .phone-clock.momo-container{padding:5px 8px 8px}
+ /* Keep the active choice clear of the home bar even when the localized
+    date occupies one line. Let the shared picker measure the space above. */
+ .phone-clock.momo-container{display:flex; flex-direction:column; padding:5px 8px 8px}
+ .phone-clock > * {flex:none}
+ .phone-clock .phone-dial {margin-bottom:auto}
  .phone-dial{--dial-size:min(100%,65cqi)}
  .phone-dial .momo-clock-face time{font-size:12cqi}
  .phone-dial .momo-clock-face{padding-bottom:7px;margin-bottom:6px}
@@ -260,9 +264,8 @@
  .phone-clock .momo-choice-list > li {padding:6px 5px}
  .phone-clock .momo-choice-list > li > span {min-width:0}
  .phone-clock .momo-combobox-trigger span {text-wrap:balance}
-
 }
-@container (max-height:375px) {
+@container (max-height:405px) {
  .phone-dial {--dial-size:clamp(64px, 100cqh - 269px, 100px)}
  .phone-dial .momo-clock-face time {font-size:min(11cqi, var(--dial-size) * .19)}
  .phone-dial .momo-clock-face {margin-bottom:6px;padding-bottom:0;border:none}
@@ -274,6 +277,7 @@
  .phone-clock .momo-combobox-panel {padding:3px}
  .phone-clock .momo-combobox-search {padding-block:0 2px}
  .phone-clock .momo-choice-list {margin-top:2px}
+ .phone-clock .momo-choice-list > li {padding-block:4px; line-height:1.28}
 }
 @container (max-height:315px) {
  .phone-surface {width:184px; --phone-h:calc(100cqh - 42px)}
