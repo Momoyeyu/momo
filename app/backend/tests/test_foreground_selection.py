@@ -152,8 +152,42 @@ def test_focus_lost_while_materializing_other_images_cannot_reach_the_provider(f
     assert not any(m == 'native.action' for m,_ in front.requests)
 
 
-def test_expiry_during_foreground_confirmation_is_not_a_fresh_frame(front):
-    receipt = front.choose()
+def test_expired_pending_status_stops_before_any_foreground_probe(front):
+    receipt = front.choose(view='status')
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    for version in (True, receipt['version'] + 1):
+        front.native.publish_status(version)
+    assert len(front.requests) == before and front.native.target
+    with pytest.raises(vision.VisionError, match='computer.revoked'):
+        publish(front, receipt)
+    assert front.native.handed_back() and not front.native.target
+    assert front.requests[before:] == [('native.stop', None)]
+
+
+def test_replayed_status_is_not_a_new_foreground_publication(front):
+    receipt = front.choose(view='status')
+    publish(front, receipt)
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    publish(front, receipt)
+    assert len(front.requests) == before and front.native.target
+    assert not front.native.handed_back()
+
+
+def test_expired_status_on_a_named_window_neither_unlocks_input_nor_revokes(front):
+    front.native.start(1, 12, ['observe', 'interact'], None, None)
+    receipt = front.window.read(view='status')
+    front.native.observation['observed'] -= 16
+    before = len(front.requests)
+    publish(front, receipt)
+    assert front.native.observation['pending'] and front.native.target
+    assert len(front.requests) == before and not front.native.handed_back()
+
+
+@pytest.mark.parametrize('view', ['status', 'overview'])
+def test_expiry_during_foreground_confirmation_is_not_a_fresh_frame(front, view):
+    receipt = front.choose(view=view)
     def expire():
         front.native.observation['observed'] -= 16
     front.verify = expire

@@ -519,10 +519,12 @@ class NativeControl:
             raise ValueError('Application grant changed')
         return permissions.before_action(self.target,self.grant['policyVersion'],plugin=self.plugin)
 
-    def _fresh(self,item,version):
+    def _same_observation(self, item, version):
         return (item is not None and type(version) is int and version>0 and item['version']==version
-                and item['generation']==self.generation and item['run']==current_run.get()
-                and 0<=time.monotonic()-item['observed']<=15)
+                and item['generation']==self.generation and item['run']==current_run.get())
+
+    def _fresh(self, item, version):
+        return self._same_observation(item, version) and 0 <= time.monotonic() - item['observed'] <= 15
 
     def retire_input(self, *, desktop=False):
         """An explicit model read displaces old input, even when that read fails."""
@@ -538,7 +540,10 @@ class NativeControl:
         """A text-only observation becomes actionable only on the next model step."""
         with self.lock:
             item = self.observation
-            if not self._fresh(item, version) or not item['pending']:
+            # Ignore unrelated receipts. A pending foreground receipt must pass
+            # the publication TTL check even if it expired while waiting for Pi.
+            matches = self._same_observation if self.grant and self.grant.get('foreground') else self._fresh
+            if not matches(item, version) or not item['pending']:
                 return
             if item['view'] not in ('status', 'control') and not item['unchanged']:
                 return
