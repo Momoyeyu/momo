@@ -1,6 +1,8 @@
 import type {components} from "../api/schema";
 import {t, tFor} from "../i18n";
-import {referenceReplaced} from "../lib/asr";
+import {referenceReplaced, subscribeReferenceChanged, voiceKey, voiceSource} from "../lib/asr";
+import {flushSettingsRevision, getAvatarId, getSettings, refreshSettings, subscribe} from "../lib/store";
+import {voiceChoice} from "../lib/voices";
 import {SPEAKER_NAME} from "../lib/settingsSchema";
 import { command } from "../../../contracts/commands";
 import { runtimeFetch } from "./runtime";
@@ -15,6 +17,30 @@ export class SpeechError extends ServiceError {
 
 export type SpeechIntent = components["schemas"]["SpeechIntent"];
 type SpeechRequest = components["schemas"]["SpeechIn"];
+
+// Only the local bridge sees the revision and the public selection. Never send
+// credentials, a private file name or a reference transcript as preconditions.
+function expectedVoice(): components["schemas"]["ExpectedVoice"] {
+  const {tts} = getSettings();
+  const engine = tts.engine ?? "gpt-sovits";
+  const choice = voiceChoice(tts);
+  if (choice === "custom") return {engine, choice, referenceVersion: tts.referenceVersion};
+  const preset = voiceSource(tts);
+  if (!preset) throw new SpeechError("speech.reference_missing", 409);
+  return {engine, choice, preset, portrait: choice === "follow" ? getAvatarId() : undefined};
+}
+
+async function committedRevision(): Promise<number | null> {
+  try {
+    return await flushSettingsRevision();
+  } catch {
+    throw new SpeechError("speech.cancelled", 409);
+  }
+}
+
+function revisionHeaders(revision: number | null): Record<string, string> {
+  return revision === null ? {} : {"if-match": '"' + revision + '"'};
+}
 
 /** The script, subtitle and ledger remain byte-for-byte unchanged. */
 function speechRequest(input: string, lang: string, intent?: SpeechIntent): SpeechRequest {
@@ -59,13 +85,36 @@ export async function streamSpeech(
   text: string,
   opts: SpeakOptions,
 ): Promise<void> {
+  if (opts.signal?.aborted) return;
+  const selected = voiceKey(getSettings().tts);
+  const owner = new AbortController();
+  const check = () => {
+    if (selected !== voiceKey(getSettings().tts)) owner.abort();
+  };
+  const unsubscribe = subscribe(check);
+  const release = subscribeReferenceChanged(check);
+  const signal = opts.signal ? AbortSignal.any([owner.signal, opts.signal]) : owner.signal;
+  try {
+    const revision = await committedRevision();
+    check();
+    if (signal.aborted) return;
+    const body = speechRequest(text, opts.lang, opts.intent);
+    if (revision !== null) body.expectedVoice = expectedVoice();
+    await readSpeech(body, revision, {...opts, signal});
+  } finally {
+    unsubscribe();
+    release();
+  }
+}
+
+async function readSpeech(body: SpeechRequest, revision: number | null, opts: SpeakOptions & {signal: AbortSignal}) {
   const budget = AbortSignal.timeout(120_000);
-  const signal = opts.signal ? AbortSignal.any([opts.signal, budget]) : budget;
+  const signal = AbortSignal.any([opts.signal, budget]);
   let res: Response;
   try {
     res = await runtimeFetch(command("speech.synthesize"), {
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(speechRequest(text, opts.lang, opts.intent)),
+      headers: { "Content-Type": "application/json", ...revisionHeaders(revision) },
+      body: JSON.stringify(body),
       signal,
     });
   } catch (err) {
@@ -74,6 +123,10 @@ export async function streamSpeech(
     throw new ServiceError("tts", "unreachable");
   }
 
+  if (opts.signal.aborted) {
+    void res.body?.cancel().catch(() => {});
+    return;
+  }
   if (!res.ok) {
     let detail = "";
     try {
@@ -102,7 +155,7 @@ export async function streamSpeech(
     if (!reader) return;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || opts.signal.aborted) break;
       if (!value || value.byteLength === 0) continue;
       let buf = value;
       if (leftover) {
@@ -131,12 +184,15 @@ export async function streamSpeech(
 /** 上传参考音频（重复上传覆盖旧文件）。返回落盘后的文件名与大小。 */
 export async function uploadRefAudio(
   file: File,
-): Promise<{ name: string; size: number }> {
+): Promise<{ name: string; size: number; referenceVersion?: string }> {
+  const initial = voiceKey(getSettings().tts);
+  const revision = await committedRevision();
+  if (initial !== voiceKey(getSettings().tts)) throw new SpeechError("speech.cancelled", 409);
   const form = new FormData();
   form.append("file", file, file.name);
   let res: Response;
   try {
-    res = await runtimeFetch(command("speech.reference"), { body: form });
+    res = await runtimeFetch(command("speech.reference"), { body: form, headers: revisionHeaders(revision) });
   } catch {
     throw new ServiceError("tts", "unreachable");
   }
@@ -150,7 +206,10 @@ export async function uploadRefAudio(
     }
     throw new ServiceError("tts", "http", res.status, detail || undefined);
   }
-  const saved = (await res.json()) as { name: string; size: number };
+  const saved = (await res.json()) as { name: string; size: number; referenceVersion?: string };
+  // The backend committed the file and its metadata together. A late HTTP
+  // response must not overwrite a more recent selection, upload or restore.
   referenceReplaced();
+  if (!await refreshSettings()) throw new SpeechError("speech.cancelled", 409);
   return saved;
 }

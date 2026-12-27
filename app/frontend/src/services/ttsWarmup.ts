@@ -4,8 +4,8 @@ import {observeFirstAudio, forgetVoiceTiming} from "../audio/voiceTiming";
 // One short synthesis per effective voice. Keep PCM only while a listener is
 // waiting: a silent warmup never enters playback, history or persistent state.
 import { voiceChoice } from "../lib/voices";
-import { getState, flushPendingState, subscribe } from "../lib/store";
-import { ttsConfigured, ttsEndpoint, voiceKey } from "../lib/asr";
+import { getState, subscribe } from "../lib/store";
+import { subscribeReferenceChanged, ttsConfigured, ttsEndpoint, voiceKey } from "../lib/asr";
 import { streamSpeech } from "./ttsClient";
 import { fetchVoiceSample } from "./voiceCatalog";
 
@@ -49,11 +49,12 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(synthesisTimeoutMs)]);
   const sample: Sample = { rate: 0, chunks: [], listener };
-  const unsubscribe = subscribe(() => {
+  const check = () => {
     if (voiceKey(getState().settings.tts) !== key) controller.abort();
-  });
+  };
+  const unsubscribe = subscribe(check);
+  const unwatchRecording = subscribeReferenceChanged(check);
   const result = (async () => {
-    await flushPendingState(); // speech reads the committed configuration on the server
     signal.throwIfAborted();
     const started = performance.now();
     await streamSpeech(auditionText, {
@@ -75,6 +76,7 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
     throw error;
   }).finally(() => {
     unsubscribe();
+    unwatchRecording();
     if (flight?.controller === controller) flight = undefined;
   });
   flight = { key, controller, sample, result };
@@ -116,6 +118,7 @@ async function playSample(owner: AbortSignal, preset?: string) {
     voice.setVolume(general.voiceMuted ? 0 : general.voiceVolume / 100);
   };
   const unsubscribe = subscribe(syncVolume);
+  const unwatchRecording = subscribeReferenceChanged(syncVolume);
   let ownedFlight: typeof flight;
   let reject!: (reason: unknown) => void;
   const stopped = new Promise<never>((_, fail) => { reject = fail; });
@@ -152,6 +155,7 @@ async function playSample(owner: AbortSignal, preset?: string) {
     return {ok: true, detail: ""};
   } finally {
     unsubscribe();
+    unwatchRecording();
     signal.removeEventListener("abort", onAbort);
     if (preview === controller) preview = undefined;
     if (ownedFlight?.sample.listener === play) {

@@ -121,7 +121,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   const [uploading, setUploading] = useState(false);
   const [uploadErr, setUploadErr] = useState<ReturnType<typeof referenceAudioError>>();
 
-  /** 上传参考音频：重复上传覆盖旧文件，成功后把文件名写回 state。 */
+  /** The local import endpoint owns the recording and its settings revision. */
   const onPickRef = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = e.target.files?.[0];
     e.target.value = ""; // 允许再次选同一个文件
@@ -129,7 +129,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     setUploading(true);
     setUploadErr(undefined);
     try {
-      const res = await uploadRefAudio(file);
+      await uploadRefAudio(file);
       const current = getState().settings;
       // A different preset may already be playing while this import finishes.
       if (usesCustomReference(current.tts)) {
@@ -138,7 +138,6 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
         setProbe(undefined);
         invalidateWarmup();
       }
-      update({settings: { ...current, tts: { ...current.tts, voice: res.name } }});
     } catch (err) {
       setUploadErr(referenceAudioError(err));
     } finally {

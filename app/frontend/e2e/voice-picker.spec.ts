@@ -172,3 +172,35 @@ for (const [lang,name,preview] of [
     expect(io.reads).toEqual([]);
   });
 }
+
+test('an in-flight import cannot switch back from a saved preset or overwrite its retained recording', async ({page,request}) => {
+  await setProfile(request,{...own,voiceChoice:'custom'});
+  const io=await serve(page);
+  let resume!:()=>void;
+  const gate=new Promise<void>(done=>{resume=done;});
+  await page.route('**/api/tts/ref', async route=>{
+    await gate;
+    await route.continue();
+  });
+  await settings(page);
+  await page.locator('[data-model=TTS]').click();
+  const card=page.locator('[data-intro=tts]');
+  const onWire=page.waitForRequest('**/api/tts/ref');
+  const complete=page.waitForResponse('**/api/tts/ref');
+  await card.locator('input[type=file]').setInputFiles({
+    name:'late.wav',mimeType:'audio/wav',buffer:Buffer.from('temporary synthetic bytes'),
+  });
+  const requestOnWire=await onWire;
+  try {
+    expect(requestOnWire.headers()['if-match']).toMatch(/^"\d+"$/);
+    await choose(page,'样本二',picker(page));
+    await expect.poll(()=>saved(request)).toMatchObject({...own,voiceChoice:'second'});
+  } finally {resume();}
+  expect((await complete).status()).toBe(409);
+  await expect(picker(page).locator('.sel-face')).toHaveText('样本二');
+  await choose(page,'自定义参考音频',picker(page));
+  await expect(card.locator('.ref-name')).toHaveText(own.voice);
+  await expect(card.getByRole('textbox',{name:'参考文本',exact:true})).toHaveValue(own.prompt);
+  await expect.poll(()=>saved(request)).toMatchObject({...own,voiceChoice:'custom'});
+  expect(io.remote).toEqual([]);
+});

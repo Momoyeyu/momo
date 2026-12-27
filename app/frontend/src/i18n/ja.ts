@@ -668,6 +668,7 @@ export const ja: Dict = {
     refLarge: "10 MB 以下の音声を選んでください。",
     refDuration: "3〜10 秒の音声を選んでください。",
     refFormat: "未対応の形式です。別の音声を選んでください。",
+    refChanged: "設定が変わりました。録音を選び直してください。",
     refFailed: "保存できません。再度お試しください。",
     refOffline: "接続できません。再度お試しください。",
     ttsEngine: "合成エンジン",

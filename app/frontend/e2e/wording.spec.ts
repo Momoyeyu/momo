@@ -135,6 +135,7 @@ for (const [lang, words] of Object.entries(dictionaries)) {
     const state = await (await request.get('/api/state')).json();
     Object.assign(state.settings.general, {lang, chatLang:'auto', voiceInput:false});
     state.settings.tts.voice = '';
+    state.settings.tts.voiceChoice = 'custom';
     await page.route('**/api/state', route => route.fulfill({json: state}));
     await page.route('**/api/intro', route => route.fulfill({json:{phase:'completed',configurationValid:true}}));
     let finish!: () => void;

@@ -668,6 +668,7 @@ export const en: Dict = {
     refLarge: "Choose a clip up to 10 MB.",
     refDuration: "Choose a 3–10 second clip.",
     refFormat: "Choose a supported audio format.",
+    refChanged: "Settings changed. Choose the recording again.",
     refFailed: "Couldn’t save the clip. Try again.",
     refOffline: "Connection failed. Try again later.",
     ttsEngine: "Speech engine",
