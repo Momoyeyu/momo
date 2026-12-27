@@ -5,6 +5,7 @@ import DesktopPetControls from '../components/DesktopPetControls';
 import {useDesktopWindow} from '../services/desktopWindow';
 import ExtensionActivities from './ExtensionActivities';
 import {useImageDraft} from '../chat/useImageDraft';
+import {DraftOwnership} from '../chat/draftOwnership';
 import '../styles/images.css';
 import DialogDrawer from '../phone/DialogDrawer';
 import DialogHandle from '../phone/DialogHandle';
@@ -13,7 +14,7 @@ import {introSnapshot, refreshIntro, useIntro} from "../services/introClient";
 // 历史不在本页展示，走 backlog 子页（#/backlog）。
 // 引擎是应用级单例：离开本页回合不中断，回来即恢复显示。
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   attachEngine,
   detachEngine,
@@ -38,7 +39,7 @@ import "../styles/chat.css";
 import {ActivityLine} from "../art/ToolPerformance";
 import ReplyLight from "../art/ReplyLight";
 import MemoryBookmark from "../art/MemoryBookmark";
-import {controlAttention,type AttentionState} from '../services/meetingClient';
+import {controlAttention,meetingIdentity,subscribeMeeting,type AttentionState} from '../services/meetingClient';
 import {warmCapture} from '../effects/captureStage';
 import TerminalPrompt from '../ui/TerminalPrompt';
 
@@ -85,6 +86,20 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const restoreDraftLabel = t("chat.restoreDraft",{count:String(held)});
   const drafts=useImageDraft();
   const [imageSending,setImageSending]=useState(false);
+  const [draftOwner] = useState(() => new DraftOwnership(meetingIdentity));
+  const renderedOwner = meetingIdentity();
+  const resetImages = drafts.reset;
+  useLayoutEffect(() => {
+    const sync = () => {
+      if (!draftOwner.changed()) return;
+      setInput("");
+      setImageSending(false);
+      resetImages();
+    };
+    sync();
+    const release = subscribeMeeting(sync);
+    return () => { release(); draftOwner.retire(); };
+  }, [draftOwner,resetImages]);
   const imagesEnabled=!!getState().settings.llm.vision&&!introActive;
   const petCollapsed=preferences.petDialogCollapsed!==false;
   const closeUp=desktopWindow.mode==='pet'?preferences.petCloseUp===true:preferences.chatCloseUp!==false;
@@ -167,6 +182,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   }, [interactive,introActive]);
 
   const send = (): void => {
+    if (!draftOwner.canSend(renderedOwner)) return;
     const text = input.trim();
     if ((!text&&!drafts.items.length)||imageSending||drafts.items.length&&!drafts.ready) return;
     if(drafts.items.length&&!imagesEnabled){setError('vision.disabled');return;}
@@ -175,11 +191,12 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     setInput("");
     if(drafts.items.length){
       setImageSending(true);
-      getChatEngine().sendText(text,drafts.items.flatMap(item=>item.image?[item.image]:[]),ok=>{
+      const receipt = draftOwner.receipt(ok => {
         setImageSending(false);
         if(ok)drafts.accepted();
         else setInput(current=>current||text);
       });
+      getChatEngine().sendText(text,drafts.items.flatMap(item=>item.image?[item.image]:[]),receipt);
     }else getChatEngine().sendText(text);
   };
 
@@ -250,8 +267,9 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
               ref={editor}
               value={input}
               placeholder={t("chat.placeholder", { name })}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {if (draftOwner.canSend(renderedOwner)) setInput(e.target.value);}}
               onPaste={e=>{
+                if(!draftOwner.canSend(renderedOwner)){e.preventDefault();return;}
                 const files=Array.from(e.clipboardData.items).filter(item=>item.kind==='file'&&item.type.startsWith('image/')).flatMap(item=>{const file=item.getAsFile();return file?[file]:[];});
                 if(!files.length)return;
                 e.preventDefault();
@@ -267,7 +285,11 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
             {held > 0 && !drafts.items.length && !imageSending && (
               <Button className="held-draft tip" variant="ghost"
                 aria-label={restoreDraftLabel} data-tip={restoreDraftLabel}
-                onClick={() => {setInput(getChatEngine().restoreDraft(input));editor.current?.focus();}}>
+                onClick={() => {
+                  if (!draftOwner.canSend(renderedOwner)) return;
+                  setInput(getChatEngine().restoreDraft(input));
+                  editor.current?.focus();
+                }}>
                 <Icon name="edit" size={16}/>
               </Button>
             )}
