@@ -54,6 +54,9 @@ function installEchoLine({ delay, gain, player, wav }) {
       volume.gain.value = player;
       source.connect(volume).connect(input);
       injection = () => {
+        // A fast first burst may already have emptied once. This RMS
+        // packet confirms that audio is playing again at injection time.
+        delete stats.drained;
         stats.playerAt = performance.now();
         stats.echoOnly = stats.voiced;
         source.start();
@@ -252,9 +255,17 @@ export async function observeEcho(page, order, wav) {
     await page.waitUntil(
       async () => {
         const state = await read();
-        return state.starts > prior.starts || state.drained;
+        // A temporary drain before the player speaks is not an end of
+        // synthesis. Never accept onset before injection or after drain.
+        return (
+          state.starts > prior.starts || !!(state.playerAt && state.drained)
+        );
       },
-      { timeout: 25000, interval: 30 },
+      {
+        timeout: 25000,
+        interval: 30,
+        timeoutMsg: "No speech onset during a voiced playback window",
+      },
     );
     const onset = await read();
     expect(onset.playerAt).toBeGreaterThan(0);
@@ -293,6 +304,7 @@ export async function observeEcho(page, order, wav) {
         ...line,
         gainPlayer: player,
         echoOnly: result.echoOnly - prior.voiced,
+        gapMs: await page.execute(() => window.voiceClip.gapMs),
         onsetMs: result.onset - result.playerAt,
         clearedOnStart: result.clearedOnStart,
         finalMs: result.final ? result.final - result.playerAt : null,
