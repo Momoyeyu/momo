@@ -34,6 +34,7 @@ struct WindowSourceKey: Equatable {
 // delayed read, clock correction or sleep cannot silently refresh a lease.
 struct WindowLease {
     let deadline: DispatchTime
+    let waitMs: Int?
     private let received: DispatchTime
     private let issued: Int64
     private let until: Int64
@@ -48,6 +49,14 @@ struct WindowLease {
             CFGetTypeID(enabled) == CFBooleanGetTypeID(), enabled.boolValue,
             let until = input["liveUntil"] as? Int64, now > 0, until > now, until - now <= 2000
         else { return nil }
+        if input["waitMs"] != nil {
+            guard view == "changes", let base = input["previous"] as? [String: Any], !base.isEmpty,
+                  let ms = input["waitMs"] as? Int, (50...1000).contains(ms)
+            else { return nil }
+            waitMs = ms
+        } else {
+            waitMs = nil
+        }
         issued = now
         self.until = until
         self.received = received
@@ -78,19 +87,41 @@ final class WindowSourceCache<Source> {
     }
 }
 
-// Follow an admitted input only. Stop after the first response, even if the
-// application animates indefinitely.
+// Normal input readback is brief. A live change request can wait a little
+// longer for an event, bounded by its original lease. No periodic model calls.
 struct ChangeWait {
     let started: UInt64
+    private let limit: UInt64
+    private let explicit: Bool
     private(set) var attempts = 0
 
+    init(started: UInt64, lease: WindowLease? = nil) {
+        self.started = started
+        if let lease, let ms = lease.waitMs {
+            explicit = true
+            let expiry = lease.deadline.uptimeNanoseconds
+            let available = expiry > started ? expiry - started : 0
+            // Reserve time to verify identity, normalize and return the last
+            // observation. A slow frame never extends the live session.
+            limit = min(UInt64(ms) * 1_000_000, available > 150_000_000 ? available - 150_000_000 : 0)
+        } else {
+            explicit = false
+            limit = 280_000_000
+        }
+    }
+
     func remaining(at now: UInt64) -> UInt64 {
-        guard now >= started, now - started < 280_000_000 else { return 0 }
-        return 280_000_000 - (now - started)
+        guard now >= started, now - started < limit else { return 0 }
+        return limit - (now - started)
+    }
+
+    func delay(at now: UInt64) -> UInt64 {
+        let left = remaining(at: now)
+        return explicit ? left : min(left, 40_000_000)
     }
 
     mutating func retry(unchanged: Bool, now: UInt64) -> Bool {
-        guard unchanged, remaining(at: now) > 0, attempts < 2 else { return false }
+        guard unchanged, remaining(at: now) > 0, attempts < (explicit ? 8 : 2) else { return false }
         attempts += 1
         return true
     }

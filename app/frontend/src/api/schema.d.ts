@@ -300,6 +300,8 @@ export interface components {
             observation: boolean;
             /** Revision */
             revision: number;
+            /** Visitrevision */
+            visitRevision?: number | null;
         };
         /** FaceIn */
         FaceIn: {

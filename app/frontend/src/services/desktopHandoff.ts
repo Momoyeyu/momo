@@ -45,9 +45,15 @@ export function bindDesktopHandoff(stop: () => void) {
     window.removeEventListener("keyup", key, true);
     window.removeEventListener("blur", reset);
   };
+  let attached: DesktopHandoff | undefined;
   const update = () => {
+    const visit = currentDesktopVisit();
+    // Preference acknowledgements share this subscription, but they must
+    // not erase the first Escape on a still-valid desktop grant.
+    if (attached === visit) return;
+    attached = visit;
     detach();
-    if (!currentDesktopVisit()) return;
+    if (!visit) return;
     window.addEventListener("keydown", key, true);
     window.addEventListener("keyup", key, true);
     window.addEventListener("blur", reset);

@@ -14,6 +14,128 @@ from app.services.run_context import current_run
 from test_local_computer_attention import local, window, _window_call, _window_turn
 
 
+@pytest.mark.parametrize("order", ["handoff-first", "update-first", "consent-first"])
+@pytest.mark.parametrize("live_window,speed", list(product([True, False], ["fast","deliberate","balanced"])))
+def test_preference_messages_can_never_grant_or_reopen_desktop_access(live, monkeypatch, order, live_window, speed):
+    from app.core import runtime_link
+    from app.api.asr import _desktop_visit
+    from app.services import coordinator
+    notices = []
+    monkeypatch.setattr(runtime_link, 'publish', lambda topic, body: notices.append((topic, body)))
+    monkeypatch.setattr(coordinator, "runtime", live.core)
+    camera = live.camera
+
+    def configure(command, grant):
+        return camera.set_presence("owner", "lease", "pet", command, True, live_window, speed, grant)
+
+    with pytest.raises(computer.ComputerError):
+        configure(2, 1)
+    assert camera.visit is None
+    camera.set_presence("owner","lease","pet",3,True)
+    original = _desktop_visit()
+    if order == "update-first":
+        ack = configure(4, 3)
+        assert (ack["revision"], ack["visitRevision"]) == (4, 3)
+        assert camera.visit.revision == 3 and _desktop_visit() == original
+    if order == "consent-first":
+        camera.revoke_pet_observation()
+    else:
+        camera.hand_back("lease", 3)
+    with pytest.raises(computer.ComputerError):
+        configure(5, 3)
+    assert not camera.visit.observation and not camera.visit.live_window
+    assert notices == [("desktop.watch", {"leaseId":"lease","revision":3,"active":enabled})
+                       for enabled in (True, False)]
+    camera.set_presence("owner", "lease", "pet", 6, True)
+    assert _desktop_visit() != original
+    with pytest.raises(computer.ComputerError):
+        configure(8, 3)
+    camera.hand_back("lease", 3)
+    assert camera.visit.observation and not camera.visit.live_window and camera.visit.revision == 6
+    assert configure(7, 6)["revision"] == 7
+
+
+def test_preference_order_is_distinct_from_the_native_handoff_identity(live):
+    camera = live.camera
+    camera.set_presence("owner", "lease", "pet", 1, True)
+    camera.set_presence("owner", "lease", "pet", 2, True, True, "fast", 1)
+    live.start()
+    live.window.read(view="overview")
+    assert live.native.live_window
+    ack = camera.set_presence("owner", "lease", "pet", 4, True, False, "deliberate", 1)
+    assert not live.native.target and not live.native.live_window
+    assert ack["revision"] == 4 and ack["visitRevision"] == 1 and camera.visit.revision == 1
+    before = list(live.calls)
+    camera.set_presence("owner", "lease", "pet", 3, True, True, "fast", 1)
+    camera.set_presence("owner", "lease", "pet", 3, True)
+    assert not camera.visit.live_window and camera.visit.action_speed == "deliberate"
+    assert live.calls == before
+    camera.hand_back("lease", 1)
+    assert not camera.visit.observation
+
+
+@pytest.mark.parametrize("data", [
+    (False, "balanced", None), (True, "fast", None), (True, "fast", 2),
+    (True, "fast", True), (True, "fast", 1.0),
+])
+def test_malformed_or_orphaned_settings_do_not_create_a_grant(live, data):
+    with pytest.raises(computer.ComputerError):
+        live.camera.set_presence("owner", "lease", "pet", 2, True, *data)
+    assert not live.camera.visit
+
+
+def test_explicit_defaults_are_still_a_preference_not_a_grant(live, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import app_permissions as access_api, computer as camera_api
+    from app.main import app
+
+    monkeypatch.setattr(camera_api, "computer", live.camera)
+    monkeypatch.setattr(access_api, "native_desktop", lambda: True)
+    monkeypatch.setenv("MOMO_DESKTOP_TOKEN", "fixture-only")
+    client = TestClient(app)
+    headers = {"origin": "momo://app", "x-momo-token": "fixture-only"}
+    body = dict(clientId="owner", leaseId="lease", mode="pet", observation=True, revision=1)
+
+    def post(**extra):
+        return client.post("/api/computer/desktop/presence", json={**body, **extra}, headers=headers)
+
+    assert post(liveWindow=False).status_code == 409
+    assert post(actionSpeed="balanced").status_code == 409
+    assert not live.camera.visit
+    assert post().json()["revision"] == 1
+    for invalid in (True, 1.5, 0, -1, "1", 2**53):
+        assert post(visitRevision=invalid, revision=2, liveWindow=True).status_code == 422
+    receipt = post(visitRevision=1, revision=2, liveWindow=True).json()
+    assert receipt["liveWindow"] and receipt["visitRevision"] == 1 and receipt["revision"] == 2
+    live.camera.hand_back("lease", 1)
+    assert post(visitRevision=1, revision=3, liveWindow=True).status_code == 409
+    assert not live.camera.visit.observation
+
+
+def test_spoken_stop_is_not_invalidated_by_read_or_speed_preferences(live, monkeypatch):
+    import asyncio
+    from app.api.asr import _desktop_visit
+    from app.services import coordinator
+    from app.services.microphone_stream import TranscriptDelivery
+
+    monkeypatch.setattr(coordinator, "runtime", live.core)
+    live.camera.set_presence("owner", "lease", "pet", 1, True)
+    sent = []
+
+    async def send(event):
+        sent.append(event)
+
+    async def exercise():
+        delivery = TranscriptDelivery(send, False, desktop_visit=_desktop_visit)
+        await delivery.events([{"type":"speech_started"}])
+        live.camera.set_presence("owner", "lease", "pet", 2, True, True, "fast", 1)
+        await delivery.events([{"type":"transcript", "text":"停止操作"}])
+        await delivery.close()
+
+    asyncio.run(exercise())
+    assert sent == [{"type":"speech_started"}, {"type":"transcript", "text":"停止操作", "sequence":1}]
+
+
 @pytest.fixture
 def live(window, local, monkeypatch):
     core, native, camera = local[:3]
@@ -34,15 +156,21 @@ def live(window, local, monkeypatch):
         return response
 
     monkeypatch.setattr(core.host, 'request', request)
-    trace.enter = lambda enabled=True, revision=2, mode='pet', observing=True: camera.set_presence(
-        'owner', 'lease', mode, revision, observing, enabled)
+    def enter(enabled=True, revision=2, mode='pet', observing=True):
+        if not enabled or mode != 'pet' or not observing:
+            return camera.set_presence('owner', 'lease', mode, revision, observing)
+        grant = camera.set_presence('owner', 'lease', mode, revision - 1, True)
+        if grant['revision'] != revision - 1 or not grant['observation']:
+            return grant
+        return camera.set_presence('owner', 'lease', mode, revision, True, True, "balanced", revision - 1)
+    trace.enter = enter
     trace.start = lambda: native.start(1, 12, ['observe', 'interact'], None, None)
     trace.reads = lambda: [params for method, params in trace.calls if method == 'native.observe']
     trace.ended = lambda: [params for method, params in trace.calls if method == 'native.finishReads']
     return trace
 
 
-@pytest.mark.parametrize('enabled, protocol, mode', product([False, True], [0, 1, True, '1', 2], ['chat', 'pet']))
+@pytest.mark.parametrize('enabled, protocol, mode', list(product([False, True], [0, 1, True, '1', 2], ['chat', 'pet'])))
 def test_live_read_requires_a_specific_visit_and_protocol(live, enabled, protocol, mode):
     live.protocol = protocol
     live.enter(enabled, mode=mode)
@@ -115,7 +243,7 @@ def test_live_is_not_a_grant_or_a_continuous_desktop_capture(live):
     assert not live.camera.pet_visit().live_window
     assert live.window.read(view='overview')['code'] == 'OBSERVATION_PAUSED'
     assert not live.calls
-    live.enter(True, 3)
+    live.enter(True, 4)
     assert live.camera.pet_visit().live_window
     live.camera.revoke_pet_observation()
     assert not live.camera.pet_visit().live_window
@@ -194,10 +322,12 @@ def test_a_new_owner_cannot_continue_the_former_live_stream(live, monkeypatch):
     assert not live.reads()
 
 
-@pytest.mark.parametrize('mode, observation, speed', product(
-    ['pet', 'chat'], [True, False], ['deliberate', 'balanced', 'fast']))
+@pytest.mark.parametrize('mode, observation, speed', list(product(
+    ['pet', 'chat'], [True, False], ['deliberate', 'balanced', 'fast'])))
 def test_action_speed_is_per_visit_and_cannot_be_provided_by_a_model(live, mode, observation, speed):
-    receipt = live.camera.set_presence('owner', 'lease', mode, 1, observation, False, speed)
+    receipt = live.camera.set_presence('owner', 'lease', mode, 1, observation)
+    if mode == 'pet' and observation:
+        receipt = live.camera.set_presence('owner', 'lease', mode, 2, observation, False, speed, 1)
     if mode == 'pet' and not observation:
         assert not live.camera.pet_visit().live_window
         assert live.camera.pet_visit().action_speed == 'balanced'

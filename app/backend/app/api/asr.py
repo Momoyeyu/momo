@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -19,6 +19,12 @@ from ..services.prompt import conversation_lang
 router = APIRouter()
 
 
+class _SpeechVisit(NamedTuple):
+    lease: str
+    epoch: int
+    revision: int
+
+
 def _desktop_visit():
     from ..services.computer import computer
     from ..services.coordinator import runtime
@@ -26,7 +32,9 @@ def _desktop_visit():
     if runtime.focus:
         return None
     visit = computer.pet_visit()
-    return visit if visit and visit.observation else None
+    # A new speed or reader may replace the window binding while the player
+    # is saying stop. Only a change of authority should retire the utterance.
+    return _SpeechVisit(visit.lease, visit.epoch, visit.revision) if visit and visit.observation else None
 
 
 def _phone_busy():

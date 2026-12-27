@@ -667,7 +667,10 @@ func windowProtocols() -> [String: Int] {
         "guideProtocol": 1,
         "guideAckProtocol": 1,
     ]
-    if #available(macOS 14.2, *) { result["liveWindowProtocol"] = 1 }
+    if #available(macOS 14.2, *) {
+        result["liveWindowProtocol"] = 1
+        result["changeWaitProtocol"] = 1
+    }
     return result
 }
 

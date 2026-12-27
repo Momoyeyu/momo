@@ -203,7 +203,7 @@ struct WindowRequest {
         guard action == "observe" else { fail("ACTION_DENIED") }
         let view = input["view"] as? String ?? "window"
         let lease = WindowLease(input)
-        if input["liveWindow"] != nil || input["liveUntil"] != nil {
+        if input["liveWindow"] != nil || input["liveUntil"] != nil || input["waitMs"] != nil {
             guard #available(macOS 14.2, *), session != nil, lease != nil else { fail("ACTION_DENIED") }
         } else {
             session?.stop()
@@ -297,7 +297,7 @@ struct WindowRequest {
                 live?.frames.pause()
             }
             let began = DispatchTime.now()
-            var wait = ChangeWait(started: began.uptimeNanoseconds)
+            var wait = ChangeWait(started: began.uptimeNanoseconds, lease: lease)
             func checkForeground() {
                 guard lease?.isActive() != false, live?.frames.active != false, changes?.frames.active != false
                 else { fail("REVOKED") }
@@ -333,7 +333,7 @@ struct WindowRequest {
                     region: input["region"] as? [String: Int], windowLimit: input["maxEdge"] as? Int ?? 1536,
                     query: query, guardPointer: beforeInput != nil)
                 if lease != nil || changes != nil { checkForeground() }
-                if view == "changes", input["waitForChange"] as? Bool == true,
+                if view == "changes", input["waitForChange"] as? Bool == true || lease?.waitMs != nil,
                     wait.retry(
                         unchanged: metadata["changed"] as? Bool == false, now: DispatchTime.now().uptimeNanoseconds
                     )
@@ -347,7 +347,7 @@ struct WindowRequest {
                         checkForeground()
                         changes = WindowChangeFeed.start(source, until: began + .milliseconds(280))
                     }
-                    let delay = min(wait.remaining(at: DispatchTime.now().uptimeNanoseconds), 40_000_000)
+                    let delay = wait.delay(at: DispatchTime.now().uptimeNanoseconds)
                     if let feed = live ?? changes {
                         sample = try await feed.frames.next(after: boundary, timeout: delay)
                     } else {

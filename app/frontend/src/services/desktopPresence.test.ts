@@ -48,7 +48,8 @@ it("scopes window following and gesture speed to the confirmed visit only", asyn
       const previous = p.currentDesktopVisit()!;
       await p.setWindowPreferences({ liveWindow, actionSpeed });
       expect(p.currentWindowPreferences()).toEqual({ liveWindow, actionSpeed });
-      expect(p.claimDesktopHandoff(previous)).toBe(false);
+      expect(p.currentDesktopVisit()).toBe(previous);
+      expect(sent().at(-1).visitRevision).toBe(previous.revision);
       expect(sent().at(-1).revision).toBeGreaterThan(previous.revision);
     }
   }
@@ -64,12 +65,13 @@ it("scopes window following and gesture speed to the confirmed visit only", asyn
 
 it("doesn't arm live reads after a handoff while consent is in flight", async () => {
   const p = await petSession();
+  const armed = p.currentDesktopVisit()!;
   let finish!: (r: Response) => void;
   mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
   const pending = p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" });
   const request = sent().at(-1);
   expect(p.currentWindowPreferences().liveWindow).toBe(false);
-  expect(p.claimDesktopHandoff(p.currentDesktopVisit()!)).toBe(true);
+  expect(p.claimDesktopHandoff(armed)).toBe(true);
   finish(new Response(JSON.stringify(request)));
   await pending;
   expect(p.currentDesktopVisit()).toBeUndefined();
@@ -77,7 +79,7 @@ it("doesn't arm live reads after a handoff while consent is in flight", async ()
   expect(sent().at(-1)).toMatchObject({ observation: false });
 });
 
-it.each(["unknown", "missing", "wrong-revision", "rejected"])(
+it.each(["unknown", "missing", "wrong-revision", "wrong-visit", "rejected"])(
   "withdraws a live choice after a %s acknowledgement", async failure => {
     const p = await petSession();
     mock.post.mockImplementationOnce(async (_, request) => {
@@ -85,6 +87,7 @@ it.each(["unknown", "missing", "wrong-revision", "rejected"])(
       if (failure === "missing") return new Response();
       const args = JSON.parse(request.body as string);
       if (failure === "wrong-revision") args.revision--;
+      else if (failure === "wrong-visit") args.visitRevision--;
       else delete args.liveWindow;
       return new Response(JSON.stringify(args));
     });
@@ -94,6 +97,74 @@ it.each(["unknown", "missing", "wrong-revision", "rejected"])(
     expect(sent().at(-1)).toMatchObject({ observation: false });
   },
 );
+
+it.each(["success", "failure"])("a late preference %s cannot affect a replacement in the same meeting", async result => {
+  const p = await petSession();
+  const first = p.currentDesktopVisit()!;
+  let finish!: (r: Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  const pending = p.setWindowPreferences({liveWindow:true, actionSpeed:"deliberate"});
+  const old = sent().at(-1);
+  expect(p.claimDesktopHandoff(first)).toBe(true);
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  const fresh = p.currentDesktopVisit()!;
+  finish(result === "success" ? new Response(JSON.stringify(old)) : new Response());
+  await pending.catch(() => {});
+  expect(p.currentDesktopVisit()).toBe(fresh);
+  expect(p.currentWindowPreferences()).toEqual({liveWindow:false,actionSpeed:"balanced"});
+  expect(p.claimDesktopHandoff(first)).toBe(false);
+});
+
+it("does not submit a preference before its underlying visit has been granted", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  let grant!: (r: Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { grant = resolve; }));
+  p.allowObservationForCurrentPet(true);
+  const entry = p.syncDesktopPresence();
+  const original = p.currentDesktopVisit()!;
+  const pref = p.setWindowPreferences({liveWindow:true, actionSpeed:"fast"});
+  expect(sent().at(-1)).not.toHaveProperty("liveWindow");
+  expect(p.claimDesktopHandoff(original)).toBe(true);
+  grant(new Response());
+  await entry;
+  await expect(pref).rejects.toThrow();
+  expect(sent().filter(x => "visitRevision" in x)).toEqual([]);
+  expect(p.currentDesktopVisit()).toBeUndefined();
+});
+
+it.each(["send", "receipt"])("double Escape survives a preference %s between the two presses", async timing => {
+  const listeners = new Map<string,(e:Partial<KeyboardEvent>)=>void>();
+  const bridge = {handBack:vi.fn(async()=>{})};
+  vi.stubGlobal("window", {
+    momoDesktop:bridge,
+    addEventListener:(name:string,fn:(e:Partial<KeyboardEvent>)=>void)=>listeners.set(name,fn),
+    removeEventListener:(name:string)=>listeners.delete(name),
+  });
+  const p = await petSession();
+  const original = p.currentDesktopVisit()!;
+  const {bindDesktopHandoff} = await import("./desktopHandoff");
+  const stop = vi.fn(), cleanup = bindDesktopHandoff(stop);
+  const press = (timeStamp:number) => {
+    for (const type of ["keydown","keyup"])
+      listeners.get(type)?.({type,timeStamp,key:"Escape",isTrusted:true,getModifierState:()=>false});
+  };
+  let finish!: (r:Response)=>void;
+  mock.post.mockImplementationOnce(()=>new Promise<Response>(resolve=>{finish=resolve;}));
+  if (timing === "send") press(10);
+  const change = p.setWindowPreferences({liveWindow:true, actionSpeed:"fast"});
+  const args = sent().at(-1);
+  if (timing === "receipt") press(10);
+  finish(new Response(JSON.stringify(args)));
+  await change;
+  press(999);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(bridge.handBack).toHaveBeenCalledExactlyOnceWith(original);
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  cleanup?.();
+});
 
 it("forgets the live choice on focus, owner change and page exit", async () => {
   const p = await petSession();

@@ -64,7 +64,8 @@ class DesktopFrame(BaseModel):
 
 class DesktopPresence(DesktopFrame):
     mode: Literal['pet', 'chat']
-    revision: int = Field(gt=0, le=2**53-1)
+    revision: int = Field(strict=True, gt=0, le=2**53-1)
+    visitRevision: int | None = Field(default=None, strict=True, gt=0, le=2**53-1)
     observation: StrictBool
     liveWindow: StrictBool = False
     actionSpeed: Literal['deliberate', 'balanced', 'fast'] = 'balanced'
@@ -73,8 +74,11 @@ class DesktopPresence(DesktopFrame):
 @router.post('/desktop/presence')
 def desktop_presence(body: DesktopPresence, request: Request):
     require_desktop(request)
+    # Explicit false/balanced is also a preference request. It must not
+    # accidentally become an ordinary initial grant after a stop.
+    provided = body.model_dump(exclude_unset=True)
     return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation,
-                  body.liveWindow, body.actionSpeed)
+                  provided.get('liveWindow'), provided.get('actionSpeed'), body.visitRevision)
 
 
 class DesktopObservation(DesktopFrame):
