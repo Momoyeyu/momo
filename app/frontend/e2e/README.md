@@ -2,10 +2,12 @@
 
 Playwright 验证 Web 的 React 界面。必须指定隔离实例的 `MOMO_E2E_BASE_URL`；禁止连接玩家正在使用的实例。用例会修改配置与连续记录，不能依靠事后删除几条记录保证安全。
 
-两套立绘随源码保存在 `frontend/public/portraits/`。先按[开发说明](../../README.md)在 `resources/models/` 准备离线语音与检索模型。从仓库的 `app/` 目录准备测试依赖。
+两套立绘随源码保存在 `frontend/public/portraits/`。先按[构建指南](../../../docs/development/migration.md)在 `resources/models/` 准备离线语音与检索模型。以下命令在仓库的 `app/` 目录运行。对话记录和置顶检索用例会启动 Pi，需要先生成 `harness/dist/cli.mjs`。
 
 ```sh
 uv sync --project backend --frozen
+npm --prefix harness ci --ignore-scripts
+npm --prefix harness run build
 npm --prefix plugin-host ci --ignore-scripts
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend exec playwright install chromium
