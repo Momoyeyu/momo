@@ -62,9 +62,12 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    const columns = fit(1) >= 24 ? 1 : fit(2) >= 24 ? 2 : 4;
    rail.dataset.columns = String(columns);
    rail.style.setProperty('--pet-key-height', Math.max(24, Math.min(28, fit(columns))) + 'px');
-   const offset = Math.min(bottom, Math.max(8, innerHeight - rail.offsetHeight - 8));
-   rail.style.bottom = offset + 'px';
-   rail.style.setProperty('--pet-rail-room', (innerHeight - offset - 8) + 'px');
+   // With no native side column, leave the sheet's footprint available
+   // for the controls if the space next to the rail is too narrow or short.
+   const stack = innerWidth - rail.offsetWidth < 248 || room < 182;
+   const offset = Math.min(Math.max(bottom, stack ? 136 : 0), innerHeight - rail.offsetHeight - 8);
+   rail.toggleAttribute('data-stack', stack);
+   rail.style.setProperty('--pet-rail-bottom', Math.max(8, offset) + 'px');
   };
   // Resizing our own rail from a ResizeObserver callback creates a WebKit
   // notification loop. Observe its actual inputs instead.
