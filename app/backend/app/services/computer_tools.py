@@ -57,7 +57,8 @@ def _explain_label_miss(messages, latest_id):
 
 
 def retire_window_reads(messages, latest_id):
-    """A single staged image belongs to only one read, including within a Pi batch."""
+    """Retire prior images and report whether the surviving receipt promises pixels."""
+    expected = False
     reads = {
         call.get("id") for row in messages if row.get("role") == "assistant"
         for call in row.get("tool_calls", [])
@@ -65,7 +66,7 @@ def retire_window_reads(messages, latest_id):
     }
     for row in messages:
         ident = row.get("tool_call_id")
-        if row.get("role") != "tool" or ident not in reads or ident == latest_id:
+        if row.get("role") != "tool" or ident not in reads:
             continue
         try:
             old = json.loads(row["content"])
@@ -73,9 +74,13 @@ def retire_window_reads(messages, latest_id):
             continue
         if not isinstance(old,dict) or old.get("pixelsFollow") is not True:
             continue
+        if ident == latest_id:
+            expected = True
+            continue
         receipt = {key:old[key] for key in ("view","observedAt","version","executed","verified") if key in old}
         row["content"] = json.dumps({**receipt, "superseded":True, "pixelsFollow":False})
     _explain_label_miss(messages, latest_id)
+    return expected
 
 
 def retire_game_observations(messages, *, latest_id=None):

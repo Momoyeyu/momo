@@ -154,6 +154,7 @@ def _run_turn(
             for event in react(
                 messages, ext_tools, state, gen, at, presentation, source=source,
                 observation_only=observation is not None and not game_event, game_event=game_event,
+                initial_frame=bool(observation and not game_event and observation.get("pixelsFollow") is True),
                 validate_event=validate_event, player_text=model_text.strip() if local_chat else "", player_images=bool(image_ids),
                 naming=expects_name and observation is None and onboarding.pending_name(at),
                 reading_forward=forwarded is not None,
@@ -205,7 +206,7 @@ def react(
     gen: int,
     at: str,
     presentation: dict | None = None,
-    *, source="meeting", observation_only=False,game_event=False,validate_event=None,
+    *, source="meeting", observation_only=False, game_event=False, validate_event=None, initial_frame=False,
     player_text="", player_images=False, naming=False, reading_forward=False, stage_proof: stage_activity.Proof | None = None,
 ) -> Iterator[TurnEvent]:
     """Present Pi's event stream and serve scoped model-input and domain callbacks."""
@@ -295,6 +296,7 @@ def react(
     read_game_this_step = False
     latest_window_read = None
     latest_window_source = None
+    projected_window_read = None
     live_tools = tools
     stream_local = False
     filtered = False
@@ -328,7 +330,7 @@ def react(
 
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text, stream_local, round_limit
-        nonlocal read_game_this_step
+        nonlocal read_game_this_step, projected_window_read
         if source == "qq" and qq_final_text == "":
             from .qq_delivery import delivery_outcome
             if delivery_outcome(rid) is not None:
@@ -352,6 +354,7 @@ def react(
             return {"stop":True}
         if game_yielded:
             ack_only = True
+        expects_pixels = first_round and initial_frame
         if not first_round or params["messages"] != messages:
             # Pi replays the initial system rows. Keep the local event after
             # a recapture or retirement, without touching the fresh tool read.
@@ -367,7 +370,13 @@ def react(
                 if row.get("role") == "tool":
                     rows.extend(image_extras.get(row.get("tool_call_id"), ()))
             if latest_window_read is not None:
-                computer_tools.retire_window_reads(rows, latest_window_read)
+                # Image bytes are one-use. A facts lookup or retry can produce
+                # another model request without another observation. Keep the
+                # effect receipt and read-only crop baseline, not input authority.
+                reused = latest_window_read == projected_window_read
+                if reused:
+                    native_control.retire_input()
+                expects_pixels |= computer_tools.retire_window_reads(rows, None if reused else latest_window_read)
             if latest_game_read is not None:
                 # Two reads in one Pi batch arrive here together. The first
                 # was never present in the old projection at dispatch time.
@@ -433,7 +442,12 @@ def react(
         read_game_this_step = False
         round_text = ""
         budget.measured = copy.deepcopy(list(messages))
-        projection = computer_tools.project(messages, cfg, live_tools, materialize=True, require_observation=pending_observation)
+        # A timeout while Pi was waiting can remove the frame before the
+        # budget sees it. Never deliver a promise of pixels without the pixels.
+        projection = computer_tools.project(messages, cfg, live_tools, materialize=True,
+                                            require_observation=pending_observation or expects_pixels)
+        if expects_pixels and latest_window_read is not None:
+            projected_window_read = latest_window_read
         if targets is not None:
             # A budget recovery may have recaptured the event after Pi replay.
             # Only that fresh event can replace the retired tool observation.

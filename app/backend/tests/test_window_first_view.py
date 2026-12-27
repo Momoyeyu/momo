@@ -40,6 +40,10 @@ def test_selection_returns_the_first_view_in_one_tool_round(unbound, monkeypatch
         if 'select' not in results:
             return [_window_call('select', 'computer_request', **selector, permissions=permissions, view=view)]
         evidence = results['select']
+        if 'act' in results and view == 'overview':
+            assert evidence['superseded'] and evidence['pixelsFollow'] is False
+            assert 'coordinateSpace' not in evidence
+            return
         assert evidence['active'] and evidence['view'] == view
         assert evidence['pixelsFollow'] is (view == 'overview')
         if view == 'overview':
