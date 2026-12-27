@@ -67,13 +67,14 @@ class DesktopPresence(DesktopFrame):
     revision: int = Field(gt=0, le=2**53-1)
     observation: StrictBool
     liveWindow: StrictBool = False
+    actionSpeed: Literal['deliberate', 'balanced', 'fast'] = 'balanced'
 
 
 @router.post('/desktop/presence')
 def desktop_presence(body: DesktopPresence, request: Request):
     require_desktop(request)
     return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation,
-                  body.liveWindow)
+                  body.liveWindow, body.actionSpeed)
 
 
 class DesktopObservation(DesktopFrame):

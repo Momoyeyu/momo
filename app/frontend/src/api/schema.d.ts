@@ -276,6 +276,12 @@ export interface components {
         };
         /** DesktopPresence */
         DesktopPresence: {
+            /**
+             * Actionspeed
+             * @default balanced
+             * @enum {string}
+             */
+            actionSpeed: "deliberate" | "balanced" | "fast";
             /** Clientid */
             clientId: string;
             /** Leaseid */

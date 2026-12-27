@@ -27,6 +27,7 @@ class DesktopVisit:
     mode: str
     observation: bool
     live_window: bool = False
+    action_speed: str = 'balanced'
 
 
 class Computer:
@@ -54,7 +55,7 @@ class Computer:
         self.capture_lock = threading.Lock()
         self.visit: DesktopVisit | None = None
 
-    def set_presence(self, client, lease, mode, revision, observation, live_window=False):
+    def set_presence(self, client, lease, mode, revision, observation, live_window=False, action_speed='balanced'):
         revoking = False
         with runtime.condition:
             if lease != runtime.active_meeting_id():
@@ -65,7 +66,9 @@ class Computer:
                 if not old or (old.lease, old.epoch) != (lease, runtime.epoch) or revision > old.revision:
                     observing = mode == 'pet' and observation is True
                     self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, observing,
-                                              observing and live_window is True)
+                                              observing and live_window is True,
+                                              action_speed if observing and action_speed in ('deliberate', 'fast')
+                                              else 'balanced')
                     if mode == 'pet' or (old and old.mode == 'pet'):
                         self.stop('desktop-mode')
                         revoking = True
@@ -75,7 +78,8 @@ class Computer:
         if revoking:
             activity_lifecycle.desktop_visit_changed(accepted)
         return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision,
-                **({'liveWindow': True} if accepted.live_window else {})}
+                **({'liveWindow': True} if accepted.live_window else {}),
+                **({'actionSpeed': accepted.action_speed} if accepted.action_speed != 'balanced' else {})}
 
     def pet_visit(self):
         lease = runtime.active_meeting_id()
@@ -88,7 +92,7 @@ class Computer:
     def revoke_pet_observation(self):
         with self.lock:
             if self.visit and self.visit.observation:
-                self.visit = replace(self.visit, observation=False, live_window=False)
+                self.visit = replace(self.visit, observation=False, live_window=False, action_speed='balanced')
 
     def observe_pet(self, visit, run_id):
         """Capture one frame for this tool call. A visit alone never starts a capture loop."""

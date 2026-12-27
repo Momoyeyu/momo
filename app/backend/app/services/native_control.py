@@ -387,12 +387,14 @@ class NativeControl:
             permissions.before_action(target,version,plugin=plugin)
             # No raw desktop, background visit, game or text-only binding can
             # start a live source. Native support is negotiated independently.
-            live = bool(visit and visit.observation and visit.live_window and not text_only
-                        and visit.mode == 'pet' and not game and visit.epoch == runtime.epoch
-                        and visit.lease == runtime.active_meeting_id())
+            opted_in = (visit and visit.observation and visit.mode == 'pet' and not game
+                        and visit.epoch == runtime.epoch and visit.lease == runtime.active_meeting_id())
+            live = bool(opted_in and visit.live_window and not text_only)
+            speed = visit.action_speed if opted_in and 'interact' in capabilities else 'balanced'
             started=runtime.host.request('native.start',{
                 **scope,
                 **({'liveWindow': True} if live else {}),
+                **({'actionSpeed': speed} if speed != 'balanced' else {}),
                 'windowId':window,'ownerPid':pid,'permissions':capabilities,
                 'bundleId':target['bundleId'],'path':target['path'],
                 'permit':runtime.host.permit('native-start'),

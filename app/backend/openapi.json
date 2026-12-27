@@ -806,6 +806,16 @@
       },
       "DesktopPresence": {
         "properties": {
+          "actionSpeed": {
+            "default": "balanced",
+            "enum": [
+              "deliberate",
+              "balanced",
+              "fast"
+            ],
+            "title": "Actionspeed",
+            "type": "string"
+          },
           "clientId": {
             "title": "Clientid",
             "type": "string"

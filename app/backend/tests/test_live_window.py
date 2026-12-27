@@ -191,3 +191,35 @@ def test_a_new_owner_cannot_continue_the_former_live_stream(live, monkeypatch):
     monkeypatch.setattr(live.core, 'active_meeting_id', lambda: 'someone-else')
     assert live.window.read(view='overview')['ok'] is False
     assert not live.reads()
+
+
+@pytest.mark.parametrize('mode, observation, speed', product(
+    ['pet', 'chat'], [True, False], ['deliberate', 'balanced', 'fast']))
+def test_action_speed_is_per_visit_and_cannot_be_provided_by_a_model(live, mode, observation, speed):
+    receipt = live.camera.set_presence('owner', 'lease', mode, 1, observation, False, speed)
+    if mode == 'pet' and not observation:
+        assert not live.camera.pet_visit().live_window
+        assert live.camera.pet_visit().action_speed == 'balanced'
+        assert 'actionSpeed' not in receipt
+        return
+    expected = speed if mode == 'pet' else 'balanced'
+    assert receipt.get('actionSpeed', 'balanced') == expected
+    assert not live.calls
+    rejected = json.loads(computer_tools.execute('computer_request', {
+        'windowId': 1, 'ownerPid': 12, 'permissions': ['observe', 'interact'], 'actionSpeed': speed,
+    }))
+    assert rejected['code'] == 'INVALID_OBSERVATION' and not live.calls
+    live.start()
+    start = next(p for m,p in live.calls if m == 'native.start')
+    assert start.get('actionSpeed', 'balanced') == expected
+    assert 'liveWindow' not in start
+    live.camera.revoke_pet_observation()
+    if mode == 'pet':
+        assert live.camera.pet_visit().action_speed == 'balanced'
+
+
+@pytest.mark.parametrize('value', ['normal', 1, True, '0', 'fastest', None])
+def test_presence_rejects_unknown_action_speeds(value):
+    with pytest.raises(ValidationError):
+        DesktopPresence(clientId='owner', leaseId='lease', mode='pet', observation=True, revision=4,
+                        actionSpeed=value)
