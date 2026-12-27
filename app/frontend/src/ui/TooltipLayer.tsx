@@ -14,6 +14,7 @@ export default function TooltipLayer() {
   const [expanded, setExpanded] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const bubble = useRef<HTMLDivElement>(null);
+  const active = useRef<HTMLElement | null>(null);
   const pinned = useRef<HTMLElement | null>(null);
   const [, refreshContent] = useReducer((version: number) => version + 1, 0);
   const tip = anchor?.dataset.tip;
@@ -21,6 +22,7 @@ export default function TooltipLayer() {
 
   useLayoutEffect(() => {
     if (!anchor) return;
+    active.current = anchor;
     const hint = anchor.matches(hintSelector);
     if (hint) {
       anchor.setAttribute("aria-expanded", "true");
@@ -41,6 +43,7 @@ export default function TooltipLayer() {
     }
     return () => {
       observer.disconnect();
+      active.current = null;
       if (pinned.current === anchor) pinned.current = null;
       if (hint) {
         anchor.setAttribute("aria-expanded", "false");
@@ -68,7 +71,7 @@ export default function TooltipLayer() {
       setAnchor(next);
     };
     const closeSoon = () => {
-      if (pinned.current) return;
+      if (pinned.current || inBubble(document.activeElement)) return;
       clearTimeout(timer);
       timer = setTimeout(hide, 300);
     };
@@ -89,7 +92,7 @@ export default function TooltipLayer() {
     const focus = (event: FocusEvent) => {
       clearTimeout(timer);
       const el = trigger(event.target);
-      if (inBubble(event.target)) return;
+      if (inBubble(event.target) || (inBubble(event.relatedTarget) && el === active.current)) return;
       hide();
       if (el?.matches(":focus-visible")) {
         // The browser scrolls the tab stop into view before this frame.
@@ -100,10 +103,16 @@ export default function TooltipLayer() {
       }
     };
     const blur = (event: FocusEvent) => {
+      if (inBubble(event.target) && event.relatedTarget === active.current) return;
       if (!inBubble(event.relatedTarget)) hide();
     };
     const outside = (event: PointerEvent) => {
-      if (pinned.current && !inBubble(event.target) && trigger(event.target) !== pinned.current) hide();
+      if (inBubble(event.target)) {
+        // A tap on the text must not blur the anchor or operate a covered slider.
+        if (active.current?.matches(hintSelector)) event.preventDefault();
+        return;
+      }
+      if (pinned.current && trigger(event.target) !== pinned.current) hide();
     };
     const click = (event: MouseEvent) => {
       if (inBubble(event.target)) return;
@@ -116,9 +125,24 @@ export default function TooltipLayer() {
       show(next);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || !bubble.current) return;
-      // Escape on an explanation must not also dismiss its parent dialog.
-      if (bubble.current.id === id) event.preventDefault();
+      const card = bubble.current, source = active.current;
+      if (!card || !source || event.isComposing || event.defaultPrevented) return;
+      // The toolbar's detail button lives in a portal. Give it the tab stop
+      // immediately after the trigger and let the browser find the next control.
+      if (event.key === "Tab" && source.dataset.tipDetail) {
+        if (!event.shiftKey && event.target === source) {
+          event.preventDefault();
+          card.querySelector<HTMLButtonElement>(".tooltip-help")?.focus({preventScroll:true});
+        } else if (inBubble(event.target)) {
+          if (event.shiftKey) event.preventDefault();
+          source.focus({preventScroll:true});
+        }
+        return;
+      }
+      if (event.key !== "Escape") return;
+      // Dismiss the innermost explanation without also closing its dialog.
+      if (card.id === id || inBubble(event.target)) event.preventDefault();
+      if (inBubble(event.target)) source.focus({preventScroll:true});
       hide();
     };
     const scroll = (event: Event) => {

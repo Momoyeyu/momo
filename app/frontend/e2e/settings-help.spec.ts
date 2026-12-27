@@ -8,7 +8,7 @@ const languages = {zh, en, ja};
 type Language = keyof typeof languages;
 
 async function openSettings(page: Page, lang: Language) {
-  const state = {settings:{general:{lang, musicMuted:true, voiceMuted:true, sfxMuted:true, asrCorrection:false}}};
+  const state = {settings:{general:{lang, musicMuted:false, musicVolume:20, voiceMuted:true, sfxMuted:true, asrCorrection:false}}};
   await page.route('**/api/state', route => route.fulfill({json:state, headers:{'x-momo-settings-revision':'0'}}));
   await page.route('**/api/intro', route => route.fulfill({
     json:{phase:'completed',configurationValid:true,languageConfirmed:true},
@@ -72,6 +72,17 @@ for (const lang of ['zh','en','ja'] as const) {
       await checkHint(page,hint,copy.settings.dictationCost);
       expect(await row.boundingBox()).toEqual(before);
       await page.screenshot({path:info.outputPath('privacy-' + lang + '.png')});
+      // Tap the part of the explanation over the live music slider.
+      const track = page.locator('#config-sound .ux-range').last();
+      const slider = (await track.boundingBox())!;
+      const bubble = (await page.getByRole('tooltip').boundingBox())!;
+      const x = (Math.max(slider.x, bubble.x) + Math.min(slider.x + slider.width, bubble.x + bubble.width)) / 2;
+      const y = slider.y + slider.height / 2;
+      expect(y).toBeGreaterThan(bubble.y);
+      expect(y).toBeLessThan(bubble.y + bubble.height);
+      await page.touchscreen.tap(x, y);
+      await expect(track).toHaveValue('20');
+      await checkHint(page,hint,copy.settings.dictationCost);
       await hint.tap();
       await closed(page,hint);
       await hint.tap();

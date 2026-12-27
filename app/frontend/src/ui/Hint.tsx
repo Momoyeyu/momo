@@ -23,9 +23,10 @@ export function useHelpDisclosure() {
     if (!open) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
-      event.preventDefault();
       const content = document.getElementById(id);
-      if (content?.contains(document.activeElement)) {
+      if (!content || content.closest('[hidden],[inert],[aria-hidden="true"]')) return;
+      event.preventDefault();
+      if (content.contains(document.activeElement)) {
         document.querySelector<HTMLElement>(`[aria-controls="${id}"]`)?.focus({preventScroll:true});
       }
       setOpen(false);

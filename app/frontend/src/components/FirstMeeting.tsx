@@ -79,6 +79,7 @@ export default function FirstMeeting({connectionFailed = false}: {connectionFail
       }
       await saveModelConnection(llm, request.signal);
       if (!current()) return;
+      help.setOpen(false);
       setSetup(false); setRetry(n => n + 1);
     } catch { if (current()) setError(t('meeting.connectionError')); }
     finally { if (current()) setBusy(false); if (pending.current === request) pending.current = null; }
