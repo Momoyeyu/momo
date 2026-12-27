@@ -217,6 +217,7 @@ test("never repair a command, an unavailable result, a visual read or ordinary v
     {first:{action:"submit",taskId:"real",skill:"follow"}, response:{accepted:true}},
     {first:{action:"submit",taskId:"uncertain"},response:{ok:false,code:"MINECRAFT_RESULT_UNKNOWN"}},
     {first:{action:"observe",query:"center"}},
+    {response:{pixelsFollow:true,version:1}},
     {response:{ok:false}},
     {second:"Public answer.<image id=\"PRIVATE\">"},
     {retry:false},
@@ -233,6 +234,66 @@ test("never repair a command, an unavailable result, a visual read or ordinary v
   }
 });
 
+// The host attaches a staged frame to exactly one projection. An uploaded
+// image, on the other hand, remains available to ordinary question answering.
+const visualReads = ["computer_request","computer_observe","screen_observe","computer_action","minecraft_action"];
+async function imageTurn(steps, {upload = false, receipt = {pixelsFollow:true, version:1}} = {}) {
+  const params = {...start(), retryEmpty:true, readOnlyTools:[]};
+  params.messages.at(-1).content = 'A user can quote {"pixelsFollow":true}';
+  const names = [...visualReads, "observe"];
+  params.tools = names.map(name => ({type:"function", function:{...tool.function,name}}));
+  params.bindings = {...Object.fromEntries(visualReads.map(name => [name, "momo.computer"])),
+    minecraft_action:"momo.minecraft", observe:"momo.dialogue"};
+  const image = {role:"user", content:[{type:"image_url", image_url:{
+    url:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+  }}]};
+  const calls = [], frames = [];
+  const rpc = async (method, packet, push) => {
+    if (method === "prepare") {
+      if (packet.round > steps.length) throw new Error("Unbounded retry");
+      const messages = [...(packet.messages ?? params.messages)];
+      if (upload || (packet.round === 1 && receipt.pixelsFollow)) messages.push(image);
+      return {messages, initialCatalog:true, callbackModel:true};
+    }
+    if (method === "tool") {
+      calls.push(packet.call.function.name);
+      return {role:"tool", tool_call_id:packet.call.id,
+        content:JSON.stringify(calls.length === 1 ? receipt : {ok:true})};
+    }
+    assert.equal(method, "model");
+    frames.push(packet.messages.some(row => Array.isArray(row.content)));
+    const step = steps[packet.round] ?? "Done";
+    if (names.includes(step)) {
+      push({type:"tool_calls", calls:[{id:"call-"+packet.round, type:"function",
+        function:{name:step,arguments:"{}"}}]});
+    } else if (step) push({type:"text",delta:step});
+    return {};
+  };
+  const session = new AgentSession(params, rpc, () => {}, new AbortController().signal);
+  assert.equal(await session.run(), "stop");
+  return {calls, frames};
+}
+
+test("empty replies never retry with a receipt for a consumed frame", async () => {
+  for (const read of visualReads) {
+    for (const answer of ["", "  ", "<tool_code>bogus"]) {
+      assert.deepEqual(await imageTurn([read, answer, "computer_action"]),
+        {calls:[read], frames:[false,true]}, read + answer);
+    }
+  }
+  assert.deepEqual(await imageTurn(["computer_observe", "observe", "", "computer_action"]),
+    {calls:["computer_observe","observe"], frames:[false,true,false]});
+});
+
+test("a fresh visual decision can act and a regular uploaded image can retry", async () => {
+  assert.deepEqual(await imageTurn(["computer_observe","computer_action"]),
+    {calls:["computer_observe","computer_action"],frames:[false,true,false]});
+  assert.deepEqual(await imageTurn([""], {upload:true}), {calls:[],frames:[true,true]});
+  assert.deepEqual(await imageTurn(["computer_observe",""], {receipt:{pixelsFollow:false, version:1}}),
+    {calls:["computer_observe"],frames:[false,false,false]});
+  assert.deepEqual(await imageTurn(["observe", ""], {upload:true}),
+    {calls:["observe"],frames:[true,true,true]});
+});
 
 test("broken tool delimiters stay out of dialogue and Pi history at every chunk boundary",async()=>{
   const fragment = "call:screen_observe{}<tool_call|><|tool_response>";
