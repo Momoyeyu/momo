@@ -285,3 +285,41 @@ for (const lang of ['en','zh','ja'] as const) {
     await expect(page.locator('.image-retry:visible')).toHaveCount(4);
   });
 }
+
+test('a long line follows the typewriter until scrolled back, then yields to the next reply', async ({page, baseURL}) => {
+  await isolatedStage(page, 'en', baseURL!, {textSpeed:97});
+  await page.route('**/api/meeting/**', r => r.fulfill({json:{
+    leaseId:'reader', epoch:1, expiresIn:3600, activation:'active', focus:false, activity:null,
+  }}));
+  const lines = ['The night ferry took a small paper star. '.repeat(10).trim(), 'Hello again.'];
+  await page.route('**/api/chat', r => r.fulfill({contentType:'text/event-stream',
+    body:'data: ' + JSON.stringify({t:'sentence',no:0,text:lines.shift(),at:'',cues:[]}) + '\n\ndata: {"t":"done"}\n\n'}));
+  await page.setViewportSize({width:640,height:360});
+  await page.goto('/#/title');
+  await page.locator('[data-intro=boot]').click();
+  await waitForChatReady(page);
+  const line=page.locator('.subtitle');
+  const scroll=()=>line.evaluate(el=>el.scrollTop);
+  const atTail=()=>line.evaluate(el=>el.scrollTop>0 && el.scrollHeight-el.clientHeight-el.scrollTop<2);
+  await expect(line).toHaveAttribute('tabindex','0');
+  await expect.poll(scroll).toBe(0);
+  await line.press('End');
+  await expect.poll(atTail).toBe(true);
+  const input = page.locator('.input-row input');
+  await input.fill('Tell me a story.');
+  await input.press('Enter');
+  await expect(line).toContainText('The night ferry');
+  await expect.poll(atTail).toBe(true);
+  await line.evaluate(el=>el.scrollTop=0);
+  const length = (await line.textContent())!.length;
+  await expect.poll(async () => (await line.textContent())!.length).toBeGreaterThan(length+45);
+  await expect.poll(scroll).toBe(0);
+  await line.evaluate(el=>el.scrollTop=el.scrollHeight);
+  await expect(page.locator('.chat-page')).toHaveAttribute('data-channel','idle',{timeout:16_000});
+  expect(await atTail()).toBe(true);
+  await input.fill('One more line.');
+  await input.press('Enter');
+  await expect(line).toHaveText('Hello again.');
+  await expect(line).not.toHaveAttribute('tabindex','0');
+  expect(await scroll()).toBe(0);
+});
