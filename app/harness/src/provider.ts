@@ -3,6 +3,7 @@ import { AssistantMessageEventStream } from "./pi-ai.ts";
 import { emptyUsage } from "./wire.ts";
 import { ToolCallIds } from "./tool-call-ids.ts";
 import { completionsFetch } from "./completions-fetch.ts";
+import { isRealtime, RealtimeTurn } from "./realtime.ts";
 
 export function modelFor(config) {
   return {
@@ -19,7 +20,8 @@ export function modelFor(config) {
   };
 }
 
-export function providerStream(config, messages, tools, signal, completion = undefined, callIds?: ToolCallIds) {
+export function providerStream(config, messages, tools, signal, completion = undefined, callIds?: ToolCallIds,
+                               realtime?: RealtimeTurn) {
   const endpoint = new URL(config.url);
   if (!["https:", "http:"].includes(endpoint.protocol)) throw new Error("Unsupported model URL");
   const isDeepSeek = endpoint.hostname === "api.deepseek.com";
@@ -35,7 +37,9 @@ export function providerStream(config, messages, tools, signal, completion = und
     model,
     { messages: [] },
     {
-      fetch: completionsFetch(Boolean(config.key), signal, completion),
+      fetch: isRealtime(endpoint)
+        ? (realtime ?? new RealtimeTurn()).fetch(config, signal, completion, !realtime)
+        : completionsFetch(Boolean(config.key), signal, completion),
       signal,
       apiKey: config.key || "unused-local-key",
       maxRetries: 0,

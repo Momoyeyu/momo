@@ -21,7 +21,7 @@ from typing import NamedTuple
 import httpx
 from ..core import db, state
 from ..contracts.errors import LlmError
-from .llm import apply_thinking
+from .llm import apply_thinking, realtime_probe, uses_realtime
 from . import phone_events
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -513,17 +513,20 @@ async def probe(cfg):
                {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()}}]}]}
     try:
         apply_thinking(cfg, payload)
-        async with httpx.AsyncClient(timeout=30,trust_env=False,follow_redirects=False) as client:
-            response = await client.post(cfg['url'].rstrip('/')+'/v1/chat/completions',json=payload,
-                       headers={'Authorization':'Bearer '+cfg['key']} if cfg.get('key') else {})
-        if response.status_code != 200: return {'ok':False,'detail':f'HTTP {response.status_code}'}
-        result = response.json()
-        if not isinstance(result, dict) or result.get('error') is not None:
-            return {'ok':False,'detail':'invalid response'}
-        choice = result['choices'][0]
-        if not isinstance(choice, dict) or choice.get('finish_reason', 'stop') != 'stop':
-            return {'ok':False,'detail':'not verified'}
-        content = choice['message']['content']
+        if uses_realtime(cfg['url']):
+            content = (await realtime_probe(cfg, payload, 30))['content']
+        else:
+            async with httpx.AsyncClient(timeout=30,trust_env=False,follow_redirects=False) as client:
+                response = await client.post(cfg['url'].rstrip('/')+'/v1/chat/completions',json=payload,
+                           headers={'Authorization':'Bearer '+cfg['key']} if cfg.get('key') else {})
+            if response.status_code != 200: return {'ok':False,'detail':f'HTTP {response.status_code}'}
+            result = response.json()
+            if not isinstance(result, dict) or result.get('error') is not None:
+                return {'ok':False,'detail':'invalid response'}
+            choice = result['choices'][0]
+            if not isinstance(choice, dict) or choice.get('finish_reason', 'stop') != 'stop':
+                return {'ok':False,'detail':'not verified'}
+            content = choice['message']['content']
         if not isinstance(content,str) or content.strip() != code:
             return {'ok':False,'detail':'not verified'}
         schema()
