@@ -1,9 +1,32 @@
 import type { SettingsPatch } from "../../../contracts/settings";
-import type { GeneralConfig, McpExtension, PersistedState } from "./types";
+import type { GeneralConfig, McpExtension, PersistedState, TtsConfig } from "./types";
 
 /** Most edits share the unchanged sections by reference. A new remote snapshot
  * may have equivalent objects, so reuse the local references when possible. */
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+// The server replaces this whole section. Reapply only the local edits, always
+// taking an endpoint and its credential from the same window.
+function mergeVoiceChanges(base: TtsConfig, local: TtsConfig, remote: TtsConfig, choicePending: boolean) {
+  const merged = { ...remote };
+  function copy<K extends keyof TtsConfig>(...keys: K[]) {
+    for (const key of keys) {
+      if (local[key] === undefined) delete merged[key];
+      else merged[key] = local[key];
+    }
+  }
+  if (choicePending || base.voiceChoice !== local.voiceChoice) copy("voiceChoice");
+  if (base.engine !== local.engine) copy("engine");
+  if (base.url !== local.url || base.key !== local.key) copy("url", "key");
+  if (base.indexUrl !== local.indexUrl || base.indexKey !== local.indexKey) copy("indexUrl", "indexKey");
+  if (base.voice !== local.voice || base.referenceVersion !== local.referenceVersion) {
+    copy("voice", "referenceVersion", "prompt");
+  } else if (base.prompt !== local.prompt && local.voice === remote.voice && local.referenceVersion === remote.referenceVersion) {
+    // A transcript-only edit is valid only for the recording it described.
+    copy("prompt");
+  }
+  return merged;
+}
 
 function mergeExtensionChanges(baseline: McpExtension[], local: McpExtension[], remote: McpExtension[]): McpExtension[] {
   if (same(baseline, local)) return remote;
@@ -64,16 +87,20 @@ export function rebase(
   local: PersistedState,
   remote: PersistedState,
   pending: Partial<GeneralConfig>,
+  choicePending = false,
 ): PersistedState {
   const edits = changesSince(base, local);
   const settings = local.settings;
   const general = { ...remote.settings.general, ...edits.general, ...pending };
+  const tts = edits.tts || choicePending
+    ? mergeVoiceChanges(base.settings.tts, settings.tts, remote.settings.tts, choicePending)
+    : remote.settings.tts;
   const extensions = mergeExtensionChanges(base.settings.extensions, settings.extensions, remote.settings.extensions);
   const avatarId = edits.avatarId ?? remote.avatarId;
   const next = {
     general: same(general, settings.general) ? settings.general : general,
     llm: edits.llm || same(settings.llm, remote.settings.llm) ? settings.llm : remote.settings.llm,
-    tts: edits.tts || same(settings.tts, remote.settings.tts) ? settings.tts : remote.settings.tts,
+    tts: same(settings.tts, tts) ? settings.tts : tts,
     extensions: same(settings.extensions, extensions) ? settings.extensions : extensions,
   };
   const unchanged = next.general === settings.general && next.llm === settings.llm

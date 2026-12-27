@@ -27,6 +27,8 @@ export interface TtsConfig {
   voiceChoice?: string;
   /** Player import, retained while a different voice is selected. */
   voice: string;
+  /** Binds a saved import to its content, including replacements under the same name. */
+  referenceVersion?: string;
   /** 参考音频对应的文本；留空则 ref_free 合成（相似度略降）。 */
   prompt: string;
   // 语言不在这里：TTS 合成语言跟随**对话语言**（settings.general.chatLang），

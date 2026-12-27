@@ -52,6 +52,14 @@ let importingLegacy = false;
 let committed = state;
 let revision: number | null = null;
 let latestEvent = -1;
+// Desktop emits a monotonic cursor. Standalone HTTP uses an opaque digest
+// of the YAML contents, so only equality is meaningful there.
+const orderedRevisions = () => typeof window !== "undefined" && typeof window.momoDesktop?.onSettingsChanged === "function";
+const newerEvent = () => orderedRevisions() && revision !== null && latestEvent > revision;
+function superseded(submitted: number, received: number) {
+  return orderedRevisions() ? revision !== null && received < revision
+    : revision !== submitted && revision !== received;
+}
 let unsubscribe: (() => void) | undefined;
 let refreshing = false;
 let needsRefresh = false;
@@ -60,6 +68,8 @@ const listeners = new Set<() => void>();
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveInFlight: Promise<boolean> = Promise.resolve(true);
+let saveFailed = false;
+let choicePending = false;
 let persistencePaused = 0;
 let saveQueued = false;
 let settingsTurnDone: Promise<void> | null = null;
@@ -78,7 +88,7 @@ function publish(next: PersistedState) {
 }
 
 function project(next: PersistedState) {
-  const merged = rebase(committed, state, next, pending);
+  const merged = rebase(committed, state, next, pending, choicePending);
   committed = next;
   publish(merged);
 }
@@ -108,10 +118,13 @@ function accept(snapshot: StateSnapshot) {
 }
 
 async function refresh(signal?: AbortSignal): Promise<boolean> {
+  const baseline = committed;
   const snapshot = await fetchState(signal ?? AbortSignal.timeout(5000));
   // A guide read or turn reconciliation can finish after a newer edit.
   if (signal?.aborted) return false;
-  if (revision !== null && snapshot?.revision != null && snapshot.revision < revision) return false;
+  if (orderedRevisions()) {
+    if (revision !== null && snapshot?.revision != null && snapshot.revision < revision) return false;
+  } else if (baseline !== committed) return false;
   if (!snapshot || (revision !== null && snapshot.revision === null)) {
     needsRefresh = true;
     return false;
@@ -126,6 +139,7 @@ export { refresh as refreshSettings };
 /** A local acknowledgment only clears the values that were actually submitted. */
 function acknowledge(snapshot: PersistedState) {
   committed = snapshot;
+  if (state.settings.tts.voiceChoice === snapshot.settings.tts.voiceChoice) choicePending = false;
   if (importingLegacy) {
     importingLegacy = false;
     cacheLocale(state.settings.general.lang);
@@ -137,6 +151,12 @@ function acknowledge(snapshot: PersistedState) {
 }
 
 async function saveSnapshot(): Promise<boolean> {
+  const saved = await writeSnapshot();
+  saveFailed = !saved;
+  return saved;
+}
+
+async function writeSnapshot(): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (needsRefresh && !await refresh()) return false;
     const snapshot = state;
@@ -145,8 +165,9 @@ async function saveSnapshot(): Promise<boolean> {
     } else {
       const patch = changesSince(committed, snapshot);
       if (Object.keys(patch).length) {
-        const result = await patchState(revision, patch);
-        if (result === null) {
+        const submitted = revision;
+        const result = await patchState(submitted, patch);
+        if (result === null || (orderedRevisions() && typeof result === "number" && result < submitted)) {
           // An interrupted response may have followed a durable write.
           needsRefresh = true;
           return false;
@@ -154,6 +175,14 @@ async function saveSnapshot(): Promise<boolean> {
         if (result === "conflict") {
           needsRefresh = true;
           continue;
+        }
+        if (superseded(submitted, result)) {
+          // A concurrent read already saw a later commit. Drop only the
+          // edits this response confirms and retain the newer projection.
+          const latest = committed;
+          acknowledge(snapshot);
+          project(latest);
+          return true;
         }
         revision = result;
       }
@@ -171,7 +200,8 @@ async function saveMicOff(saved: boolean): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (needsRefresh && !await refresh()) break;
     if (revision === null || persistencePaused || pending.microphoneEnabled !== false) break;
-    const result = await patchState(revision, { general: { microphoneEnabled: false } });
+    const submitted = revision;
+    const result = await patchState(submitted, { general: { microphoneEnabled: false } });
     if (result === "conflict") {
       needsRefresh = true;
       continue;
@@ -180,7 +210,7 @@ async function saveMicOff(saved: boolean): Promise<boolean> {
       needsRefresh = true;
       break;
     }
-    if (result < revision) continue;
+    if (superseded(submitted, result)) continue;
     revision = result;
     const { settings } = committed;
     committed = {
@@ -203,11 +233,11 @@ function held() {
 /** Collapse duplicate notifications, including the one from our own PATCH.
  * A chat turn consumes its own receipts before the stage observes a new avatar. */
 function refreshEvents() {
-  if (refreshing || held() || revision === null || latestEvent <= revision) return;
+  if (refreshing || held() || !newerEvent()) return;
   refreshing = true;
   saveInFlight = saveInFlight.then(async saved => {
     try {
-      while (!held() && revision !== null && latestEvent > revision) {
+      while (!held() && newerEvent()) {
         const before = revision;
         if (!await refresh() || revision === before) break;
       }
@@ -262,9 +292,45 @@ function writePendingState() {
   saveInFlight = saveInFlight.then(saveSnapshot);
 }
 
+async function flushSettings(scope: "all" | "speech"): Promise<number | null> {
+  // A new explicit attempt may recover a lost receipt. Never blind-retry
+  // inside the failed flush. The next PATCH reads the remote baseline first.
+  if (saveFailed && !held() && saveTimer === undefined) {
+    saveInFlight = saveInFlight.then(saved => saved || saveSnapshot());
+  }
+  let checkedRevision: number | null | undefined;
+  for (;;) {
+    writePendingState();
+    const tail = saveInFlight;
+    const saved = await tail;
+    // A user edit or a settings notification may have arrived during the write.
+    if (tail !== saveInFlight || saveTimer !== undefined) continue;
+    if (!saved || persistencePaused) throw new Error("Could not save configuration");
+    if (needsRefresh || newerEvent()) {
+      // Another notification can overtake the read. Continue only as long
+      // as the observed revision advances, never spin on an unavailable one.
+      if (checkedRevision === revision) throw new Error("Could not save configuration");
+      checkedRevision = revision;
+      // Pi receipts carry no revision. Read it without posting the drafts a
+      // chat turn is keeping private, and serialize the read with other saves.
+      saveInFlight = tail.then(async ok => { await refresh(); return ok; });
+      continue;
+    }
+    const draft = changesSince(committed, state);
+    if (scope === "speech" ? draft.tts || draft.avatarId : saveQueued || Object.keys(draft).length) {
+      throw new Error("Could not save configuration");
+    }
+    return revision;
+  }
+}
+
 export async function flushPendingState(): Promise<void> {
-  writePendingState();
-  if (!await saveInFlight) throw new Error("Could not save configuration");
+  await flushSettings("all");
+}
+
+/** Speech must use the committed voice and portrait. Legacy HTTP has no revision. */
+export function flushSettingsRevision(): Promise<number | null> {
+  return flushSettings("speech");
 }
 
 function resumeQueuedSave() {
@@ -331,7 +397,7 @@ export async function pausePersistence(): Promise<() => void> {
   try {
     if (inBrowser()) {
       saveInFlight = saveInFlight.then(saveSnapshot);
-      await flushPendingState();
+      if (!await saveInFlight) throw new Error("Could not save configuration");
     }
     return resume;
   } catch (error) {
@@ -371,6 +437,8 @@ export function update(patch: Partial<PersistedState>): void {
     throw new Error("Invalid character selection");
   }
   if (patch.settings && !persistencePaused && inBrowser()) {
+    // Retain an explicit switch back to the baseline while a PATCH is in flight.
+    if (patch.settings.tts.voiceChoice !== state.settings.tts.voiceChoice) choicePending = true;
     let changed = false;
     for (const key of Object.keys(DEFAULT_SETTINGS.general) as (keyof GeneralConfig)[]) {
       const value = patch.settings.general[key];
