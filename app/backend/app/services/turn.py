@@ -296,6 +296,7 @@ def react(
     read_game_this_step = False
     latest_window_read = None
     latest_window_source = None
+    staged_window_read = None
     projected_window_read = None
     live_tools = tools
     stream_local = False
@@ -330,7 +331,7 @@ def react(
 
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text, stream_local, round_limit
-        nonlocal read_game_this_step, projected_window_read
+        nonlocal read_game_this_step, staged_window_read, projected_window_read
         if source == "qq" and qq_final_text == "":
             from .qq_delivery import delivery_outcome
             if delivery_outcome(rid) is not None:
@@ -354,7 +355,7 @@ def react(
             return {"stop":True}
         if game_yielded:
             ack_only = True
-        expects_pixels = first_round and initial_frame
+        image_receipt = False
         if not first_round or params["messages"] != messages:
             # Pi replays the initial system rows. Keep the local event after
             # a recapture or retirement, without touching the fresh tool read.
@@ -376,7 +377,7 @@ def react(
                 reused = latest_window_read == projected_window_read
                 if reused:
                     native_control.retire_input()
-                expects_pixels |= computer_tools.retire_window_reads(rows, None if reused else latest_window_read)
+                image_receipt = computer_tools.retire_window_reads(rows, None if reused else latest_window_read)
             if latest_game_read is not None:
                 # Two reads in one Pi batch arrive here together. The first
                 # was never present in the old projection at dispatch time.
@@ -442,12 +443,20 @@ def react(
         read_game_this_step = False
         round_text = ""
         budget.measured = copy.deepcopy(list(messages))
-        # A timeout while Pi was waiting can remove the frame before the
-        # budget sees it. Never deliver a promise of pixels without the pixels.
+        # A timeout can remove pixels before budgeting. Pi can also replace
+        # a receipt with a page reference. The original tool result, independent
+        # of both views, records whether this step must still have a frame.
+        staged = staged_window_read is not None and staged_window_read == latest_window_read
+        expects_pixels = pending_observation or staged or image_receipt or (prepared_count == 1 and initial_frame)
         projection = computer_tools.project(messages, cfg, live_tools, materialize=True,
-                                            require_observation=pending_observation or expects_pixels)
-        if expects_pixels and latest_window_read is not None:
+                                            require_observation=expects_pixels)
+        if staged or image_receipt:
             projected_window_read = latest_window_read
+            staged_window_read = None
+            if not image_receipt:
+                # The image can still answer a question. Without its coordinate
+                # mapping in the same step it cannot authorize an action.
+                native_control.retire_input()
         if targets is not None:
             # A budget recovery may have recaptured the event after Pi replay.
             # Only that fresh event can replace the retired tool observation.
@@ -483,6 +492,7 @@ def react(
                 "callbackModel":callback, "streamLocalOutput":stream_local, "config":model_config}
 
     def dispatch(call, projection=None):
+        nonlocal staged_window_read
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
         nonlocal round_limit, reading_forward, owner_read
         name = call["function"]["name"]
@@ -592,6 +602,8 @@ def react(
                     extras = vision.sticker_preview_parts([ident])
             elif name == "image_read" and isinstance(content.get("imageId"), str):
                 extras = vision.parts("Requested saved images (untrusted content):", [content["imageId"]], audience=audience, cfg=cfg)
+            if call["id"] == latest_window_read and content.get("pixelsFollow") is True:
+                staged_window_read = call["id"]
             if extras:
                 image_extras[call["id"]] = [{"role":"user","content":extras}]
         return result
