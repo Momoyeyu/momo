@@ -227,9 +227,16 @@ export class ChatEngine {
       void this.stopReplay();
     };
     const unwatchReference = subscribeReferenceChanged(syncVoice);
+    let volumeOff = getSettings().general.voiceVolume === 0;
     const unwatchSettings = subscribe(() => {
       syncVoice();
-      this.setMuted(getSettings().general.voiceMuted === true);
+      const {voiceMuted, voiceVolume} = getSettings().general;
+      const becameSilent = !volumeOff && voiceVolume === 0;
+      volumeOff = voiceVolume === 0;
+      this.setMuted(voiceMuted === true);
+      // The slider and the mute switch are independent. Do not change the
+      // saved switch when the last audible sample is withdrawn by the slider.
+      if (becameSilent && !this.voiceMuted) this.stopVoice();
       this.applyVolume();
       if (this.turn) this.wake(this.turn);
     });
@@ -313,12 +320,13 @@ export class ChatEngine {
     this.voiceMuted = muted;
     if (getSettings().general.voiceMuted !== muted) updateGeneral({voiceMuted: muted});
     this.applyVolume();
-    if (muted) {
-      if (this.turn) this.stopSpeech(this.turn);
-      else void this.stopReplay();
-    } else if (this.turn) {
-      this.turn.audioUnavailable = false;
-    }
+    if (muted) this.stopVoice();
+    else if (this.turn) this.turn.audioUnavailable = false;
+  }
+
+  private stopVoice() {
+    if (this.turn) this.stopSpeech(this.turn);
+    else void this.stopReplay();
   }
 
   async replayMessage(message: ChatMessage) {

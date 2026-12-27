@@ -1318,6 +1318,50 @@ describe("voice changes during a reply", () => {
     vi.restoreAllMocks();
   });
 
+  const volume = (voiceVolume: number) => {
+    const settings = getSettings();
+    update({settings:{...settings, general:{...settings.general, voiceVolume}}});
+  };
+
+  it("cancels synthesis at zero volume without changing mute or losing subtitles", async () => {
+    let next!: () => void;
+    const waiting = new Promise<void>(resolve => { next = resolve; });
+    chatMock.mockImplementationOnce(async function* (_text, signal) {
+      yield line(0, "Before.");
+      await Promise.race([waiting, untilAborted(signal)]);
+      yield line(1, "After.");
+      yield {t:"done"};
+    });
+    speech.mockImplementationOnce((_, callbacks) => untilAborted(callbacks.signal));
+    eng.sendText("Test");
+    await vi.advanceTimersByTimeAsync(40);
+    const first = speech.mock.calls[0][1];
+    volume(1);
+    expect(first.signal?.aborted).toBe(false);
+    volume(0);
+    expect(first.signal?.aborted).toBe(true);
+    expect(eng.muted).toBe(false);
+    volume(50);
+    next();
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(eng.history.map(m=>m.text)).toEqual(["Test", "Before.", "After."]);
+    expect(speech.mock.calls.map(([text])=>text)).toEqual(["Before.", "After."]);
+  });
+
+  it("releases a pending replay when volume reaches zero and refuses a silent second request", async () => {
+    const row: ChatMessage = {id:"row",role:"assistant",text:"Replay.",at:"t",runId:"run",eventId:"line"};
+    let resolve!: (grant: Awaited<ReturnType<typeof acquireReplay>>) => void;
+    vi.mocked(acquireReplay).mockReturnValueOnce(new Promise(done=>{resolve=done;}));
+    const replay = eng.replayMessage(row);
+    volume(0);
+    resolve({runId:"run",token:"permit",generation:7,text:row.text});
+    await replay;
+    await eng.replayMessage(row);
+    expect(acquireReplay).toHaveBeenCalledOnce();
+    expect(speech).not.toHaveBeenCalled();
+    expect(acknowledgePresentation).toHaveBeenCalledWith("run", "permit", 7, "stopped", "", owner);
+  });
+
   it.each([
     {field:"preset", change:() => select({voiceChoice:"second"})},
     {field:"engine", change:() => select({engine:"index-tts"})},

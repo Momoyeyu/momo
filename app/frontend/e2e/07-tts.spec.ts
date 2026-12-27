@@ -70,6 +70,13 @@ test("TTS 请求的 lang = 对话语言（日语/英语/auto 三种）", async (
     expect(bodies.at(-1)?.lang, `chatLang=${chatLang} 时 TTS lang 应为 ${want}`).toBe(want);
     expect(bodies.at(-1)?.input).toBeTruthy();
   }
+  const quiet = await readState(request);
+  Object.assign((quiet.settings as {general: object}).general, {voiceMuted:false, voiceVolume:0});
+  await writeState(request,quiet);
+  await page.reload();
+  const replay = page.locator(".bl-replay").first();
+  await expect(replay).toBeDisabled();
+  await expect(replay).toHaveAttribute("aria-description", "请先取消语音静音并调高音量。");
 });
 
 test("标题页设置保持语音休眠，主动试听才请求合成", async ({page,request}) => {

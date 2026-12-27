@@ -160,7 +160,9 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     const missingPreset = sec === "tts" && !customReference && !voiceSource(settings.tts);
     const warning = missingPreset ? t("settings.voiceReselect")
       : urlInvalid ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl")
-      : missingModel ? t("settings.testNeedModel") : undefined;
+      : missingModel ? t("settings.testNeedModel")
+      : sec === "tts" && (settings.general.voiceMuted || settings.general.voiceVolume === 0)
+        ? t("settings.voiceSampleMuted") : undefined;
     return (
       <FieldRow
         label={sec === "llm" ? t("settings.apiUrl") : t("settings.svcUrl")}

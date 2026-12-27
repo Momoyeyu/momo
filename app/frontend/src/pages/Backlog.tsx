@@ -54,7 +54,7 @@ export default function Backlog({embedded = false, active = true}: {embedded?: b
   const t = useT();
   // 回放期间若有新消息落账/状态变化，刷新列表；store 订阅用于语言/角色名热更。
   const version = useSyncExternalStore(subscribeTranscript, transcriptVersion);
-  useSyncExternalStore(subscribe, getState);
+  const {settings} = useSyncExternalStore(subscribe, getState);
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (active && !embedded && consumeKeyboardFocus("backlog")) listRef.current?.focus({preventScroll:true});
@@ -77,7 +77,7 @@ export default function Backlog({embedded = false, active = true}: {embedded?: b
   const name = speakerName();
   const idle = engine.status === "idle";
   // 回放可见反馈：TTS 未配置 / 语音静音时置灰 + tooltip 说明（点了也没声）。
-  const voiceReady = ttsConfigured(getState().settings.tts);
+  const voiceReady = ttsConfigured(settings.tts);
   const muted = engine.muted;
 
   // Fetch at settlement, never on each revealed character. Aborted pages cannot
@@ -189,6 +189,7 @@ export default function Backlog({embedded = false, active = true}: {embedded?: b
             const groupChat=m.peerId?.startsWith('group:');
             const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
             const replayHint = !voiceReady ? t("backlog.replayNeedTts")
+              : settings.general.voiceVolume === 0 ? t("settings.voiceSampleMuted")
               : muted ? t("backlog.replayMuted")
               : !meetingIdentity() ? t("backlog.replayNeedBoot")
               : !m.runId || !m.eventId ? t("backlog.replayNeedRecord") : undefined;
