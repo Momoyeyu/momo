@@ -4,6 +4,7 @@ type Space = {top: number; bottom: number};
 
 const margin = 8;
 const bridgeWidth = 14; // controls.css includes the gap between a toolbar key and its help.
+const minDetailWidth = 120;
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
 
 function exclude(spaces: Space[], target: Space) {
@@ -52,7 +53,11 @@ export function positionTooltip(el: HTMLElement, anchor: HTMLElement, interactiv
   const viewport = {left:0, top:0, right:innerWidth, bottom:innerHeight, width:innerWidth};
   const bounds = panel ? {...viewport, left:panel.left, right:panel.right, width:panel.width} : stage ?? viewport;
   const a = anchor.getBoundingClientRect();
-  const room = rail && pet && interactive ? Math.max(120, a.left - bounds.left - 20) : 262;
+  // A multi-column toolbar has keys to the left of the trigger. Anchor at
+  // the edge of the whole grid and keep the hit bridge off the first key.
+  const keys = pet && rail ? anchor.closest(".tb-side")?.getBoundingClientRect() : undefined;
+  const sideRoom = (keys?.left ?? a.left) - bounds.left - margin - bridgeWidth;
+  const room = keys && interactive && sideRoom >= minDetailWidth ? sideRoom : 262;
   el.style.maxWidth = `${Math.min(262, room, bounds.width - (panel ? 0 : margin * 2))}px`;
   el.style.maxHeight = "";
   el.style.overflowY = "";
@@ -70,14 +75,14 @@ export function positionTooltip(el: HTMLElement, anchor: HTMLElement, interactiv
   const top = preferBelow
     ? (below + height <= bounds.bottom - margin ? below : above)
     : (above >= bounds.top + margin ? above : below);
-  const left = rail ? a.left - width - 12 : anchor.classList.contains("tip-l") ? a.left
+  const left = keys ? keys.left - width - bridgeWidth : rail ? a.left - width - 12 : anchor.classList.contains("tip-l") ? a.left
     : anchor.classList.contains("tip-r") ? a.right - width : a.left + (a.width - width) / 2;
   const x = panel ? panel.left + (panel.width - width) / 2
     : clamp(left, bounds.left + margin, bounds.right - width - margin);
   let y = clamp(rail ? a.top + (a.height - height) / 2 : top, bounds.top + margin, bounds.bottom - height - margin);
   if (pet) {
     const stop = document.querySelector(".desktop-pet-controls .pet-interrupt")?.getBoundingClientRect();
-    const fit = placePetHelp({x, y, card, bounds, stop, row:field ? row : undefined, interactive});
+    const fit = placePetHelp({x, y, card, bounds, stop, row:field ? row : keys, interactive});
     y = fit.top;
     if (fit.height < height) {
       el.style.maxHeight = `${fit.height}px`;

@@ -200,9 +200,10 @@ export default function TooltipLayer() {
     if (!anchor.closest(".desktop-pet")) return;
     // A pet rail can reflow after the drawer, the grant or the available
     // tools change, even if the viewport itself hasn't resized.
+    // Observe the layout inputs. The callback changes the card's width,
+    // so observing the card itself can start a resize loop in WebKit.
     const size = new ResizeObserver(position);
     size.observe(anchor);
-    size.observe(el);
     for (const node of document.querySelectorAll(".desktop-pet-controls, .pet-interrupt, [data-pet-interactive][role=dialog]")) {
       size.observe(node);
     }
