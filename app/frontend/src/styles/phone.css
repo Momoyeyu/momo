@@ -264,9 +264,8 @@
  .phone-clock .momo-choice-list > li {padding:6px 5px}
  .phone-clock .momo-choice-list > li > span {min-width:0}
  .phone-clock .momo-combobox-trigger span {text-wrap:balance}
-
 }
-@container (max-height:375px) {
+@container (max-height:405px) {
  .phone-dial {--dial-size:clamp(64px, 100cqh - 269px, 100px)}
  .phone-dial .momo-clock-face time {font-size:min(11cqi, var(--dial-size) * .19)}
  .phone-dial .momo-clock-face {margin-bottom:6px;padding-bottom:0;border:none}

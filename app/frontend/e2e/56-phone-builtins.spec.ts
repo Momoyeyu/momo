@@ -161,3 +161,30 @@ test('keyboard navigation keeps focus through long notes, app changes and reopen
  await expect(clock).toBeVisible();
  await pressTo('Enter',button('时钟'));
 });
+
+test.describe('short clocks',()=>{
+ test.use({timezoneId:'America/Argentina/Buenos_Aires'});
+ for (const lang of ['zh','en','ja']) test(`a long selected time zone stays readable in ${lang}`, async ({page,request})=>{
+  const state=await readState(request);
+  Object.assign((state.settings as {general:Record<string,unknown>}).general,{
+   lang, phonePresentation:'closed', phoneTimeZone:'', voiceMuted:true, microphoneEnabled:false,
+  });
+  await page.route('**/api/state', r => r.fulfill({json:state}));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.clock.setFixedTime(new Date('2026-12-23T10:12:00Z'));
+  await bootChat(page);
+  await page.locator('.phone-toggle').click();
+  await page.locator('[data-app=clock]').click();
+  const trigger=page.locator('#phone-time-zone');
+  for (const height of [283,328,376,405,406]) {
+   await page.setViewportSize({width:Math.ceil(height*16/9),height});
+   await trigger.press('ArrowDown');
+   const selected=page.locator('.phone-clock [role=option][aria-selected=true]');
+   await expect(selected).toContainText('Buenos Aires');
+   await expect(selected).toBeInViewport({ratio:0.99});
+   await expect(trigger).toBeInViewport({ratio:0.99});
+   await page.keyboard.press('Escape');
+   await expect(trigger).toBeFocused();
+  }
+ });
+});
