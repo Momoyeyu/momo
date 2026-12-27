@@ -215,11 +215,12 @@ def test_both_providers_receive_the_selected_source_and_verbatim_prompt(library,
 
     original = httpx.AsyncClient
     monkeypatch.setattr(tts.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
-    response = TestClient(app).post("/api/tts/speech", json={"input": "momo你好", "lang": "zh"})
+    response = TestClient(app).post("/api/tts/speech", json={"input": "momo——等等！", "lang": "zh"})
     assert response.status_code == 200 and response.content == b"ab" * 160
     raw = base64.b64encode((root / "alpha.wav").read_bytes()).decode()
     sent = requests[0][1]
     if legacy:
+        assert sent.get("input", sent.get("text")) == "momo，等等！"
         if engine == "index-tts":
             assert sent["reference_audio"] == raw and "prompt_text" not in sent
         else:
@@ -229,6 +230,7 @@ def test_both_providers_receive_the_selected_source_and_verbatim_prompt(library,
         assert sent["audio_base64"] == raw and sent["language"] == "ja"
         assert sent.get("transcript") == (data["voices"][0]["transcript"] if engine == "gpt-sovits" else None)
         assert requests[1][1]["language"] == "zh"
+        assert requests[1][1]["text"] == "momo，等等！"
     assert CUSTOM not in str(requests)
 
 
@@ -302,3 +304,14 @@ def test_desktop_read_chunks_pcm_without_authenticating_a_speech_service(library
         assert b"".join(body for _, body in frames) == b"mn" * 480000
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("selection", ["custom", "follow", "alpha", "missing"])
+def test_silent_caption_never_selects_or_registers_a_reference(library, selection, monkeypatch):
+    tts.save_ref("my.wav", wav(b"cd"))
+    configure(voiceChoice=selection, prompt=CUSTOM)
+    monkeypatch.setattr(tts, "reference", lambda cfg: pytest.fail("silent caption read a reference"))
+    monkeypatch.setattr(tts, "discover", lambda *args: pytest.fail("silent caption contacted provider"))
+    response = TestClient(app).post("/api/tts/speech", json={"input": "……✨", "lang": "zh"})
+    assert response.status_code == 204 and response.content == b""
+    assert "x-sample-rate" not in response.headers
