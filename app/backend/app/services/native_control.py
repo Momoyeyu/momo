@@ -32,6 +32,10 @@ def observation_command(args, *, game=None):
         keys.add('version')
         if type(args.get('version')) is not int or args['version'] < 1:
             raise ValueError('Observation mapping unavailable')
+    if 'waitMs' in args:
+        if game or view != 'changes' or type(args['waitMs']) is not int or not 50 <= args['waitMs'] <= 1000:
+            raise ValueError('Invalid observation request')
+        keys.add('waitMs')
     if view == 'region':
         for key in ('x', 'y', 'width', 'height'):
             keys.add(key)
@@ -148,6 +152,7 @@ class NativeControl:
         self.can_guide=False
         self.can_pointer=False
         self.live_window=False
+        self.change_wait=False
         self.live_read=None
         self.text_only=False
         self.purpose=None
@@ -460,6 +465,8 @@ class NativeControl:
                                 and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
+            self.change_wait = (self.live_window and type(started.get('changeWaitProtocol')) is int
+                                and started['changeWaitProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
             self.epoch=runtime.epoch
@@ -668,8 +675,12 @@ class NativeControl:
             elif view=='region':
                 command={'action':'observe','view':view,'base':version,'region':self._region(command,version)}
             elif view=='changes':
+                if 'waitMs' in command and (not self.change_wait or not for_projection):
+                    raise ValueError('Invalid observation request')
                 if self.window_views and self._fresh(previous,version) and previous['view'] not in ('region','locate'):
                     command={**command,'base':version}
+                elif 'waitMs' in command:
+                    raise ValueError('Observation mapping unavailable')
                 else:
                     command={'action':'observe','view':'overview'}
             elif view=='status' and not self.window_views:
@@ -832,6 +843,7 @@ class NativeControl:
             self.session_id=None
             self.observation=self.projection=self.baseline=None
             self.live_window=False
+            self.change_wait=False
             self.can_pointer=False
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False

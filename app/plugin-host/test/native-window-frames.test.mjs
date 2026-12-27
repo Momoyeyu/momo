@@ -124,6 +124,27 @@ final class FakeFeed: WindowFeed {
             ["liveUntil":1.5], ["liveUntil":NSNull()], ["liveUntil":Int64.max],
         ] { precondition(grant("window", 1, extra) == nil) }
         let lease = grant("window", 1200)!
+        let base = ["previous": ["w": 640]]
+        for duration in [49, 50, 750, 1000, 1001] {
+            var settings: [String: Any] = base
+            settings["waitMs"] = duration
+            let window = grant("changes", 1900, settings)
+            precondition((window != nil) == (50...1000).contains(duration))
+            precondition(grant("window", 1900, settings) == nil)
+            if let window {
+                var wait = ChangeWait(started: origin.uptimeNanoseconds, lease: window)
+                precondition(wait.delay(at: origin.uptimeNanoseconds) == UInt64(duration) * 1_000_000)
+                precondition(!wait.retry(unchanged: false, now: origin.uptimeNanoseconds))
+                for _ in 0..<8 { precondition(wait.retry(unchanged: true, now: origin.uptimeNanoseconds)) }
+                precondition(!wait.retry(unchanged: true, now: origin.uptimeNanoseconds))
+            }
+        }
+        precondition(grant("changes", 2000, ["waitMs": 500]) == nil)
+        let short = grant("changes", 210, ["waitMs": 900, "previous": ["w": 640]])!
+        let budget = ChangeWait(started: origin.uptimeNanoseconds, lease: short)
+        precondition(budget.delay(at: origin.uptimeNanoseconds) == 60_000_000)
+        precondition(budget.remaining(at: origin.uptimeNanoseconds + 60_000_000) == 0)
+        precondition(budget.remaining(at: origin.uptimeNanoseconds - 1) == 0)
         precondition(lease.isActive(at: origin + .milliseconds(1199), now: now + 1199))
         precondition(!lease.isActive(at: origin + .milliseconds(1200), now: now))
         precondition(!lease.isActive(at: origin - .milliseconds(1), now: now))

@@ -112,3 +112,31 @@ test('ending a read in flight drops the late reply and never publishes an input 
   assert.equal(host.version,before);
   assert.equal(host.observed,0);
 });
+
+test('one explicitly negotiated change wait uses the current baseline and cannot be a new grant', async t => {
+  const {host, inputs, binding, read}=await select(t,{protocol:{changeWaitProtocol:1}});
+  assert.equal(binding.changeWaitProtocol,1);
+  const frame=await read();
+  const watch=(view,waitMs,base=frame.version,owner=id)=>
+    host.observe(permit(),binding.bindingId,{view,waitMs,base},owner);
+  for(const view of ['window','overview','region','status','control','locate'])
+    await assert.rejects(watch(view,500),/ACTION_DENIED/);
+  for(const ms of [0,-1,49,1001,125.1,true,null,'500',Number.NaN])
+    await assert.rejects(watch('changes',ms),/ACTION_DENIED/);
+  await assert.rejects(watch('changes',500,frame.version,''),/ACTION_DENIED/);
+  assert.equal(inputs.length,1);
+  await watch('changes',500);
+  assert.equal(inputs[1].liveWindow,true);
+  assert.equal(inputs[1].waitMs,500);
+  assert.equal(inputs[0].previous,undefined);
+  assert.deepEqual(inputs[1].previous,{w:1200,h:800,tiles:['SYNTHETIC']});
+  await assert.rejects(watch('changes',500,frame.version),/STALE_OBSERVATION/);
+  assert.equal(inputs.length,2);
+});
+
+test('a live helper without change waits never receives timing fields',async t=>{
+  const {host,binding,read}=await select(t);
+  const frame=await read();
+  await assert.rejects(host.observe(permit(),binding.bindingId,
+    {view:'changes',base:frame.version,waitMs:500},id),/ACTION_DENIED/);
+});

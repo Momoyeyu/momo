@@ -468,6 +468,10 @@ def declarations(source='meeting'):
                 hint+=(' For known text use locate + query (exact visible line, no secrets). labelRect marks text only. '
                        'Check the requested state separately. Without a unique match, explain the result or ask for clarification before acting.')
             props['version']={'type':'integer','minimum':1}
+            if native_control.change_wait:
+                props['waitMs']={'type':'integer','minimum':50,'maximum':1000}
+                hint+=(' For a pending update, use changes + version + waitMs to wait briefly for new pixels '
+                       'instead of polling. A timeout is not success. Never repeat an input to elicit a change.')
             props.update({k:{'type':'integer','minimum':0 if k in ('x','y') else 1,'maximum':1536} for k in ('x','y','width','height')})
             hint+=(' Status may include focused control state. After acting use changes + prior observation version '
                    'for a changed area (changedRect marks tiles in image pixels), unchanged receipt or fresh overview. '

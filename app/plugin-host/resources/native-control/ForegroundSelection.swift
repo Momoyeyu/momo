@@ -53,7 +53,7 @@ struct ForegroundQuery {
         return Set(input.keys).isSubset(of: [
             "action", "foreground", "view", "windowId", "ownerPid", "bundleId", "path",
             "sequence", "readFocus", "output", "maxEdge", "query", "region", "previous",
-            "expectedBounds", "expectedGeometry", "liveWindow", "liveUntil",
+            "expectedBounds", "expectedGeometry", "liveWindow", "liveUntil", "waitMs",
         ])
     }
 
@@ -67,7 +67,8 @@ struct ForegroundQuery {
     }
 
     static func result(screen: Bool, accessibility: Bool, target: [String: Any]? = nil) -> [String: Any] {
-        let read: Set<String> = ["readSessionProtocol", "observationProtocol", "locateProtocol", "liveWindowProtocol"]
+        let read: Set<String> = ["readSessionProtocol", "observationProtocol", "locateProtocol",
+                                 "liveWindowProtocol", "changeWaitProtocol"]
         var result: [String: Any] = windowProtocols().filter { read.contains($0.key) }
         result["foregroundProtocol"] = 1
         result["screenPermission"] = screen

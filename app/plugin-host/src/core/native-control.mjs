@@ -37,7 +37,7 @@ async function foregroundTarget(control, {foreground,blocked,purpose,windowId,ow
   const {name,path,bundleId,bounds}=target;
   const only={windowId:target.windowId,ownerPid:target.ownerPid,name,path,bundleId,bounds};
   const features={foregroundProtocol:1,observationProtocol:1,screenPermission:true,inputPermission:true};
-  for(const key of ['readSessionProtocol','locateProtocol','liveWindowProtocol'])
+  for(const key of ['readSessionProtocol','locateProtocol','liveWindowProtocol','changeWaitProtocol'])
     if(result[key]===1)features[key]=1;
   return {...features,targets:[only]};
 }
@@ -192,7 +192,8 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guideAckProtocol,pointerProtocol,actionSpeedProtocol,gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
+         guideAckProtocol,pointerProtocol,actionSpeedProtocol,gameInputProtocol,readSessionProtocol,
+         liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -208,6 +209,7 @@ export class NativeControl {
   this.foregroundOnly=params.foreground===true;
   this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
   this.liveWindow=this.reuseReads&&params.liveWindow===true&&liveWindowProtocol===1;
+  this.changeWait=this.liveWindow&&changeWaitProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
   this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
@@ -220,12 +222,16 @@ export class NativeControl {
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
           ...(this.foregroundOnly&&{foregroundProtocol:1}),
           ...(this.liveWindow&&{liveWindowProtocol:1}),
+          ...(this.changeWait&&{changeWaitProtocol:1}),
           ...(this.canPointer&&{pointerProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
   const view=options.view??'window';
+  const wait=options.waitMs;
+  if(wait!==undefined&&(!this.changeWait||view!=='changes'||!Number.isInteger(wait)||wait<50||wait>1000))
+   throw Error('ACTION_DENIED');
   if(!views.has(view))throw new Error('ACTION_DENIED');
   if(options.waitForGame!==undefined) {
    if (options.waitForGame!==true || view!=='overview' || this.binding?.purpose!=='minecraft'
@@ -242,7 +248,8 @@ export class NativeControl {
   // can name the ephemeral read session on a pre-authorized window.
   const live=this.liveWindow&&typeof liveReadId==='string'&&/^[0-9a-f]{32}$/.test(liveReadId)
    &&['window','overview','changes','region'].includes(view);
-  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge},permit,bindingId,
+  if(wait!==undefined&&!live)throw Error('ACTION_DENIED');
+  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge,waitMs:wait},permit,bindingId,
                   live?liveReadId:undefined);
  }
  async finishReads(bindingId,liveReadId) {
@@ -387,6 +394,10 @@ export class NativeControl {
       if(!game&&view==='changes'&&this.inputSpent&&this.expectChange&&this.guardInput)input.waitForChange=true;
      }
     }
+    if(command.waitMs!==undefined) {
+     if(!following||!input.previous)throw Error('STALE_OBSERVATION');
+     input.waitMs=command.waitMs;
+    }
     if(view==='region') {
      if(!input.previous||base!==this.version||base!==this.imageVersion)throw new Error('STALE_OBSERVATION');
      input.region=region;
@@ -503,6 +514,7 @@ export class NativeControl {
   this.observed=0;
   this.reuseReads=false;
   this.liveWindow=false;
+  this.changeWait=false;
   this.foregroundOnly=false;
   this.liveReadId=undefined;
   this.earlyGuide=false;
