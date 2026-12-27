@@ -1,6 +1,6 @@
 import {useEffect,useSyncExternalStore} from 'react';
 import './runtime';
-import {meetingIdentity, subscribeMeeting} from './meetingClient';
+import {subscribeMeeting} from './meetingClient';
 import {takeBackDesktop} from './desktopHandoff';
 import type {DesktopHandoff} from '../../../contracts/runtime';
 import {allowObservationForCurrentPet, nativeWindowModeChanged, preparePetTransition, releaseDesktopPresence, syncDesktopPresence} from './desktopPresence';
@@ -93,19 +93,18 @@ export function useDesktopWindowBridge(){
 export async function setDesktopMode(mode:'chat'|'pet', allowObservation=false){
  const bridge=window.momoDesktop;if(!bridge?.setWindowMode)throw new Error('Desktop window unavailable');
  const request=++modeRequest;
- const requestedLease = allowObservation ? meetingIdentity()?.leaseId : undefined;
  switching=request;
  try {
   // Deny pet camera and app control before the native window can change.
   // Only a confirmed return can restore the normal chat's broader permissions.
-  await preparePetTransition();
+  const stillAllowed = await preparePetTransition(mode==='pet' && allowObservation);
   if(request!==modeRequest)return;
   const own=revision;
   const result=await bridge.setWindowMode(mode);
   if(request!==modeRequest)return;
   if(own===revision)publish(result);
   switching=0;
-  allowObservationForCurrentPet(state.mode==='pet' && mode==='pet' && !!requestedLease && requestedLease===meetingIdentity()?.leaseId);
+  allowObservationForCurrentPet(state.mode==='pet' && stillAllowed());
   await nativeWindowModeChanged(state.mode);
  } catch(error) {
   if(request!==modeRequest)return;
