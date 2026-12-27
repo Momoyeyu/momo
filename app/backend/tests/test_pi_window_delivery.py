@@ -41,7 +41,7 @@ def pi_window(local, monkeypatch):
     calls.clear()
     runtime.schema()
     original = runtime.host.request
-    lab = SimpleNamespace(actions=[], requests=[], summaries=[], errors=[], decide=None,
+    lab = SimpleNamespace(actions=[], requests=[], summaries=[], errors=[], decide=None, decide_visual=None,
                           control=control, stopped=lambda: calls.count("native.stop"))
 
     def host(method, params=None):
@@ -71,7 +71,13 @@ def pi_window(local, monkeypatch):
         results = [row for row in rows if row["role"] == "tool"]
         previous = json.loads(results[-1]["content"]) if results else {}
         lab.requests.append((tools, previous))
-        decision = lab.decide(len(results), previous)
+        if lab.decide_visual is None:
+            decision = lab.decide(len(results), previous)
+        else:
+            # The pixel policy sees exactly what crossed Pi's provider boundary.
+            images = [part["image_url"]["url"] for row in rows if isinstance(row.get("content"), list)
+                      for part in row["content"] if part.get("type") == "image_url"]
+            decision = lab.decide_visual(previous, images)
         if isinstance(decision, str):
             return {"content": decision}
         name, args = decision

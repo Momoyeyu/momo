@@ -81,6 +81,21 @@ done
 
 口型检查单独在配置了真实引擎的隔离浏览器实例中启用 `MOMO_REAL_TTS_E2E=1`，运行 `frontend/e2e/14-control-semantics.spec.ts`。默认浏览器套件使用合成数据。实测内容与判断方法见[语音验收指南](https://github.com/Momoyeyu/momo-tts/blob/main/docs/testing.md)。
 
+## 实时模型连接
+
+只有模型地址路径以 `/v1/realtime` 结尾时，Pi 才在同一地址上使用 WebSocket。远程连接需要 HTTPS，本机回环测试也可用 HTTP。密钥只进认证头。服务端跳转、带凭证或查询串的 URL、模型探测失败均不触发其他地址或协议重试。既有模型保持原来的连接方式。
+
+前台工具循环可以复用同一条连接。每次发出 [`response.create`](https://developers.openai.com/api/reference/resources/realtime/client-events) 都用 `conversation=none`，重新投递 Pi 当步批准的消息和工具。后台压缩、单独补全及探测各用自己的短连接。参数增量不会触发操作。只有同一次请求的 `response.done` 成功，工具名和完整参数都符合约定，Pi 才会继续做本地授权及执行检查。取消时中止请求并结束对应连接。
+
+这个适配器使用文本输出和按需的 JPEG、PNG。麦克风仍走本地识别，朗读走玩家设置的服务。窗口画面可在本机短时连续采集，送到这个接口的仍是工具请求选中的帧。外部服务的费用、可用模型和数据留存政策由玩家选择的服务决定。
+
+从 `app` 目录复验。测试使用回环服务和合成图片，不需要真实密钥。
+
+```sh
+(cd harness && npm run build && node --test test/realtime.test.mjs)
+(cd backend && .venv/bin/python -m pytest -q tests/test_realtime_provider.py tests/test_provider_probe.py tests/test_vision.py)
+```
+
 ## 桌面资料目录
 
 `MOMO_DESKTOP_DATA_DIR` 指定独立的桌面资料根。默认采用平台配置目录下的 `momo`，开发版使用 `momo-development`。业务资料始终放在 `data/`。macOS 14 及以上按资料路径绑定 WebKit 存储，Windows 和 Linux 将 WebView 数据放在同级 `WebView/`。旧 Chromium 附件请用旧版完整 ZIP 转移。安装资源从应用包解析。

@@ -32,7 +32,7 @@ PERMISSIONS = [['observe'], ['interact', 'observe']]
 VIEWS = ['status', 'overview']
 
 
-@pytest.mark.parametrize('selector, permissions, view', product(SELECTORS, PERMISSIONS, VIEWS))
+@pytest.mark.parametrize('selector, permissions, view', list(product(SELECTORS, PERMISSIONS, VIEWS)))
 def test_selection_returns_the_first_view_in_one_tool_round(unbound, monkeypatch, selector, permissions, view):
     catalogs = []
 

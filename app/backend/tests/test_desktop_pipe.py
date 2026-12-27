@@ -1,8 +1,11 @@
 """Wire tests use actual streaming callbacks without a listener or the player's profile."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import io
+import queue
 import struct
+import threading
 
 import pytest
 
@@ -21,6 +24,57 @@ class RecordingPipe:
 
     def send(self, frame, data=b""):
         self.packets.append((frame, bytes(data)))
+
+
+def test_private_stop_does_not_wait_for_a_blocked_exchange_or_block_the_pipe_reader(monkeypatch):
+    from app.adapters import desktop
+    from app.services.computer import computer
+
+    class Stub(RecordingPipe):
+        def __init__(self):
+            super().__init__()
+            self.frames = queue.Queue()
+
+        def read(self):
+            frame = self.frames.get(timeout=5)
+            if frame is None:
+                raise EOFError
+            return frame, b"", 0
+
+    @asynccontextmanager
+    async def isolated(_):
+        yield
+
+    wire = Stub()
+    calls = []
+    monkeypatch.setenv("MOMO_DESKTOP_NONCE", "fixture")
+    monkeypatch.setattr(desktop, "running", isolated)
+    for link in (desktop.worker_link, desktop.runtime_link):
+        monkeypatch.setattr(link, "install", lambda *a, **kw: None)
+        monkeypatch.setattr(link, "shutdown", lambda: None)
+
+    def release(lease, revision):
+        calls.append((lease, revision))
+        # The native stop may await its own private reply.
+        wire.frames.put({"type": "result", "id": 2})
+
+    monkeypatch.setattr(computer, "hand_back", release)
+    monkeypatch.setattr(desktop.runtime_link, "receive", lambda _: wire.frames.put({"type": "stop"}))
+
+    async def blocked(_, receive, send):
+        await receive()
+        wire.frames.put({"type": "desktop.handoff", "leaseId": "visit", "revision": 8})
+        assert (await receive())["type"] == "http.disconnect"
+        calls.append("closed")
+
+    wire.frames.put({"type": "request", "id": 1, "path": "/api/fixture"})
+    disconnected = threading.Event()
+    try:
+        asyncio.run(asyncio.wait_for(desktop.serve(blocked, wire, disconnected=disconnected.set), 4))
+    finally:
+        wire.frames.put(None)
+        assert disconnected.wait(2)
+    assert calls == [("visit", 8), "closed"]
 
 
 def test_frame_decoder_preserves_binary_and_unicode_across_partial_reads():

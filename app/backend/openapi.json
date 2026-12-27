@@ -806,6 +806,16 @@
       },
       "DesktopPresence": {
         "properties": {
+          "actionSpeed": {
+            "default": "balanced",
+            "enum": [
+              "deliberate",
+              "balanced",
+              "fast"
+            ],
+            "title": "Actionspeed",
+            "type": "string"
+          },
           "clientId": {
             "title": "Clientid",
             "type": "string"
@@ -813,6 +823,11 @@
           "leaseId": {
             "title": "Leaseid",
             "type": "string"
+          },
+          "liveWindow": {
+            "default": false,
+            "title": "Livewindow",
+            "type": "boolean"
           },
           "mode": {
             "enum": [
@@ -831,6 +846,19 @@
             "maximum": 9007199254740991.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "visitRevision": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 9007199254740991.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visitrevision"
           }
         },
         "required": [

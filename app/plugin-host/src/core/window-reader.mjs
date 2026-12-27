@@ -3,8 +3,7 @@ import {spawn} from 'node:child_process';
 const maxBytes = 1024 * 1024;
 const failure = 'NATIVE_HELPER_FAILED';
 
-/** One ordered request per read. No background capture and no input path.
- * A failed stream is retired. Only a new request may open another one. */
+/** Serial window reads and read-only lease checks. Never dispatch input. */
 export class WindowReader {
   #child;
   #pending;
@@ -13,9 +12,10 @@ export class WindowReader {
   #closed = false;
   #exit;
 
-  constructor(binary, {idleMs = 10_000, timeoutMs = 12_000} = {}) {
+  constructor(binary, {idleMs = 10_000, timeoutMs = 12_000, onLoss} = {}) {
     this.idleMs = idleMs;
     this.timeoutMs = timeoutMs;
+    this.onLoss = onLoss;
     const child = this.#child = spawn(binary, ['--window-reads'], {
       stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
@@ -34,6 +34,14 @@ export class WindowReader {
   async read(input) {
     if (input.action !== 'observe' || input.purpose !== undefined || input.inputLease !== undefined)
       throw Error('ACTION_DENIED');
+    return this.#send(input);
+  }
+
+  async confirmLive() {
+    return this.#send({action:'confirm_live'});
+  }
+
+  #send(input) {
     if (this.#closed || this.#pending) throw Error('NATIVE_UNAVAILABLE');
     const sequence = this.#sequence + 1;
     const wire = JSON.stringify({...input, sequence}) + '\n';
@@ -65,16 +73,17 @@ export class WindowReader {
         Array.isArray(frame) || 'data' in frame || 'error' in frame) return this.#retire(failure);
     this.#pending = undefined;
     clearTimeout(pending.timer);
-    this.#idle = setTimeout(() => this.#retire(failure), this.idleMs);
+    this.#idle = setTimeout(() => this.#retire(failure, true), this.idleMs);
     this.#idle.unref();
     pending.resolve(frame);
   }
 
-  #retire(reason) {
+  #retire(reason, planned = false) {
     if (this.#closed) return;
     this.#closed = true;
     clearTimeout(this.#idle);
-    if (this.#pending) {
+    const waiting = !!this.#pending;
+    if (waiting) {
       clearTimeout(this.#pending.timer);
       this.#pending.reject(Error(reason));
       this.#pending = undefined;
@@ -82,10 +91,13 @@ export class WindowReader {
     this.#child.stdin.destroy();
     if (this.#child.exitCode === null && this.#child.signalCode === null)
       this.#child.kill('SIGKILL');
+    // A structured refusal reaches a pending caller. A broken pipe, a stop
+    // between reads, or a coalesced frame and stop must also retire the grant.
+    if (!planned && (!waiting || reason === failure)) this.onLoss?.();
   }
 
   async close() {
-    this.#retire('REVOKED');
+    this.#retire('REVOKED', true);
     let timer;
     try {
       await Promise.race([this.#exit, new Promise((_, reject) => {

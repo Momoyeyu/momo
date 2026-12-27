@@ -9,7 +9,9 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
@@ -22,6 +24,28 @@ from .context_policy import Budget
 
 
 TIMEOUT = 60.0
+
+
+def uses_realtime(url: str) -> bool:
+    """Only an explicit Realtime path selects the socket transport."""
+    return urlsplit(url).path.rstrip('/').endswith('/v1/realtime')
+
+
+async def realtime_probe(cfg, payload, timeout):
+    """Probe the same private Pi endpoint used in chat, without enabling tools."""
+    config = {key: cfg.get(key, '') for key in ('url', 'key', 'model')}
+    config['maxTokens'] = payload['max_tokens']
+    stop = threading.Event()
+    try:
+        result = await asyncio.to_thread(pi_transport.complete, config, payload, timeout, cancelled=stop.is_set)
+    finally:
+        # An interrupted probe must release its Pi request even if the provider
+        # is between frames. Cancelling the awaiting coroutine alone cannot do it.
+        stop.set()
+    message = result.get('message')
+    if not isinstance(message, dict) or message.get('tool_calls') or not isinstance(message.get('content'), str):
+        raise LlmError('bad llm response')
+    return message
 
 
 def apply_thinking(llm_cfg: dict[str, Any], payload: dict[str, Any], *, skip_reasoning: bool = False) -> None:

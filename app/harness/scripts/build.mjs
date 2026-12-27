@@ -27,5 +27,6 @@ for (const [from, to] of [
   ["vendor/pi/packages/schema/THIRD_PARTY_NOTICES/typebox-LICENSE", "typebox"],
   ["node_modules/openai/LICENSE", "openai"],
   ["node_modules/partial-json/LICENSE", "partial-json"],
+  ["node_modules/ws/LICENSE", "ws"],
 ])
   await cp(path.join(root, from), path.join(root, "dist/licenses", to));

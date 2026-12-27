@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DesktopWindowBridge, DesktopWindowState } from "./desktopWindow";
 import type {
+  DesktopHandoff,
   MinecraftDecisionWake,
   Notification,
   ReplyFrame,
@@ -74,6 +75,7 @@ function install() {
   const phone = new Set<(event: PhoneChange) => void>();
   const settings = new Set<(event: SettingsChanged) => void>();
   const minecraft = new Set<(event: MinecraftDecisionWake) => void>();
+  const handoffs = new Set<(event: DesktopHandoff) => void>();
   let phoneCursor: PhoneChange | undefined;
   let settingsCursor: SettingsChanged | undefined;
   let pending: Promise<RuntimeInfo> | undefined;
@@ -111,6 +113,8 @@ function install() {
         for (const fn of settings) fn(frame.payload);
       } else if (frame.topic === "minecraft.decision") {
         for (const fn of minecraft) fn(frame.payload);
+      } else if (frame.topic === "desktop.handoff") {
+        for (const fn of handoffs) fn(frame.payload);
       }
     };
     pending = invoke<RuntimeInfo & { document: string }>("connect", {
@@ -152,6 +156,8 @@ function install() {
     onPhoneChanged: (fn) => subscribe(phone, fn, phoneCursor),
     onSettingsChanged: (fn) => subscribe(settings, fn, settingsCursor),
     onMinecraftDecision: (fn) => subscribe(minecraft, fn),
+    onDesktopHandoff: (fn) => subscribe(handoffs, fn),
+    handBack: (visit) => control("handBack", { visit }),
     // WKWebView decodes nested SVG images after their parent. Use the page
     // already composited in that WebView. Other shells use the DOM renderer.
     snapshotStage: window.navigator?.platform.startsWith("Mac")

@@ -63,6 +63,15 @@ export const zh = {
     "pending": "待验证",
     "grantedOff": "未授权"
   },
+  windowSession: {
+    off: "本次未开启窗口协作",
+    system: "实时跟随需要 macOS 14.2 或更高版本。",
+    vision: "请在「模型」里测试并开启识图，再重新进入桌宠。",
+    title: "窗口协作", live: "实时跟随", speed: "操作速度",
+    liveHint: "只在本次协作中短时连续查看已授权的前台窗口，按需把画面发给识图模型。返回对话后关闭。",
+    deliberate: "从容", balanced: "均衡", fast: "快速",
+  },
+  desktopHandoff: {stop: "停止协助", hint: "结束本次屏幕查看、操作和收音。在 momo 内连按两次 Esc 也可以停止。"},
   petObservation: {"title": "允许 momo 查看屏幕？", "description": "桌宠模式下，momo 可按需截图发给当前模型。返回对话窗口后，本次许可结束。", "allow": "本次允许", "companion": "仅陪伴", "error": "暂时无法查看屏幕。"},
   desktop: {"startObservation": "开始观察", "stopObservation": "停止观察", "observe": "观察桌面", "observing": "观察已开启", "otherActivities": "浏览器与游戏", "halfBody": "半身", "controls": "桌宠工具栏", "expandDialog": "展开对话框", "collapseDialog": "收起对话框", "enter": "进入桌面", "return": "返回对话", "enterHint": "让 momo 待在桌面。允许看屏幕后，点击和输入仍需单独授权。", "drag": "拖动 momo 就能挪位置。", "clickThrough": "鼠标穿透", "clickThroughHint": "点击会穿过 momo 和空白处。工具栏和展开的对话框仍能使用。", "error": "切换失败。如处于全屏，请退出全屏后重试。", "operate": "操作应用", "operateHint": "桌面授权生效后，momo 可按任务查看和操作应用。", "observeHint": "momo 可以直接查看你当前看到的屏幕。点击暂停或恢复；这不授予点击和输入权限。", "observationPaused": "观察已禁止", "observationUnavailable": "观察暂不可用", "screenPermissionHint": "需要 macOS 录屏许可。系统设置会在首次需要时打开；完成后点击重试。", "observationLoading": "正在读取状态", "pauseObservationHint": "点击禁止 momo 看屏幕；这不会改变应用操作的授权。", "resumeObservationHint": "点击允许 momo 看屏幕；点击、输入仍需要单独的应用授权。", "retryObservationHint": "目前无法读取画面。点击重试；这不会申请应用操作授权。"},
   activities: {
@@ -542,6 +551,7 @@ export const zh = {
     voiceTitleOff: "打开语音",
     voiceNeedCfg: "先在「模型」中设置语音合成。",
     stop: "打断",
+    restoreDraft: "取回未发草稿（{count}）",
     errDefault: "发生错误",
     errAccess: "请检查服务密钥和访问权限",
     errBusy: "服务繁忙，请稍后再试",

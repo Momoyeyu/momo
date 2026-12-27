@@ -114,7 +114,8 @@ export class PluginHost {
       case 'native.permissions': return this.nativeControl.permissionStatus(params.kind);
       case 'native.targets': return this.nativeControl.targets(params);
       case 'native.start': this.checkPermit(params.permit); return this.nativeControl.start(params);
-      case 'native.observe': return this.nativeControl.observe(params.permit, params.bindingId, params.command);
+      case 'native.observe': return this.nativeControl.observe(params.permit, params.bindingId, params.command, params.liveReadId);
+      case 'native.finishReads': return this.nativeControl.finishReads(params.bindingId, params.liveReadId);
       case 'native.action': return this.nativeControl.action(params.command, params.permit, params.version, params.bindingId);
       case 'native.stop': return this.nativeControl.stop();
       case 'browser.status': return { active: false, retired: true };

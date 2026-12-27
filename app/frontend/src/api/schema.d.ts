@@ -276,10 +276,21 @@ export interface components {
         };
         /** DesktopPresence */
         DesktopPresence: {
+            /**
+             * Actionspeed
+             * @default balanced
+             * @enum {string}
+             */
+            actionSpeed: "deliberate" | "balanced" | "fast";
             /** Clientid */
             clientId: string;
             /** Leaseid */
             leaseId: string;
+            /**
+             * Livewindow
+             * @default false
+             */
+            liveWindow: boolean;
             /**
              * Mode
              * @enum {string}
@@ -289,6 +300,8 @@ export interface components {
             observation: boolean;
             /** Revision */
             revision: number;
+            /** Visitrevision */
+            visitRevision?: number | null;
         };
         /** FaceIn */
         FaceIn: {

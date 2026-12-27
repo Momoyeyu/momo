@@ -128,6 +128,14 @@ import Foundation
 import Darwin
 func fail(_ reason:String)->Never {exit(90)}
 `+query+common+String.raw`
+let protocols = windowProtocols()
+for name in ["readSession", "observation", "locate", "control", "input", "pointer",
+             "point", "guide", "guideAck", "actionSpeed", "textSelection"] {
+    precondition(protocols[name+"Protocol"] == 1)
+}
+if #available(macOS 14.2, *) { precondition(protocols["liveWindowProtocol"] == 1) }
+else { precondition(protocols["liveWindowProtocol"] == nil) }
+precondition(protocols["gameInputProtocol"] == nil)
 precondition(guideBounds(CGRect(x:-400,y:300,width:90,height:24),primaryHeight:900)
              == CGRect(x:-409,y:567,width:108,height:42))
 precondition(guideBounds(CGRect(x:40,y:-200,width:60,height:20),primaryHeight:900)

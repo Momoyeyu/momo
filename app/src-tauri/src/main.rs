@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup;
+#[cfg(all(target_os = "macos", not(feature = "native-e2e")))]
+mod escape;
 mod guide;
 mod locale;
 #[cfg(target_os = "macos")]
@@ -133,6 +135,8 @@ fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime, tray: l
             let mut status = runtime.status();
             let started = runtime.ready().await.is_ok();
             if started {
+                #[cfg(all(target_os = "macos", not(feature = "native-e2e")))]
+                escape::watch(runtime.clone());
                 let mut lang = runtime.language();
                 loop {
                     let labels = app

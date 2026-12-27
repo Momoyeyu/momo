@@ -17,6 +17,7 @@ let protectedInputs = [
 struct WindowRequest {
     let input: [String: Any]
     let action: String
+    let foreground: Bool
     let gamePurpose: Bool
     let id: Int
     let pid: Int
@@ -30,6 +31,8 @@ struct WindowRequest {
         self.input = input
         guard let action = input["action"] as? String else { fail("INVALID_INPUT") }
         self.action = action
+        foreground = input["foreground"] != nil
+        if foreground && !ForegroundQuery.isRead(input) { fail("ACTION_DENIED") }
         gamePurpose = input["purpose"] as? String == "minecraft"
         self.id = input["windowId"] as? Int ?? 0
         self.pid = input["ownerPid"] as? Int ?? 0
@@ -137,7 +140,7 @@ struct WindowRequest {
         }
         let bundle = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier?.lowercased() ?? ""
         let name = (w[kCGWindowOwnerName as String] as? String ?? "").lowercased()
-        if (action != "observe" || searching)
+        if (action != "observe" || searching || foreground)
             && (permissionSurfaces.contains(bundle) || protectedInputs.contains(where: { name.contains($0) }))
         {
             fail("TARGET_DENIED")
@@ -194,36 +197,25 @@ struct WindowRequest {
         return WindowControls(window: focused, pid: pid_t(pid), bounds: initial, query: query)
     }
 
-    // A background or covered window can still be read on demand under its
-    // usual policy, but must not reuse a source from the previous foreground.
     @MainActor
-    private func sourceKey(_ bounds: CGRect, geometry: String, bundle: String) -> WindowSourceKey? {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid),
-            !permissionSurfaces.contains(bundle.lowercased()),
-            let window = selectedWindow(id, pid), rect(window) == bounds,
-            (window[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
-            let name = window[kCGWindowOwnerName as String] as? String,
-            !protectedInputs.contains(where: { name.lowercased().contains($0) }),
-            let above = CGWindowListCopyWindowInfo(
-                [.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(id)) as? [[String: Any]],
-            !above.contains(where: {
-                ($0[kCGWindowLayer as String] as? Int) == 0 &&
-                    (($0[kCGWindowOwnerPID as String] as? Int) == pid || rect($0).intersects(bounds))
-            })
-        else { return nil }
-        return WindowSourceKey(window: id, pid: pid, bundle: bundle, geometry: geometry)
-    }
-
-    @MainActor
-    func observe(_ initial: CGRect, sources: WindowSourceCache<WindowCapture>? = nil) async throws -> [String: Any] {
+    func observe(_ initial: CGRect, session: WindowReadSession<WindowChangeFeed>? = nil) async throws -> [String: Any] {
         guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
         guard action == "observe" else { fail("ACTION_DENIED") }
         let view = input["view"] as? String ?? "window"
-        if readingControl || view == "status" { sources?.invalidate() }
+        let lease = WindowLease(input)
+        if input["liveWindow"] != nil || input["liveUntil"] != nil || input["waitMs"] != nil {
+            guard #available(macOS 14.2, *), session != nil, lease != nil else { fail("ACTION_DENIED") }
+        } else {
+            session?.stop()
+        }
+        if readingControl || view == "status" { session?.sources.invalidate() }
+        let focus = foreground ? ForegroundWitness.current(
+            pid: pid, bundle: input["bundleId"] as? String, path: input["path"] as? String) : nil
         let geometry = geometryKey(initial)
         let start = DispatchTime.now().uptimeNanoseconds
         let activity = gamePurpose ? gameActivity(initial, pid_t(pid)) : nil
         let beforeInput = input["guardInput"] as? Bool == true ? desktopProof(initial) : nil
+        let readBoundary = mach_absolute_time()
         let initialGameTitle = gamePurpose ? selectedWindow(id, pid)?[kCGWindowName as String] as? String : nil
         var hud = false
         var result: [String: Any] = [
@@ -231,6 +223,7 @@ struct WindowRequest {
             "geometry": geometry,
         ]
         func finishObservation() -> [String: Any] {
+            focus?.verify(id: id, bounds: initial)
             guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
             guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
             if let before = activity {
@@ -250,7 +243,21 @@ struct WindowRequest {
                     before.active && after.active && centered && idle && hud)
             }
             if let beforeInput {
-                result["inputProof"] = beforeInput.evidence(until: InputSample.current())
+                // Only a requested status can lend a text selection. The
+                // range, length and control identity stay in this process.
+                var editorStamp: String?
+                if view == "status", !gamePurpose, !foreground, input["readSelection"] as? Bool == true,
+                   result["windowFocused"] as? Bool == true, let focus = beforeInput.focus,
+                   let row = selectedWindow(id,pid), let window = focusedWindow(row,initial).0,
+                   let editor = FocusedEditor(pid:pid_t(pid),window:window,focus:focus),
+                   let state = editor.read() {
+                    guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), target(true) == initial,
+                          geometryKey(initial) == geometry else { fail("FOCUS_CHANGED") }
+                    editorStamp = state.stamp(focus)
+                }
+                var proof = beforeInput.evidence(until: InputSample.current())
+                if proof["ready"] as? Bool == true, let editorStamp { proof["editor"] = editorStamp }
+                result["inputProof"] = proof
             }
             return result
         }
@@ -267,6 +274,7 @@ struct WindowRequest {
             return finishObservation()
         }
         if view == "status" {
+            focus?.verify(id: id, bounds: initial)
             let front = NSRunningApplication(processIdentifier: pid_t(pid))?.isActive == true
             result["view"] = view
             result["appFrontmost"] = front
@@ -288,20 +296,58 @@ struct WindowRequest {
         // Capture only this window. Never fall back to the display.
         guard let path = input["output"] as? String else { fail("OUTPUT_REQUIRED") }
         if #available(macOS 14.2, *), !gamePurpose, let bundle = input["bundleId"] as? String {
-            let key = sources == nil ? nil : sourceKey(initial, geometry: geometry, bundle: bundle)
-            let source = try await (sources ?? WindowSourceCache()).source(for: key, at: start) {
+            let subject = WindowSourceKey(window: id, pid: pid, bundle: bundle, geometry: geometry)
+            let front = ForegroundWindow(key: subject, bounds: initial, path: input["path"] as? String)
+            let key = session != nil && front.visible() ? subject : nil
+            if lease != nil && key == nil { fail("TARGET_NOT_FOREGROUND") }
+            let source = try await (session?.sources ?? WindowSourceCache()).source(for: key, at: start) {
                 try await WindowCapture.open(id: id, pid: pid_t(pid), bundle: bundle, bounds: initial)
             }
-            var wait = ChangeWait(started: DispatchTime.now().uptimeNanoseconds)
+            var live: WindowChangeFeed?
+            var changes: WindowChangeFeed?
+            var sample: WindowSample?
+            defer {
+                changes?.stop()
+                live?.frames.pause()
+            }
+            let began = DispatchTime.now()
+            var wait = ChangeWait(started: began.uptimeNanoseconds, lease: lease)
+            func checkForeground() {
+                guard lease?.isActive() != false, live?.frames.active != false, changes?.frames.active != false
+                else { fail("REVOKED") }
+                guard front.visible() else { fail("TARGET_NOT_FOREGROUND") }
+                if input["guardInput"] as? Bool == true {
+                    guard let beforeInput, AXIsProcessTrusted(), beforeInput.activity.permits(InputSample.current())
+                    else { fail("USER_TAKEOVER") }
+                }
+            }
+            if let lease, let session, let key {
+                focus?.verify(id: id, bounds: initial)
+                if input["guardInput"] as? Bool == true && beforeInput == nil { fail("ACTION_DENIED") }
+                live = try session.follow(key, lease: lease, approved: { [activity = beforeInput?.activity, foreground] in
+                    CGPreflightScreenCaptureAccess() && (!foreground || AXIsProcessTrusted()) && front.visible() &&
+                        (activity.map { AXIsProcessTrusted() && $0.permits(InputSample.current()) } ?? true)
+                }) {
+                    WindowChangeFeed.start(source, until: lease.deadline, live: true)
+                }
+                // A delayed idle/old frame never satisfies a new action.
+                // A quiet window still gets a new, independent one-shot.
+                sample = try await live?.frames.next(after: readBoundary, timeout: 16_000_000)
+            }
             while true {
                 guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
                 guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
-                let image = try await source.image()
+                if lease != nil || changes != nil { checkForeground() }
+                focus?.verify(id: id, bounds: initial)
+                let boundary = mach_absolute_time()
+                let image = try await source.image(sample)
+                sample = nil
                 let (metadata, frame) = windowEvidence(
                     image, view: view, geometry: geometry, previous: previous,
                     region: input["region"] as? [String: Int], windowLimit: input["maxEdge"] as? Int ?? 1536,
                     query: query, guardPointer: beforeInput != nil)
-                if view == "changes", input["waitForChange"] as? Bool == true,
+                if lease != nil || changes != nil { checkForeground() }
+                if view == "changes", input["waitForChange"] as? Bool == true || lease?.waitMs != nil,
                     wait.retry(
                         unchanged: metadata["changed"] as? Bool == false, now: DispatchTime.now().uptimeNanoseconds
                     )
@@ -309,7 +355,18 @@ struct WindowRequest {
                     if let beforeInput, !beforeInput.activity.permits(InputSample.current()) {
                         fail("USER_TAKEOVER")
                     }
-                    try await Task.sleep(nanoseconds: 40_000_000)
+                    if lease == nil, key != nil, beforeInput != nil, wait.attempts == 1 {
+                        guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
+                        guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
+                        checkForeground()
+                        changes = WindowChangeFeed.start(source, until: began + .milliseconds(280))
+                    }
+                    let delay = wait.delay(at: DispatchTime.now().uptimeNanoseconds)
+                    if let feed = live ?? changes {
+                        sample = try await feed.frames.next(after: boundary, timeout: delay)
+                    } else {
+                        try await Task.sleep(nanoseconds: delay)
+                    }
                     continue
                 }
                 if let frame {
@@ -318,9 +375,11 @@ struct WindowRequest {
                     try bytes.write(to: URL(fileURLWithPath: path), options: .atomic)
                 }
                 result.merge(metadata) { _, new in new }
+                if lease != nil || changes != nil { checkForeground() }
                 return finishObservation()
             }
         }
+        focus?.verify(id: id, bounds: initial)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = windowCaptureArguments(id, path)
@@ -352,6 +411,31 @@ struct WindowRequest {
     }
 }
 
+// Keep only structural identity for the brief guard between reads. Never
+// capture a request (including output paths, old hashes or query strings)
+// in the background task. The pet floats above normal layer-zero windows.
+struct ForegroundWindow {
+    let key: WindowSourceKey
+    let bounds: CGRect
+    let path: String?
+
+    @MainActor
+    func visible() -> Bool {
+        guard let path, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(key.pid),
+            let app = NSRunningApplication(processIdentifier: pid_t(key.pid)),
+            app.bundleIdentifier == key.bundle, app.bundleURL?.resolvingSymlinksInPath().path == path,
+            !permissionSurfaces.contains(key.bundle.lowercased()),
+            let window = selectedWindow(key.window, key.pid), rect(window) == bounds,
+            liveGeometry(bounds) == key.geometry, (window[kCGWindowAlpha as String] as? CGFloat ?? 0) > 0,
+            let name = window[kCGWindowOwnerName as String] as? String,
+            !protectedInputs.contains(where: { name.lowercased().contains($0) }),
+            let above = CGWindowListCopyWindowInfo(
+                [.optionOnScreenAboveWindow, .excludeDesktopElements], CGWindowID(key.window)) as? [[String: Any]]
+        else { return false }
+        return key.uncovered(bounds, above: above)
+    }
+}
+
 // One request at a time. The host closes the pipe on revocation or idle.
 // Reading on a background queue leaves AppKit free to receive focus updates.
 private func readFrame() async -> Data? {
@@ -359,7 +443,9 @@ private func readFrame() async -> Data? {
         DispatchQueue.global(qos: .userInitiated).async {
             var data = Data()
             var buffer = [UInt8](repeating: 0, count: 8192)
-            while gamePipeReady(STDIN_FILENO, 15_000) == 1 {
+            // The host closes an idle reader after 10 s (15 s with live
+            // input proofs). Only time out an orphaned pipe after that.
+            while gamePipeReady(STDIN_FILENO, 20_000) == 1 {
                 let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
                 guard count > 0, data.count + count <= 1_048_576 else { break }
                 data.append(contentsOf: buffer.prefix(count))
@@ -381,6 +467,7 @@ private struct ReadScope: Equatable {
     let bundle: String
     let path: String
     let interaction: Bool
+    let foreground: Bool
 
     init(_ request: WindowRequest) {
         let input = request.input
@@ -389,6 +476,7 @@ private struct ReadScope: Equatable {
             let path = input["path"] as? String, path.hasPrefix("/")
         else { fail("ACTION_DENIED") }
         interaction = input["guardInput"] as? Bool == true
+        foreground = request.foreground
         if !interaction && (request.readingControl || input["readFocus"] as? Bool == true) {
             fail("ACTION_DENIED")
         }
@@ -402,24 +490,41 @@ private struct ReadScope: Equatable {
 @MainActor
 func serveWindowReads() async -> Never {
     var scope: ReadScope?
-    let sources = WindowSourceCache<WindowCapture>()
+    // A system stop can also arrive while an independent input helper is
+    // preparing a gesture. Closing this channel withdraws its input lease.
+    let session = WindowReadSession<WindowChangeFeed> { fail("REVOKED") }
+    var lastWasLive = false
     var sequence = 0
     while let data = await readFrame() {
         sequence += 1
         guard let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             input["sequence"] as? Int == sequence
         else { fail("INVALID_INPUT") }
-        let request = WindowRequest(input)
-        let current = ReadScope(request)
-        guard scope == nil || scope == current else { fail("ACTION_DENIED") }
-        scope = current
         do {
-            let frame = try await request.observe(request.target(false), sources: sources)
+            let frame: [String: Any]
+            if input["action"] as? String == "confirm_live" {
+                guard lastWasLive, scope != nil, Set(input.keys) == ["sequence", "action"]
+                else { fail("ACTION_DENIED") }
+                try session.confirm()
+                frame = ["current": true]
+            } else {
+                let request = WindowRequest(input)
+                let current = ReadScope(request)
+                guard scope == nil || scope == current else { fail("ACTION_DENIED") }
+                scope = current
+                frame = try await request.observe(request.target(false), session: session)
+                lastWasLive = input["liveWindow"] as? Bool == true
+            }
             let payload = try JSONSerialization.data(withJSONObject: ["sequence": sequence, "frame": frame])
             try FileHandle.standardOutput.write(contentsOf: payload + Data([10]))
+        } catch let error as WindowReadError {
+            fail(error.rawValue)
+        } catch is CancellationError {
+            fail("REVOKED")
         } catch {
             fail("CAPTURE_FAILED")
         }
     }
+    session.stop()
     exit(0)
 }

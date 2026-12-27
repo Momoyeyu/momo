@@ -1,17 +1,68 @@
 import {randomUUID} from 'node:crypto';
 import {WindowReader} from './window-reader.mjs';
-import {controlEvidence, controlReceipt, desktopCommand} from './window-controls.mjs';
+import {WindowSelection} from './window-selection.mjs';
+import {controlEvidence, controlReceipt, desktopCommand, isPointerGesture} from './window-controls.mjs';
 import {gameScope,gameIdentity,validateGamePulse,canSteer} from './game-window.mjs';
 import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export const CAPTURE_TIMEOUT_MS = 12_000;
+const guideDrawn = '{"guideDrawn":1}\n';
+const actionSpeeds = ['deliberate','balanced','fast'];
 const rectKeys = ['x','y','width','height'];
 const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.width>0&&rect.height>0;
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
+const validWindowId = value => Number.isSafeInteger(value) && value > 0 && value <= 0xffffffff;
+const validBundle = value => typeof value === 'string' && /^[a-z\d][a-z\d._-]{0,199}$/i.test(value);
+
+/** Use a separate helper action so older helpers cannot silently return all window titles. */
+async function foregroundTarget(control, {foreground,blocked,purpose,windowId,ownerPid}) {
+  const pinned=windowId!==undefined||ownerPid!==undefined;
+  if(foreground!==true||purpose!==undefined||!Array.isArray(blocked)||blocked.length>256||
+     !blocked.every(validBundle)||pinned&&(!validWindowId(windowId)||!validWindowId(ownerPid)))
+    throw Error('INVALID_SCOPE');
+  const excluded=blocked.map(name=>name.toLowerCase());
+  const result=await control.invoke({action:'foreground',foreground:true,blocked:excluded,
+                                     ...(pinned&&{windowId,ownerPid})});
+  if(result?.foregroundProtocol!==1||result.observationProtocol!==1)throw Error('NATIVE_UNAVAILABLE');
+  if(result.screenPermission!==true)throw Error('SCREEN_PERMISSION_REQUIRED');
+  if(result.inputPermission!==true)throw Error('INPUT_PERMISSION_REQUIRED');
+  if(!Array.isArray(result.targets)||result.targets.length!==1)throw Error('FOCUSED_WINDOW_UNAVAILABLE');
+  const target=result.targets[0];
+  if(!validWindowId(target?.windowId)||!validWindowId(target.ownerPid)||!validBounds(target.bounds)||
+     !validBundle(target.bundleId)||excluded.includes(target.bundleId.toLowerCase())||
+     typeof target.path!=='string'||!target.path.startsWith('/')||target.gameInstance!==undefined)
+    throw Error('TARGET_DENIED');
+  if(pinned&&(windowId!==target.windowId||ownerPid!==target.ownerPid))throw Error('TARGET_NOT_FOREGROUND');
+  const {name,path,bundleId,bounds}=target;
+  const only={windowId:target.windowId,ownerPid:target.ownerPid,name,path,bundleId,bounds};
+  const features={foregroundProtocol:1,observationProtocol:1,screenPermission:true,inputPermission:true};
+  for(const key of ['readSessionProtocol','locateProtocol','liveWindowProtocol','changeWaitProtocol'])
+    if(result[key]===1)features[key]=1;
+  return {...features,targets:[only]};
+}
 const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
+function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
+  // A delta carries full-window hashes, but the model saw only the returned crop.
+  const {w,h} = signature;
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w*h > 20_000_000)
+    throw Error('STALE_OBSERVATION');
+  const area = sourceRect ?? {x:0,y:0,width:w,height:h};
+  if (!validBounds(area) || area.x < 0 || area.y < 0 || area.x + area.width > w ||
+      area.y + area.height > h) throw Error('STALE_OBSERVATION');
+  const {x,y,width=0,height=0} = command;
+  const left = area.x * bounds.width / w;
+  const top = area.y * bounds.height / h;
+  const right = (area.x + area.width) * bounds.width / w;
+  const bottom = (area.y + area.height) * bounds.height / h;
+  const contains = (px,py) => px >= left && py >= top && px < right && py < bottom;
+  if (!contains(x,y) || x + width > right || y + height > bottom ||
+      (command.action === 'drag' && !contains(command.toX,command.toY)))
+    throw Error('INVALID_COORDINATE');
+  return {x:left,y:top,width:right-left,height:bottom-top};
+}
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
   text.trim().length > 0 && Array.from(text.trim()).length <= 64;
 function locateResult(result) {
@@ -53,24 +104,57 @@ export class NativeControl {
   if (this.execute) return this.execute(input);
   const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;
   if (!binary) throw new Error('NATIVE_RESOURCE_NOT_PREPARED');
+  if(input.action==='confirm_live') {
+   if(!this.reader||this.reader.closed)throw Error('REVOKED');
+   return this.reader.confirmLive();
+  }
   if(input.action==='observe' && this.reuseReads && !input.purpose) {
-   if(!this.reader || this.reader.closed) this.reader=new WindowReader(binary,{timeoutMs:CAPTURE_TIMEOUT_MS});
+   if(!this.reader || this.reader.closed) {
+    const binding=this.binding;
+    const reader=new WindowReader(binary,{
+     timeoutMs:CAPTURE_TIMEOUT_MS, idleMs:this.liveWindow ? 15_000 : 10_000,
+     onLoss:()=>this.loseLive(binding,reader),
+    });
+    this.reader=reader;
+   }
    return this.reader.read(input);
   }
   const pulse=input.action==='game';
   const leased=pulse||input.inputLease===true;
+  const early=leased && input.guideAckProtocol===1 && ['point','guide'].includes(input.action);
   const payload=JSON.stringify(input);
   return new Promise((resolve,reject)=>{
+   let acknowledged=false, guideDeadline;
    const child=execFile(binary,[],{timeout:pulse ? 4700 : CAPTURE_TIMEOUT_MS,maxBuffer:1024*1024},(error,stdout)=>{
     this.children.delete(child);
     this.pulses.delete(child);
+    if(this.guide===child)this.guide=null;
+    clearTimeout(guideDeadline);
+    if(acknowledged)return;
     let result;
     try { result=JSON.parse(stdout); }
     catch { reject(new Error(pulse?'GAME_INPUT_INTERRUPTED':'NATIVE_HELPER_FAILED')); return; }
     if(error||result.error)reject(new Error(result.error||(pulse?'GAME_INPUT_INTERRUPTED':'NATIVE_HELPER_FAILED')));
+    else if(early)reject(new Error('NATIVE_HELPER_FAILED'));
     else resolve(result);
    });
    this.children.add(child);
+   if(early) {
+    // Only the two non-input actions can acknowledge on paint. Keep the
+    // child and its EOF lease owned until it actually closes. Ordinary
+    // commands always require the final reply and successful process exit.
+    let line='';
+    child.stdout.on('data',chunk=>{
+     if(acknowledged||line===null||child.stdin.writableEnded)return;
+     line+=chunk;
+     if(!guideDrawn.startsWith(line)){line=null;return;}
+     if(line!==guideDrawn)return;
+     acknowledged=true;
+     this.guide=child;
+     guideDeadline=setTimeout(()=>child.kill('SIGKILL'),Math.max(0,Math.min(1600,input.expiresAt-Date.now())));
+     resolve({indicated:true,executed:false});
+    });
+   }
    // A one-line request keeps stdin open while the helper can deliver
    // input. Closing the pipe interrupts it even if the host exits.
    child.stdin.on('error',()=>{}); // An early helper exit is reported by the callback.
@@ -81,6 +165,7 @@ export class NativeControl {
   });
  }
  async targets(scope={}) {
+  if('foreground' in scope)return foregroundTarget(this,scope);
   const {windowId,ownerPid}=scope;
   const options=gameScope(scope.purpose);
   if(windowId===undefined&&ownerPid===undefined)return this.invoke({action:'targets',...options});
@@ -92,7 +177,17 @@ export class NativeControl {
  async screen(permit,blocked=[]){
   this.checkPermit(permit);
   const generation=this.generation;
-  const check=()=>{if(generation!==this.generation)throw new Error('REVOKED');};
+  const check=()=>{
+   if(generation!==this.generation)throw new Error('REVOKED');
+   if(this.liveHandoff)throw Error('USER_TAKEOVER');
+  };
+  check();
+  if(this.liveReadId) {
+   if(this.busyBinding)throw Error('NATIVE_UNAVAILABLE');
+   await this.confirmLive(this.binding);
+   check();
+  }
+  if(this.guide) { await this.stopChild(this.guide); check(); }
   const root=await mkdtemp(join(tmpdir(),'momo-screen-'));
   let checkCapture,frame;
   try{
@@ -111,10 +206,15 @@ export class NativeControl {
 
  async start(params) {
   await this.stop();
+  if('foreground' in params&&(params.foreground!==true||params.permissions?.length!==1||
+      params.permissions[0]!=='observe'||params.purpose!==undefined))throw Error('INVALID_SCOPE');
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
+     (params.actionSpeed!==undefined&&!actionSpeeds.includes(params.actionSpeed))||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
-  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
+  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
+         guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,
+         gameInputProtocol,readSessionProtocol,liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -127,17 +227,34 @@ export class NativeControl {
   } else if (target.gameInstance!==undefined) throw new Error('INVALID_SCOPE');
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
+  this.foregroundOnly=params.foreground===true;
   this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
+  this.liveWindow=this.reuseReads&&params.liveWindow===true&&liveWindowProtocol===1;
+  this.changeWait=this.liveWindow&&changeWaitProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
   this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
+  this.canGuide=this.guardInput&&guideProtocol===1;
+  this.canPointer=this.guardInput&&pointerProtocol===1;
+  this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1 ? new WindowSelection() : undefined;
+  this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
+  this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
-  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1})};
+  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
+          ...(this.foregroundOnly&&{foregroundProtocol:1}),
+          ...(this.liveWindow&&{liveWindowProtocol:1}),
+          ...(this.changeWait&&{changeWaitProtocol:1}),
+          ...(this.canPointer&&{pointerProtocol:1}),
+          ...(this.selection&&{textSelectionProtocol:1}),
+          ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
- async observe(permit,bindingId,options={}) {
+ async observe(permit,bindingId,options={},liveReadId) {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
   const view=options.view??'window';
+  const wait=options.waitMs;
+  if(wait!==undefined&&(!this.changeWait||view!=='changes'||!Number.isInteger(wait)||wait<50||wait>1000))
+   throw Error('ACTION_DENIED');
   if(!views.has(view))throw new Error('ACTION_DENIED');
   if(options.waitForGame!==undefined) {
    if (options.waitForGame!==true || view!=='overview' || this.binding?.purpose!=='minecraft'
@@ -150,12 +267,58 @@ export class NativeControl {
   }
   // Never relay arbitrary model fields (including an output path or a baseline).
   const maxEdge=view==='window'&&[512,1024].includes(options.maxEdge)?options.maxEdge:undefined;
-  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge},permit,bindingId);
+  // These fields are never taken from the model command. Only the coordinator
+  // can name the ephemeral read session on a pre-authorized window.
+  const live=this.liveWindow&&typeof liveReadId==='string'&&/^[0-9a-f]{32}$/.test(liveReadId)
+   &&['window','overview','changes','region'].includes(view);
+  if(wait!==undefined&&!live)throw Error('ACTION_DENIED');
+  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge,waitMs:wait},permit,bindingId,
+                  live?liveReadId:undefined);
+ }
+ async finishReads(bindingId,liveReadId) {
+  if(!liveReadId||this.binding?.bindingId!==bindingId||this.liveReadId!==liveReadId)
+   return {stopped:false};
+  this.liveReadId=undefined;
+  this.observed=0;
+  this.inputProof=null;
+  this.imageVersion=null;
+  const reader=this.reader;
+  this.reader=null;
+  await reader?.close();
+  return {stopped:true};
+ }
+ loseLive(binding,reader) {
+  if(this.binding!==binding||this.reader!==reader||!this.liveReadId)return;
+  this.liveHandoff=true;
+  this.inputSpent=true;
+  this.inputProof=null;
+  this.imageVersion=null;
+  this.forgetBaseline();
+  // Let a held button complete its matching up, but post no further inputs.
+  for(const child of this.pulses)if(!child.stdin.writableEnded)child.stdin.end();
+ }
+ async confirmLive(binding) {
+  if(this.confirming)throw Error('NATIVE_UNAVAILABLE');
+  const reader=this.reader, id=this.liveReadId;
+  const pending={};
+  this.confirming=pending;
+  try {
+   const result=await this.invoke({action:'confirm_live'}).catch(()=>null);
+   if(this.binding!==binding||this.reader!==reader||this.liveReadId!==id)throw Error('REVOKED');
+   if(result?.current!==true||Object.keys(result).length!==1||this.liveHandoff) {
+    this.loseLive(binding,reader);
+    await reader?.close();
+    throw Error('USER_TAKEOVER');
+   }
+  } finally {
+   if(this.confirming===pending)this.confirming=null;
+  }
  }
  async action(command,permit,version,bindingId) {
+  if(this.liveHandoff&&this.binding?.bindingId===bindingId)throw Error('USER_TAKEOVER');
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -168,21 +331,39 @@ export class NativeControl {
   clearTimeout(this.baselineExpiry);
   this.baseline=null;
  }
- async run(command,permit,bindingId) {
+ async run(command,permit,bindingId,liveReadId) {
   const generation=this.generation,binding=this.binding;
+  let following=false;
   let verify=()=>this.checkPermit(permit);
   const check=()=>{
-   if(generation!==this.generation||this.binding!==binding)throw new Error('REVOKED');
+   if(generation!==this.generation||this.binding!==binding||
+      (following&&this.liveReadId!==liveReadId))throw new Error('REVOKED');
+   if(this.liveHandoff)throw Error('USER_TAKEOVER');
    verify();
   };
   check();
-  if(!binding||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
+  if(!binding||this.confirming||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
   if(command.action!=='observe'&&this.locateMiss)throw new Error('STALE_OBSERVATION');
   this.busyBinding=binding;
   let root,baseTime;
   try {
+   if(this.guide) { await this.stopChild(this.guide); check(); }
    const reading=command.action==='observe';
    const game=binding.purpose==='minecraft';
+   if(this.liveReadId&&this.liveReadId!==liveReadId) {
+    await this.confirmLive(binding);
+    check();
+   }
+   if(reading&&this.liveReadId&&this.liveReadId!==liveReadId) {
+    await this.finishReads(bindingId,this.liveReadId);
+    check();
+   }
+   if(liveReadId) {
+    if(!reading||game||!this.liveWindow)throw Error('ACTION_DENIED');
+    if(!Number.isSafeInteger(permit?.expiresAt)||Date.now()>=permit.expiresAt)throw Error('STALE_PERMIT');
+    this.liveReadId=liveReadId;
+    following=true;
+   }
    if(game){
     if(!reading){
      validateGamePulse(command);
@@ -197,6 +378,10 @@ export class NativeControl {
    const {view,base,region}=command;
    const namedRead=reading&&view==='control';
    const namedWrite=!reading&&['press','set_checked','point'].includes(command.action);
+   const guide=command.action==='guide';
+   const indicating=guide||command.action==='point';
+   const gesture=isPointerGesture(command.action);
+   const pixelAction=guide||gesture||command.action==='click'||command.action==='scroll';
    // A failed replacement read also retires the previous input reference.
    if (reading) {
     this.observed=0;
@@ -215,6 +400,10 @@ export class NativeControl {
    }
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
+   if(this.foregroundOnly){
+    if(!reading||game||namedRead)throw Error('ACTION_DENIED');
+    input.foreground=true;
+   }
    if(game&&reading&&view==='overview'&&command.waitForGame===true)input.waitForGame=true;
    if(!direct||!reading||view==='region')input.expectedBounds=target.bounds;
    if(reading&&view==='locate')input.query=command.query;
@@ -224,35 +413,51 @@ export class NativeControl {
      if(!this.inputProof)throw Error('STALE_OBSERVATION');
      if(this.inputProof.ready!==true)throw Error('USER_TAKEOVER');
      input.inputProof=this.inputProof;
-     if (command.action==='click'||command.action==='scroll') {
+     // Speed belongs to the owner's binding. desktopCommand rejects any
+     // model-supplied timing fields before this trusted setting is applied.
+     if(this.actionSpeed&&(gesture||command.action==='click'||command.action==='type'))
+      input.actionSpeed=this.actionSpeed;
+     if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
+      if(guide||gesture) {
+       const area=checkPixelCoverage(command,this.baseline);
+       if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
+      }
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
+     if(indicating&&this.earlyGuide)input.guideAckProtocol=1;
      input.expiresAt=Math.min(permit.expiresAt,this.observed+15000);
     }
    }
    if(!reading) {
     if(!sameBounds(target.bounds,binding.bounds))throw new Error('TARGET_MOVED');
-    if(['click','scroll'].includes(command.action)&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
+    if(pixelAction&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
     if(this.inputSpent||Date.now()<this.observed||Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
     input.expectedGeometry=this.geometry;
+    this.selection?.begin(input);
     // Consume before calling the helper. A timeout may already have delivered input.
     this.inputSpent=true;
+    this.expectChange=!indicating;
     this.inputProof=null;
     this.forgetControl();
    } else if(namedRead) {
     input.query=command.query;
    } else if(view==='status') {
     input.readFocus=binding.permissions.includes('interact');
+    if(this.selection)input.readSelection=true;
    } else {
     const previous=this.baseline;
     if(previous&&base===previous.version&&Date.now()-previous.at<=15000&&sameBounds(previous.bounds,target.bounds)) {
      if(view==='changes'||view==='region') {
       input.previous=previous.signature;
       baseTime=previous.at;
-      if(!game&&view==='changes'&&this.inputSpent&&this.guardInput)input.waitForChange=true;
+      if(!game&&view==='changes'&&this.inputSpent&&this.expectChange&&this.guardInput)input.waitForChange=true;
      }
+    }
+    if(command.waitMs!==undefined) {
+     if(!following||!input.previous)throw Error('STALE_OBSERVATION');
+     input.waitMs=command.waitMs;
     }
     if(view==='region') {
      if(!input.previous||base!==this.version||base!==this.imageVersion)throw new Error('STALE_OBSERVATION');
@@ -265,10 +470,22 @@ export class NativeControl {
    // A guide posts no input. Its original deadline still bounds on-screen
    // time in Swift. Accept the acknowledgement while the same grant is live,
    // even if the panel took a moment to close. No input inherits this grace.
-   if((reading && root)||command.action==='point')verify=this.beginCapture(permit);
+   if((reading && root)||indicating)verify=this.beginCapture(permit);
    const at=Date.now();
-   const {signature,geometry,inputProof,...response}=await this.invoke(input);
-   check();
+   if(following) {
+    if(at>=permit.expiresAt)throw Error('STALE_PERMIT');
+    input.liveWindow=true;
+    input.liveUntil=Math.min(permit.expiresAt,at+2000);
+   }
+   const {signature,geometry,inputProof,...response}=await this.invoke(input).catch(error=>{
+    if(this.binding===binding&&this.liveHandoff)throw Error(following?'REVOKED':'USER_TAKEOVER');
+    throw error;
+   });
+   try { check(); }
+   catch(error) {
+    if(indicating&&this.binding===binding&&this.guide)await this.stopChild(this.guide);
+    throw error;
+   }
    const named=namedRead?controlEvidence(response, command.query):null;
    const result=named?named.evidence:reading&&view==='locate'?locateResult(response):response;
    const missed=named?!named.reference:reading&&view==='locate'&&result.match!=='unique';
@@ -301,6 +518,14 @@ export class NativeControl {
    }
    check();
    if(reading&&(Date.now()-at>15000||(input.previous&&Date.now()-baseTime>15000)))throw new Error('STALE_OBSERVATION');
+   if(reading) {
+    delete result.selectable;
+    if(this.selection?.observe(view,result,inputProof,geometry)) {
+     result.selectable=true;
+     result.focusStatus='observed';
+    }
+   }
+   const selectionReceipt=!reading&&this.selection?.finish(input,result,at);
    this.version++;
    this.observed=at;
    binding.bounds=reading?result.bounds:target.bounds;
@@ -319,12 +544,13 @@ export class NativeControl {
     this.forgetBaseline();
     if(signature&&(hasPixels||unchanged)) {
      // Keep only tile hashes for the latest authorized window, never a PNG.
-     this.baseline={version:this.version,at,bounds:result.bounds,signature};
+     this.baseline={version:this.version,at,bounds:result.bounds,signature,sourceRect:result.sourceRect};
      this.baselineExpiry=setTimeout(()=>this.forgetBaseline(),Math.max(0,15000-(Date.now()-at)));
      this.baselineExpiry.unref();
     }
    }
-   if(namedWrite)return controlReceipt(command,result);
+   if(selectionReceipt)return selectionReceipt;
+   if(namedWrite||guide||gesture)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
     return {executed:true,version:this.version};
@@ -335,34 +561,49 @@ export class NativeControl {
    finally { if(this.busyBinding===binding)this.busyBinding=null; }
   }
  }
+ stopChild(child) {
+  if(!this.children.has(child))return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
+   // A painted guide has no outstanding physical input pair. Bound even a
+   // hung panel's lifetime during revoke, handoff and replacement reads.
+   const force=child===this.guide?setTimeout(()=>child.kill('SIGKILL'),150):null;
+   child.once('close',()=>{clearTimeout(timer);clearTimeout(force);resolve();});
+   if(this.pulses.has(child)) {
+    if(!child.stdin.writableEnded)child.stdin.end();
+   } else child.kill('SIGKILL');
+  });
+ }
  async stop() {
   this.generation++;
   this.forgetBaseline();
   this.geometry=null;
   this.forgetControl();
-  this.canLocate=this.canControl=this.canPoint=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=false;
+  this.canLocate=this.canControl=this.canPoint=this.canGuide=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=this.expectChange=false;
   this.inputProof=null;
   this.busyBinding=null;
   this.imageVersion=null;
   this.binding=null;
   this.observed=0;
   this.reuseReads=false;
+  this.liveWindow=false;
+  this.changeWait=false;
+  this.liveHandoff=false;
+  this.confirming=null;
+  this.foregroundOnly=false;
+  this.liveReadId=undefined;
+  this.earlyGuide=false;
+  this.canPointer=false;
+  this.selection=undefined;
+  this.actionSpeed=undefined;
   const closing=this.reader?.close();
   this.reader=null;
-  const stopping=[...this.children].map(child=>new Promise((resolve,reject)=>{
-   if(child.exitCode!==null||child.signalCode!==null){resolve();return;}
-   const timer=setTimeout(()=>reject(new Error('NATIVE_STOP_UNCONFIRMED')),3000);
-   child.once('exit',()=>{clearTimeout(timer);resolve();});
-   // Finish an in-flight key/mouse pair before exiting. Remaining queued
-   // text and game movement are cancelled when the helper sees EOF.
-   if(this.pulses.has(child))child.stdin.end();
-   else child.kill('SIGKILL');
-  }));
+  const stopping=[...this.children].map(child=>this.stopChild(child));
   await Promise.all([closing,...stopping]);
   return {stopped:true};
  }
 }
 
 // Only fixed diagnostics cross the host boundary; helper output may contain private data.
-const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
+const SAFE_NATIVE_CODES = new Set(['SCREEN_PERMISSION_REQUIRED', 'INPUT_PERMISSION_REQUIRED', 'CAPTURE_FAILED', 'TARGET_GONE', 'TARGET_MOVED', 'TARGET_DENIED', 'TARGET_NOT_FOREGROUND', 'FOCUSED_WINDOW_UNAVAILABLE', 'TARGET_WINDOW_NOT_FOCUSED', 'AMBIGUOUS_FOCUSED_WINDOW', 'APP_IDENTITY_CHANGED', 'TARGET_HIDDEN', 'INVALID_COORDINATE', 'INVALID_TEXT', 'INVALID_SCROLL', 'EVENT_FAILED', 'NATIVE_RESOURCE_NOT_PREPARED', 'NATIVE_HELPER_FAILED', 'NATIVE_UNAVAILABLE', 'STALE_OBSERVATION', 'ACTION_DENIED', 'REVOKED', 'NATIVE_STOP_UNCONFIRMED', 'REVIEW_SEND', 'REVIEW_DELETE', 'REVIEW_PAYMENT', 'SELECTION_UNCONFIRMED', 'POINTER_INTERRUPTED', 'GAME_INPUT_INTERRUPTED', 'GAME_CURSOR_UNLOCKED', 'USER_TAKEOVER', 'FOCUS_CHANGED']);
 export function nativeErrorCode(error) { return SAFE_NATIVE_CODES.has(error?.message) ? error.message : 'NATIVE_UNAVAILABLE'; }

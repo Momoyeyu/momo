@@ -37,9 +37,12 @@ export type ReplyFrame =
 
 /** An invalidation only. The owner must read status and claim the decision. */
 export type MinecraftDecisionWake = { generation: number; revision: number };
+/** Revocation only. Scoped to one authorized desktop visit in this renderer. */
+export type DesktopHandoff = { leaseId: string; revision: number };
 
 export type Notification =
   | { type: "event"; topic: "phone.changed"; payload: PhoneChange }
+  | { type: "event"; topic: "desktop.handoff"; payload: DesktopHandoff }
   | {
       type: "event";
       topic: "minecraft.decision";
@@ -48,6 +51,7 @@ export type Notification =
   | { type: "event"; topic: "settings.changed"; payload: SettingsChanged };
 
 export interface RuntimeBridge {
+  onDesktopHandoff?(listener: (event: DesktopHandoff) => void): () => void;
   postRuntime(frame: RequestFrame): void;
   onRuntimeReply(listener: (frame: ReplyFrame) => void): () => void;
   onPhoneChanged(listener: (event: PhoneChange) => void): () => void;
