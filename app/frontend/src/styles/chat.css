@@ -270,6 +270,29 @@
 /* The same clearance in both states; no toolbar reflow when the drawer moves. */
 .chat-page .dialog-box { width: min(1040px, calc(100cqw - 176px)); }
 
+/* Only the text scrolls. A long message or a restored transcript cannot
+   push the speaker, attachments or input through the edge of the stage. */
+html:not(.desktop-pet) .chat-page .dialog-box {
+  max-height: calc(100cqh - 40px);
+}
+html:not(.desktop-pet) .chat-page .subtitle {
+  min-height: 2lh;
+  max-height: 4lh;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.chat-page .subtitle:focus-visible {
+  outline: 1px dashed var(--sky-rim);
+  outline-offset: 2px;
+  border-radius: var(--r-xs);
+}
+.chat-page .dialog-box > :is(.nameplate-row, .input-row, .image-draft-error) {flex: none;}
+
+
 @keyframes chat-toolbar-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -334,6 +357,47 @@
 @container (max-height: 560px) {
   .dialog-box { --dialog-padding-top: 20px; padding: var(--dialog-padding-top) 20px 14px; }
   .subtitle { font-size: 16px; }
+}
+
+/* Fit the actual roster. At high zoom a paused phone or an extra tool can
+   otherwise clip both the framing control and the route home. */
+@container (max-height: 500px) {
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100cqh - 18px);
+  }
+  :where(html:not(.desktop-pet)) .chat-page .tb-side {min-height: 0;}
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb {
+    flex: 0 1 30px;
+    min-height: 24px;
+    padding-block: 3px;
+  }
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb:focus-visible {outline-offset: -2px; outline-color: var(--ink-base);}
+}
+@container (max-height: 340px) {
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar {padding-block: 4px;}
+  :where(html:not(.desktop-pet)) .chat-page .tb-side {gap: 1px;}
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb-framing {margin-bottom: 0;}
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb-framing::after {display: none;}
+  html:not(.desktop-pet) .chat-page .dialog-box {
+    --dialog-padding-top: 10px;
+    padding: var(--dialog-padding-top) 16px 10px;
+  }
+  html:not(.desktop-pet) .chat-page .subtitle {
+    min-height: 1lh;
+    max-height: 2lh;
+    padding-bottom: 0;
+    margin-bottom: 6px;
+  }
+  :where(html:not(.desktop-pet)) .chat-page .image-drafts {padding-block: 4px 8px;}
+  :where(html:not(.desktop-pet)) .chat-page .image-draft {height: 56px;}
+  :where(html:not(.desktop-pet)) .chat-page .image-draft-error {margin: 0 0 4px; font-size: 12px;}
+}
+@container (max-height: 310px) {
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar {padding-block: 1px; max-height: calc(100cqh - 14px);}
+  :where(html:not(.desktop-pet)) .chat-page .tb-side {gap: 0;}
+  :where(html:not(.desktop-pet)) .chat-page .chat-toolbar .tb {min-height: 24px;}
 }
 
 .chat-toolbar .tb:hover:where(:enabled:not([aria-disabled="true"])) {

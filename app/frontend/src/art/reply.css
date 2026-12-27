@@ -133,9 +133,7 @@ html:not(.desktop-pet) .app-stage:has(.portrait-home [data-renderer=portrait][da
   padding: var(--dialog-padding-top) clamp(16px,2cqw,24px) 12px;
 }
 html:not(.desktop-pet) .app-stage:has(.portrait-home [data-renderer=portrait][data-shot=full]) .subtitle {
-  max-height: 76px;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  max-height: 2lh;
 }
 .app-stage[data-phone-present=true] .portrait-home:has([data-renderer=portrait][data-shot=full]) {
   translate: calc(11% - 22% * var(--shot-center, 0)) 0;

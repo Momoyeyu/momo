@@ -6,7 +6,7 @@
 //   - 设置页预览：外层 .dialog-preview 负责尺寸覆盖与 --dialog-alpha 注入，无 children。
 // 骨架样式（.dialog-box / .nameplate-row / .nameplate / .subtitle）在 styles/chat.css——
 // 与封装前一致，页面仍各自 import 自己那份 CSS，这里不额外引样式以免改变打包顺序。
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import TerminalPrompt from '../ui/TerminalPrompt';
 
 export default function DialogBox({
@@ -18,6 +18,7 @@ export default function DialogBox({
   handle,
   collapsed=false,
   typing=false,
+  subtitleRef,
 }: {
   /** 铭牌文案（说话人显示名，见 backend/resources/soul.md）。 */
   name: string;
@@ -31,6 +32,7 @@ export default function DialogBox({
   handle?: ReactNode;
   collapsed?: boolean;
   typing?: boolean;
+  subtitleRef?: Ref<HTMLDivElement>;
 }) {
   return (
     <div className="dialog-box" lang={lang}>
@@ -39,7 +41,7 @@ export default function DialogBox({
         <div className="nameplate">{name}</div>
         {status}
       </div>
-      <div className="subtitle" inert={collapsed}>
+      <div ref={subtitleRef} className="subtitle" inert={collapsed}>
         <span className="terminal-output-prompt" aria-hidden="true"><TerminalPrompt/></span>
         <span className="terminal-output-text">{text}{typing&&<span className="dialog-terminal-cursor" aria-hidden="true"/>}</span>
       </div>

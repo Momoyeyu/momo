@@ -15,7 +15,7 @@ import {introSnapshot, refreshIntro, useIntro} from "../services/introClient";
 // 历史不在本页展示，走 backlog 子页（#/backlog）。
 // 引擎是应用级单例：离开本页回合不中断，回来即恢复显示。
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import {
   attachEngine,
   detachEngine,
@@ -53,13 +53,48 @@ const STATUS_LABEL_KEYS: Record<ChatStatus, string> = {
 
 /** Only the caption changes on a typewriter tick. Keep the input, toolbar and
  * phone outside this subscription, including when the transcript receives ACKs. */
-function Subtitle({streaming, nameSaved}: {streaming: boolean; nameSaved: boolean}) {
+function Subtitle({streaming, nameSaved, viewport}: {
+  streaming: boolean; nameSaved: boolean; viewport: RefObject<HTMLDivElement | null>;
+}) {
   const engine = getChatEngine();
   const text = useSyncExternalStore(subscribeTranscript, () => {
     if (engine.display || streaming) return engine.display || "…";
     // After the player answered, the preceding question is no longer a prompt.
     return nameSaved ? "" : lastLocalAssistant(engine.history)?.text ?? "";
   });
+  const previous = useRef("");
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    const area = viewport.current;
+    if (!area) return;
+    const update = () => {
+      const overflowing = area.scrollHeight > area.clientHeight + 1;
+      if (overflowing) area.tabIndex = 0;
+      else area.removeAttribute("tabindex");
+      if (follow.current && overflowing) area.scrollTop = area.scrollHeight;
+    };
+    const read = () => { follow.current = area.scrollHeight - area.clientHeight - area.scrollTop < 2; };
+    const resize = new ResizeObserver(update);
+    resize.observe(area);
+    resize.observe(area.querySelector(".terminal-output-text")!);
+    area.addEventListener("scroll", read);
+    return () => { resize.disconnect(); area.removeEventListener("scroll", read); };
+  }, [viewport]);
+
+  useLayoutEffect(() => {
+    const area = viewport.current;
+    if (!area) return;
+    // An instant reply or restored transcript starts at the first line.
+    // Streaming follows the new line until the reader scrolls back.
+    const old = previous.current;
+    previous.current = text;
+    if (!old || !text.startsWith(old)) {
+      area.scrollTop = 0;
+      follow.current = false;
+    } else if (streaming && text.length > old.length && !area.scrollTop && area.scrollHeight <= area.clientHeight + 1) {
+      follow.current = true;
+    }
+  }, [text, streaming, viewport]);
   return text || <span className="muted">……</span>;
 }
 
@@ -108,6 +143,15 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const collapsed=desktopWindow.mode==='pet'?petCollapsed:phoneOpen;
   const [controlling,setControlling]=useState(false);
   const dialog = useRef<HTMLDivElement>(null);
+  const subtitle = useRef<HTMLDivElement>(null);
+  const resumeInput = useRef(false);
+  useEffect(() => {
+    if (phoneOpen || !resumeInput.current) return;
+    resumeInput.current = false;
+    if (active && desktopWindow.mode === 'chat') {
+      dialog.current?.querySelector<HTMLInputElement>('.input-row input')?.focus({preventScroll: true});
+    }
+  }, [phoneOpen, active, desktopWindow.mode]);
   useEffect(()=>{
     if(!active)return;
     // Warm only static fonts/library, never a user's conversation screenshot.
@@ -249,10 +293,15 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
       <div className="dialog-zone" ref={dialog}>
         <DialogBox
           collapsed={collapsed}
-          handle={<DialogHandle active={phoneOpen} onClick={()=>{updateGeneral({phonePresentation:"closed"});setPhoneClose(v=>v+1);}}/>}
+          handle={<DialogHandle active={phoneOpen} onClick={() => {
+            resumeInput.current = true;
+            updateGeneral({phonePresentation: "closed"});
+            setPhoneClose(value => value + 1);
+          }}/>}
           lang={resolveChatLang(getState().settings.general)}
           name={name}
-          text={<Subtitle streaming={streamActive} nameSaved={intro.data?.phase === "memory"}/>}
+          subtitleRef={subtitle}
+          text={<Subtitle viewport={subtitle} streaming={streamActive} nameSaved={intro.data?.phase === "memory"}/>}
           typing={busy&&streamActive}
           // 状态并进对话框（铭牌右侧），不再是页面左上角的浮标
           status={<>
@@ -265,14 +314,14 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
             {showStatus && <ReplyLight status={phoneBusy ? "phone" : status}/>}
           </>}
         >
-          {drafts.items.length>0&&<div className="image-drafts" aria-label={t('vision.draft')}>
+          {drafts.items.length>0&&<div className="image-drafts" inert={collapsed} aria-label={t('vision.draft')}>
             {drafts.items.map(item=><div key={item.key} className={`image-draft${item.error?' has-error':''}`}>
               <img src={item.url} alt={t('vision.image')}/>
-              <UiButton variant="bare" type="button" disabled={imageSending} aria-label={t('vision.remove')} onClick={()=>drafts.remove(item.key)}>×</UiButton>
+              <UiButton variant="bare" type="button" disabled={imageSending} aria-label={t('vision.remove')} onClick={()=>drafts.remove(item.key)}><Icon name="close" size={16}/></UiButton>
               {item.pending?<small>{t('vision.loading')}</small>:item.error?<UiButton variant="bare" className="image-retry" title={t(item.error)} onClick={()=>drafts.retry(item)}>{t('vision.retry')}</UiButton>:item.image?.animated?<small>{t('vision.still')}</small>:null}
             </div>)}
           </div>}
-          {drafts.error&&<p className="image-draft-error" role="alert">{t(drafts.error)}</p>}
+          {drafts.error&&<p className="image-draft-error" role="alert" inert={collapsed}>{t(drafts.error)}</p>}
           <div data-intro="name-input" className="input-row" inert={collapsed}>
             <span className="terminal-input-prompt" aria-hidden="true"><TerminalPrompt/></span>
             <input
