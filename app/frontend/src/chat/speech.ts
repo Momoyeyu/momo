@@ -29,10 +29,10 @@ interface Utterance {
 
 export {AUDIO_GRACE_MS};
 const PREFETCH_LINES = 2;
-// Measured 640 ms speech bursts followed by up to 56 ms of starvation.
-// Allow a short reserve only if the provider is still generating.
+// A 640 ms burst can arrive 56 ms short of the next one. Include device
+// scheduling jitter, but release a completed or well-stocked stream early.
 const STARTUP_AUDIO_MS = 720;
-const MAX_LEAD_IN_MS = 72;
+const MAX_LEAD_IN_MS = 112;
 
 /** Changing the inactive engine's saved URL must not interrupt this voice. */
 export function sameVoice(a: ReturnType<typeof getSettings>["tts"], b: ReturnType<typeof getSettings>["tts"]) {

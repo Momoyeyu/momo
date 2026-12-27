@@ -35,7 +35,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it("keeps a short live burst ahead of a late packet without delaying the whole sentence", async () => {
+it.each([16, 56, 96])("covers a %i ms delivery gap with only one startup deadline", async lag => {
   vi.useFakeTimers();
   const finish = holdNextStream();
   const queue = new SpeechQueue(output, changed, error);
@@ -45,16 +45,15 @@ it("keeps a short live burst ahead of a late packet without delaying the whole s
   const arrivals: number[] = [];
   output.push.mockImplementation(() => arrivals.push(Date.now()));
   const origin = Date.now();
-  // A 640 ms acoustic burst arrives in two transport packets. Its successor
-  // is 56 ms late. The two packets must share one startup deadline.
+  // Both packets of the initial 640 ms burst share a deadline.
   cb.onChunk(new Uint8Array(4082));
   await vi.advanceTimersByTimeAsync(3);
   cb.onChunk(new Uint8Array(36878));
   expect(queue.state(5000)).toBe("playing");
-  await vi.advanceTimersByTimeAsync(693);
+  await vi.advanceTimersByTimeAsync(640 + lag - 3);
   cb.onChunk(new Uint8Array(64000));
   expect(arrivals).toHaveLength(3);
-  expect(arrivals[0] - origin).toBeLessThanOrEqual(80);
+  expect(arrivals[0] - origin).toBe(112);
   expect(arrivals[1]).toBe(arrivals[0]);
   expect(arrivals[2] - arrivals[0]).toBeLessThan(640);
   finish();
@@ -124,7 +123,7 @@ it("never plays a buffered fragment after the provider fails", async () => {
   });
   const queue = new SpeechQueue(output, changed, error);
   queue.enqueue(0, "Interrupted");
-  await vi.advanceTimersByTimeAsync(100);
+  await vi.advanceTimersByTimeAsync(200);
   expect(error).toHaveBeenCalledOnce();
   expect(output.push).not.toHaveBeenCalled();
   expect(queue.state(0)).toBe("drained");
@@ -151,7 +150,7 @@ it("prefetches after first audio without playing future samples or changing samp
   live.onChunk(Uint8Array.of(2, 0));
   expect(output.sampleRate).not.toHaveBeenCalled();
   expect(output.push).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(80);
+  await vi.advanceTimersByTimeAsync(120);
   expect(output.sampleRate.mock.calls).toEqual([[24000]]);
   expect(output.push.mock.calls).toEqual([[Uint8Array.of(1, 0)], [Uint8Array.of(2, 0)]]);
   output.playing = true;
