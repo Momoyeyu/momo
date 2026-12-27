@@ -86,6 +86,11 @@ def test_unmanaged_calls_cannot_acquire_a_turn_lease(unbound):
 
 @pytest.mark.parametrize('flag',[False,None])
 def test_default_and_explicit_false_retain_the_window(unbound,monkeypatch,flag):
+    original=unbound.native.start
+    def legacy_start(*args,**kwargs):
+        assert 'release_at_end' not in kwargs
+        return original(*args,**kwargs)
+    monkeypatch.setattr(unbound.native,'start',legacy_start)
     def script(results):
         if not results:
             args={k:v for k,v in NEW.items() if k!='releaseAtEnd'}

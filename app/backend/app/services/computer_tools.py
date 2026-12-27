@@ -615,9 +615,10 @@ def _bind_window(control, args, visit):
     if plugin is None:
         plugin = control.plugin if control.target else ('computer' if snapshot()['enabled']['computer'] else 'browser')
     selector = {key: args[key] for key in ('application', 'foreground') if key in args}
+    lifetime = {'release_at_end':True} if args.get('releaseAtEnd') is True else {}
     before = control.generation
     result = control.start(args.get('windowId'), args.get('ownerPid'), capabilities, None, None, plugin,
-                           expected_generation=before, release_at_end=args.get('releaseAtEnd',False), **selector)
+                           expected_generation=before, **selector, **lifetime)
     if not result.get('target'):
         return result
     target = window_input.target_summary(result['target'])
