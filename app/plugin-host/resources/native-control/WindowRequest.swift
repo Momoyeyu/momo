@@ -292,15 +292,28 @@ struct WindowRequest {
             let source = try await (sources ?? WindowSourceCache()).source(for: key, at: start) {
                 try await WindowCapture.open(id: id, pid: pid_t(pid), bundle: bundle, bounds: initial)
             }
-            var wait = ChangeWait(started: DispatchTime.now().uptimeNanoseconds)
+            var changes: WindowChangeFeed?
+            defer { changes?.stop() }
+            let began = DispatchTime.now()
+            var wait = ChangeWait(started: began.uptimeNanoseconds)
+            func checkForeground() {
+                guard changes?.frames.active != false else { fail("REVOKED") }
+                guard let key, sourceKey(initial, geometry: geometry, bundle: bundle) == key
+                else { fail("TARGET_NOT_FOREGROUND") }
+                guard let beforeInput, beforeInput.activity.permits(InputSample.current())
+                else { fail("USER_TAKEOVER") }
+            }
             while true {
                 guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
                 guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
+                if changes != nil { checkForeground() }
+                let boundary = mach_absolute_time()
                 let image = try await source.image()
                 let (metadata, frame) = windowEvidence(
                     image, view: view, geometry: geometry, previous: previous,
                     region: input["region"] as? [String: Int], windowLimit: input["maxEdge"] as? Int ?? 1536,
                     query: query, guardPointer: beforeInput != nil)
+                if changes != nil { checkForeground() }
                 if view == "changes", input["waitForChange"] as? Bool == true,
                     wait.retry(
                         unchanged: metadata["changed"] as? Bool == false, now: DispatchTime.now().uptimeNanoseconds
@@ -309,7 +322,18 @@ struct WindowRequest {
                     if let beforeInput, !beforeInput.activity.permits(InputSample.current()) {
                         fail("USER_TAKEOVER")
                     }
-                    try await Task.sleep(nanoseconds: 40_000_000)
+                    if key != nil, beforeInput != nil, wait.attempts == 1 {
+                        guard CGPreflightScreenCaptureAccess() else { fail("SCREEN_PERMISSION_REQUIRED") }
+                        guard target(false) == initial, geometryKey(initial) == geometry else { fail("TARGET_MOVED") }
+                        checkForeground()
+                        changes = WindowChangeFeed.start(source, until: began + .milliseconds(280))
+                    }
+                    let delay = min(wait.remaining(at: DispatchTime.now().uptimeNanoseconds), 40_000_000)
+                    if let changes {
+                        _ = try await changes.frames.next(after: boundary, timeout: delay)
+                    } else {
+                        try await Task.sleep(nanoseconds: delay)
+                    }
                     continue
                 }
                 if let frame {
@@ -318,6 +342,7 @@ struct WindowRequest {
                     try bytes.write(to: URL(fileURLWithPath: path), options: .atomic)
                 }
                 result.merge(metadata) { _, new in new }
+                if changes?.frames.active == false { fail("REVOKED") }
                 return finishObservation()
             }
         }
