@@ -677,8 +677,7 @@ class Coordinator:
             else: self.phone_paused = False
             self._persist_attention_policy()
             if action == "focus_on" and self is runtime:
-                from .computer import computer
-                retire_desktop = computer.withdraw_for_focus()
+                retire_desktop = activity_lifecycle.withdraw_desktop_for_focus()
             self.controls[request_id] = action
             if len(self.controls) > 256:
                 self.controls.pop(next(iter(self.controls)))
