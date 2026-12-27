@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..services import tts, tts_sessions
 from ..services.prompt import conversation_lang
+from ..services.tts_text import SpeechTooLong
 
 router = APIRouter()
 
@@ -47,9 +48,16 @@ class _SpeechResponse(StreamingResponse):
         if body.pronunciations:
             options["pronunciations"] = body.pronunciations
         try:
-            rate, chunks = await tts.synthesize(body.input, body.lang or conversation_lang(), **options)
+            stream = await tts.synthesize(body.input, body.lang or conversation_lang(), **options)
+        except SpeechTooLong as error:
+            raise HTTPException(status_code=422, detail="speech.line_too_long") from error
         except tts.TtsError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
+        if stream is None:
+            self.status_code = 204
+            del self.headers["content-type"]
+            return await super().stream_response(send)
+        rate, chunks = stream
         self.headers["X-Sample-Rate"] = str(rate)
         self.body_iterator = chunks
         try:

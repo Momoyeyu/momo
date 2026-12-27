@@ -13,6 +13,8 @@ from ..core import db, state
 from ..core.state import DATA_DIR
 from . import tts_legacy, tts_v1
 from .prompt import conversation_lang
+from .tts_readings import gateway_line
+from .tts_text import spoken_text
 from .tts_protocol import PROBE_SECONDS, SPEECH_SECONDS, Endpoint, TtsError, discover
 
 #: 参考音频落在 data/tts/ 下；重复上传覆盖同前缀文件。
@@ -99,7 +101,7 @@ def provider(cfg: dict) -> Endpoint:
 
 
 async def _stream(
-    cfg: dict, target: Endpoint, ref: Path, text: str, language: str,
+    cfg: dict, target: Endpoint, ref: Path, script: str, spoken: str, language: str,
     intent: dict | None, pronunciations: dict | None,
 ):
     deadline = asyncio.get_running_loop().time() + SPEECH_SECONDS
@@ -107,8 +109,9 @@ async def _stream(
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(SPEECH_SECONDS, connect=5), trust_env=False) as client:
             if await discover(client, target) is None:
-                source = tts_legacy.stream(client, target, text, language, ref, prompt)
+                source = tts_legacy.stream(client, target, spoken, language, ref, prompt)
             else:
+                text, pronunciations = gateway_line(script, spoken, language, pronunciations)
                 source = tts_v1.stream(client, target, text, language, ref, prompt, intent, pronunciations)
             async with aclosing(source):
                 while True:
@@ -129,7 +132,11 @@ async def synthesize(
     text: str, lang: str | None = None, *, intent: dict | None = None,
     pronunciations: dict | None = None,
 ):
-    """Open a stream, returning the source rate and its already-started PCM iterator."""
+    """Return the source rate and PCM stream, or None for a silent caption."""
+    language = lang or conversation_lang()
+    spoken = spoken_text(text, language)
+    if not spoken:
+        return None
     cfg = _cfg()
     target = provider(cfg)
     if not target.base:
@@ -137,7 +144,7 @@ async def synthesize(
     ref = ref_path(cfg)
     if ref is None:
         raise TtsError("未上传参考音频")
-    source = _stream(cfg, target, ref, text, lang or conversation_lang(), intent, pronunciations)
+    source = _stream(cfg, target, ref, text, spoken, language, intent, pronunciations)
     rate = await anext(source)
     return rate, source
 
