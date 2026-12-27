@@ -55,6 +55,7 @@
 
 .add-field {
   width: 100%;
+  min-height: 4em;
   resize: vertical;
   line-height: 1.6;
 }
@@ -63,6 +64,34 @@
 
 .confirm-box {
   width: min(420px, 92cqw);
+}
+
+/* A long file name or a failed save must not displace the warning or actions. */
+.confirm-box,
+.add-modal {
+  max-height: calc(100cqh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:is(.confirm-box, .add-modal) > .modal-foot {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.confirm-box > [role="alert"] {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--danger-text);
+  line-height: 1.5;
+}
+
+@container (max-height: 430px) {
+  .confirm-box,
+  .add-modal {
+    gap: 10px;
+    padding: 16px 20px;
+  }
 }
 
 .confirm-title {
@@ -74,7 +103,15 @@
 }
 
 .confirm-box > .modal-foot {padding-top: 12px; border-top: 1px solid var(--line-soft);}
-.confirm-subject {margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere;}
+.confirm-subject {
+  margin: 0;
+  min-height: 1.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
 
 .confirm-text {
   margin: 0;

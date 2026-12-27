@@ -40,7 +40,7 @@ export default function Confirm({
       <p id={descriptionId} className="confirm-text">{message}</p>
       {error && <p className="probe-err" role="alert">{error}</p>}
       <div className="modal-foot">
-        <Button variant="ghost" disabled={busy} onClick={close}>
+        <Button variant="ghost" data-dialog-focus="" disabled={busy} onClick={close}>
           {t("common.cancel")}
         </Button>
         <Button
