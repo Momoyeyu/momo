@@ -48,4 +48,8 @@ On macOS, select the gamepad in chat and [share a game window](game-observation.
 
 Manage desktop and browser permissions under **App access**. On macOS, move momo to your desktop from the chat toolbar. Choose **Keep me company** to chat without sharing the screen. **Allow this time** also requires Screen Recording permission and an image-capable model. momo can take screenshots on demand and send them to your selected model. Controlling an app requires separate permission. Returning to chat ends this visit’s screen access.
 
-With app control enabled, try “Show me where Show Grid is, without clicking” or “Turn on Show Grid.” If the app exposes one matching control, momo can briefly highlight it or check whether it is already on. If several windows or controls match, she can ask you to choose. Speak up or use the stop button next to momo to take over. Stopping does not undo a previous action.
+With app control enabled, try “Show me where Show Grid is, without clicking” or “Turn on Show Grid.” If the app exposes one matching control, momo can briefly highlight it or check whether it is already on. If several windows or controls match, she can ask you to choose.
+
+Select the eye icon beside momo to open **Window controls**. Slow down clicks and typing, or enable **Follow changes** on macOS 14.2 or later. During collaboration, momo can watch the approved foreground window in short bursts and send frames to your chosen vision model as needed. Returning to chat resets these choices.
+
+You can change your mind mid-task. Recover unsent instructions beside the text field. Select **Take over** or press Esc twice within a second in momo to end assistance. Detecting Esc while another app has focus requires macOS permission. Completed actions stay in effect. Check the target before sending, ordering or deleting, and finish the step yourself if prompted.
