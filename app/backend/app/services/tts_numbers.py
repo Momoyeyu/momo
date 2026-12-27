@@ -59,6 +59,10 @@ _SIGNED_TEMPERATURE = re.compile(
     rf"(?P<prefix>(?:^|[，。；：！、？,;!?:]|降至|降到|低至|温度|气温|从|为|是|今天|明天|昨天|今晚|今早|白天|夜里|室外|最低|最高|预计|[~～〜]) *)"
     rf"[-−－–—] *(?={_NUMBER} *(?:{_SCALE}|度))"
 )
+# Only disambiguate a middle dot as multiplication in an explicit equation.
+_DOT_PRODUCT = re.compile(rf"(?<=[0-9]) *· *(?={_SIGN}{_NUMBER} *[＝=])")
+_DUPLICATE_SIGN = re.compile(rf"(?P<spoken>零下|(?<!正)负) *[-−－﹣] *(?={_NUMBER}{_END})")
+_DUPLICATE_PERCENT = re.compile(rf"(百分之 *{_NUMBER})[%％]|(千分之 *{_NUMBER})‰")
 _MINUS_EQUATION = re.compile(rf"(?<=[0-9]) *[—–―] *(?={_SIGN}{_NUMBER} *[＝=])")
 _MEASURE_SUM = re.compile(
     rf"{_START}(?P<a>{_SIGN}{_NUMBER}) *(?P<u>{_MEASURE}) *[-−－] *(?P<b>{_SIGN}{_NUMBER}) *(?P=u)"
@@ -74,7 +78,7 @@ _AMOUNT = re.compile(
 )
 _MONEY = {"美元": "美元", "€": "欧元", "$": "美元", "￥": "元", "¥": "元", "人民币": "元"}
 _QUANTITY = re.compile(rf"{_START}(?P<num>{_SIGN}{_NUMBER}) *(?P<unit>{_SCALE}){_END}")
-_NEGATIVE = re.compile(rf"{_START}[−－﹣-]({_NUMBER}){_END}(?!-[0-9])")
+_NEGATIVE = re.compile(rf"{_START}(?<!正负)[−－﹣-]({_NUMBER}){_END}(?!-[0-9])")
 _PERCENT = {"%": "百分之", "％": "百分之", "‰": "千分之"}
 _UNITS = {"℃": "摄氏度", "°C": "摄氏度", "℉": "华氏度", "°F": "华氏度", "°": "度"}
 
@@ -192,6 +196,8 @@ def _math(m: re.Match) -> str:
 def read_numbers(text: str, language: str, *, compact: bool = False) -> str:
     if language == "zh":
         text = _WEEK.sub(r"\1到\2", text)
+        text = _DUPLICATE_SIGN.sub(r"\g<spoken>", text)
+        text = _DUPLICATE_PERCENT.sub(r"\1\2", text)
     if not any(c.isdecimal() for c in text):
         return text
     if compact:
@@ -200,6 +206,7 @@ def read_numbers(text: str, language: str, *, compact: bool = False) -> str:
     text = _CALENDAR.sub(lambda m: _calendar(m, language), text)
     if language == "zh":
         text = _SIGNED_TEMPERATURE.sub(lambda m: m["prefix"] + "-", text)
+        text = _DOT_PRODUCT.sub("×", text)
         text = _MINUS_EQUATION.sub("−", text)
         text = _MEASURE_SUM.sub(_subtraction, text)
         text = _WITH_UNIT.sub(_equation, text)

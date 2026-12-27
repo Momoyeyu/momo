@@ -52,6 +52,7 @@ _NUMERIC_LEFT = re.compile(r"[0-9](?: *[a-zA-Z]{1,4}|[%％‰℃℉°])?\s*$")
 _NUMERIC_RIGHT = re.compile(r"\s*[-−－]?[0-9]")
 _VARIABLES = re.compile(r"(?<![a-zA-Z0-9_])[a-zA-Z]\s*$")
 _VARIABLE_RIGHT = re.compile(r"\s*[a-zA-Z](?![a-zA-Z0-9_])")
+_DOTS = re.compile(r"[·•・](?:[ \t]*[·•・])+")
 _ELLIPSIS = re.compile(r"\.{2,}|[…⋯]+")
 _BEFORE_NUMBER = re.compile(r"(?<![0-9-])(?:--++(?=[0-9])|-++(?=\+[0-9]))")
 _MIXED_SIGN = re.compile(r"([—–―─━~～〜])([\-－−])(?=[0-9])")
@@ -77,7 +78,8 @@ def _mention(m: re.Match, lang: str) -> str:
             return ("两个" if len(token) == 2 else "三个") + marks[0]
         return "".join(marks)
     if token == "−":
-        return {"zh": "负号", "ja": "マイナス", "en": "minus"}[lang]
+        name = {"zh": "负号", "ja": "マイナス", "en": "minus"}[lang]
+        return "" if m.string.endswith(name, 0, m.start()) else name
     if token[0] in _DASHES or token[0] == "−":
         index = int(token in ("-", "－", "‐", "‑"))
     elif token[0] in _WAVES:
@@ -99,6 +101,8 @@ def _plain_text(text: str, lang: str) -> str:
     text = _PREFIX.sub("", text)
     if "*" in text or "_" in text or "~~" in text:
         text = _EMPHASIS.sub(r"\g<body>", text)
+    # Repeated middle dots are an ellipsis, a single one can be part of a name.
+    text = _DOTS.sub("…", text)
     text = _MENTION.sub(lambda m: _mention(m, lang), text)
     text = _QUOTES.sub("", text)
     # Nested asides become neighbouring pauses, not discarded words.

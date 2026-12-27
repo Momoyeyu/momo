@@ -376,3 +376,29 @@ def test_no_operator_or_contraction_lost_at_token_edges(lang, script, spoken):
 def test_technical_atoms_do_not_hide_adjacent_operators(script, expected):
     assert spoken_text(script, "zh") == expected
     assert spoken_text(expected, "zh") == expected
+
+
+@pytest.mark.parametrize(
+    "lang,script,reading",
+    [
+        ("zh", "小夏···先等等！", "小夏，先等等！"),
+        ("zh", "听我说· · ·再等等。", "听我说，再等等。"),
+        ("zh", "你说的“···”是省略号吗？", "你说的省略号是省略号吗？"),
+        ("zh", "让·皮埃尔······等等。", "让·皮埃尔，等等。"),
+        ("en", "Wait•••I'm here.", "Wait, I'm here."),
+        ("ja", "アイス・コーヒー・・・お願い。", "アイス・コーヒー、お願い。"),
+        (
+            "zh",
+            "请看 \x60a···b\x60 和 https://example.test/a···b。",
+            "请看 \x60a···b\x60 和 https://example.test/a···b。",
+        ),
+        ("zh", "今天零下-5℃，明天零下 -3 度。", "今天零下5摄氏度，明天零下3 度。"),
+        ("zh", "值为负-0.25，下降百分之10%。", "值为负0.25，下降百分之10。"),
+        ("zh", "百分之10%～20%，千分之2‰。", "百分之10到百分之20，千分之2。"),
+        ("zh", "负数 -5.5，正负-2。", "负数 负5.5，正负-2。"),
+        ("zh", "2·3=6，3.14 和 3·15。", "2乘以3等于6，3.14 和 3·15。"),
+    ],
+)
+def test_repeated_dots_and_redundant_signs(lang, script, reading):
+    assert spoken_text(script, lang) == reading
+    assert spoken_text(reading, lang) == reading
