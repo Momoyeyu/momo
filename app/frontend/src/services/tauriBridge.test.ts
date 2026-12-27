@@ -39,6 +39,41 @@ it("keeps the DOM texture path on WebView2", async () => {
   expect((await install()).snapshotStage).toBeUndefined();
 });
 
+it("delivers handoff exactly on the current channel and bypasses an unfinished upload", async () => {
+  const bridge = await install(true, "MacIntel");
+  const session = { transport: "tauri-channel", instanceId: "fixture", document: "a".repeat(64) };
+  invoke.mockResolvedValueOnce(session);
+  await bridge.getRuntime();
+  const signal = { leaseId: "visit", revision: 42 };
+  const bytes = new TextEncoder().encode(JSON.stringify({
+    type: "event", topic: "desktop.handoff", payload: signal,
+  }));
+  const packet = new Uint8Array(8 + bytes.length);
+  new DataView(packet.buffer).setUint32(0, bytes.length);
+  packet.set(bytes, 8);
+  const old = invoke.mock.calls[0]![1].replies;
+  const stop = vi.fn();
+  const unsubscribe = bridge.onDesktopHandoff!(stop);
+  old.onmessage(packet.buffer);
+  expect(stop).toHaveBeenCalledExactlyOnceWith(signal);
+  unsubscribe();
+  const next = vi.fn();
+  bridge.onDesktopHandoff!(next);
+  expect(next).not.toHaveBeenCalled();
+  let release!: () => void;
+  invoke.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+  bridge.postRuntime!({ type: "pcm", id: 5, body: new Uint8Array(1) });
+  await Promise.resolve();
+  await bridge.handBack!(signal);
+  expect(invoke).toHaveBeenLastCalledWith("control", { request: { action: "handBack", visit: signal } });
+  release();
+  old.onmessage(new ArrayBuffer(1));
+  invoke.mockResolvedValueOnce({ ...session, document: "b".repeat(64) });
+  await bridge.getRuntime();
+  old.onmessage(packet.buffer);
+  expect(next).not.toHaveBeenCalled();
+});
+
 it("shares a handshake, serializes uploads and rejects late frames after reconnect", async () => {
   const bridge = await install();
   const session = { instanceId: "one", transport: "tauri-channel" };

@@ -28,6 +28,85 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 const sent = () => vi.mocked(mock.post).mock.calls.map((call) => JSON.parse(call[1].body as string));
 
+it("never lets a stale handoff stop another visit, even after delayed acknowledgements", async () => {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  const notify = vi.fn();
+  const unsubscribe = p.subscribeDesktopVisit(notify);
+  let finish!: (r: Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  p.allowObservationForCurrentPet(true);
+  const pending = p.syncDesktopPresence();
+  const signal = { leaseId: "visit", revision: sent().at(-1).revision };
+  expect(p.currentDesktopVisit()).toEqual(signal);
+  expect(p.claimDesktopHandoff({ ...signal, leaseId: "stale" })).toBe(false);
+  expect(p.claimDesktopHandoff({ ...signal, revision: signal.revision - 1 })).toBe(false);
+  expect(p.claimDesktopHandoff(signal)).toBe(true);
+  expect(p.claimDesktopHandoff(signal)).toBe(false);
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  expect(sent().at(-1)).toMatchObject({ mode: "pet", observation: false });
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  finish(new Response());
+  await pending;
+  expect(p.claimDesktopHandoff(signal)).toBe(false);
+  expect(p.currentDesktopVisit()?.revision).toBeGreaterThan(signal.revision);
+  mock.owner = undefined;
+  await p.syncDesktopPresence();
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  expect(notify).toHaveBeenCalledTimes(4);
+  unsubscribe();
+});
+
+it("accepts only trusted, unmodified, separate presses within a single active visit", async () => {
+  const listeners = new Map<string, (event: Partial<KeyboardEvent>) => void>();
+  const bridge = { handBack: vi.fn(async () => {}), onDesktopHandoff: vi.fn() };
+  vi.stubGlobal("window", {
+    momoDesktop: bridge,
+    addEventListener: (name: string, fn: (event: Partial<KeyboardEvent>) => void) => listeners.set(name, fn),
+    removeEventListener: (name: string) => listeners.delete(name),
+  });
+  const p = await import("./desktopPresence");
+  const { bindDesktopHandoff } = await import("./desktopHandoff");
+  const stop = vi.fn(), cleanup = bindDesktopHandoff(stop);
+  const native = bridge.onDesktopHandoff.mock.calls[0]![0];
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  expect(listeners.size).toBe(0);
+  const start = async () => {
+    p.allowObservationForCurrentPet(true);
+    await p.syncDesktopPresence();
+    return p.currentDesktopVisit()!;
+  };
+  const key = (timeStamp: number, patch: Partial<KeyboardEvent> = {}, type = "keydown") =>
+    listeners.get(type)?.({ type, timeStamp, isTrusted: true, key: "Escape",
+      getModifierState: () => false, ...patch });
+  const up = () => key(0, {}, "keyup");
+  const first = await start();
+  key(0); key(10, {repeat:true}); key(20); up();
+  key(30, {isTrusted:false}); key(40, {shiftKey:true}); up();
+  key(50); up(); key(60, {isComposing:true}); up();
+  key(70); up(); listeners.get("blur")?.({});
+  key(80); up(); key(1081); up();
+  expect(stop).not.toHaveBeenCalled();
+  key(2081);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(bridge.handBack).toHaveBeenCalledExactlyOnceWith(first);
+  expect(listeners.size).toBe(0);
+  native(first);
+  const next = await start();
+  native(first);
+  expect(stop).toHaveBeenCalledTimes(1);
+  native(next);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(bridge.handBack).toHaveBeenCalledTimes(1);
+  await start();
+  cleanup?.();
+  expect(listeners.size).toBe(0);
+});
+
 it("never captures or starts a turn and scopes explicit reading to this lease and pet visit", async () => {
   const p = await import("./desktopPresence");
   p.nativeWindowModeChanged("pet");

@@ -214,6 +214,66 @@ describe("initial player reply frame", () => {
   });
 });
 
+it("desktop handoff cancels typed work waiting for the previous receipt and allows new input", async () => {
+  const { eng } = makeEngine();
+  vi.mocked(meetingIdentity).mockReturnValue({clientId:"player", leaseId:"visit"});
+  const imageResult = vi.fn();
+  let release!: () => void;
+  interruptMock.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+  chatMock.mockImplementation(async function*(_text, signal) {
+    await untilAborted(signal);
+  });
+  try {
+    eng.sendText("first");
+    await tick();
+    eng.sendText("queued", [], imageResult);
+    await tick();
+    expect(interruptMock).toHaveBeenCalledTimes(1);
+    eng.handBackDesktop();
+    release();
+    await tick();
+    expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first"]);
+    expect(imageResult).toHaveBeenCalledExactlyOnceWith(false);
+    eng.sendText("new request");
+    await tick();
+    expect(chatMock.mock.calls.map(([text]) => text)).toEqual(["first", "new request"]);
+  } finally { eng.dispose(); }
+});
+
+it.each([false,true])("desktop handoff retires the microphone, local playback and the right receipt (caption=%s)", async caption => {
+  const { eng } = makeEngine();
+  const owner = {clientId:"player", leaseId:"visit"};
+  vi.mocked(meetingIdentity).mockReturnValue(owner);
+  const stop = vi.spyOn(TtsPlayer.prototype, "stop");
+  const cancel = vi.spyOn(MicStreamer.prototype, "cancel");
+  chatMock.mockImplementation(async function*(_text, signal) {
+    if (caption) yield {t:"sentence",no:0,text:"已经看到了。",cues:[],at:"t",runId:"active",generation:4};
+    await untilAborted(signal);
+  });
+  try {
+    await eng.startListening();
+    const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+    eng.sendText("what is here?");
+    await tick();
+    eng.handBackDesktop();
+    expect(stop).toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(eng.microphoneActive).toBe(false);
+    eng.resumeMic();
+    expect(eng.microphoneActive).toBe(false);
+    input.onSpeechStarted?.();
+    input.onTranscript?.("late transcript");
+    await tick();
+    expect(chatMock).toHaveBeenCalledTimes(1);
+    expect(interruptMock).toHaveBeenCalledTimes(1);
+    expect(interruptMock.mock.calls[0]?.[4]).toEqual(owner);
+    if (caption) expect(interruptMock.mock.calls[0]?.[3]).toBe("active");
+    else expect(interruptMock.mock.calls[0]?.[5]).toBeTruthy();
+    await eng.startListening();
+    expect(eng.microphoneActive).toBe(true);
+  } finally { eng.dispose(); stop.mockRestore(); cancel.mockRestore(); }
+});
+
 describe("打断落账一致性（seenText）", () => {
   it("打断时本地落账与回传都是用户实际看到的文本", async () => {
     chatMock.mockImplementation(async function* () {

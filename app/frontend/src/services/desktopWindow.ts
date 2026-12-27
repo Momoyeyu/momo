@@ -1,6 +1,8 @@
 import {useEffect,useSyncExternalStore} from 'react';
 import './runtime';
 import {meetingIdentity, subscribeMeeting} from './meetingClient';
+import {takeBackDesktop} from './desktopHandoff';
+import type {DesktopHandoff} from '../../../contracts/runtime';
 import {allowObservationForCurrentPet, nativeWindowModeChanged, preparePetTransition, releaseDesktopPresence, syncDesktopPresence} from './desktopPresence';
 import {getSettings,updateGeneral} from '../lib/store';
 import type {Lang} from '../lib/types';
@@ -17,6 +19,7 @@ export interface PermissionGuideCopy {
 /** Left, top, width and height relative to the game window. */
 export type StageSnapshot = (rect: [number, number, number, number]) => Promise<ArrayBuffer>;
 export interface DesktopWindowBridge {
+ handBack?(visit: DesktopHandoff):Promise<void>;
  readonly snapshotStage: StageSnapshot | undefined;
  saveBackup?(zip: Blob):Promise<void>;
  quit?():Promise<void>;
@@ -43,6 +46,9 @@ let modeRequest=0;
 const listeners=new Set<()=>void>();
 let switching = 0;
 const publish=(value:DesktopWindowState)=>{
+ // A tray or recovery shortcut can return to chat before the stop event from
+ // the native runtime arrives. An explicit mode switch already revoked access.
+ if(!switching&&state.mode==='pet'&&value.mode==='chat')takeBackDesktop();
  revision++;state=value;
  if(!switching)void nativeWindowModeChanged(value.mode).catch(()=>{});
  listeners.forEach(fn=>fn());

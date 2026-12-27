@@ -8,6 +8,7 @@ import {qqPhoneApp} from './phone/qqApp';
 import {musicDirector} from './audio/director';
 import {useIntro} from './services/introClient';
 import {bindScreenReaction} from './services/computerClient';
+import {bindDesktopHandoff} from './services/desktopHandoff';
 import {ambient} from './audio/ambient';
 import DesktopStageMatte from "./components/DesktopStageMatte";
 import WindowGrip from "./components/WindowGrip";
@@ -75,6 +76,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   const [accessReady,setAccessReady]=useState(!window.momoDesktop);
   const [desktopGuideVisible,setDesktopGuideVisible]=useState(false);
   useEffect(() => bindScreenReaction(generation => getChatEngine().sendScreenReaction(generation)), []);
+  useEffect(() => bindDesktopHandoff(() => getChatEngine().handBackDesktop()), []);
   useEffect(()=>ambient.install(),[]);
   useEffect(()=>{
     const unregister = [...builtinPhoneApps, qqPhoneApp].map(registerPhoneApp);
