@@ -8,7 +8,7 @@ import threading
 import time
 
 from . import activity_lifecycle
-from ..core import state, db
+from ..core import state, db, runtime_link
 from . import vision
 from .app_permissions import (
     DesktopPermissionError, SystemPermissionRequired, native_desktop, permissions,
@@ -26,6 +26,12 @@ class DesktopVisit:
     revision: int
     mode: str
     observation: bool
+
+    def watch(self, active):
+        # Only the desktop core consumes this event. It cannot grant a visit.
+        runtime_link.publish('desktop.watch', {
+            'leaseId': self.lease, 'revision': self.revision, 'active': active,
+        })
 
 
 class Computer:
@@ -55,6 +61,7 @@ class Computer:
 
     def set_presence(self, client, lease, mode, revision, observation):
         revoking = False
+        interrupted = None
         with runtime.condition:
             if lease != runtime.active_meeting_id():
                 raise CoordinationError('Desktop observation requires the active meeting')
@@ -63,6 +70,12 @@ class Computer:
                 old = self.visit
                 if not old or (old.lease, old.epoch) != (lease, runtime.epoch) or revision > old.revision:
                     self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, mode == 'pet' and observation)
+                    if old and old.observation:
+                        old.watch(False)
+                        if (old.lease, old.epoch) == (lease, runtime.epoch) and not self.visit.observation:
+                            interrupted = runtime.active
+                    if self.visit.observation:
+                        self.visit.watch(True)
                     if mode == 'pet' or (old and old.mode == 'pet'):
                         self.stop('desktop-mode')
                         revoking = True
@@ -70,8 +83,20 @@ class Computer:
         # Do not call a child executor under the camera or coordinator lock.
         # Game-window grants have their own lifetime and must survive pet mode.
         if revoking:
-            activity_lifecycle.desktop_visit_changed(accepted)
+            self._retire_visit(accepted, interrupted)
         return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision}
+
+    @staticmethod
+    def _retire_visit(accepted, interrupted):
+        # A pending model response can precede selection of its first window.
+        # Even after a rapid return to normal chat, that run must not acquire
+        # fresh input. The native controller rechecks local ownership itself.
+        try:
+            if interrupted:
+                from .native_control import native_control
+                native_control.interrupt_desktop(interrupted)
+        finally:
+            activity_lifecycle.desktop_visit_changed(accepted)
 
     def pet_visit(self):
         lease = runtime.active_meeting_id()
@@ -85,6 +110,26 @@ class Computer:
         with self.lock:
             if self.visit and self.visit.observation:
                 self.visit = replace(self.visit, observation=False)
+                self.visit.watch(False)
+
+    def revoke(self, reason):
+        with self.lock:
+            self.revoke_pet_observation()
+            self.stop(reason)
+
+    def hand_back(self, lease, revision):
+        """Stop this visit even when the renderer is waiting for a tool or suspended."""
+        with runtime.condition, self.lock:
+            visit = self.visit
+            if (not visit or not visit.observation or type(revision) is not int
+                    or (visit.lease, visit.revision, visit.epoch) != (lease, revision, runtime.epoch)
+                    or lease != runtime.active_meeting_id()):
+                return
+            # Invalidate pixels before releasing either lock. Replaying the
+            # old allow request at this same revision cannot re-arm access.
+            self.revoke('desktop-handoff')
+            denied, interrupted = self.visit, runtime.active
+        self._retire_visit(denied, interrupted)
 
     def observe_pet(self, visit, run_id):
         """Capture one frame for this tool call. A visit alone never starts a capture loop."""
@@ -371,5 +416,6 @@ class Computer:
 computer = Computer()
 activity_lifecycle.register("computer", activity_lifecycle.Controller(
     busy=lambda: computer.observing, stop=lambda reason: computer.stop(reason),
+    revoke=lambda reason: computer.revoke(reason),
     reload=lambda: computer.reload_preferences(),
 ))

@@ -68,6 +68,69 @@ def test_readonly_pet_observes_twice_on_demand_without_starting_a_feed(pet):
     assert len(pixels) == 2 and not core.queue
 
 
+def test_emergency_stop_is_scoped_to_one_confirmed_visit_and_consumes_no_frame(pet, monkeypatch):
+    from app.core import runtime_link
+
+    camera, core, pixels = pet
+    notices, changes = [], []
+    monkeypatch.setattr(runtime_link, 'publish', lambda topic, body: notices.append((topic, body)))
+    monkeypatch.setattr(cm.activity_lifecycle, 'desktop_visit_changed', changes.append)
+    camera.set_presence('player', 'visit-lease', 'pet', 1, False)
+    camera.set_presence('player', 'visit-lease', 'chat', 2, True)
+    assert not notices
+    camera.set_presence('player', 'visit-lease', 'pet', 3, True)
+    camera.set_presence('player', 'visit-lease', 'pet', 2, False)
+    assert notices == [('desktop.watch', {'leaseId': 'visit-lease', 'revision': 3, 'active': True})]
+    original = camera.visit
+    for lease, revision in [('other', 3), ('visit-lease', 1), ('visit-lease', 4), ('visit-lease', 3.0)]:
+        camera.hand_back(lease, revision)
+        assert camera.visit is original
+    assert not pixels
+    assert json.loads(tools.execute('screen_observe', {}))['pixelsFollow']
+    changes.clear()
+    camera.hand_back('visit-lease', 3)
+    assert changes == [camera.visit] and not camera.visit.observation
+    assert notices[-1] == ('desktop.watch', {'leaseId': 'visit-lease', 'revision': 3, 'active': False})
+    assert not tools.declarations('meeting')
+    with pytest.raises(ValueError):
+        tools.project([], {}, require_observation=True)
+    camera.hand_back('visit-lease', 3)
+    camera.set_presence('player', 'visit-lease', 'pet', 3, True)
+    assert len(changes) == 1 and not camera.visit.observation
+    camera.set_presence('player', 'visit-lease', 'pet', 4, True)
+    camera.hand_back('visit-lease', 3)
+    assert camera.visit.observation and camera.visit.revision == 4
+    assert core.active == 'local-run' and len(pixels) == 1
+
+
+@pytest.mark.parametrize('reason', ['chat', 'consent', 'expired', 'replaced', 'epoch', 'leave'])
+def test_emergency_stop_cannot_affect_another_meeting_or_cross_a_revocation(pet, monkeypatch, reason):
+    from app.core import runtime_link
+
+    camera, core, _ = pet
+    notices = []
+    monkeypatch.setattr(runtime_link, 'publish', lambda topic, body: notices.append(body))
+    camera.set_presence('player', 'visit-lease', 'pet', 1, True)
+    if reason == 'chat':
+        camera.set_presence('player', 'visit-lease', 'chat', 2, False)
+    elif reason == 'consent':
+        camera.revoke_pet_observation()
+    elif reason == 'expired':
+        core.owner['expiresAt'] = 0
+    elif reason == 'replaced':
+        core.owner['leaseId'] = 'new-lease'
+        camera.set_presence('player', 'new-lease', 'pet', 1, True)
+    elif reason == 'epoch':
+        core.epoch += 1
+    else:
+        camera.revoke('leave_chat')
+    if reason in {'chat', 'consent', 'leave'}:
+        assert not notices[-1]['active']
+    current = camera.visit
+    camera.hand_back('visit-lease', 1)
+    assert camera.visit is current
+
+
 def test_leaving_revoking_or_losing_lease_invalidates_staged_pixels(pet):
     camera, core, pixels = pet
     camera.set_presence('player','visit-lease','pet',10,True)

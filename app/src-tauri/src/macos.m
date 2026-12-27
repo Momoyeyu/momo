@@ -1,6 +1,21 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
 #import <WebKit/WebKit.h>
+
+// Quartz state queries are thread-safe and never consume or post events.
+// No monitoring hook, input permission request, key stream or text capture.
+bool momoCanCheckEscape(void) {
+    return CGPreflightListenEventAccess();
+}
+
+int momoEscapeState(void) {
+    const CGEventSourceStateID source = kCGEventSourceStateHIDSystemState;
+    if (!CGEventSourceKeyState(source, kVK_Escape)) return 0;
+    const CGEventFlags modifiers = kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+        kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand | kCGEventFlagMaskSecondaryFn;
+    return (CGEventSourceFlagsState(source) & modifiers) ? -1 : 1;
+}
 
 // These NSWindow and accessibility operations have no cross-platform Wry API.
 // Only the main thread calls this file. Paths come from the signed bundle.

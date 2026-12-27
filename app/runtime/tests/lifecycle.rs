@@ -30,12 +30,22 @@ if mode=='early':
     assert read()['type']=='stop'
     sys.exit(0)
 send(dict(type='ready', pid=os.getpid(), nonce='forged' if mode=='invalid' else os.environ['MOMO_DESKTOP_NONCE'],phone=dict(streamId='a',revision=9,kind='reset')))
+visits,stops=0,0
 while True:
     frame=read()
     if frame['type']=='stop':break
+    if frame['type']=='desktop.handoff':
+        assert frame==dict(type='desktop.handoff',leaseId='meeting',revision=visits)
+        stops+=1
+        continue
     if frame['type']=='cancel':
         send(dict(type='response', id=frame['id'],status=200,end=True),b'stale')
     elif frame['type']=='request' and frame['command']=='runtime.health':
+        if mode=='handoff':
+            visits+=1
+            send(dict(type='event',topic='desktop.watch',payload=dict(leaseId='meeting',revision=visits,active=True)))
+            send(dict(type='response',id=frame['id'],status=200,end=True),str(stops).encode())
+            continue
         send(dict(type='response',id=frame['id'],status=200,end=True),b'live')
     elif frame['type']=='request' and frame['command']=='runtime.resources':
         sys.exit(1)
@@ -70,6 +80,56 @@ fn fixture(mode: &str) -> (TempDir, Resources) {
 
 fn request(command: &str) -> Frame {
     Frame::new(json!({"type":"request","id":1,"command":command,"args":[],"query":""}))
+}
+
+#[tokio::test]
+async fn handoff_reaches_the_service_without_renderer_input_and_will_not_cross_a_visit() {
+    let (_root, paths) = fixture("handoff");
+    let runtime = Runtime::launch(paths);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let client = runtime
+        .connect(move |frame| tx.send(frame).is_ok())
+        .await
+        .unwrap();
+    let visits = runtime.desktop_visits();
+    assert!(visits.borrow().is_none());
+    assert_eq!(rx.recv().await.unwrap().header["topic"], "phone.changed");
+    let request_visit = || runtime.submit(client.document.clone(), request("runtime.health"));
+    request_visit().await.unwrap();
+    assert_eq!(rx.recv().await.unwrap().body, b"0");
+    let first = visits.borrow().clone().unwrap();
+    runtime.hand_back(first.clone());
+    let event = timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        event.header,
+        json!({"type":"event","topic":"desktop.handoff","payload":{"leaseId":"meeting","revision":1}})
+    );
+    assert!(visits.borrow().is_none());
+    request_visit().await.unwrap();
+    assert_eq!(rx.recv().await.unwrap().body, b"1");
+    assert!(visits.borrow().is_some());
+    runtime.hand_back(first);
+    request_visit().await.unwrap();
+    assert_eq!(rx.recv().await.unwrap().body, b"1");
+    // Reload before any JavaScript teardown can run. The old scope must be
+    // retired on the service side and must not replay to the new renderer.
+    runtime.disconnect().await;
+    let (tx, mut fresh) = mpsc::unbounded_channel();
+    let next = runtime
+        .connect(move |frame| tx.send(frame).is_ok())
+        .await
+        .unwrap();
+    assert!(visits.borrow().is_none());
+    assert_eq!(fresh.recv().await.unwrap().header["topic"], "phone.changed");
+    runtime
+        .submit(next.document, request("runtime.health"))
+        .await
+        .unwrap();
+    assert_eq!(fresh.recv().await.unwrap().body, b"2");
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

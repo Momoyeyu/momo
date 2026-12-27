@@ -12,6 +12,7 @@ import os
 import threading
 from contextlib import suppress
 from .pipe import CHUNK_SIZE, Pipe
+from ..contracts.errors import HostError
 from ..services.profile import running
 from ..services.coordinator import runtime
 from ..core import desktop_auth, runtime_link, worker_link
@@ -168,6 +169,15 @@ class Exchange:
             self._fail()
 
 
+async def _hand_back(frame):
+    from ..services.computer import computer
+
+    # A failed native stop invalidates the grant and records stop_unconfirmed
+    # in the native controller. Never dispatch another input or replay a stop.
+    with suppress(HostError):
+        await asyncio.to_thread(computer.hand_back, frame.get("leaseId"), frame.get("revision"))
+
+
 async def serve(application, pipe: Pipe, *, disconnected=None):
     loop = asyncio.get_running_loop()
     stopping = asyncio.Event()
@@ -179,6 +189,13 @@ async def serve(application, pipe: Pipe, *, disconnected=None):
             return
         if frame["type"] == "stop":
             stopping.set()
+            return
+        if frame["type"] == "desktop.handoff":
+            # Private core message, outside the renderer's request queue. A
+            # native stop can wait on the same pipe, so never block its reader.
+            task = loop.create_task(_hand_back(frame))
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
             return
         key = frame["id"]
         if frame["type"] in ("request", "mic"):

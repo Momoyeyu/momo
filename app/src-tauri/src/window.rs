@@ -85,6 +85,9 @@ pub enum Phase {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     Quit,
+    HandBack {
+        visit: momo_runtime::DesktopVisit,
+    },
     ChooseMinecraftInstance,
     RequestSystemPermission {
         kind: guide::Kind,
@@ -479,6 +482,7 @@ pub async fn control(window: WebviewWindow, request: Action) -> WindowResult<Val
     main_frame(&window)?;
     match request {
         Action::Quit => quit(window.app_handle()),
+        Action::HandBack { visit } => window.state::<Desktop>().runtime().hand_back(visit),
         Action::ChooseMinecraftInstance => {
             let path = window
                 .dialog()
@@ -523,6 +527,13 @@ pub fn disable_click_through(app: &AppHandle) {
 
 pub fn recover(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        // Cmd/Ctrl+Shift+M and the tray must also stop a granted desktop visit
+        // if the WebView is busy. Ordinary chat has no such visit.
+        let runtime = app.state::<Desktop>().runtime();
+        let visit = runtime.desktop_visits().borrow().clone();
+        if let Some(visit) = visit {
+            runtime.hand_back(visit);
+        }
         guide::close(&window);
         let _ = window.unminimize();
         let controller = window.state::<Controller>();

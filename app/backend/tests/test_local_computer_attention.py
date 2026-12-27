@@ -1354,9 +1354,15 @@ def test_window_list_for_model_excludes_helper_state_and_filesystem_paths(window
     assert reply['targets'] == [{'windowId':1, 'ownerPid':12, 'name':'Test', 'title':'Title line'}]
 
 
-def test_visit_change_cancels_inflight_desktop_without_a_new_activation(window, local, monkeypatch):
+@pytest.mark.parametrize("stop", ["mode", "handoff"])
+def test_visit_change_cancels_inflight_desktop_without_a_new_activation(window, local, monkeypatch, stop):
     runtime, native, camera, _, _ = local
     monkeypatch.setattr(app_permissions, 'native_desktop', lambda: True)
+    if stop == "handoff":
+        camera.set_presence("owner", "lease", "pet", 4, True)
+        native.start(1, 12, ["observe", "interact"], None, None)
+        native.window_views = True
+        window.calls.clear()
     called, stopped = threading.Event(), threading.Event()
     original = runtime.host.request
     def host(method, params=None):
@@ -1381,7 +1387,11 @@ def test_visit_change_cancels_inflight_desktop_without_a_new_activation(window, 
     thread.start()
     try:
         assert called.wait(2)
-        assert not camera.set_presence('owner','lease','pet',5,False)['observation']
+        if stop == "handoff":
+            camera.hand_back("lease", 4)
+            assert not camera.visit.observation
+        else:
+            assert not camera.set_presence('owner','lease','pet',5,False)['observation']
         assert stopped.is_set()
         assert not camera.set_presence('owner','lease','pet',3,True)['observation']
     finally:
@@ -1390,6 +1400,25 @@ def test_visit_change_cancels_inflight_desktop_without_a_new_activation(window, 
     assert outcomes and outcomes[0]['ok'] is False
     assert not native.target and not computer_tools.declarations()
     assert window.calls[-1] == 'native.stop'
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_emergency_before_first_binding_suspends_the_current_run_even_after_returning_to_chat(window, local, monkeypatch, private):
+    runtime, native, camera, _, _ = local
+    monkeypatch.setattr(app_permissions, "native_desktop", lambda: True)
+    camera.set_presence("owner", "lease", "pet", 4, True)
+    assert not native.target
+    if private:
+        camera.hand_back("lease", 4)
+    else:
+        camera.set_presence("owner", "lease", "pet", 5, False)
+    camera.set_presence("owner", "lease", "chat", 6, False)
+    assert native.handed_back("window-run") and not native.handed_back("next-run")
+    before = list(window.calls)
+    assert not computer_tools.declarations()
+    assert not json.loads(computer_tools.execute("computer_request", {
+        "windowId": 1, "ownerPid": 12, "permissions": ["observe", "interact"]})).get("active")
+    assert window.calls == before
 
 
 def test_point_indicates_without_effect_and_blocks_same_batch_press(named_window, monkeypatch):
