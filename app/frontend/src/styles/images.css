@@ -9,10 +9,44 @@
 .image-attachments{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;max-width:100%}
 .image-attachment{display:block;padding:0;min-height:0;max-width:180px;min-width:90px;height:110px;overflow:hidden;border:1px solid var(--line);border-radius:5px;background:transparent;cursor:zoom-in}
 .image-attachment img{width:100%;height:100%;object-fit:contain}
-.modal-box.image-lightbox{position:relative;width:max-content;max-width:calc(100vw - 48px);max-height:calc(100vh - 48px);display:grid;place-items:center;padding:40px 20px 20px;background:rgba(20,18,27,.96)}
-.image-lightbox>img{max-width:100%;max-height:calc(100vh - 96px);object-fit:contain}
-.image-lightbox>button{position:absolute;right:20px;top:16px;width:32px;height:32px;padding:0;font-size:24px}
+/* The overlay is the 16:9 stage. Even an icon-sized image needs a full
+   action row, and a tall photo must not use the surrounding window matte. */
+.modal-box.image-lightbox {
+  width: max-content;
+  max-width: calc(100cqw - 32px);
+  max-height: calc(100cqh - 32px);
+  gap: 10px;
+  padding: 12px 16px 16px;
+  background: var(--ink-base);
+}
+.image-lightbox-actions {
+  display: flex;
+  align-self: flex-end;
+  gap: 10px;
+}
+.image-lightbox-actions button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  color: var(--ink-paper);
+  background: var(--line-faint);
+}
+.image-lightbox-actions button:is(:hover, :focus-visible) {
+  color: var(--ink-yellow);
+  background: var(--accent-soft);
+}
+.image-lightbox-actions .image-forget:is(:hover, :focus-visible) {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+}
+.image-lightbox > img {
+  align-self: center;
+  max-width: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
 .phone-message .image-attachment{max-width:100%;height:140px}
 .vision-status{display:flex;gap:10px;align-items:center;min-width:0}
-
-.image-lightbox>button.image-forget{right:60px;display:grid;place-items:center}

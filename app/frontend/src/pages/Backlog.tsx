@@ -57,7 +57,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   useSyncExternalStore(subscribe, getState);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [replaying, setReplaying] = useState<string | null>(null);
-  const [replayError,setReplayError]=useState(false);
+  const [failedReplay, setFailedReplay] = useState<string | null>(null);
   const engine = getChatEngine();
   const [saved, setSaved] = useState<ChatMessage[]>([]);
   const [before, setBefore] = useState<number | null>(null);
@@ -131,10 +131,12 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   };
 
   const replay = (message: ChatMessage): void => {
-    if (!idle) return;
-    setReplayError(false);
+    if (!idle || replaying !== null) return;
+    setFailedReplay(null);
     setReplaying(message.id);
-    void engine.replayMessage(message).catch(()=>setReplayError(true)).finally(() => setReplaying(null));
+    void engine.replayMessage(message)
+      .catch(() => setFailedReplay(message.id))
+      .finally(() => setReplaying(null));
   };
 
   return (
@@ -152,7 +154,6 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
         />}
 
         <div className="backlog-list" ref={listRef}>
-          {replayError && <p role="alert" className="backlog-replay-error">{t('backlog.replayUnavailable')}</p>}
           {(hasMore || failed) && <div className="backlog-earlier"><Button size="sm" variant="ghost" disabled={loading} onClick={() => before == null ? setRetry(value=>value+1) : void earlier()}>{t(loading ? "backlog.loading" : failed ? "meeting.retry" : "backlog.earlier")}</Button></div>}
           {failed && <p role="alert" className="muted">{t("backlog.loadFailed")}</p>}
           {!messages.length && !loading && !failed && (
@@ -162,6 +163,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
           )}
           {groups.map(group => {
             const m = group.messages[0]!;
+            const playing = replaying === m.id;
             const groupChat=m.peerId?.startsWith('group:');
             const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
             const replayHint = !voiceReady ? t("backlog.replayNeedTts")
@@ -169,22 +171,27 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
               : !meetingIdentity() ? t("backlog.replayNeedBoot")
               : !m.runId || !m.eventId ? t("backlog.replayNeedRecord") : undefined;
             return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}
-              data-replaying={replaying === m.id || undefined}>
+              data-replaying={playing || undefined}>
               <div className="bl-name">
                 {m.source==='qq'?<span title={m.senderId||m.peerId}>{qqSpeaker} · {groupChat?(m.conversationName||t('phone.group')):'QQ'}</span>:m.role==='user'?t('chat.you'):name}
                 <small className="muted">{m.source==='meeting'?t('config.dialogue'):!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"
-                    aria-busy={replaying === m.id}
+                    aria-busy={playing}
+                    aria-disabled={playing || undefined}
                     aria-label={t("backlog.replay")}
-                    disabled={!idle || replaying !== null || !!replayHint}
+                    disabled={!idle || (replaying !== null && !playing) || !!replayHint}
                     aria-description={replayHint}
                     data-tip={replayHint}
                     onClick={() => replay(m)}
                   >
-                    {replaying === m.id ? "…" : `♪ ${t("backlog.replay")}`}
+                    <span className="bl-replay-label"><span aria-hidden="true">♪</span>{t("backlog.replay")}</span>
+                    {playing && <span aria-hidden="true">…</span>}
                   </Button>
+                )}
+                {failedReplay === m.id && (
+                  <small role="alert" className="backlog-replay-error">{t("backlog.replayUnavailable")}</small>
                 )}
               </div>
               <MessageMedia voices={group.messages.flatMap(message=>message.voices??[])} images={group.messages.flatMap(message=>message.images??[])}/><div className="bl-text">{group.messages.map(message => message.source === "qq" ? qqBubble(message, t) : message.text).join("")}</div>
