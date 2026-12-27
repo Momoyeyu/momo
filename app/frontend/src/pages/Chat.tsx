@@ -62,37 +62,43 @@ function Subtitle({streaming, nameSaved, viewport}: {
     // After the player answered, the preceding question is no longer a prompt.
     return nameSaved ? "" : lastLocalAssistant(engine.history)?.text ?? "";
   });
+  // Measure on reflow, not once per revealed character. The surrounding
+  // DialogBox owns the ref, which is attached after this child mounts.
+  const position = useRef<"start" | "tail" | "reading">("start");
   const previous = useRef("");
-  const follow = useRef(true);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const area = viewport.current;
-    if (!area) return;
-    const update = () => {
-      const overflowing = area.scrollHeight > area.clientHeight + 1;
-      if (overflowing) area.tabIndex = 0;
-      else area.removeAttribute("tabindex");
-      if (follow.current && overflowing) area.scrollTop = area.scrollHeight;
+    const line = area?.querySelector(".terminal-output-text");
+    if (!area || !line) return;
+    const read = () => {
+      position.current = area.scrollHeight - area.clientHeight - area.scrollTop < 2 ? "tail" : "reading";
     };
-    const read = () => { follow.current = area.scrollHeight - area.clientHeight - area.scrollTop < 2; };
-    const resize = new ResizeObserver(update);
-    resize.observe(area);
-    resize.observe(area.querySelector(".terminal-output-text")!);
+    const layout = new ResizeObserver(() => {
+      const height = area.scrollHeight;
+      if (height > area.clientHeight + 1) {
+        area.tabIndex = 0;
+        if (position.current === "tail") area.scrollTop = height;
+      } else {
+        area.removeAttribute("tabindex");
+      }
+    });
+    layout.observe(area);
+    layout.observe(line);
     area.addEventListener("scroll", read);
-    return () => { resize.disconnect(); area.removeEventListener("scroll", read); };
+    return () => { layout.disconnect(); area.removeEventListener("scroll", read); };
   }, [viewport]);
 
   useLayoutEffect(() => {
-    const area = viewport.current;
-    if (!area) return;
-    // An instant reply or restored transcript starts at the first line.
-    // Streaming follows the new line until the reader scrolls back.
-    const old = previous.current;
+    // A restored or instant reply opens at its beginning. Only a growing
+    // line follows the typewriter, and scrolling back suspends that follow.
+    const last = previous.current;
     previous.current = text;
-    if (!old || !text.startsWith(old)) {
-      area.scrollTop = 0;
-      follow.current = false;
-    } else if (streaming && text.length > old.length && !area.scrollTop && area.scrollHeight <= area.clientHeight + 1) {
-      follow.current = true;
+    if (text === last) return;
+    if (!last || !text.startsWith(last)) {
+      position.current = "start";
+      if (viewport.current) viewport.current.scrollTop = 0;
+    } else if (streaming && position.current === "start") {
+      position.current = "tail";
     }
   }, [text, streaming, viewport]);
   return text || <span className="muted">……</span>;
@@ -149,7 +155,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     if (phoneOpen || !resumeInput.current) return;
     resumeInput.current = false;
     if (active && desktopWindow.mode === 'chat') {
-      dialog.current?.querySelector<HTMLInputElement>('.input-row input')?.focus({preventScroll: true});
+      editor.current?.focus({preventScroll: true});
     }
   }, [phoneOpen, active, desktopWindow.mode]);
   useEffect(()=>{
@@ -174,7 +180,12 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   }, [active]);
   const interactive = active && entered;
   useScene('welcome', interactive && (intro.data?.phase === 'naming' || intro.data?.phase === 'celebration'));
-  const errTimer = useRef<number | null>(null);
+  // Input and toolbar failures share the lifetime of engine notifications.
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
   useEffect(() => {
     const engine = getChatEngine();
     let revision = 0;
@@ -189,8 +200,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
         setModelError(true);
       }
       setError(e);
-      if (errTimer.current !== null) window.clearTimeout(errTimer.current);
-      errTimer.current = window.setTimeout(() => setError(null), 3000);
     };
     const h: EngineHandlers = {
       onStatus: (s) => {
@@ -215,7 +224,6 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     return () => {
       revision++;
       detachEngine(h);
-      if (errTimer.current !== null) window.clearTimeout(errTimer.current);
     };
   }, []);
 
@@ -279,9 +287,15 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const phoneBusy=(attention.activity?.source==='qq'||attention.activity?.toolSource==='qq');
   const control=async(action:Parameters<typeof controlAttention>[0])=>{
     setControlling(true);
-    try{if(action==='stop')getChatEngine().interrupt();await controlAttention(action);}
-    catch{setError('attention.controlError');}
-    finally{setControlling(false);}
+    try {
+      if (action === 'stop') getChatEngine().interrupt();
+      await controlAttention(action);
+      setError(previous => previous === 'attention.controlError' ? null : previous);
+    } catch {
+      setError('attention.controlError');
+    } finally {
+      setControlling(false);
+    }
   };
 
   return (

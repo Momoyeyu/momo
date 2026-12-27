@@ -75,21 +75,28 @@
   }
 }
 
-/* 错误 toast：左上角状态条正下方，3s 自消。 */
+/* Keep short-lived feedback above the sheet and outside the control rail. */
 .chat-error {
   position: absolute;
-  top: 58px;
+  top: clamp(6px, 100cqh - 420px, 58px);
   left: 20px;
-  max-width: min(560px, 90cqw);
+  z-index: 4;
+  max-width: min(560px, 100cqw - 110px);
   padding: 8px 16px;
   border-radius: var(--r-md);
   background: var(--danger-bg);
   border: 1px solid var(--danger-line);
   color: var(--danger-text);
   font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.chat-page.has-phone .chat-error {max-width: min(560px, 36cqw);}
+@container (max-height: 425px) {
+  .chat-error {padding: 5px 10px; font-size: 12px;}
+  html:not(.desktop-pet) .chat-page:has(> .chat-error) .dialog-box {max-height: calc(100cqh - 76px);}
+  html:not(.desktop-pet) .chat-page:has(> .chat-error) .subtitle {min-height: 1lh;}
 }
 
 /* —— VN 对话框 —— */
@@ -291,7 +298,6 @@ html:not(.desktop-pet) .chat-page .subtitle {
   border-radius: var(--r-xs);
 }
 .chat-page .dialog-box > :is(.nameplate-row, .input-row, .image-draft-error) {flex: none;}
-
 
 @keyframes chat-toolbar-in {
   from { opacity: 0; }
