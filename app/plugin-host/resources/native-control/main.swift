@@ -1263,16 +1263,19 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
     }
     // These checks return a reason instead of exiting the process. Once a
     // drag has started, runPointer must post its prepared release on any exit.
-    let driver = WindowPointerDriver(app:app, window:id, origin:initial.origin, validate:{ point in
+    let driver = WindowPointerDriver(app:app, window:id, origin:initial.origin, validate:{ point, activating in
         guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return "REVOKED" }
         guard CGPreflightPostEventAccess(), AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(),
               let row = selectedWindow(id,pid), rect(row) == initial, liveGeometry(initial) == geometry,
               let focused = focusedWindow(row,initial).0, CFEqual(focused,window),
               let hit = visibleHit(point,in:window),
-              gesture.kind != .doubleClick || CFEqual(hit,first),
+              !activating || point != p || CFEqual(hit,first),
               let current = request.desktopProof(initial) else { return "FOCUS_CHANGED" }
-        if gesture.kind == .doubleClick || point == dropPoint,
-           let reason = review.activation(hit) { return reason.rawValue }
+        if activating {
+            if let reason = review.activation(hit) { return reason.rawValue }
+            guard let checked = visibleHit(point,in:window), CFEqual(checked,hit)
+            else { return "FOCUS_CHANGED" }
+        }
         if let reason = current.failure(inputProof,keyboard:false) { return reason }
         guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires else { return "REVOKED" }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) else { return "FOCUS_CHANGED" }

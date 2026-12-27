@@ -429,7 +429,9 @@ private func readFrame() async -> Data? {
         DispatchQueue.global(qos: .userInitiated).async {
             var data = Data()
             var buffer = [UInt8](repeating: 0, count: 8192)
-            while gamePipeReady(STDIN_FILENO, 15_000) == 1 {
+            // The host closes an idle reader after 10 s (15 s with live
+            // input proofs). Only time out an orphaned pipe after that.
+            while gamePipeReady(STDIN_FILENO, 20_000) == 1 {
                 let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
                 guard count > 0, data.count + count <= 1_048_576 else { break }
                 data.append(contentsOf: buffer.prefix(count))
@@ -474,19 +476,31 @@ private struct ReadScope: Equatable {
 @MainActor
 func serveWindowReads() async -> Never {
     var scope: ReadScope?
-    let session = WindowReadSession<WindowChangeFeed>()
+    // A system stop can also arrive while an independent input helper is
+    // preparing a gesture. Closing this channel withdraws its input lease.
+    let session = WindowReadSession<WindowChangeFeed> { fail("REVOKED") }
+    var lastWasLive = false
     var sequence = 0
     while let data = await readFrame() {
         sequence += 1
         guard let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             input["sequence"] as? Int == sequence
         else { fail("INVALID_INPUT") }
-        let request = WindowRequest(input)
-        let current = ReadScope(request)
-        guard scope == nil || scope == current else { fail("ACTION_DENIED") }
-        scope = current
         do {
-            let frame = try await request.observe(request.target(false), session: session)
+            let frame: [String: Any]
+            if input["action"] as? String == "confirm_live" {
+                guard lastWasLive, scope != nil, Set(input.keys) == ["sequence", "action"]
+                else { fail("ACTION_DENIED") }
+                try session.confirm()
+                frame = ["current": true]
+            } else {
+                let request = WindowRequest(input)
+                let current = ReadScope(request)
+                guard scope == nil || scope == current else { fail("ACTION_DENIED") }
+                scope = current
+                frame = try await request.observe(request.target(false), session: session)
+                lastWasLive = input["liveWindow"] as? Bool == true
+            }
             let payload = try JSONSerialization.data(withJSONObject: ["sequence": sequence, "frame": frame])
             try FileHandle.standardOutput.write(contentsOf: payload + Data([10]))
         } catch let error as WindowReadError {
