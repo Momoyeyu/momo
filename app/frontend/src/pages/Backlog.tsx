@@ -178,6 +178,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
                 {m.role === "assistant" && m.source!=="qq" && (
                   <Button
                     className="bl-replay"
+                    sound={playing ? false : "tap"}
                     aria-busy={playing}
                     aria-disabled={playing || undefined}
                     aria-label={t("backlog.replay")}

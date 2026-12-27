@@ -83,6 +83,7 @@ for (const lang of ['en', 'zh', 'ja'] as const) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(removes).toBe(2);
     await expect(previews).toHaveCount(2);
+    await expect(list.locator('.image-attachment.muted')).toBeFocused();
     await expect(page.locator('.bl-text')).toHaveText('abc');
   });
 }

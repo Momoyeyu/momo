@@ -1,5 +1,5 @@
 import {Button as UiButton} from "@momoyeyu/momo-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import type { ImageRef } from "../lib/types";
 import { deleteImage, observeImage } from "../services/visionClient";
@@ -11,6 +11,7 @@ import "../styles/images.css";
 function ImageAttachment({ image }: { image: ImageRef }) {
   const t = useT();
   const [url, setUrl] = useState<string | null>(null);
+  const focusAfterDelete = useRef(false);
   const [failed, setFailed] = useState(Boolean(image.unavailable));
   const [view, setView] = useState<"closed" | "preview" | "confirm" | "deleting" | "failed">("closed");
 
@@ -28,18 +29,25 @@ function ImageAttachment({ image }: { image: ImageRef }) {
 
   async function forget() {
     if (view === "deleting") return;
+    focusAfterDelete.current = true;
     setView("deleting");
     try {
       // A confirmed deletion invalidates every mounted copy through observeImage.
       await deleteImage(image.id, true);
     } catch {
+      focusAfterDelete.current = false;
       setView(current => current === "deleting" ? "failed" : current);
     }
   }
 
   if (!url)
     return (
-      <span className="image-attachment muted">
+      <span className="image-attachment muted" tabIndex={-1} ref={node => {
+        if (node && focusAfterDelete.current) {
+          focusAfterDelete.current = false;
+          node.focus({preventScroll: true});
+        }
+      }}>
         {t(failed ? "vision.unavailable" : "vision.loading")}
       </span>
     );
