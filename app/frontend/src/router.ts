@@ -8,10 +8,12 @@ export function currentRoute(): Route {
   return (ROUTES as readonly string[]).includes(hash) ? hash as Route : 'title';
 }
 let pendingBoot = false;
-export function navigate(route: Route, intent?: 'boot'): void {
+let pendingFocus: Route | undefined;
+export function navigate(route: Route, intent?: 'boot' | 'keyboard'): void {
   const source = currentRoute();
   if(route===source || intent==='boot'&&source!=='title')return;
   pendingBoot = route==='chat'&&intent==='boot';
+  pendingFocus = intent === 'keyboard' ? route : undefined;
   ambient.sound(route==='chat'?(pendingBoot?'boot':'cancel'):route==='title'?'home':'confirm');
   window.location.hash = `#/${route}`;
 }
@@ -21,9 +23,17 @@ export function consumeBoot(): boolean {
   pendingBoot = false;
   return boot;
 }
+/** Consume a keyboard handoff only after the destination is interactive.
+ * Pointer navigation, reloads and unrelated hash changes leave focus alone. */
+export function consumeKeyboardFocus(route: Route): boolean {
+  if (pendingFocus !== route || currentRoute() !== route) return false;
+  pendingFocus = undefined;
+  return document.activeElement === document.body;
+}
 function subscribeHash(fn: () => void): () => void {
   const changed = (event: HashChangeEvent) => {
     if(pendingBoot && new URL(event.newURL).hash!=='#/chat')pendingBoot=false;
+    if(pendingFocus && new URL(event.newURL).hash!==`#/${pendingFocus}`)pendingFocus=undefined;
     fn();
   };
   window.addEventListener('hashchange', changed);

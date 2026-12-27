@@ -14,6 +14,6 @@ export function renderRoute(route: Route, active: boolean, meeting: MeetingSnaps
     case "settings":
       return <Settings />;
     case "backlog":
-      return <Backlog />;
+      return <Backlog active={active} />;
   }
 }

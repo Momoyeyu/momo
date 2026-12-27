@@ -11,7 +11,7 @@ import {
 } from "../chat/engineInstance";
 import {ttsConfigured} from "../lib/asr";
 import { getState, speakerName, subscribe } from "../lib/store";
-import { navigate } from "../router";
+import { consumeKeyboardFocus, navigate } from "../router";
 import { useT } from "../i18n";
 import { qqBubble } from "../lib/qqMessage";
 import Button from "../ui/Button";
@@ -50,12 +50,15 @@ function ArchiveRecorder({replaying}: {replaying: boolean}) {
   </svg>;
 }
 
-export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
+export default function Backlog({embedded = false, active = true}: {embedded?: boolean; active?: boolean} = {}) {
   const t = useT();
   // 回放期间若有新消息落账/状态变化，刷新列表；store 订阅用于语言/角色名热更。
   const version = useSyncExternalStore(subscribeTranscript, transcriptVersion);
   useSyncExternalStore(subscribe, getState);
   const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (active && !embedded && consumeKeyboardFocus("backlog")) listRef.current?.focus({preventScroll:true});
+  }, [active, embedded]);
   const [replaying, setReplaying] = useState<string | null>(null);
   const [failedReplay, setFailedReplay] = useState<string | null>(null);
   const engine = getChatEngine();
@@ -166,13 +169,13 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
           title={t("backlog.title")}
           actions={<>
             <ArchiveRecorder replaying={replaying !== null}/>
-            <Button variant="ghost" onClick={() => navigate("chat")}>
+            <Button variant="ghost" onClick={event => navigate("chat", event.detail === 0 ? "keyboard" : undefined)}>
               {t("common.backChat")}
             </Button>
           </>}
         />}
 
-        <div className="backlog-list" ref={listRef}>
+        <div className="backlog-list" ref={listRef} role="region" tabIndex={0} aria-label={t("backlog.title")}>
           {(hasMore || failed) && <div className="backlog-earlier"><Button size="sm" variant="ghost" disabled={loading} onClick={() => before == null ? setRetry(value=>value+1) : void earlier()}>{t(loading ? "backlog.loading" : failed ? "meeting.retry" : "backlog.earlier")}</Button></div>}
           {failed && <p role="alert" className="muted">{t("backlog.loadFailed")}</p>}
           {!messages.length && !loading && !failed && (

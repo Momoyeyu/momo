@@ -181,3 +181,27 @@ test('earlier pages keep the reader at the same row across live transcript updat
   await expect(list.locator('[data-run-id=p126]')).toBeInViewport({ratio:0.95});
   expect(cursors).toEqual(['101']);
 });
+
+test('keyboard history navigation lets the reader page immediately and returns to the rail', async ({page}) => {
+  await page.setViewportSize({width:800,height:450});
+  await page.route('**/api/life/history**', route => route.fulfill({json:{
+    messages:Array.from({length:24}, (_,i)=>({
+      seq:i+1, runId:'run-'+i, eventId:'item-'+i, source:'meeting', role:'assistant', text:'Line '+i,
+    })), hasMore:false, nextBefore:null,
+  }}));
+  await bootChat(page);
+  const open=page.locator('.chat-page .tb-backlog');
+  const list=page.locator('.backlog-list');
+  await open.press('Enter');
+  await expect(list).toBeFocused();
+  await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press('Home');
+  await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBe(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('.backlog-head button')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(open).toBeFocused();
+  await open.click();
+  await expect(page.locator('.page-wrap:not([inert]) .backlog-list')).toBeVisible();
+  await expect(list).not.toBeFocused();
+});
