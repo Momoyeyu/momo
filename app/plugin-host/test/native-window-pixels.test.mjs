@@ -49,6 +49,20 @@ precondition(!pointerStillMatches(modified,proof:previous,local:point,bounds:log
 precondition(pointerStillMatches(modified,proof:previous,local:CGPoint(x:15,y:5),bounds:logical))
 precondition(!pointerStillMatches(original,proof:previous,local:CGPoint(x:512,y:0),bounds:logical))
 precondition(!pointerStillMatches(original,proof:[:],local:point,bounds:logical))
+// The top-left and middle do not intersect the changed tile. A box crossing
+// into that tile must re-check the end as well. Bounds are half-open at 2x.
+let start = CGPoint(x:230,y:50)
+let selection = CGSize(width:130,height:70)
+precondition(pointerStillMatches(original,proof:previous,local:start,bounds:logical,size:selection))
+precondition(!pointerStillMatches(modified,proof:previous,local:start,bounds:logical,size:selection))
+precondition(pointerStillMatches(modified,proof:previous,local:start,bounds:logical,
+                                 size:CGSize(width:90,height:70)))
+precondition(!pointerStillMatches(modified,proof:previous,local:start,bounds:logical,
+                                  size:CGSize(width:90.5,height:70)))
+precondition(!pointerStillMatches(original,proof:previous,local:start,bounds:logical,
+                                  size:CGSize(width:283,height:70)))
+precondition(!pointerStillMatches(original,proof:previous,local:start,bounds:logical,
+                                  size:CGSize(width:20,height:-1)))
 let (delta,patch)=windowEvidence(modified,view:"changes",geometry:"a",previous:previous,region:nil)
 precondition(delta["changed"] as? Bool == true)
 precondition(delta["changedRect"] as? [String:Int] == ["x":640,"y":128,"width":128,"height":128])
@@ -75,6 +89,14 @@ precondition((secured["tiles"] as! [String]).isEmpty)
 precondition(pointerStillMatches(original,proof:secured,local:point,bounds:logical))
 precondition(!pointerStillMatches(modified,proof:secured,local:point,bounds:logical))
 precondition(!pointerStillMatches(original,proof:secured,local:CGPoint(x:349.5,y:105),bounds:logical))
+precondition(pointerStillMatches(original,proof:secured,local:point,bounds:logical,size:CGSize(width:10,height:8)))
+precondition(!pointerStillMatches(original,proof:secured,local:point,bounds:logical,size:CGSize(width:10.5,height:8)))
+let regionTiles=["x":460,"y":100,"width":260,"height":140]
+let (many,_)=windowEvidence(original,view:"region",geometry:"a",previous:previous,
+                            region:regionTiles,guardPointer:true)
+let manyProof=many["signature"] as! [String:Any]
+precondition(pointerStillMatches(original,proof:manyProof,local:start,bounds:logical,size:selection))
+precondition(!pointerStillMatches(modified,proof:manyProof,local:start,bounds:logical,size:selection))
 let partial=region["signature"] as! [String:Any]
 let (afterDetail,snapshot)=windowEvidence(modified,view:"changes",geometry:"a",previous:partial,region:nil)
 precondition(afterDetail["baselineReset"] as? Bool == true && afterDetail["changed"]==nil && snapshot!.width==512)

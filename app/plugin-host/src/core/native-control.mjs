@@ -12,6 +12,21 @@ const validBounds = rect => rectKeys.every(k=>Number.isFinite(rect?.[k]))&&rect.
 const sameBounds = (a,b) => validBounds(a)&&rectKeys.every(k=>a[k]===b?.[k]);
 const views = new Set(['window','overview','status','changes','region','locate','control']);
 const missedLabels = new Set(['missing','ambiguous','unavailable']);
+function checkGuideCoverage(command, {signature, bounds, sourceRect}) {
+  // A delta carries full-window hashes, but the model saw only the returned crop.
+  const {w,h} = signature;
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w*h > 20_000_000)
+    throw Error('STALE_OBSERVATION');
+  const area = sourceRect ?? {x:0,y:0,width:w,height:h};
+  if (!validBounds(area) || area.x < 0 || area.y < 0 || area.x + area.width > w ||
+      area.y + area.height > h) throw Error('STALE_OBSERVATION');
+  const {x,y,width=0,height=0} = command;
+  const right = (area.x + area.width) * bounds.width / w;
+  const bottom = (area.y + area.height) * bounds.height / h;
+  if (x < area.x * bounds.width / w || y < area.y * bounds.height / h ||
+      x >= right || y >= bottom || x + width > right || y + height > bottom)
+    throw Error('INVALID_COORDINATE');
+}
 const validLabel = text => typeof text === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(text) &&
   text.trim().length > 0 && Array.from(text.trim()).length <= 64;
 function locateResult(result) {
@@ -114,7 +129,7 @@ export class NativeControl {
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
-  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
+  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -132,8 +147,10 @@ export class NativeControl {
   this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
   this.canPoint=this.canControl&&this.guardInput&&pointProtocol===1;
+  this.canGuide=this.guardInput&&guideProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
-  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1})};
+  return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
+          ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={}) {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
@@ -155,7 +172,7 @@ export class NativeControl {
  async action(command,permit,version,bindingId) {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
-  else command=desktopCommand(command,this.controlRef,this.canPoint);
+  else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -197,6 +214,9 @@ export class NativeControl {
    const {view,base,region}=command;
    const namedRead=reading&&view==='control';
    const namedWrite=!reading&&['press','set_checked','point'].includes(command.action);
+   const guide=command.action==='guide';
+   const indicating=guide||command.action==='point';
+   const pixelAction=guide||command.action==='click'||command.action==='scroll';
    // A failed replacement read also retires the previous input reference.
    if (reading) {
     this.observed=0;
@@ -224,8 +244,9 @@ export class NativeControl {
      if(!this.inputProof)throw Error('STALE_OBSERVATION');
      if(this.inputProof.ready!==true)throw Error('USER_TAKEOVER');
      input.inputProof=this.inputProof;
-     if (command.action==='click'||command.action==='scroll') {
+     if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
+      if(guide)checkGuideCoverage(command,this.baseline);
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;
@@ -234,11 +255,12 @@ export class NativeControl {
    }
    if(!reading) {
     if(!sameBounds(target.bounds,binding.bounds))throw new Error('TARGET_MOVED');
-    if(['click','scroll'].includes(command.action)&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
+    if(pixelAction&&this.imageVersion!==this.version)throw new Error('STALE_OBSERVATION');
     if(this.inputSpent||Date.now()<this.observed||Date.now()-this.observed>15000)throw new Error('STALE_OBSERVATION');
     input.expectedGeometry=this.geometry;
     // Consume before calling the helper. A timeout may already have delivered input.
     this.inputSpent=true;
+    this.expectChange=!indicating;
     this.inputProof=null;
     this.forgetControl();
    } else if(namedRead) {
@@ -251,7 +273,7 @@ export class NativeControl {
      if(view==='changes'||view==='region') {
       input.previous=previous.signature;
       baseTime=previous.at;
-      if(!game&&view==='changes'&&this.inputSpent&&this.guardInput)input.waitForChange=true;
+      if(!game&&view==='changes'&&this.inputSpent&&this.expectChange&&this.guardInput)input.waitForChange=true;
      }
     }
     if(view==='region') {
@@ -265,7 +287,7 @@ export class NativeControl {
    // A guide posts no input. Its original deadline still bounds on-screen
    // time in Swift. Accept the acknowledgement while the same grant is live,
    // even if the panel took a moment to close. No input inherits this grace.
-   if((reading && root)||command.action==='point')verify=this.beginCapture(permit);
+   if((reading && root)||indicating)verify=this.beginCapture(permit);
    const at=Date.now();
    const {signature,geometry,inputProof,...response}=await this.invoke(input);
    check();
@@ -319,12 +341,12 @@ export class NativeControl {
     this.forgetBaseline();
     if(signature&&(hasPixels||unchanged)) {
      // Keep only tile hashes for the latest authorized window, never a PNG.
-     this.baseline={version:this.version,at,bounds:result.bounds,signature};
+     this.baseline={version:this.version,at,bounds:result.bounds,signature,sourceRect:result.sourceRect};
      this.baselineExpiry=setTimeout(()=>this.forgetBaseline(),Math.max(0,15000-(Date.now()-at)));
      this.baselineExpiry.unref();
     }
    }
-   if(namedWrite)return controlReceipt(command,result);
+   if(namedWrite||guide)return controlReceipt(command,result);
    if(game&&!reading) {
     if(result.executed!==true)throw new Error('GAME_INPUT_INTERRUPTED');
     return {executed:true,version:this.version};
@@ -340,7 +362,7 @@ export class NativeControl {
   this.forgetBaseline();
   this.geometry=null;
   this.forgetControl();
-  this.canLocate=this.canControl=this.canPoint=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=false;
+  this.canLocate=this.canControl=this.canPoint=this.canGuide=this.guardInput=this.locateMiss=this.gameReady=this.inputSpent=this.expectChange=false;
   this.inputProof=null;
   this.busyBinding=null;
   this.imageVersion=null;
