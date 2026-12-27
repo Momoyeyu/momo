@@ -15,10 +15,11 @@
 .mcp-search .list-search {box-sizing: border-box; display: block; width: 100%; min-width: 0; height: 34px; padding-inline: 30px 8px;}
 .mcp-section .mcp-items {display: flex; flex-direction: column; min-height: 0;}
 .mcp-identity {display: grid; min-width: 0;}
-.mcp-identity small {color: var(--text-dim); font-size: 12px;}
+.mcp-identity small {color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere;}
 .mcp-identity small[data-enabled] {color: var(--ink-mint);}
 .mcp-identity small[data-error] {color: var(--danger-text);}
 .mcp-actions {display: flex; flex-wrap: wrap; align-items: center; gap: 6px;}
+.mcp-heading .mcp-actions {flex: none; flex-wrap: nowrap;}
 .mcp-heading .hint + .mcp-actions {margin-inline-start: auto;}
 .mcp-empty {padding-block: 2px 14px;}
 .mcp-empty .mcp-actions {gap: 10px;}
@@ -36,6 +37,13 @@
 .mcp-empty .mcp-actions button:last-child {color: var(--ink-yellow); border-color: var(--sky-rim);}
 .mcp-empty p {color: var(--text-dim); line-height: 1.7; text-wrap: pretty;}
 .mcp-row {display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); align-items: center; gap: 12px; min-height: 50px; border-top: 1px solid var(--line-soft);}
+@container (max-width: 260px) {
+  .mcp-heading {flex-wrap: wrap; padding-block: 6px;}
+  .mcp-heading .mcp-actions {margin-inline-start: auto;}
+  .mcp-search {order: 1; flex-basis: 100%;}
+  .mcp-row {grid-template-columns: minmax(0, 1fr) auto auto; row-gap: 4px; padding-block: 8px;}
+  .mcp-identity {grid-column: 1/-1;}
+}
 .mcp-items p {margin: 0; font-size: 14px;}
 .mcp-section .list-pager {align-self: flex-end; align-items: center; gap: 8px; border: none; overflow: visible; margin-top: auto;}
 .mcp-section .pager-btn {width: 32px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm);}
@@ -201,6 +209,10 @@ button.probe-btn[data-probe-state="running"] svg {animation: model-probe-spin .8
 .ext-modal .ext-actions {margin-top: 0;}
 .ext-modal :is(.ext-json-ops,.ext-actions) {flex-wrap: wrap;}
 .ext-modal > [role=status] {margin: 0; overflow-wrap: anywhere; font-size: 13px;}
+@container (max-width: 480px) {
+  .ext-modal .opt-row:not(:has(.switch)) {display: grid; grid-template-columns: minmax(0,1fr); gap: 4px;}
+  .ext-modal .opt-row .opt-label {width: auto; max-width: none; padding-top: 0;}
+}
 
 
 .ext-json {min-width: 0;}
