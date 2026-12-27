@@ -11,7 +11,9 @@ export function qqText(text: string, parts: Parts, t: Translate): string {
   if (!parts?.length) return text;
   return parts.map(part => {
     if (typeof part === "string") return part;
-    const key = "qqMessage." + part.type;
+    // Quoted media has a text label only. It cannot stand in for an outer
+    // attachment that the bubble has actually rendered (or vice versa).
+    const key = "qqMessage." + (part.type.startsWith("quoted_") ? part.type.slice(7) : part.type);
     const value = t(key);
     const label = value === key ? t("qqMessage.unknown") : value;
     const detail = part.detail ? ": " + part.detail : part.id ? " #" + part.id : "";

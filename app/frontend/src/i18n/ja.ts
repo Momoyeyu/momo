@@ -96,6 +96,7 @@ export const ja: Dict = {
     face: "絵文字",
     sticker: "スタンプ",
     forward: "転送",
+    forward_record: "チャット履歴",
     forward_single: "転送",
     mention: "メンション",
     mention_all: "@全員",

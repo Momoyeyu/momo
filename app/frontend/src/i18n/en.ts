@@ -96,6 +96,7 @@ export const en: Dict = {
     face: "Emoji",
     sticker: "Sticker",
     forward: "Forward",
+    forward_record: "Chat history",
     forward_single: "Forward",
     mention: "Mention",
     mention_all: "@everyone",

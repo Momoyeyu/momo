@@ -5,13 +5,13 @@ import {phoneEvents} from "./phoneEvents";
 test.afterEach(useStateRestore());
 
 const cases = [
-  {lang:"zh", log:"记录", reply:"引用", file:"文件", sticker:"表情包"},
-  {lang:"en", log:"History", reply:"Reply", file:"File", sticker:"Sticker"},
-  {lang:"ja", log:"履歴", reply:"返信", file:"ファイル", sticker:"スタンプ"},
+  {lang:"zh", log:"记录", reply:"引用", file:"文件", sticker:"表情包", record:"聊天记录", photo:"图片"},
+  {lang:"en", log:"History", reply:"Reply", file:"File", sticker:"Sticker", record:"Chat history", photo:"Image"},
+  {lang:"ja", log:"履歴", reply:"返信", file:"ファイル", sticker:"スタンプ", record:"チャット履歴", photo:"画像"},
 ];
 
-for (const {lang, log, reply, file, sticker} of cases) {
-  test("QQ keeps player words literal in previews, bubbles and history (" + lang + ")", async ({page, request}) => {
+for (const {lang, log, reply, file, sticker, record:label, photo} of cases) {
+  test("QQ keeps player words literal in previews, bubbles and history (" + lang + ")", async ({page, request},info) => {
     const state = await readState(request);
     Object.assign(state.settings.general, {lang, chatLang:"auto", phonePresentation:"closed", voiceInput:false});
     await writeState(request, state);
@@ -25,6 +25,10 @@ for (const {lang, log, reply, file, sticker} of cases) {
     const outgoing = {id:"out", speaker:"momo", direction:"out", status:"delivered",
       text:"[QQ表情包]", displayParts:[{type:"sticker"}]};
     const expected = "[" + reply + "]" + original + "[" + file + ": " + filename + "]";
+    const lines = "\n› Rin · Meet by the blue gate.\n› Mia · ";
+    const shared = {...incoming,id:"shared",text:"[QQ转发消息]",
+      displayParts:[{type:"forward_record"}, lines, {type:"quoted_image"}, "\n…"]};
+    const preview = "[" + label + "]" + lines + "[" + photo + "]\n…";
     await page.route("**/api/phone?**", async route => {
       const selected = new URL(route.request().url()).searchParams.has("peer");
       await route.fulfill({json:{
@@ -32,14 +36,15 @@ for (const {lang, log, reply, file, sticker} of cases) {
         apps:[{id:"momo-qq",provider:"qq",name:"QQ",enabled:true,pending:0}],
         conversations:[{id:"20002",name:contact,kind:"private",pending:0,
           preview:outgoing.text,previewParts:outgoing.displayParts}],
-        messages:selected ? [incoming,outgoing] : [],hasMore:false,nextBefore:null,
+        messages:selected ? [incoming,shared,outgoing] : [],hasMore:false,nextBefore:null,
       }});
     });
     await page.route("**/api/life/history**", route=>route.fulfill({json:{
       messages:[
-        {...incoming,eventId:"in",runId:"run",seq:1,role:"user",source:"qq",peerId:"20002",at:"t"},
-        {...outgoing,eventId:"qq-send:out",runId:"run",seq:1,role:"assistant",source:"qq",peerId:"20002",at:"u"},
-        {eventId:"text",runId:"run",seq:2,role:"assistant",source:"qq",peerId:"20002",at:"v",text:"Here!"},
+        {...incoming,eventId:"in",runId:"prior",seq:1,role:"user",source:"qq",peerId:"20002",at:"t"},
+        {...shared,eventId:"shared",runId:"run",seq:2,role:"user",source:"qq",peerId:"20002",at:"t1"},
+        {...outgoing,eventId:"qq-send:out",runId:"run",seq:2,role:"assistant",source:"qq",peerId:"20002",at:"u"},
+        {eventId:"text",runId:"run",seq:3,role:"assistant",source:"qq",peerId:"20002",at:"v",text:"Here!"},
       ],
       hasMore:false,nextBefore:null,
     }}));
@@ -51,12 +56,15 @@ for (const {lang, log, reply, file, sticker} of cases) {
     await expect(conversation.locator("strong")).toHaveText(contact);
     await expect(conversation.locator("span")).toHaveText("[" + sticker + "]");
     await conversation.click();
-    await expect(phone.locator(".phone-message p")).toHaveText([expected, "[" + sticker + "]"]);
+    await expect(phone.locator(".phone-message p")).toHaveText([expected, preview, "[" + sticker + "]"]);
+    await page.screenshot({path:info.outputPath(`qq-quoted-${lang}.png`)});
     await page.locator(".phone-toggle").click();
     await page.getByRole("button",{name:log,exact:true}).click();
     const record = page.locator('.bl-item[data-run-id="run"]');
     await expect(record.first().locator(".bl-name")).toContainText(contact);
-    await expect(record.locator(".bl-text")).toHaveText([expected, "[" + sticker + "]", "Here!"]);
+    await expect(page.locator('.bl-item[data-run-id="prior"] .bl-text')).toHaveText(expected);
+    await expect(record.locator(".bl-text")).toHaveText([preview, "[" + sticker + "]", "Here!"]);
+    await page.screenshot({path:info.outputPath(`history-quoted-${lang}.png`)});
   });
 }
 

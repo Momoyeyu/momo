@@ -25,6 +25,14 @@ describe("QQ display labels", () => {
     expect(qqBubble({...m,images:[{...image,unavailable:true}]},translate)).toBe("[Sticker]Hello[Voice message]");
     expect(qqBubble({...m,displayParts:[{type:"image"}],images:[image]},translate)).toBe("");
   });
+  it("distinguishes a quoted photo or voice from the rendered outer attachments", () => {
+    const displayParts=[{type:"image"},{type:"audio"},{type:"forward_record"},
+      "\n› Sky · ",{type:"quoted_image"},"\n› Dawn · ",{type:"quoted_audio"}];
+    const message={text:"",displayParts,images:[image],voices:["outer"]};
+    expect(qqBubble(message,translate)).toBe("[Chat history]\n› Sky · [Image]\n› Dawn · [Voice message]");
+    expect(qqBubble({...message,images:undefined},translate)).toContain("[Image][Chat history]");
+    expect(qqText("",["[quoted_audio]"],translate)).toBe("[quoted_audio]");
+  });
   it("has a short label in all three UI languages for every supported kind", () => {
     const kinds = Object.keys(zh.qqMessage);
     for (const dictionary of [zh,en,ja]) {

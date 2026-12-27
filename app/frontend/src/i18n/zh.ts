@@ -96,6 +96,7 @@ export const zh = {
     face: "表情",
     sticker: "表情包",
     forward: "转发",
+    forward_record: "聊天记录",
     forward_single: "转发",
     mention: "提及",
     mention_all: "@全体成员",

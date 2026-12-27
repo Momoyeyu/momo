@@ -80,7 +80,7 @@ def labels(metadata, *, row=None, account=None):
         if qq_forwards.authorized(account, row):
             for index, part in enumerate(parts):
                 if isinstance(part, dict) and part.get("type") == "forward":
-                    parts = [*parts[:index], {"type":"forward"}, *preview,
+                    parts = [*parts[:index], {"type":"forward_record"}, *preview,
                              *(["\n"] if index+1 < len(parts) else []), *parts[index+1:]]
                     break
     return {"displayParts": parts} if parts else {}
