@@ -1,4 +1,5 @@
-import { ttsEndpoint } from "../../lib/asr";
+import { ttsEndpoint, voiceKey, voiceSource } from "../../lib/asr";
+import { voiceChoice } from "../../lib/voices";
 // First-run setup owns its heading. The saved model editor shares the dialog title.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -6,15 +7,14 @@ import { useT } from "../../i18n";
 import { referenceAudioError } from "../../i18n/referenceAudioError";
 import { getState, subscribe, update } from "../../lib/store";
 import { probeLlm } from "../../services/probe";
-import { meetingIdentity } from "../../services/meetingClient";
-import { desktop } from "../../services/runtime";
 import { SpeechError, uploadRefAudio } from "../../services/ttsClient";
-import { auditionVoice, invalidateWarmup, warmVoice } from "../../services/ttsWarmup";
+import { auditionVoice, invalidateWarmup } from "../../services/ttsWarmup";
 import { useRoute } from "../../router";
 import type { ProbeResult } from "../../services/probe";
 import Button from "../../ui/Button";
 import IconButton from "../../ui/IconButton";
 import ProbeButton from "./ProbeButton";
+import VoicePicker, { previewCancelled, usesCustomReference } from "./VoicePicker";
 import FieldRow from "../../ui/FieldRow";
 import Hint from "../../ui/Hint";
 import Switch from "../../ui/Switch";
@@ -51,12 +51,12 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
 
   const endpoint = {llm: settings.llm, tts: ttsEndpoint(settings.tts)};
   const indexTts = settings.tts.engine === "index-tts";
+  const customReference = usesCustomReference(settings.tts);
   const request = useRef<AbortController | null>(null);
-  const voiceEdited = useRef(false);
   const route = useRoute();
   const signature = section === "llm"
     ? JSON.stringify([section, settings.llm.url, settings.llm.key, settings.llm.model, settings.llm.thinking])
-    : JSON.stringify([section, settings.tts.engine, endpoint.tts, settings.tts.voice, settings.tts.prompt, settings.general.chatLang, settings.general.lang]);
+    : JSON.stringify([section, voiceKey(settings.tts), voiceChoice(settings.tts), settings.general.chatLang, settings.general.lang]);
   const [showKey, setShowKey] = useState(false);
   const [probe, setProbe] = useState<{signature: string; result: ProbeResult | "running"}>();
   const result = probe?.signature === signature ? probe.result : undefined;
@@ -85,10 +85,15 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       } else {
         response = await probeLlm(settings.llm, controller.signal);
       }
-      if (!controller.signal.aborted) setProbe({signature, result: response});
+      if (request.current === controller && !controller.signal.aborted) setProbe({signature, result: response});
     } catch (error) {
+      if (request.current !== controller || controller.signal.aborted) return;
+      if (section === "tts" && previewCancelled(error)) {
+        setProbe(undefined);
+        return;
+      }
       const detail = error instanceof SpeechError ? error.key : "";
-      if (!controller.signal.aborted) setProbe({signature, result: {ok: false, detail}});
+      setProbe({signature, result: {ok: false, detail}});
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -101,6 +106,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       return ms ? t("settings.probe.latency", {ms}) : undefined;
     }
     if (result.detail === "unconfigured" || result.detail.startsWith("未配置服务地址")) return t("settings.testNeedUrl");
+    if (section === "tts" && customReference && !settings.tts.voice && result.detail === "speech.reference_missing") return t("settings.ttsNeedRef");
     if (section === "tts" && result.detail.startsWith("speech.")) return t(result.detail);
     if (result.detail === "未上传参考音频") return t("settings.ttsNeedRef");
     if (result.detail === "timeout") return t("config.timeout");
@@ -123,11 +129,14 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     try {
       const res = await uploadRefAudio(file);
       const current = getState().settings;
-      request.current?.abort();
-      request.current = null;
-      invalidateWarmup();
+      // A different preset may already be playing while this import finishes.
+      if (usesCustomReference(current.tts)) {
+        request.current?.abort();
+        request.current = null;
+        setProbe(undefined);
+        invalidateWarmup();
+      }
       update({settings: { ...current, tts: { ...current.tts, voice: res.name } }});
-      if (desktop() || meetingIdentity()) warmVoice();
     } catch (err) {
       setUploadErr(referenceAudioError(err));
     } finally {
@@ -146,6 +155,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     const badUrl = !disabled && urlError(sec, endpoint[sec].url);
     const missing = !disabled && required && !endpoint[sec].url.trim();
     const warn = badUrl || missing;
+    const missingPreset = sec === "tts" && !customReference && !voiceSource(settings.tts);
     return (
       <FieldRow
         label={sec === "llm" ? t("settings.apiUrl") : t("settings.svcUrl")}
@@ -164,8 +174,8 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
         />
         <ProbeButton label={t(sec === "tts" ? "settings.audition" : "settings.test")}
           idleIcon={sec === "tts" ? "play" : "focus"}
-          state={warn || disabled ? "unavailable" : running ? "running" : result ? result.ok ? "passed" : "failed" : "idle"}
-          detail={warn ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl") : resultDetail()}
+          state={warn || disabled || missingPreset ? "unavailable" : running ? "running" : result ? result.ok ? "passed" : "failed" : "idle"}
+          detail={missingPreset ? t("settings.voiceReselect") : warn ? t(badUrl ? "settings.invalidUrl" : "settings.testNeedUrl") : resultDetail()}
           onClick={() => void runProbe()}/>
       </FieldRow>
     );
@@ -175,8 +185,8 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     if (sec === "tts") {
       request.current?.abort();
       request.current = null;
+      setProbe(undefined);
       invalidateWarmup();
-      voiceEdited.current = true;
     }
     if (sec === "llm" && firstSetup) {
       setDraft(previous => ({...previous, [key]: v, vision: false, ...(key === "url" && !supportsThinking(v) ? {thinking: false} : {})}));
@@ -239,12 +249,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   </FieldRow>
 </div>
 </section>}
-{section === "tts" && <section onBlur={() => {
-  if (voiceEdited.current) {
-    voiceEdited.current = false;
-    if (desktop() || meetingIdentity()) warmVoice();
-  }
-}} data-intro="tts" className="panel settings-col opt-list">
+{section === "tts" && <section data-intro="tts" className="panel settings-col opt-list">
   {!embedded && <h3 className="opt-group">
     {t("settings.groups.tts")}
     <Hint text={t(indexTts ? "settings.indexTtsHint" : "settings.ttsHint")} side="down" />
@@ -256,7 +261,8 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
   </FieldRow>
   {urlRow("tts", indexTts ? "settings.indexTtsUrlPh" : "settings.ttsUrlPh")}
   {keyRow("tts")}
-  <FieldRow label={t("settings.ttsRefAudio")} hint={t("settings.ttsRefAudioHint")}>
+  <VoicePicker general={settings.general} tts={settings.tts}/>
+  {customReference && <FieldRow label={t("settings.ttsRefAudio")} hint={t("settings.ttsRefAudioHint")}>
     <div className="ref-status">
       <span className={`ref-name${settings.tts.voice ? "" : " muted"}`} title={settings.tts.voice || undefined}>
         {settings.tts.voice || t("settings.ttsNotUploaded")}
@@ -282,8 +288,8 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
           ? t("settings.ttsReupload")
           : t("settings.ttsUpload")}
     </Button>
-  </FieldRow>
-  {!indexTts && <FieldRow label={t("settings.ttsRefText")}>
+  </FieldRow>}
+  {customReference && !indexTts && <FieldRow label={t("settings.ttsRefText")}>
     <input
       aria-label={t("settings.ttsRefText")}
       value={settings.tts.prompt}

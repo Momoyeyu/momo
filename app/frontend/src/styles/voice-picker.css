@@ -1,0 +1,17 @@
+.voice-picker {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.voice-picker .sel {--select-width: 100%;}
+.voice-picker > .icon-btn {margin-inline-start: 10px;}
+.voice-picker .voice-missing {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  color: var(--danger-text);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

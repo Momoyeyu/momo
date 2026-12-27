@@ -23,7 +23,9 @@ export interface TtsConfig {
   key: string;
   indexUrl?: string;
   indexKey?: string;
-  /** 保存在 momo 中的参考音频文件名。 */
+  /** follow, custom, or the stable ID of a bundled voice. */
+  voiceChoice?: string;
+  /** Player import, retained while a different voice is selected. */
   voice: string;
   /** 参考音频对应的文本；留空则 ref_free 合成（相似度略降）。 */
   prompt: string;

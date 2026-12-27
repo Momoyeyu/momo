@@ -4,6 +4,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import {refreshIntro} from "./services/introClient";
+import { loadVoices } from "./services/voiceCatalog";
 import { ttsConfigured } from "./lib/asr";
 import { bootPersist, getSettings, startupLanguage } from "./lib/store";
 import { startupPresence, waitForStartupVoice } from "./startup/presence";
@@ -37,7 +38,7 @@ function Game() {
 // 先恢复应用配置。启动前只缓存语言与尚未确认的通用设置。
 // 随后从 backend 灌 live 会话转写（momo.db 权威：backlog/字幕重启后延续）。
 void runtime()
-  .then(() => { startup.stage("restoring"); return bootPersist(); })
+  .then(() => { startup.stage("restoring"); return Promise.all([bootPersist(), loadVoices()]); })
   .then(() => {
     const { general, tts } = getSettings();
     startup.language(general.lang);

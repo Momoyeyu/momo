@@ -183,8 +183,14 @@ test("voice probes, progress writes and reads recover with one action each", asy
   const calls = await failOnce(page, "tts");
   await guide.getByRole("button", { name: "继续", exact: true }).click();
   await expect(guide.getByRole("alert")).toContainText("语音");
-  await page.locator("[data-intro=tts] .sel-face").click({ trial: true });
-  const transcript = page.locator("[data-intro=tts] input").last();
+  const card = page.locator("[data-intro=tts]");
+  await card.getByRole("button", {name: /合成引擎/}).click({trial:true});
+  const picker = card.locator(".voice-picker .sel-face");
+  if (await picker.count()) {
+    await picker.click();
+    await page.getByRole("option",{name:"自定义参考音频",exact:true}).click();
+  }
+  const transcript = card.getByRole("textbox", {name: "参考文本", exact: true});
   await skip.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");

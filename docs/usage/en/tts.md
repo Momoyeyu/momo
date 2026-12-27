@@ -1,6 +1,6 @@
 # Giving momo a voice
 
-Typing and microphone input work without text-to-speech (TTS). To hear replies, connect a speech service and choose a recording you have permission to use. Your chosen service receives the lines and the reference recording.
+Typing and microphone input work without a speech service. To hear spoken replies, connect one. Synthesis sends lines and the selected reference recording to that service and may incur charges.
 
 ## Microphone spelling corrections
 
@@ -10,7 +10,7 @@ When enabled, momo listens for Chinese, Japanese and English in the same utteran
 
 The model can only pick from the proposed spellings. You keep the original transcript if the result is uncertain, the request fails, 850 ms pass, or you start speaking again. Turning off the microphone drops any pending segment. Type important numbers and names if you need an exact match.
 
-While the microphone is open, momo compares incoming speech with a short local buffer of her own playback to reduce false interruptions. Closing the microphone clears the buffer. Headphones can help in a noisy room or with loud speakers.
+While the microphone is open, momo compares incoming speech with a short local buffer of her own playback to reduce false interruptions. Closing the microphone discards the input. Only the end of recent playback can remain in local memory for up to 450 ms to suppress echoes if you reopen the microphone immediately. Headphones can help in a noisy room or with loud speakers.
 
 Capitalization is handled locally. The optional correction step makes at most 12 extra calls per minute. If you run out of credit, hit a rate limit or time out, momo keeps the transcript and pauses further requests. Regular chat is unaffected.
 
@@ -19,6 +19,12 @@ Capitalization is handled locally. The optional correction step makes at most 12
 Open **Settings → Models → Speech synthesis**. Choose GPT-SoVITS or IndexTTS and enter the service URL and synthesis key. Each engine remembers its own URL and key.
 
 For [momo-tts](https://github.com/Momoyeyu/momo-tts), copy the address from the connection panel, including the final `/gpt` or `/index`. Keep the admin key private. If you already use a compatible service, keep its existing address.
+
+## Choose a voice
+
+If your build includes voices, open **Settings → Sound** and play the sample beside the voice name. Samples play locally without a service URL. **Match portrait** uses the recommendation for the current portrait. Choose a name to keep the same voice across portraits. Browsing or changing portraits does not synthesize speech.
+
+Your existing recording and transcript stay intact. Select **Custom reference clip** under **Settings → Models → Speech synthesis** to use them again. If a preset is missing, select another source. Builds without presets show the import controls directly.
 
 ## Choose a reference recording
 

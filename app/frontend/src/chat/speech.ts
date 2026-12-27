@@ -1,6 +1,6 @@
 import {AUDIO_GRACE_MS, firstAudioBudget, observeFirstAudio} from "../audio/voiceTiming";
 import {resolveChatLang} from "../i18n";
-import {ttsConfigured, ttsEndpoint} from "../lib/asr";
+import {ttsConfigured} from "../lib/asr";
 import {getSettings} from "../lib/store";
 import type {PerformanceCue} from "../stage/performanceTypes";
 import {roomPhase} from "../stage/roomTime";
@@ -33,15 +33,6 @@ const PREFETCH_LINES = 2;
 // scheduling jitter, but release a completed or well-stocked stream early.
 const STARTUP_AUDIO_MS = 720;
 const MAX_LEAD_IN_MS = 112;
-
-/** Changing the inactive engine's saved URL must not interrupt this voice. */
-export function sameVoice(a: ReturnType<typeof getSettings>["tts"], b: ReturnType<typeof getSettings>["tts"]) {
-  if (a === b) return true;
-  const first = ttsEndpoint(a), next = ttsEndpoint(b);
-  return (a.engine ?? "gpt-sovits") === (b.engine ?? "gpt-sovits")
-    && first.url === next.url && first.key === next.key && a.voice === b.voice
-    && (a.engine === "index-tts" || a.prompt === b.prompt);
-}
 
 /** Synthesize ahead, but feed the player only in subtitle order. One queue per turn. */
 export class SpeechQueue {

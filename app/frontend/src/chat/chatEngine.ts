@@ -23,8 +23,8 @@ import {Microphone} from "./microphone";
 import {dwellMs, sentencePauseMs} from "./pacing";
 import {HistoryReplay} from "./replay";
 import {SpokenLines} from "./spokenLines";
-import {referenceRevision} from "../lib/asr";
-import {sameVoice, SpeechQueue} from "./speech";
+import {voiceKey} from "../lib/asr";
+import {SpeechQueue} from "./speech";
 import {advanceSubtitle, appendSubtitle, revealFrame, seenText} from "./subtitles";
 import {consumeTurn, type TurnRequest} from "./turnStream";
 
@@ -212,17 +212,16 @@ export class ChatEngine {
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
     this.applyVisibility();
     this.applyVolume();
-    let voice = getSettings().tts;
-    let reference = referenceRevision();
+    let voice = voiceKey(getSettings().tts);
     this.unsubscribe = subscribe(() => {
       const {tts, general} = getSettings();
-      if (!sameVoice(voice, tts) || reference !== referenceRevision()) {
+      const next = voiceKey(tts);
+      if (voice !== next) {
         this.recordings.clear();
-        reference = referenceRevision();
+        voice = next;
         if (this.turn) this.stopSpeech(this.turn);
         else void this.stopReplay();
       }
-      voice = tts;
       this.setMuted(general.voiceMuted === true);
       this.applyVolume();
       if (this.turn) this.wake(this.turn);

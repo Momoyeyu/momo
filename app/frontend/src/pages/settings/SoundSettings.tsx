@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {ambient} from '../../audio/ambient';
 import {useT} from '../../i18n';
-import {ttsConfigured} from '../../lib/asr';
+import {ttsConfigured, voiceKey} from '../../lib/asr';
 import {ServiceError} from '../../lib/errors';
 import {updateGeneral} from '../../lib/store';
 import type {Settings} from '../../lib/types';
@@ -11,6 +11,7 @@ import FieldRow from '../../ui/FieldRow';
 import IconButton from '../../ui/IconButton';
 import Slider from '../../ui/Slider';
 import Switch from '../../ui/Switch';
+import VoicePicker, {previewCancelled} from './VoicePicker';
 
 const channels = [
   {id:'voice', volume:'voiceVolume', mute:'voiceMuted', fallback:100},
@@ -25,7 +26,11 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
   const [failure, setFailure] = useState<{channel: Channel['id']; key: string}>();
   const preview = useRef<{channel: Channel; controller: AbortController} | null>(null);
   const voiceReady = ttsConfigured(tts);
+  const voice = voiceKey(tts);
 
+  useEffect(() => {
+    setFailure(current => current?.channel === 'voice' ? undefined : current);
+  }, [voice]);
   useEffect(() => () => {
     preview.current?.controller.abort();
     preview.current = null;
@@ -52,12 +57,14 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
     try {
       if (channel.id === 'voice') {
         const result = await auditionVoice(controller.signal);
-        if (!result.ok && !controller.signal.aborted) setFailure({channel:channel.id,key:'settings.voiceNeedTts'});
+        if (!result.ok && preview.current?.controller === controller && !controller.signal.aborted) {
+          setFailure({channel:channel.id,key:'settings.voiceNeedTts'});
+        }
       } else {
         await ambient.preview(channel.id, controller.signal);
       }
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (preview.current?.controller === controller && !controller.signal.aborted && !previewCancelled(error)) {
         const key = error instanceof ServiceError && (error.failure === 'unreachable' || error.detail?.startsWith('TTS 连接失败'))
           ? 'config.unreachable'
           : error instanceof DOMException && error.name === 'TimeoutError' ? 'config.timeout' : 'settings.audioPreviewError';
@@ -72,6 +79,12 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
   }
 
   return <>
+    <VoicePicker general={general} tts={tts} otherPlaying={!!playing} onStart={() => {
+      preview.current?.controller.abort();
+      preview.current = null;
+      setPlaying(undefined);
+      setFailure(undefined);
+    }}/>
     {channels.map(channel => {
       const label = t('settings.' + channel.volume);
       const muted = general[channel.mute] === true;
@@ -79,7 +92,7 @@ export default function SoundSettings({general, tts, onConfigure}: Pick<Settings
       const previewLabel = t(playing === channel.id ? 'settings.audioStop' : 'settings.audioPlay', {channel:label});
       const failed = failure?.channel === channel.id ? t(failure.key) : undefined;
       const muteLabel = t('settings.audioMute', {channel:label});
-      return <FieldRow key={channel.id} label={label} hint={channel.id === 'voice' && !voiceReady ? t('settings.voiceNeedTts') : undefined}>
+      return <FieldRow key={channel.id} label={label} hint={channel.id === 'voice' ? t(voiceReady ? 'settings.voiceServiceHint' : 'settings.voiceNeedTts') : undefined}>
         <Slider label={label} value={volume} disabled={muted}
           onChange={value => updateGeneral({[channel.volume]:value})}/>
         {channel.id === 'voice' && !voiceReady && onConfigure

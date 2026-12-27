@@ -1,4 +1,4 @@
-import {ttsEndpoint} from "../lib/asr";
+import {ttsEndpoint, voiceSource} from "../lib/asr";
 import type {TtsConfig} from "../lib/types";
 
 export const AUDIO_GRACE_MS = 1500;
@@ -8,7 +8,7 @@ let last: Timing | undefined;
 // Only time-to-first-PCM matters. A streaming engine can return its first
 // syllable quickly even when the last one takes several seconds to synthesize.
 function source(voice: TtsConfig) {
-  return JSON.stringify([voice.engine, ttsEndpoint(voice).url, voice.voice]);
+  return JSON.stringify([voice.engine, ttsEndpoint(voice).url, voiceSource(voice)]);
 }
 
 export function observeFirstAudio(voice: TtsConfig, text: string, elapsed: number) {

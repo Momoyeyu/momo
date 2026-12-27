@@ -32,7 +32,7 @@ test('all three previews play through the inline controls', async ({page,request
   });
   await openTab(page, '声音');
   const sound = page.locator('#config-sound');
-  await expect(sound.locator('.sel-face')).toHaveCount(0);
+  await expect(sound.locator('.sel-face:not(.voice-picker .sel-face)')).toHaveCount(0);
   const voice = sound.getByRole('button',{name:'试听语音',exact:true});
   const beforeFailure = await voice.boundingBox();
   await voice.click();
