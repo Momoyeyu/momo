@@ -71,11 +71,11 @@ class TranscriptDelivery:
         self._drafts = 0
 
     def _current(self):
-        return self._visit is None or self._visit is self._desktop_visit()
+        return self._visit is None or self._visit == self._desktop_visit()
 
     async def _onset(self, event):
         visit = self._desktop_visit()
-        if self._visit is not None and visit is not self._visit:
+        if self._visit is not None and visit != self._visit:
             # A new lease must not inherit private text or a queued command.
             self._discard()
         self._visit = visit

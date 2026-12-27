@@ -60,37 +60,66 @@ class Computer:
         self.desktop_error = ''
         self.capture_lock = threading.Lock()
         self.visit: DesktopVisit | None = None
+        # The command watermark advances for preferences too. The visit's
+        # revision always identifies the original, independently granted visit.
+        self._presence_revision = 0
 
-    def set_presence(self, client, lease, mode, revision, observation, live_window=False, action_speed='balanced'):
+    def set_presence(self, client, lease, mode, revision, observation,
+                     live_window=None, action_speed=None, visit_revision=None):
         revoking = False
         interrupted = None
+        updating = visit_revision is not None or live_window is not None or action_speed is not None
         with runtime.condition:
             if lease != runtime.active_meeting_id():
                 raise CoordinationError('Desktop observation requires the active meeting')
             runtime.require_meeting(client, lease)
             with self.lock:
                 old = self.visit
-                if not old or (old.lease, old.epoch) != (lease, runtime.epoch) or revision > old.revision:
+                same = old is not None and (old.lease, old.epoch) == (lease, runtime.epoch)
+                if type(revision) is not int or not 0 < revision < 2**53:
+                    raise ComputerError('computer.revoked')
+                if updating and (
+                    not same or not old.observation or old.mode != 'pet' or mode != 'pet'
+                    or observation is not True or runtime.focus
+                    or type(visit_revision) is not int or visit_revision != old.revision
+                    or revision <= visit_revision
+                    or (live_window is None and action_speed is None)
+                    or (live_window is not None and type(live_window) is not bool)
+                    or action_speed not in (None, 'deliberate', 'balanced', 'fast')
+                ):
+                    # A preference can amend an existing grant only. Do not
+                    # advance the watermark for a retired or unrelated visit.
+                    raise ComputerError('computer.revoked')
+                if not same or revision > self._presence_revision:
+                    self._presence_revision = revision
                     observing = mode == 'pet' and observation is True
-                    self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, observing,
-                                              observing and live_window is True,
-                                              action_speed if observing and action_speed in ('deliberate', 'fast')
-                                              else 'balanced')
-                    if old and old.observation:
-                        old.watch(False)
-                        if (old.lease, old.epoch) == (lease, runtime.epoch) and not self.visit.observation:
-                            interrupted = runtime.active
-                    if self.visit.observation:
-                        self.visit.watch(True)
-                    if mode == 'pet' or (old and old.mode == 'pet'):
+                    if updating:
+                        successor = replace(old,
+                            live_window=old.live_window if live_window is None else live_window,
+                            action_speed=old.action_speed if action_speed is None else action_speed)
+                        # A changed reader or input speed needs a new window
+                        # binding, never a new grant or Escape gesture.
+                        if successor != old:
+                            self.visit = successor
+                    else:
+                        self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, observing)
+                        if old and old.observation:
+                            old.watch(False)
+                            if same and not observing:
+                                interrupted = runtime.active
+                        if observing:
+                            self.visit.watch(True)
+                    if self.visit is not old and (mode == 'pet' or (old and old.mode == 'pet')):
                         self.stop('desktop-mode')
                         revoking = True
                 accepted = self.visit
+                watermark = self._presence_revision
         # Do not call a child executor under the camera or coordinator lock.
         # Game-window grants have their own lifetime and must survive pet mode.
         if revoking:
             self._retire_visit(accepted, interrupted)
-        return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision,
+        return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': watermark,
+                **({'visitRevision': accepted.revision} if updating else {}),
                 **({'liveWindow': True} if accepted.live_window else {}),
                 **({'actionSpeed': accepted.action_speed} if accepted.action_speed != 'balanced' else {})}
 

@@ -10,7 +10,7 @@ export type WindowPreferences = Readonly<{
   liveWindow: boolean;
   actionSpeed: "deliberate" | "balanced" | "fast";
 }>;
-type Presence = Owner & { mode: Mode; observation: boolean } & Partial<WindowPreferences>;
+type Presence = Owner & { mode: Mode; observation: boolean; visitRevision?: number } & Partial<WindowPreferences>;
 const defaults: WindowPreferences = { liveWindow: false, actionSpeed: "balanced" };
 // These are choices for this visit only. Never restore them from a profile or session storage.
 let requested: WindowPreferences | undefined;
@@ -23,6 +23,7 @@ let mode: Mode = "pet";
 let observationLease: string | undefined;
 let last: Presence | undefined;
 let pending: Promise<void> | undefined;
+let granting = false;
 // An unacknowledged grant may already be active. Only the newest confirmed
 // denial can retire the need for a final revocation on pagehide or lease loss.
 let possiblyObserving: Owner | undefined;
@@ -33,8 +34,12 @@ export const currentDesktopVisit = () => visit;
 export const currentWindowPreferences = () => confirmed;
 
 export async function setWindowPreferences(choice: WindowPreferences) {
+  const scope = visit;
+  // A visible stop is available during grant delivery. A setting may only
+  // amend the visit once the server has accepted that grant.
+  if (granting) await pending;
   const lease = meetingIdentity()?.leaseId;
-  if (!available || !visit || mode !== "pet" || !lease || lease !== observationLease ||
+  if (!available || granting || !visit || visit !== scope || mode !== "pet" || !lease || lease !== observationLease ||
       lease !== visit.leaseId || meetingSnapshot().attention.focus) throw Error("No active desktop visit");
   if (requested?.liveWindow === choice.liveWindow && requested.actionSpeed === choice.actionSpeed)
     return pending;
@@ -42,14 +47,14 @@ export async function setWindowPreferences(choice: WindowPreferences) {
   requested = next;
   try {
     await syncDesktopPresence();
-    if (requested === next && visit?.leaseId === lease) {
+    if (requested === next && visit === scope) {
       confirmed = next;
       listeners.forEach(fn => fn());
     }
   } catch (error) {
     // A lost acknowledgement can still mean the helper accepted the change.
     // Deny only this visit. A delayed error must not end a replacement visit.
-    if (requested === next && visit?.leaseId === lease) claimDesktopHandoff(visit);
+    if (requested === next && visit === scope) claimDesktopHandoff(scope);
     throw error;
   }
 }
@@ -81,8 +86,10 @@ function send(value: Presence) {
   if (!value.observation) {
     requested = undefined;
     confirmed = defaults;
+    granting = false;
   }
-  if (value.observation || visit) {
+  if (value.visitRevision === undefined && (value.observation || visit)) {
+    granting = value.observation;
     visit = value.observation ? { leaseId: value.leaseId, revision } : undefined;
     listeners.forEach(fn => fn());
   }
@@ -97,7 +104,8 @@ function send(value: Presence) {
   }).then(async response => {
     if (value.liveWindow === undefined || last !== value) return;
     const reply = await response.json();
-    if (reply?.revision !== sentRevision || reply.mode !== "pet" || reply.observation !== true ||
+    if (reply?.revision !== sentRevision || reply.visitRevision !== value.visitRevision ||
+        reply.mode !== "pet" || reply.observation !== true ||
         (reply.liveWindow ?? false) !== value.liveWindow ||
         (reply.actionSpeed ?? "balanced") !== value.actionSpeed)
       throw Error("Desktop collaboration change was not acknowledged");
@@ -111,8 +119,13 @@ export function syncDesktopPresence(): Promise<void> {
     observationLease = undefined;
   if (!owner) return releaseDesktopPresence();
   const observation = mode === "pet" && owner.leaseId === observationLease;
-  const value: Presence = { ...owner, mode, observation, ...(observation && requested) };
+  const value: Presence = { ...owner, mode, observation };
+  if (observation && requested) {
+    if (!visit || visit.leaseId !== owner.leaseId) return releaseDesktopPresence();
+    Object.assign(value, requested, {visitRevision: visit.revision});
+  }
   if (last?.leaseId === value.leaseId && last.mode === mode && last.observation === value.observation &&
+      last.visitRevision === value.visitRevision &&
       last.liveWindow === value.liveWindow && last.actionSpeed === value.actionSpeed) {
     return pending ?? Promise.resolve();
   }
@@ -121,10 +134,16 @@ export function syncDesktopPresence(): Promise<void> {
   possiblyObserving = owner;
   const request = send(value).then(
     () => {
+      if (last === value) granting = false;
       if (last === value && !value.observation) possiblyObserving = undefined;
     },
     (error) => {
-      if (last === value) last = undefined;
+      if (last === value) {
+        last = undefined;
+        granting = false;
+        // Never let a heartbeat retry an ambiguous allow as a new grant.
+        if (value.observation) observationLease = undefined;
+      }
       throw error;
     },
   );
