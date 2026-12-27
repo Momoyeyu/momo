@@ -132,3 +132,14 @@ it("only reuses matching, completed replays and honors a changed authorized pref
   expect(speech).toHaveBeenCalledTimes(2);
   expect(speech.mock.calls[1][0]).toBe("Recorded");
 });
+
+it.each(["你好呀，小夏——明天 08:05 见。", "……"])("uses the original replay text for the receipt, including silent captions: %s", async text => {
+  const recordings = new SpokenLines();
+  const replay = new HistoryReplay(output, recordings);
+  grant.mockResolvedValueOnce({...permit, text});
+  await replay.play({...message, text});
+  expect(speech).toHaveBeenCalledWith(text, expect.objectContaining({lang:"zh", intent:{scene:"replay"}}));
+  expect(outcomes()).toEqual([["completed", text]]);
+  expect(output.push).not.toHaveBeenCalled();
+  expect(recordings.find(message, text, "zh")).toBeUndefined();
+});

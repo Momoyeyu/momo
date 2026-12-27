@@ -91,6 +91,8 @@ export async function streamSpeech(
     );
   }
 
+  // A punctuation-only caption has no audio device or replay clip to prepare.
+  if (res.status === 204) return;
   const sr = Number(res.headers.get("x-sample-rate"));
   const reader = res.body?.getReader();
   // chunk 边界任意：s16le 需偶数字节对齐，留 1 字节残余与下一块拼接。

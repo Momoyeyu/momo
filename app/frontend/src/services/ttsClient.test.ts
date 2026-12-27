@@ -155,7 +155,7 @@ describe("streamSpeech", () => {
 it.each([
   ["zh", {"momo":"默默"}], ["ja", {"momo":"モモ"}], ["en", undefined],
 ] as const)("keeps the original script and sends only a localized speaker reading for %s", async (lang, expected) => {
-  const text = "Hi，我是 momo。See MoMo and https://example.test/momo";
+  const text = "Hi，我是 momo——明天 08:05 见。See MoMo and https://example.test/momo";
   const intent = {mood:"comfort",scene:"night"} as const;
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => streamResponse([Uint8Array.of(1, 0)]));
   vi.stubGlobal("fetch", fetch);
@@ -183,4 +183,23 @@ it("cancels the original request on timeout without starting another synthesis",
   } finally {
     timeout.mockRestore();
   }
+});
+
+it("ends a silent caption without configuring a player or inventing PCM", async () => {
+  const sampleRate = vi.fn();
+  const chunk = vi.fn();
+  const fetch = vi.fn(async () => new Response(null, {status: 204}));
+  vi.stubGlobal("fetch", fetch);
+  await streamSpeech("……", {lang:"zh", onSampleRate:sampleRate, onChunk:chunk});
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(sampleRate).not.toHaveBeenCalled();
+  expect(chunk).not.toHaveBeenCalled();
+});
+
+it("reports the line limit without showing any dialogue or retrying", async () => {
+  const fetch = vi.fn(async () => new Response(JSON.stringify({detail:"speech.line_too_long"}), {status:422}));
+  vi.stubGlobal("fetch", fetch);
+  await expect(streamSpeech("private text", {lang:"zh", onChunk:vi.fn()}))
+    .rejects.toMatchObject({service:"tts", key:"speech.line_too_long", status:422});
+  expect(fetch).toHaveBeenCalledOnce();
 });

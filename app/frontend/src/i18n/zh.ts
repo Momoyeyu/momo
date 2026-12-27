@@ -4,6 +4,7 @@ export const zh = {
   speech: {
     speakerReading: "默默",
     unauthorized: "语音服务密钥无效，请检查密钥。",
+    line_too_long: "这句台词太长，无法完整朗读。",
     invalid_request: "语音请求无效，请检查服务版本。",
     invalid_reference: "无法读取参考音频，请更换清晰的单人录音。",
     reference_duration: "请使用 3 至 10 秒的清晰单人录音",

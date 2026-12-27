@@ -4,6 +4,7 @@ export const en: Dict = {
   speech: {
     speakerReading: "momo",
     unauthorized: "Check the voice service key.",
+    line_too_long: "This line is too long to read aloud in full.",
     invalid_request: "Check the voice service version.",
     invalid_reference: "Choose a clear recording of one speaker.",
     reference_duration: "Use 3 to 10 seconds of clear speech from one speaker.",

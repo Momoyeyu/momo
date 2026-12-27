@@ -4,6 +4,7 @@ export const ja: Dict = {
   speech: {
     speakerReading: "モモ",
     unauthorized: "音声サービスのキーを確認してください。",
+    line_too_long: "このセリフは長すぎて最後まで読み上げられません。",
     invalid_request: "音声サービスのバージョンを確認してください。",
     invalid_reference: "聞き取りやすい一人分の音声に変更してください。",
     reference_duration: "一人の声がはっきり聞こえる 3〜10 秒の録音を使ってください。",
