@@ -43,6 +43,17 @@ pnpm test:voice http://127.0.0.1:19890 "$TEST_KEYS" "$TEST_WAV" "$TEST_TRANSCRIP
 
 测试创建临时存档，固定对话模型的台词，不使用付费 LLM。点击游戏里的试听、聊天、记录回放与双向切换，核对实际音频线程的采样率、非静音、电平、播放结束及回放数据一致性，最后确认退出释放租约。测试驱动会检查 WebView 的音频线程。不要将密钥、玩家录音或真实配置附到测试报告。
 
+复测双向语音时，另备一个 1–10 秒、2 MB 以内的合成 WAV，内容为「等一下，先不要点击，告诉我在哪里」。下面两轮依次在发送前和播放中开麦。省略 `MOMO_BARGE_IN_WAV` 可只测纯回声。不设 `MOMO_TEST_VOICE_LOOPBACK` 时保持普通播放测试。
+
+```sh
+for order in before during; do
+  MOMO_TEST_VOICE_LOOPBACK="$order" MOMO_BARGE_IN_WAV="$CORRECTION_WAV" \
+    pnpm test:voice http://127.0.0.1:19890 "$TEST_KEYS" "$TEST_WAV" "$TEST_TRANSCRIPT" || break
+done
+```
+
+每个引擎先完整播放一句，确认没有自我打断。再将轻声改口叠到正在播放的语音上，分别检查正常提交、起音后立刻关麦重开。具体增益与通过条件见[原生回送说明](windows.md#音频与麦克风)。这里的回送只替换设备输入并静音最终输出，无法评价实际扬声器和房间声学。
+
 口型检查单独在配置了真实引擎的隔离浏览器实例中启用 `MOMO_REAL_TTS_E2E=1`，运行 `frontend/e2e/14-control-semantics.spec.ts`。默认浏览器套件使用合成数据。实测内容与判断方法见[语音验收指南](https://github.com/Momoyeyu/momo-tts/blob/main/docs/testing.md)。
 
 ## 桌面资料目录

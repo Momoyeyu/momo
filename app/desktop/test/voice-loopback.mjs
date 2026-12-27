@@ -1,8 +1,8 @@
 import { expect } from "@playwright/test";
 
-// Runs in the isolated, muted window. Only the current synthesized output
-// feeds the track. The platform microphone is never opened.
-function installEchoLine({ delay, gain }) {
+// Runs in the isolated, muted window. The track contains only the current
+// synthesis and, optionally, one synthetic interruption. No device input.
+function installEchoLine({ delay, gain, player, wav }) {
   const stats = (window.echoProbe = {
     ready: 0,
     starts: 0,
@@ -14,12 +14,26 @@ function installEchoLine({ delay, gain }) {
     connected: 0,
     captureNodes: 0,
   });
+  // Timing and counters only. Do not log the reference or recognized text.
+  let injection;
   window.momoDesktop.onRuntimeReply((frame) => {
     if (frame.type !== "speech") return;
-    const { type } = JSON.parse(frame.text);
+    const { type, sequence, text } = JSON.parse(frame.text);
     if (type === "ready") stats.ready++;
-    if (type === "speech_started") stats.starts++;
-    if (type === "transcript") stats.transcripts++;
+    if (type === "speech_started") {
+      stats.starts++;
+      stats.onset = performance.now();
+      // Both listeners run in the same dispatch, in either order.
+      queueMicrotask(() => {
+        stats.clearedOnStart = stats.cleared !== undefined;
+      });
+    }
+    if (type === "transcript") {
+      stats.transcripts++;
+      stats.sequence = sequence;
+      stats.final = performance.now();
+      stats.negation = text.includes("不要点击");
+    }
   });
 
   let output, input;
@@ -27,6 +41,24 @@ function installEchoLine({ delay, gain }) {
     if (!output || !input) return;
     input.context.createMediaStreamSource(output.stream).connect(input);
     stats.connected++;
+  }
+  if (wav) {
+    window.injectQuietVoice = async () => {
+      const ctx = input.context;
+      const clip = await ctx.decodeAudioData(Uint8Array.fromBase64(wav).buffer);
+      if (clip.duration < 1 || clip.duration > 10)
+        throw Error("Use a short spoken correction");
+      const source = ctx.createBufferSource();
+      source.buffer = clip;
+      const volume = ctx.createGain();
+      volume.gain.value = player;
+      source.connect(volume).connect(input);
+      injection = () => {
+        stats.playerAt = performance.now();
+        stats.echoOnly = stats.voiced;
+        source.start();
+      };
+    };
   }
   // Hold the mock at the navigator boundary. WebKit can recreate the native
   // mediaDevices wrapper between evaluation and the first microphone click.
@@ -74,6 +106,32 @@ function installEchoLine({ delay, gain }) {
         this.port.start();
       }
       if (name !== "pcm-player" || !options?.processorOptions?.duplex) return;
+      if (wav) {
+        const send = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (packet, ...args) => {
+          if (packet.type === "clear" && stats.playerAt && !stats.cleared) {
+            stats.cleared = performance.now();
+            queueMicrotask(() => {
+              stats.clearedBeforeStart = stats.onset === undefined;
+            });
+          }
+          return send(packet, ...args);
+        };
+        this.port.addEventListener("message", ({ data }) => {
+          if (
+            injection &&
+            data.type === "rms" &&
+            data.rms > 0.005 &&
+            stats.voiced - stats.baseline >= 18
+          ) {
+            const start = injection;
+            injection = undefined;
+            start();
+          }
+          if (data.type === "drain") stats.drained = performance.now();
+        });
+        this.port.start();
+      }
       output = ctx.createMediaStreamDestination();
       const latency = ctx.createDelay();
       latency.delayTime.value = delay / 1000;
@@ -86,52 +144,69 @@ function installEchoLine({ delay, gain }) {
 }
 
 // Exercise the same capture and native ASR path with either activation order.
-export async function observeEcho(page, order) {
+export async function observeEcho(page, order, wav) {
   if (!order) return;
   const early = order === "before";
   const line = early ? { delay: 64, gain: 0.7 } : { delay: 128, gain: 0.58 };
-  await page.execute(installEchoLine, line);
+  const player = early ? 0.12 : 0.18;
+  await page.execute(installEchoLine, {
+    ...line,
+    player,
+    wav,
+  });
   expect(
     await page.execute(() =>
       Object.hasOwn(navigator.mediaDevices, "getUserMedia"),
     ),
   ).toBe(true);
   const read = () => page.execute(() => window.echoProbe);
-  const mic = page.$(".input-row .mic-btn");
-  return async (engine, send) => {
+  // The input row is remounted after history or settings.
+  const mic = () => page.$(".input-row .mic-btn");
+  const waitOpen = async () => {
+    const before = await read();
+    await mic().click();
+    await expect
+      .poll(async () => (await read()).ready, { timeout: 35000 })
+      .toBe(before.ready + 1);
+    await expect
+      .poll(async () => (await read()).frames, { timeout: 15000 })
+      .toBeGreaterThan(before.frames + 2);
+  };
+  const close = async () => {
+    const before = await read();
+    await mic().click();
+    await expect.poll(() => mic().getAttribute("class")).not.toMatch(/mic-on/);
+    await expect
+      .poll(async () => (await read()).closed)
+      .toBe(before.closed + 1);
+  };
+  const openDuring = async () => {
+    await page.waitUntil(
+      () =>
+        page.execute(() => {
+          const clip = window.voiceClip;
+          return !!(
+            clip.first &&
+            !clip.end &&
+            performance.now() - clip.start - clip.first >= 380
+          );
+        }),
+      { timeout: 25000, interval: 32 },
+    );
+    await waitOpen();
+  };
+
+  async function pure(engine, send) {
     const prior = await read();
-    await expect.poll(() => mic.getAttribute("class")).not.toMatch(/mic-on/);
-    const open = async () => {
-      await mic.click();
-      await expect
-        .poll(async () => (await read()).ready, { timeout: 35000 })
-        .toBe(prior.ready + 1);
-    };
-    if (early) await open();
-    const result = await send(async () => {
-      if (early) return;
-      await page.waitUntil(
-        () =>
-          page.execute(() => {
-            const clip = window.voiceClip;
-            return (
-              clip.first &&
-              !clip.end &&
-              performance.now() - clip.start - clip.first >= 380
-            );
-          }),
-        { timeout: 25000 },
-      );
-      await open();
-    });
+    await expect.poll(() => mic().getAttribute("class")).not.toMatch(/mic-on/);
+    if (early) await waitOpen();
+    const result = await send(early ? undefined : openDuring);
     const end = await read();
     // More than one second past drain covers the delay and the endpoint window.
     await expect
       .poll(async () => (await read()).frames)
       .toBeGreaterThan(end.frames + 65);
-    await mic.click();
-    await expect.poll(() => mic.getAttribute("class")).not.toMatch(/mic-on/);
-    await expect.poll(async () => (await read()).closed).toBe(prior.closed + 1);
+    await close();
     const after = await read();
     const voiced = after.voiced - prior.voiced;
     console.log(
@@ -141,13 +216,91 @@ export async function observeEcho(page, order) {
         ...line,
         voiced,
         frames: after.frames - prior.frames,
-        starts: after.starts,
-        transcripts: after.transcripts,
+        starts: after.starts - prior.starts,
+        transcripts: after.transcripts - prior.transcripts,
       }),
     );
     expect(voiced).toBeGreaterThan(10);
-    expect(after.starts).toBe(0);
-    expect(after.transcripts).toBe(0);
+    expect(after.starts).toBe(prior.starts);
+    expect(after.transcripts).toBe(prior.transcripts);
     return result;
-  };
+  }
+
+  async function interrupt(engine, send, cancel) {
+    const prior = await read();
+    await page.execute(() => {
+      const probe = window.echoProbe;
+      probe.baseline = probe.voiced;
+      for (const key of [
+        "cleared",
+        "clearedBeforeStart",
+        "clearedOnStart",
+        "playerAt",
+        "echoOnly",
+        "drained",
+        "onset",
+        "final",
+        "sequence",
+        "negation",
+      ])
+        delete probe[key];
+    });
+    if (early) await waitOpen();
+    await send();
+    if (!early) await openDuring();
+    await page.execute(() => window.injectQuietVoice());
+    await page.waitUntil(
+      async () => {
+        const state = await read();
+        return state.starts > prior.starts || state.drained;
+      },
+      { timeout: 25000, interval: 30 },
+    );
+    const onset = await read();
+    expect(onset.playerAt).toBeGreaterThan(0);
+    expect(onset.echoOnly - prior.voiced).toBeGreaterThanOrEqual(18);
+    expect(onset.onset).toBeGreaterThan(onset.playerAt);
+    expect(onset.drained).toBeUndefined();
+    expect(onset.clearedOnStart).toBe(true);
+    expect(onset.clearedBeforeStart).toBe(false);
+    expect(onset.cleared).toBeGreaterThanOrEqual(onset.playerAt);
+    if (cancel) {
+      await close();
+      await waitOpen();
+      const baseline = await read();
+      await expect
+        .poll(async () => (await read()).frames, { timeout: 8000 })
+        .toBeGreaterThan(baseline.frames + 70);
+    } else {
+      await expect
+        .poll(async () => (await read()).transcripts, { timeout: 35000 })
+        .toBe(prior.transcripts + 1);
+    }
+    await close();
+    const result = await read();
+    expect(result.starts - prior.starts).toBe(1);
+    expect(result.transcripts - prior.transcripts).toBe(cancel ? 0 : 1);
+    if (!cancel) {
+      expect(result.sequence).toBe(1);
+      expect(result.negation).toBe(true);
+      expect(result.final).toBeGreaterThan(result.cleared);
+    }
+    console.log(
+      JSON.stringify({
+        engine,
+        order,
+        mode: cancel ? "cancel" : "correction",
+        ...line,
+        gainPlayer: player,
+        echoOnly: result.echoOnly - prior.voiced,
+        onsetMs: result.onset - result.playerAt,
+        clearedOnStart: result.clearedOnStart,
+        finalMs: result.final ? result.final - result.playerAt : null,
+        negation: result.negation,
+        starts: result.starts - prior.starts,
+        transcripts: result.transcripts - prior.transcripts,
+      }),
+    );
+  }
+  return { pure, interrupt };
 }
