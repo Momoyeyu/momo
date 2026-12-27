@@ -7,6 +7,9 @@ export interface AsrEvents {
   onSpeechStarted?: () => void;
   /** 一段话的最终文本。 */
   onTranscript?: (text: string) => void;
+  /** A prior confirmed segment superseded before dispatch. Never a command. */
+  onDraft?: (text: string, revision: number) => void;
+  onDiscarded?: (revision: number) => void;
   onError?: (err: unknown) => void;
   onClose?: (code: number) => void;
 }
@@ -30,6 +33,7 @@ export interface BuiltinEvent {
   text?: string;
   message?: string;
   sequence?: number;
+  revision?: number;
 }
 
 /** 解析内置端点下行的 JSON；非法/未知给 null（上游协议演进时静默忽略）。 */
@@ -47,6 +51,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
   return {
     type,
     ...(typeof msg.sequence === "number" ? { sequence: msg.sequence } : {}),
+    ...(typeof msg.revision === "number" ? { revision: msg.revision } : {}),
     text: typeof msg.text === "string" ? msg.text : undefined,
     message: typeof msg.message === "string" ? msg.message : undefined,
   };
@@ -91,6 +96,17 @@ class BuiltinAsr implements AsrEngine {
             break;
           case "speech_started":
             this.events.onSpeechStarted?.();
+            break;
+          case "speech_discarded":
+            if (ready && msg.revision && Number.isSafeInteger(msg.revision) && msg.revision > 0)
+              this.events.onDiscarded?.(msg.revision);
+            break;
+          case "speech_draft":
+            if (!ready || !msg.text?.trim() || !msg.revision || !Number.isSafeInteger(msg.revision) ||
+                msg.revision < 1 || !msg.sequence || !Number.isSafeInteger(msg.sequence) ||
+                msg.sequence <= lastTranscript) break;
+            lastTranscript = msg.sequence;
+            this.events.onDraft?.(msg.text, msg.revision);
             break;
           case "transcript":
             if (!ready || !msg.text?.trim()) break;

@@ -548,6 +548,7 @@ export const zh = {
     voiceTitleOff: "打开语音",
     voiceNeedCfg: "先在「模型」中设置语音合成。",
     stop: "打断",
+    restoreDraft: "取回未发草稿（{count}）",
     errDefault: "发生错误",
     errAccess: "请检查服务密钥和访问权限",
     errBusy: "服务繁忙，请稍后再试",

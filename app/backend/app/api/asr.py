@@ -1,7 +1,7 @@
 """Microphone only. Native IPC and WebSocket share the same final transcript.
 
 Input is mono s16le at 16 kHz, followed by finalize or close. Output is ready,
-speech_started, one transcript per segment, finalized, or error.
+speech_started, a final transcript or held desktop draft, finalized, or error.
 """
 
 from __future__ import annotations
@@ -17,6 +17,23 @@ from ..services.microphone_stream import TranscriptDelivery
 from ..services.prompt import conversation_lang
 
 router = APIRouter()
+
+
+def _desktop_visit():
+    from ..services.computer import computer
+    from ..services.coordinator import runtime
+
+    if runtime.focus:
+        return None
+    visit = computer.pet_visit()
+    return visit if visit and visit.observation else None
+
+
+def _phone_busy():
+    from ..services.coordinator import runtime
+
+    activity = runtime.activity or {}
+    return activity.get("source") == "qq" or activity.get("toolSource") == "qq"
 
 
 @router.get("/api/asr/status")
@@ -46,7 +63,7 @@ async def asr_stream(ws: WebSocket) -> None:
         await ws.close()
         return
 
-    delivery = TranscriptDelivery(ws.send_json, correction)
+    delivery = TranscriptDelivery(ws.send_json, correction, desktop_visit=_desktop_visit, phone_busy=_phone_busy)
     warm = asyncio.create_task(asyncio.to_thread(session.warmup))
     try:
         await ws.send_json({"type": "ready", "language": asr.status(lang)["language"]})
