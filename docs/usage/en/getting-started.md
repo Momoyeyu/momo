@@ -22,6 +22,8 @@ You can pick up the conversation after visiting Settings or History. Going back 
 
 On Windows, press **F11** in the main window to enter or leave full screen. To switch to desktop pet mode, leave full screen and restore the window if it’s maximized.
 
+If your provider offers Realtime, enter its full HTTPS URL ending in `/v1/realtime`. Choose a model that supports text output and function calls, then select **Test**. Run the separate vision check to use images. Speech is still transcribed locally. The provider receives text and authorized images. You can keep your current address.
+
 ## Change her look
 
 The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories, voice and framing stay the same.
