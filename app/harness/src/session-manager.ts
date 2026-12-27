@@ -96,6 +96,12 @@ export class SqliteSessionManager {
   }
 
   appendMessage(message: any) {
+    if (message.role === "assistant" && message.content.some(part => part.name === "harness_result_read")) {
+      message = {...message, content:message.content.map(part =>
+        part.type === "toolCall" && part.name === "harness_result_read" &&
+        this.byId.get(part.arguments?.entryId)?.message?.momoRunLocal
+          ? {...part, momoRunLocal:true} : part)};
+    }
     // Propagate the source's retention boundary to excerpts. Only trust
     // the original call on the current branch, never a flag in page text.
     if (message.role === "toolResult" && message.toolName === "harness_result_read" &&

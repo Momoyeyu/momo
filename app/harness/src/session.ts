@@ -8,7 +8,7 @@ import { ActiveCompaction, SUMMARY_INSTRUCTION } from "./compaction.ts";
 import { ExtensionRunner } from "./extensions.ts";
 import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
-import { qqPageContext } from "./extensions/qq.ts";
+import { hasForwardReference, isForwardRead, qqPageContext } from "./extensions/qq.ts";
 import { LocalOutput } from "./extensions/local-output.ts";
 import { RealtimeTurn } from "./realtime.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
@@ -395,7 +395,17 @@ export class AgentSession extends SessionHooks {
         if (context?.tool === msg.toolName) {
           journal = {...journal, momoResultContext:context, ...(context.quoted && {momoRunLocal:true})};
         }
+        if (msg.toolName === "history_read" && this.params.source === "qq") {
+          try {
+            if (hasForwardReference(JSON.parse(msg.content[0].text))) journal = {...journal, momoRunLocal:true};
+          } catch { /* An unsuccessful history lookup has no structured handles. */ }
+        }
         this.resultContexts.delete(msg.toolCallId);
+      }
+      if (msg.role === "assistant" && journal.content.some(part => part.type === "toolCall")) {
+        journal = {...journal, content:journal.content.map(part =>
+          part.type === "toolCall" && isForwardRead(part.name, part.arguments)
+            ? {...part, momoRunLocal:true} : part)};
       }
       // The built-in dialogue hooks never query partial prompt history.
       // Publish all initial entries atomically before the first model call.

@@ -10,6 +10,18 @@ function confirmedSend(receipt) {
     typeof receipt.externalMessageId === "string" && receipt.externalMessageId.length > 0;
 }
 
+export function isForwardRead(name: string, args: any) {
+  return name === "qq_read" && (args?.operation === "forward" ||
+    args?.forwardElementId !== undefined || args?.forwardPath !== undefined);
+}
+
+// Only inspect fields produced by the broker, never tags in player text.
+export function hasForwardReference(page: any) {
+  return !!page?.observedForwards?.length || (Array.isArray(page?.messages) &&
+    page.messages.some(row => row?.forward?.forwardElementId ||
+      (Array.isArray(row?.parts) && row.parts.some(part => part?.type === "forward" && part.elementId))));
+}
+
 // Only the authenticated broker result supplies receipt facts. A quoted QQ
 // message can contain arbitrary JSON under result, including another receipt.
 export function qqPageContext(tool: string, wire: string, args?: Record<string, unknown>) {
@@ -17,7 +29,7 @@ export function qqPageContext(tool: string, wire: string, args?: Record<string, 
   let body;
   try { body = JSON.parse(wire); } catch { /* the broker did not confirm this operation */ }
   const info: Record<string, unknown> = {tool,trust:"external",handlingNotice};
-  if (tool === "qq_read" && (args?.operation === "forward" || args?.forwardPath !== undefined)) {
+  if (isForwardRead(tool, args) || (tool === "qq_read" && hasForwardReference(body?.result))) {
     info.quoted = true;
   }
   if (typeof body?.ok === "boolean") info.ok = body.ok;

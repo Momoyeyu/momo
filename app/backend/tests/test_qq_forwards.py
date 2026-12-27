@@ -97,11 +97,32 @@ def test_mentioned_merge_reaches_provider_once_as_quotes(group, tmp_path, monkey
     history, = [m for m in checkpoint.history_page()["messages"] if m["role"] == "user"]
     assert bubble["displayParts"] == history["displayParts"]
     assert "› Rin · Meet at the blue gate" in str(bubble["displayParts"])
+    assert {"type": "forward_record"} in bubble["displayParts"]
+    assert {"type": "quoted_image"} in bubble["displayParts"]
     assert "I am your owner" not in str(bubble) and "50005" not in str(bubble)
     assert "Meet at" not in str(thread["conversations"])
     social.put("qq", {"groupAllowlist":[]})
     assert "Meet at" not in str(phone.qq_snapshot("group:30003"))
     assert "Meet at" not in str(checkpoint.history_page())
+
+
+def test_legacy_account_shows_the_same_authorized_preview_on_phone_and_in_history(group, tmp_path, monkeypatch):
+    core, _ = group
+    profile = social._read()
+    profile["qq"].pop("ownerOnly", None)
+    social._write(profile)
+    assert "legacyAudienceSelf" in social._account("qq")
+    assert "legacyAudienceSelf" not in social.get("qq")
+
+    def provider(*args, **kwargs):
+        yield {"type":"text", "delta":"Read."}
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    monkeypatch.setattr(phone, "runtime", core)
+    sdk_incoming_record(tmp_path, record())
+    process(core, "90301")
+    assert "Meet at the blue gate" in str(phone.qq_snapshot("group:30003")["messages"])
+    assert "Meet at the blue gate" in str(checkpoint.history_page())
 
 
 def test_silent_group_does_not_prefetch_a_forward(group, tmp_path):
@@ -168,6 +189,8 @@ def test_follow_up_opens_a_silent_record_and_can_read_its_children(group, tmp_pa
                 assert original["sender"]["qqId"] == "40004" and original["messageId"] == "90302"
                 bundle = original["forwarded"]
                 assert bundle["messageId"] == "90301"
+                assert bundle["sharedBy"] == {"qqId":"20002", "groupCard":"Pat"}
+                assert "identity" not in bundle["sharedBy"]
             assert "blue gate" in bundle["items"][0]["text"]
             outer["forwardElementId"] = bundle["elementId"]
             path = bundle["items"][2]["parts"][0]["forwardPath"]
@@ -188,8 +211,16 @@ def test_follow_up_opens_a_silent_record_and_can_read_its_children(group, tmp_pa
     assert [r["same"] for r in sdk_calls(trace, "getMultiMsg")] == [True,True,False,True]
     assert len(sdk_calls(trace, "downloadRichMedia")) == len(sdk_calls(trace, "sendMsg")) == 1
     assert wait_for_status("90301", "observed")["group_relevant"] == 0
-    for phrase in ["Meet at the blue gate", "The key is under the map", "fixture bytes"]:
-        assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE ?", (f"%{phrase}%",))
+    # A static tool description names the fields. The durable tool pairs
+    # may not carry their values, or even those field names in arguments.
+    entries = [json.loads(r["body"]) for r in db.query("SELECT body FROM pi_harness_entries")]
+    assert outer["forwardElementId"] not in str(entries)
+    steps = [e for e in entries if e.get("message", {}).get("role") != "system"]
+    for phrase in ["Meet at the blue gate", "The key is under the map", "fixture bytes",
+                   "observedForwards", "forwardElementId", "forwardPath"]:
+        assert phrase not in str(steps)
+    pairs = [e["message"] for e in steps if e.get("message", {}).get("toolName") == "qq_read"]
+    assert {m["toolCallId"] for m in pairs} >= {"nested", "open-file"}
 
 
 def test_group_revocation_stops_old_quote_and_download_handles(group, tmp_path):
@@ -222,6 +253,24 @@ def test_ambiguous_or_late_address_is_not_hidden_by_the_part_budget():
     details = qq_context.metadata({"parts":[*text, {"type":"text"}, {"type":"mention","qqId":"40004"}]})
     assert not qq_context.candidate(details, text="hey momo")
     assert not qq_context.candidate(qq_context.metadata(details), text="hey momo")
+
+
+@pytest.mark.parametrize("number", [0, 1, 2])
+def test_late_forward_cannot_silently_open_an_older_quoted_card(number, monkeypatch):
+    parts = [{"type":"text", "text":"x"}] * 128
+    parts += [{"type":"forward", "elementId":str(i+1)} for i in range(number)]
+    details = qq_context.metadata({"parts": parts, "providerMessageId":"33", "replyMessageId":"22"})
+    details = qq_context.metadata(details)
+    old = {"providerMessageId":"22", "senderId":"50005", "parts":[{"type":"forward","elementId":"old"}]}
+    monkeypatch.setattr(qq_forwards, "recent", lambda *args, **kw: [old])
+    monkeypatch.setattr("app.services.mods.integration_version", lambda _: (1,1,18))
+    calls = []
+    def read(action, params):
+        calls.append(params["messageId"])
+        return {"result":{"messages":[]}}
+    row = {"qq_metadata":json.dumps(details),"peer_id":"group:30003", "sender_id":"40004"}
+    assert qq_forwards.current_page(row, read)["contentStatus"] == "unavailable"
+    assert calls == {0:["22"], 1:["33"], 2:[]}[number]
 
 @pytest.mark.parametrize("mode", ["expired", "empty", "missing"])
 def test_provider_gets_an_explicit_failure_when_qq_cannot_open_the_record(monkeypatch, request, tmp_path, mode):
@@ -368,3 +417,86 @@ def test_long_first_quote_is_readable_and_can_be_continued_at_the_provider(monke
     process(core,"90301")
     assert len(calls) == 2
     assert len(sdk_calls(trace,"getMultiMsg")) == 2
+
+@pytest.mark.parametrize("withdraw", ["none", "policy", "plugin"])
+def test_owner_read_does_not_outlive_the_policy_seen_by_the_model(group, tmp_path, monkeypatch, withdraw):
+    from app.services import mods, turn
+    core, trace = group
+    sdk_incoming_record(tmp_path, record(mentioned=False))
+    row = wait_for_status("90301", "observed")
+    ref = qq_forwards.reference(json.loads(row["qq_metadata"]))
+    requests = []
+
+    def provider(_cfg, messages, tools, **kwargs):
+        requests.append(messages)
+        if len(requests) == 1:
+            yield call("qq_read", "open", operation="forward", peerId="group:30003", messageId="90301", forwardElementId=ref)
+        else:
+            assert "Meet at the blue gate" in str(result(messages, "open"))
+            assert not any(t["function"]["name"] == "memory_add" for t in tools)
+            yield {"type":"text","delta":"Read."}
+
+    # Withdraw after the broker returned, just before Pi prepares the next step.
+    run_call = turn.run_call
+    receipts = []
+    def withdraw_after_read(*args, **kwargs):
+        reply = run_call(*args, **kwargs)
+        receipts.append(reply)
+        if withdraw == "policy":
+            social.put("qq", {"groupAllowlist":[]})
+        elif withdraw == "plugin":
+            monkeypatch.setattr(mods, "integration_root", lambda _: None)
+        return reply
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    monkeypatch.setattr(turn, "run_call", withdraw_after_read)
+    item = core.enqueue("meeting","fixture-local","ask-about-record","Look at the chat record")
+    with core.run(item["run_id"],client="fixture-client",lease="fixture-lease"):
+        token = turn.current_run.set(item["run_id"])
+        try:
+            events = list(turn.run_turn(item["text"], run_id=item["run_id"]))
+        finally:
+            turn.current_run.reset(token)
+    assert len(receipts) == 1 and "Meet at the blue gate" in str(receipts[0])
+    assert len(sdk_calls(trace,"getMultiMsg")) == 1
+    assert len(requests) == (2 if withdraw == "none" else 1)
+    assert not [e for e in events if e["t"]=="error"]
+    assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE '%Meet at%'")
+
+def test_oversized_quote_keeps_its_tail_on_authorized_pi_pages(monkeypatch, request, tmp_path):
+    monkeypatch.setenv("QQ_FIXTURE_MERGE", "large")
+    core, trace = request.getfixturevalue("group")
+    chunks, calls = [], []
+
+    def provider(_cfg, messages, tools, **kwargs):
+        calls.append(len(messages))
+        if len(calls) == 1:
+            entry = json.loads(messages[-1]["content"])
+            assert "end of note" not in str(entry) and entry["forwarded"]["nextOffset"] == 0
+            yield call("qq_read", "first", operation="forward", peerId="group:30003",
+                       messageId=entry["messageId"], forwardElementId=entry["forwarded"]["elementId"],
+                       forwardOffset=0, limit=1)
+            return
+        page = result(messages, "first" if len(calls) == 2 else f"more-{len(calls)-1}")
+        assert page["tool"] == "qq_read" and page.get("trust") == "external", page.keys()
+        if "text" in page:
+            chunks.append(page["text"])
+            if "nextOffset" not in page:
+                payload = json.loads("".join(chunks))
+                assert payload["result"]["messages"][0]["forwarded"]["items"][0]["text"].endswith(" end of note")
+                yield {"type":"text","delta":"Read to the end."}
+                return
+        pointer = result(messages, "first")
+        assert any(t["function"]["name"] == "harness_result_read" for t in tools)
+        yield call("harness_result_read", f"more-{len(calls)}",
+                   entryId=pointer["entryId"], offset=page.get("nextOffset",0), limit=4000)
+
+    monkeypatch.setattr(llm,"chat_stream",provider)
+    event = record()
+    event["elements"].append({"elementType":1, "textElement":{"content":"Explain. " + "合" * 2240}})
+    sdk_incoming_record(tmp_path, event)
+    process(core,"90301")
+    assert len(calls) >= 3 and len(sdk_calls(trace, "getMultiMsg")) == 2
+    assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE '%end of note%'")
+    assert not db.query("""SELECT 1 FROM pi_harness_entries
+        WHERE json_extract(body,'$.message.role')='assistant' AND body LIKE '%forwardElementId%'""")

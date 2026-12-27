@@ -29,8 +29,11 @@ function records(peer, messageId, parent, media){
   const mode=process.env.QQ_FIXTURE_MERGE;
   if(mode==='expired')return {result:2,msgList:structuredClone(page)};
   if(mode==='empty')return {result:0,msgList:[]};
+  if(mode==='pages-private')return {result:0,msgList:[
+    {msgId:'91003',sendNickName:'Guest',elements:[plain('private-start-'+'页'.repeat(14000)+'-private-end')]},
+  ]};
   if(mode==='large')return {result:0,msgList:[
-    {msgId:'91002',sendNickName:'Guest',elements:[plain('A long note ' + '界'.repeat(3000))]},
+    {msgId:'91002',sendNickName:'Guest',elements:[plain('A long note ' + '界'.repeat(3000) + ' end of note')]},
     ...page,
   ]};
   if(mode==='pages')return {result:0,msgList:Array.from({length:35},(_,i)=>({

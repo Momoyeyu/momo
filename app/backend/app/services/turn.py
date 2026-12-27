@@ -214,7 +214,7 @@ def react(
     import logging
     import uuid
     from ..core import state as state_store
-    from . import capability, computer_tools, minecraft_targets, preferences_tools, qq_output, state as settings
+    from . import capability, computer_tools, minecraft_targets, preferences_tools, qq_forwards, qq_output, state as settings
     from .context_policy import fingerprint
     from .coordinator import runtime
     from .minecraft import minecraft
@@ -259,8 +259,16 @@ def react(
         if rows:
             scope.update(accountId=rows[0]["account_id"], peerId=rows[0]["peer_id"])
 
+    # QQ ingress has a conversation lease. A local chat has none, so bind
+    # reads to the same policy through all subsequent prepares and page reads.
+    owner_read = None
+    read_withdrawn = False
+
     def cancelled(*, refresh=False):
-        return checkpoint.generation() != gen or checkpoint.pi_revoked(rid) or _event_revoked(validate_event, refresh=refresh)
+        nonlocal read_withdrawn
+        if refresh and owner_read is not None and not read_withdrawn:
+            read_withdrawn = owner_read != qq_forwards.owner_binding()
+        return read_withdrawn or checkpoint.generation() != gen or checkpoint.pi_revoked(rid) or _event_revoked(validate_event, refresh=refresh)
 
     model_boundaries = source in {"meeting", "qq"}
     presenter = ReplyPresenter(gen, at, source, presentation, cancelled)
@@ -379,9 +387,8 @@ def react(
         if isinstance(messages, prompt_projection.ContextMessages) and (refresh_preferences or messages.compact_performance):
             messages.refresh()
         if reading_forward:
-            from .qq_forwards import NOTICE
-            if not any(m.get("role") == "system" and m.get("content") == NOTICE for m in messages):
-                messages.insert(0, {"role":"system", "content":NOTICE})
+            if not any(m.get("role") == "system" and m.get("content") == qq_forwards.NOTICE for m in messages):
+                messages.insert(0, {"role": "system", "content": qq_forwards.NOTICE})
         domain_tools = current_catalog()
         # Pi applies one grammar to the journal and spoken deltas. The
         # synthetic provider must use that path too, including after release.
@@ -463,7 +470,7 @@ def react(
 
     def dispatch(call, projection=None):
         nonlocal released, game_yielded, latest_game_read, latest_window_read, read_game_this_step, latest_window_source
-        nonlocal round_limit, reading_forward
+        nonlocal round_limit, reading_forward, owner_read
         name = call["function"]["name"]
         if ((reading_forward and name in memory_writes)
                 or ack_only or observation_only or released or game_yielded or desktop.finish or presenter.interrupted or cancelled(refresh=True)
@@ -474,6 +481,10 @@ def react(
         if name == "qq_read" and (args.get("operation") == "forward" or "forwardPath" in args):
             # Quoted text and its attachments are evidence for this answer only.
             reading_forward = True
+            if direct_owner and owner_read is None:
+                owner_read = qq_forwards.owner_binding()
+                if owner_read is None:
+                    return {"role":"tool","tool_call_id":call["id"],"content":json.dumps({"ok":False,"code":"QQ_FORWARD_UNAVAILABLE"})}
         binding_read = name == "computer_request" and ("control" in args or "view" in args)
         if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")
@@ -528,6 +539,8 @@ def react(
             content = json.loads(result["content"])
         except (TypeError, ValueError):
             content = None
+        if owner_read is not None and cancelled(refresh=True):
+            return {"role":"tool","tool_call_id":call["id"],"content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         if kind and runtime.owns_local_run(rid) and not cancelled():
             phase = stage_activity.outcome(
                 stage_proof, name, kind, content, changed=bool(settings_events),

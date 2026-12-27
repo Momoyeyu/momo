@@ -112,6 +112,29 @@ def reference(details):
     return cards[0].get("elementId") if len(cards) == 1 else None
 
 
+def owner_binding():
+    """Pin a local read to the active installation, identity and policy."""
+    from . import mods
+
+    root = mods.integration_root("momo.qq")
+    if not root:
+        return None
+    try:
+        with accounts.lock:
+            account = accounts._account("qq")
+    except SocialError:
+        return None
+    if not account["enabled"] or account.get("quarantined") or not account["permissions"]["history"]:
+        return None
+    # A restored or replaced account file can reuse a revision. Keep the
+    # actual set of admitted senders and groups for the whole Pi call chain.
+    people = accounts._allowed_people(account)
+    groups = account["groupAllowlist"] if account["permissions"]["groups"] else []
+    return (root, account["accountId"], account["expectedSelfId"], account["policyRevision"],
+            account.get("ownerPeerId"), None if people is None else frozenset(people),
+            frozenset(item["peerId"] for item in groups))
+
+
 def authorized(account, row):
     """Match the private audience, including accounts using the original route."""
     return (account and account["enabled"] and not account.get("quarantined") and account["permissions"]["history"]
@@ -154,7 +177,7 @@ def current_page(row, read):
     from . import mods
 
     details = json.loads(row["qq_metadata"])
-    direct = any(part.get("type") == "forward" for part in details.get("parts", []))
+    direct = details.get("ambiguousForward") or any(part.get("type") == "forward" for part in details.get("parts", []))
     if not direct:
         # No automatic reads of recent messages. An explicit native reply can
         # point back to an observed card that never started its own model turn.
@@ -177,7 +200,14 @@ def current_page(row, read):
         messages = reply["result"]["messages"]
         sender = row["sender_id"] if direct else details["senderId"]
         if len(messages) == 1 and messages[0]["sender"]["qqId"] == sender:
-            return {**messages[0]["forwarded"], "messageId": message}
+            page = {**messages[0]["forwarded"], "messageId": message}
+            if not direct:
+                # Only the previously admitted outer event and the matching
+                # native lookup can identify the sharer. No roles or remarks.
+                page["sharedBy"] = {"qqId": sender, **{
+                    k: details[k] for k in ("nickname", "groupCard") if details.get(k)
+                }}
+            return page
     except (HostError, CoordinationError, ValueError, KeyError):
         pass
     return failure
@@ -192,7 +222,7 @@ def _excerpt(items, more):
         kinds = [part["type"] for part in quote.get("parts", ()) if part["type"] not in {"text", "link"}]
         if kinds:
             # Generated attachment labels follow the player's current language.
-            preview.extend([prefix, {"type": kinds[0]}])
+            preview.extend([prefix, {"type": "quoted_" + kinds[0]}])
             if len(kinds) > 1:
                 preview.append(" …")
         else:

@@ -100,9 +100,9 @@ def fit_current(messages, tools, safe, *, reading_forward=False):
     raw = content[0]["text"] if mixed else content
     if not isinstance(raw, str) or not raw.startswith('{"source":'):
         return
-    # A page reference is useful only when the next tool call can fit.
-    # Allow for the external-content notice and the next read's receipt.
-    reserve = 3072 if reading_forward else 0
+    # Forwarded rows are not historical messages. A continuation needs
+    # space for both the pinned outer envelope and Pi's next result page.
+    reserve = 6144 if reading_forward else 0
     if estimate(messages, tools) <= safe - reserve:
         return
     # Keep room for the first frame at minimum size and a short follow-up.
@@ -123,7 +123,7 @@ def fit_current(messages, tools, safe, *, reading_forward=False):
     value = json.loads(raw)
     if value["source"].get("channel") != "qq":
         return
-    headroom = min(max(2048, reserve), max(0, available // 3))
+    headroom = min(reserve, max(0, available - 3072)) if reading_forward else min(2048, max(0, available // 3))
     limited = _shorten(value, available - headroom)
     if mixed:
         content[0] = {**content[0], "text": limited}

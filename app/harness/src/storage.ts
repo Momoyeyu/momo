@@ -43,6 +43,10 @@ export function durableValue(value: any, embedded = true): any {
   }
   if (!value || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.filter(part=>!isThinking(part)).map(part=>durableValue(part,embedded));
+  if (embedded && value.momoRunLocal === true && value.type === "toolCall") {
+    // Keep the call/result pair, never its temporary addresses.
+    return {type:value.type, id:value.id, name:value.name, arguments:{}};
+  }
   if (embedded && value.momoRunLocal === true && "content" in value) {
     // Only the live branch may page a scoped read. Neither SQLite nor
     // background summaries may retain a quote, a transcript or a page edit.

@@ -48,12 +48,17 @@ def metadata(event):
         if event.get("routingIncomplete") is True or len(segments) > 128 or any(
                 isinstance(part, dict) and part.get("type") == "truncated" for part in segments):
             result["routingIncomplete"] = True
-        if event.get("ambiguousForward") is True or sum(
-                isinstance(p, dict) and p.get("type") == "forward" for p in segments[:257]) > 1:
+        cards = [i for i, p in enumerate(segments[:257]) if isinstance(p, dict) and p.get("type") == "forward"]
+        selected = segments[:128]
+        if event.get("ambiguousForward") is True or len(cards) > 1:
             result["ambiguousForward"] = True
+        elif cards and cards[0] >= len(selected):
+            # Keep the unique native reference without increasing the budget
+            # or accidentally following an earlier "reply to" instead.
+            selected[-1] = segments[cards[0]]
         parts, remaining = [], 10000
         truncated = len(segments) > 128
-        for part in segments[:128]:
+        for part in selected:
             if not isinstance(part, dict):
                 continue
             kind = part.get("type")

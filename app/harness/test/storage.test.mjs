@@ -310,7 +310,8 @@ test("turn-only quotes remain pageable without leaking into summaries, page edit
   const plain = '{"momoRunLocal":true,"content":"user literal"}';
   m.appendMessage({role:"user",content:plain});
   m.appendMessage({role:"user",content:"private input",momoRunLocal:true});
-  m.appendMessage(call("original"));
+  m.appendMessage({role:"assistant",content:[{type:"toolCall",name:"qq_read",id:"original",momoRunLocal:true,
+    arguments:{operation:"forward",forwardElementId:"private-card",forwardPath:[3]}}]});
   const secret = "private attachment text ".repeat(120);
   const original=m.appendMessage({...result("original",0),momoRunLocal:true,
     content:[{type:"text",text:secret}]});
@@ -323,11 +324,17 @@ test("turn-only quotes remain pageable without leaking into summaries, page edit
   const live=m.buildSessionContext().messages;
   assert(live.at(-1).content[0].text.includes("private attachment"));
   assert.equal(m.readResult(original,2000).text, secret.slice(2000));
+  const sensitive = /private attachment|private input|private-card|forwardElementId|forwardPath/;
+  assert.match(JSON.stringify(live),/private-card/);
   for (const rows of [durableValue(live),open().buildSessionContext().messages]) {
     assert.equal(rows[0].content,plain);
-    assert.doesNotMatch(JSON.stringify(rows),/private attachment|private input/);
+    assert.doesNotMatch(JSON.stringify(rows),sensitive);
+    assert.deepEqual(rows[2].content,[{type:"toolCall",name:"qq_read",id:"original",arguments:{}}]);
+    assert.equal(rows[3].toolCallId,"original");
+    assert.deepEqual(rows[4].content,[{type:"toolCall",name:"harness_result_read",id:"page",arguments:{}}]);
+    assert.equal(rows[5].toolCallId,"page");
   }
-  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT body FROM pi_harness_entries").all()),/private attachment|private input/);
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT body FROM pi_harness_entries").all()),sensitive);
 });
 
 test("maintenance never sends a whole oversized transcript to its own summarizer",async t=>{
