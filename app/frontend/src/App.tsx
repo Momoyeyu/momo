@@ -100,7 +100,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   const [stack, setStack] = useState<PageEntry[]>([{ id: 0, route }]);
   // front = 新页正在从落点向外"漫开"（临时盖上不规则遮罩）。
   const [front, setFront] = useState(false);
-  const frontLayer = useRef<HTMLDivElement>(null);
+  const transitionLayer = useRef<HTMLDivElement>(null);
   const frontId = front ? stack.at(-1)?.id : undefined;
   const returningToChat = front && stack.at(-1)?.resumeChat === true;
   // rev = 往回走（层级向上）：洞口收拢、涟漪向内
@@ -236,8 +236,8 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
   }, [route]);
 
   useLayoutEffect(() => {
-    if (frontId === undefined || !frontLayer.current) return;
-    const animations = frontLayer.current.getAnimations().filter(animation =>
+    if (frontId === undefined || !transitionLayer.current) return;
+    const animations = transitionLayer.current.getAnimations().filter(animation =>
       animation instanceof CSSAnimation &&
       (animation.animationName === "page-bloom" || animation.animationName === "page-bloom-rev" ||
        animation.animationName === "page-chat-burn-in"));
@@ -278,22 +278,25 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
 
       {stack.map((p, i) => {
         const top = i === stack.length - 1;
+        // On a return the previous sheet folds away above the new page.
+        const moving = front && i === stack.length - (rev ? 2 : 1);
         let cls: string;
         if (p.leaving) {
           cls = " is-leaving";
         } else if (!top) {
           cls = returningToChat ? " is-back is-burning-away" : " is-back";
         } else if (front) {
-          cls = ` is-front${rev ? " is-rev" : ""}`;
+          cls = " is-front";
         } else {
           cls = "";
         }
+        if (moving && !returningToChat) cls += " is-bloom";
         if (top && p.route === "chat" && (booting || !ready || !meetingReady)) cls += " is-booting";
         if (p.titleEntry) cls += " is-chat-entry";
         return (
           <div
             key={p.id}
-            ref={top && front ? frontLayer : undefined}
+            ref={moving ? transitionLayer : undefined}
             className={`page-wrap${p.route === "chat" ? " is-chat" : ""}${cls}`}
             aria-hidden={top ? undefined : true}
             inert={!top || p.route !== route || front || booting || !ready || !meetingReady}

@@ -1,12 +1,6 @@
-// 换场遮罩形状：一张不规则的"洞"。
-// 为什么不用正圆：水滴/烧纸都不是正圆——正圆读起来像"传送门"，
-// 边缘有起伏的洞才像自然发生的事。形状用固定种子生成（每次构建都一样），
-// 羽化用 SVG 高斯模糊烤进图片里，运行时只有 mask-size 在变。
-//
-// 两个方向各一张：
-//   forward —— 白洞（中心实、外圈透明）：尺寸由小到大 = 新画面从中心长出来；
-//   back    —— 反相（中心透明、外圈实）：尺寸由大到小 = 新画面从四周合拢，
-//              旧画面被挤回中心。层级向上（返回）时用它。
+// One irregular outline for both directions. The incoming sheet grows through
+// the feathered edge. On return the old sheet shrinks through the same edge.
+// A live chat uses the complementary clip paths so neither scene is resampled.
 
 const SIZE = 200; // viewBox 边长
 const C = SIZE / 2;
