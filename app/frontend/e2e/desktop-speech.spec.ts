@@ -12,6 +12,7 @@ for (const copy of [zh, en, ja]) {
       microphoneEnabled: false, petDialogCollapsed: false, petClickThrough: false});
     await writeState(request, saved);
     await page.addInitScript(base => {
+      Object.defineProperty(navigator, "platform", {value:"MacIntel", configurable:true});
       let state: {mode:"chat"|"pet"; clickThrough:boolean} = {mode:"chat", clickThrough:false};
       const listeners = new Set<(next:typeof state) => void>();
       window.momoDesktop = {
@@ -69,10 +70,21 @@ for (const copy of [zh, en, ja]) {
     await page.setViewportSize({width:320,height:440});
     await expect.poll(() => revision).toBeGreaterThan(0);
     const mic = page.locator(".input-row .mic-btn");
+    const input = page.locator(".input-row input");
+    const railMic = page.locator('.desktop-pet-controls [aria-keyshortcuts="Meta+D"]');
+    await expect(railMic).toHaveCount(1);
+    await input.fill("preserved while speaking");
+    await page.getByRole("button",{name:copy.desktop.collapseDialog,exact:true}).click();
+    await page.keyboard.press("Meta+d");
+    await expect(railMic).toHaveAttribute("aria-pressed","true");
+    await page.keyboard.press("Meta+d");
+    await expect(railMic).toHaveAttribute("aria-pressed","false");
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("preserved while speaking");
+    await input.fill("");
     await mic.click();
     await expect(mic).toHaveClass(/mic-on/);
     const emit = (msg: object) => page.evaluate(event => (window as any).emitVoice(event),msg);
-    const input = page.locator(".input-row input");
     const restore = page.locator(".input-row .held-draft");
     await expect(restore).toHaveCount(0);
     await emit({type:"speech_started"});
@@ -107,6 +119,9 @@ for (const copy of [zh, en, ja]) {
     await emit({type:"speech_started"});
     await emit({type:"transcript",text:"取消操作。",sequence:3});
     await expect.poll(() => revision).toBe(0);
+    await expect(mic).not.toHaveClass(/mic-on/);
+    await expect(railMic).toHaveCount(0);
+    await page.keyboard.press("Meta+d");
     await expect(mic).not.toHaveClass(/mic-on/);
     expect(requests).toEqual(["only show me where"]);
   });

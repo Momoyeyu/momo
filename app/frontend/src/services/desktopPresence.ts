@@ -32,6 +32,9 @@ let visit: DesktopHandoff | undefined;
 const listeners = new Set<() => void>();
 
 export const currentDesktopVisit = () => visit && sameOwner(meetingIdentity(), possiblyObserving) ? visit : undefined;
+// A stop is allowed even while the visit is pending. Starting a shortcut is not.
+export const confirmedDesktopVisit = () => !granting && sameOwner(observationOwner, meetingIdentity())
+  ? currentDesktopVisit() : undefined;
 export const desktopCompanionOnly = () => available === true && mode === "pet" && !currentDesktopVisit();
 export const currentWindowPreferences = () => confirmed;
 export const currentFollowIssue = () => followIssue;

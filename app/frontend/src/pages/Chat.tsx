@@ -3,6 +3,7 @@ import {useScene} from '../portraits/useScene';
 import ProactiveResponseToggle from '../components/ProactiveResponseToggle';
 import DesktopPetControls from '../components/DesktopPetControls';
 import {useDesktopWindow} from '../services/desktopWindow';
+import {bindPetInputToggle} from '../services/desktopInput';
 import ExtensionActivities from './ExtensionActivities';
 import {useImageDraft} from '../chat/useImageDraft';
 import {DraftOwnership} from '../chat/draftOwnership';
@@ -14,7 +15,7 @@ import {introSnapshot, refreshIntro, useIntro} from "../services/introClient";
 // 历史不在本页展示，走 backlog 子页（#/backlog）。
 // 引擎是应用级单例：离开本页回合不中断，回来即恢复显示。
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   attachEngine,
   detachEngine,
@@ -200,7 +201,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
     }else getChatEngine().sendText(text);
   };
 
-  const toggleMic = (): void => {
+  const toggleMic = useCallback((): void => {
     const eng = getChatEngine();
     if (eng.microphoneActive) {
       updateGeneral({microphoneEnabled:false});
@@ -211,7 +212,18 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
       setMicOn(true);
       void eng.startListening().then(() => setMicOn(eng.listening));
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!interactive || introActive || attention.focus || desktopWindow.mode !== "pet") return;
+    return bindPetInputToggle(() => {
+      const typing = getChatEngine().microphoneActive;
+      toggleMic();
+      if (typing && getState().settings.general.petDialogCollapsed !== false)
+        updateGeneral({petDialogCollapsed:false});
+      return typing;
+    }, () => editor.current?.focus({preventScroll:true}));
+  }, [interactive, introActive, attention.focus, desktopWindow.mode, toggleMic]);
 
   const toggleVoice = (): void => {
     const eng = getChatEngine();

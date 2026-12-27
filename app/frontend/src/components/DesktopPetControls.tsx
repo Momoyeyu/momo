@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {currentDesktopVisit,subscribeDesktopVisit} from '../services/desktopPresence';
 import {takeBackDesktop} from '../services/desktopHandoff';
+import {supportsPetInputToggle} from '../services/desktopInput';
 import {useT} from '../i18n';
 import {useDesktopWindow,setDesktopMode,setDesktopClickThrough} from '../services/desktopWindow';
 import {useActivities} from '../services/extensionActivities';
@@ -60,7 +61,9 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
       (visit ? <WindowCollaboration onError={()=>setError(true)}/> :
        <Button className="tb tip" disabled aria-label={t('windowSession.off')}><Icon name="eyeOff"/></Button>)}
     <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
-    <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')} data-tip={t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
+    <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')}
+      aria-keyshortcuts={visit && supportsPetInputToggle()?'Meta+D':undefined}
+      data-tip-detail={visit && supportsPetInputToggle()?'⌘D':undefined} onClick={onMic}><Icon name="mic"/></Button>
     <Button className={`tb tip${!collapsed?' is-active':draftNotice?' has-warning':''}`} aria-expanded={!collapsed}
       aria-label={t(collapsed?'desktop.expandDialog':'desktop.collapseDialog')} aria-description={collapsed?draftNotice:undefined}
       data-tip-detail={collapsed?draftNotice:undefined} onClick={onDialog}><Icon name="message"/></Button>
