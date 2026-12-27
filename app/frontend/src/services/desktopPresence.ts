@@ -6,7 +6,15 @@ import { meetingIdentity, meetingSnapshot } from "./meetingClient";
 
 type Mode = "chat" | "pet";
 type Owner = NonNullable<ReturnType<typeof meetingIdentity>>;
-type Presence = Owner & { mode: Mode; observation: boolean };
+export type WindowPreferences = Readonly<{
+  liveWindow: boolean;
+  actionSpeed: "deliberate" | "balanced" | "fast";
+}>;
+type Presence = Owner & { mode: Mode; observation: boolean } & Partial<WindowPreferences>;
+const defaults: WindowPreferences = { liveWindow: false, actionSpeed: "balanced" };
+// These are choices for this visit only. Never restore them from a profile or session storage.
+let requested: WindowPreferences | undefined;
+let confirmed = defaults;
 const revisionKey = "momo.desktop-presence-revision";
 let revision = 0;
 let available: boolean | undefined;
@@ -22,6 +30,29 @@ let visit: DesktopHandoff | undefined;
 const listeners = new Set<() => void>();
 
 export const currentDesktopVisit = () => visit;
+export const currentWindowPreferences = () => confirmed;
+
+export async function setWindowPreferences(choice: WindowPreferences) {
+  const lease = meetingIdentity()?.leaseId;
+  if (!available || !visit || mode !== "pet" || !lease || lease !== observationLease ||
+      lease !== visit.leaseId || meetingSnapshot().attention.focus) throw Error("No active desktop visit");
+  if (requested?.liveWindow === choice.liveWindow && requested.actionSpeed === choice.actionSpeed)
+    return pending;
+  const next = { liveWindow: choice.liveWindow, actionSpeed: choice.actionSpeed };
+  requested = next;
+  try {
+    await syncDesktopPresence();
+    if (requested === next && visit?.leaseId === lease) {
+      confirmed = next;
+      listeners.forEach(fn => fn());
+    }
+  } catch (error) {
+    // A lost acknowledgement can still mean the helper accepted the change.
+    // Deny only this visit. A delayed error must not end a replacement visit.
+    if (requested === next && visit?.leaseId === lease) claimDesktopHandoff(visit);
+    throw error;
+  }
+}
 export function subscribeDesktopVisit(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -46,6 +77,11 @@ function send(value: Presence) {
     /* No restored lease without storage. */
   }
   revision = Math.max(Date.now() * 1000, previous + 1, revision + 1);
+  const sentRevision = revision;
+  if (!value.observation) {
+    requested = undefined;
+    confirmed = defaults;
+  }
   if (value.observation || visit) {
     visit = value.observation ? { leaseId: value.leaseId, revision } : undefined;
     listeners.forEach(fn => fn());
@@ -58,7 +94,14 @@ function send(value: Presence) {
   return apiFetch(command("desktop.presence"), {
     ...jsonBody({ ...value, revision }),
     keepalive: true,
-  }).then(() => {});
+  }).then(async response => {
+    if (value.liveWindow === undefined || last !== value) return;
+    const reply = await response.json();
+    if (reply?.revision !== sentRevision || reply.mode !== "pet" || reply.observation !== true ||
+        (reply.liveWindow ?? false) !== value.liveWindow ||
+        (reply.actionSpeed ?? "balanced") !== value.actionSpeed)
+      throw Error("Desktop collaboration change was not acknowledged");
+  });
 }
 
 export function syncDesktopPresence(): Promise<void> {
@@ -67,8 +110,10 @@ export function syncDesktopPresence(): Promise<void> {
   if (!owner || owner.leaseId !== observationLease || meetingSnapshot().attention.focus)
     observationLease = undefined;
   if (!owner) return releaseDesktopPresence();
-  const value = { ...owner, mode, observation: mode === "pet" && owner.leaseId === observationLease };
-  if (last?.leaseId === value.leaseId && last.mode === mode && last.observation === value.observation) {
+  const observation = mode === "pet" && owner.leaseId === observationLease;
+  const value: Presence = { ...owner, mode, observation, ...(observation && requested) };
+  if (last?.leaseId === value.leaseId && last.mode === mode && last.observation === value.observation &&
+      last.liveWindow === value.liveWindow && last.actionSpeed === value.actionSpeed) {
     return pending ?? Promise.resolve();
   }
   last = value;

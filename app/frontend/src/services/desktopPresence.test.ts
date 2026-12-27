@@ -28,6 +28,90 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 const sent = () => vi.mocked(mock.post).mock.calls.map((call) => JSON.parse(call[1].body as string));
 
+async function petSession() {
+  const p = await import("./desktopPresence");
+  p.desktopObservationAvailable(true);
+  await p.syncDesktopPresence();
+  p.allowObservationForCurrentPet(true);
+  await p.syncDesktopPresence();
+  return p;
+}
+
+it("scopes window following and gesture speed to the confirmed visit only", async () => {
+  const p = await petSession();
+  const defaults = { liveWindow: false, actionSpeed: "balanced" };
+  expect(p.currentWindowPreferences()).toEqual(defaults);
+  expect(sent().at(-1)).not.toHaveProperty("liveWindow");
+  for (const liveWindow of [true, false]) {
+    for (const actionSpeed of ["deliberate", "fast", "balanced"] as const) {
+      mock.post.mockImplementationOnce(async (_, request) => new Response(request.body));
+      const previous = p.currentDesktopVisit()!;
+      await p.setWindowPreferences({ liveWindow, actionSpeed });
+      expect(p.currentWindowPreferences()).toEqual({ liveWindow, actionSpeed });
+      expect(p.claimDesktopHandoff(previous)).toBe(false);
+      expect(sent().at(-1).revision).toBeGreaterThan(previous.revision);
+    }
+  }
+  mock.post.mockImplementationOnce(async (_, request) => new Response(request.body));
+  await p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" });
+  await p.nativeWindowModeChanged("chat");
+  expect(p.currentWindowPreferences()).toEqual(defaults);
+  expect(sent().at(-1)).not.toHaveProperty("actionSpeed");
+  await p.nativeWindowModeChanged("pet");
+  await expect(p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" })).rejects.toThrow();
+  expect(sent().at(-1)).toMatchObject({ observation: false, mode: "pet" });
+});
+
+it("doesn't arm live reads after a handoff while consent is in flight", async () => {
+  const p = await petSession();
+  let finish!: (r: Response) => void;
+  mock.post.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  const pending = p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" });
+  const request = sent().at(-1);
+  expect(p.currentWindowPreferences().liveWindow).toBe(false);
+  expect(p.claimDesktopHandoff(p.currentDesktopVisit()!)).toBe(true);
+  finish(new Response(JSON.stringify(request)));
+  await pending;
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  expect(p.currentWindowPreferences()).toEqual({ liveWindow: false, actionSpeed: "balanced" });
+  expect(sent().at(-1)).toMatchObject({ observation: false });
+});
+
+it.each(["unknown", "missing", "wrong-revision", "rejected"])(
+  "withdraws a live choice after a %s acknowledgement", async failure => {
+    const p = await petSession();
+    mock.post.mockImplementationOnce(async (_, request) => {
+      if (failure === "rejected") throw Error("request failed");
+      if (failure === "missing") return new Response();
+      const args = JSON.parse(request.body as string);
+      if (failure === "wrong-revision") args.revision--;
+      else delete args.liveWindow;
+      return new Response(JSON.stringify(args));
+    });
+    await expect(p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" })).rejects.toThrow();
+    expect(p.currentDesktopVisit()).toBeUndefined();
+    expect(p.currentWindowPreferences().liveWindow).toBe(false);
+    expect(sent().at(-1)).toMatchObject({ observation: false });
+  },
+);
+
+it("forgets the live choice on focus, owner change and page exit", async () => {
+  const p = await petSession();
+  for (const cause of ["focus", "owner", "exit"]) {
+    mock.post.mockImplementationOnce(async (_, request) => new Response(request.body));
+    await p.setWindowPreferences({ liveWindow: true, actionSpeed: "fast" });
+    if (cause === "focus") mock.focus = true;
+    if (cause === "owner") mock.owner = {clientId: "next", leaseId: "fresh"};
+    if (cause === "exit") await p.releaseDesktopPresence();
+    else await p.syncDesktopPresence();
+    expect(p.currentWindowPreferences()).toEqual({ liveWindow: false, actionSpeed: "balanced" });
+    mock.focus = false;
+    p.allowObservationForCurrentPet(true);
+    await p.syncDesktopPresence();
+    expect(sent().at(-1)).not.toHaveProperty("liveWindow");
+  }
+});
+
 it("never lets a stale handoff stop another visit, even after delayed acknowledgements", async () => {
   const p = await import("./desktopPresence");
   p.desktopObservationAvailable(true);
