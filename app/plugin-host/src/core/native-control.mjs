@@ -103,8 +103,19 @@ export class NativeControl {
   if (this.execute) return this.execute(input);
   const binary=process.env.MOMO_NATIVE_CONTROL_EXECUTABLE;
   if (!binary) throw new Error('NATIVE_RESOURCE_NOT_PREPARED');
+  if(input.action==='confirm_live') {
+   if(!this.reader||this.reader.closed)throw Error('REVOKED');
+   return this.reader.confirmLive();
+  }
   if(input.action==='observe' && this.reuseReads && !input.purpose) {
-   if(!this.reader || this.reader.closed) this.reader=new WindowReader(binary,{timeoutMs:CAPTURE_TIMEOUT_MS});
+   if(!this.reader || this.reader.closed) {
+    const binding=this.binding;
+    const reader=new WindowReader(binary,{
+     timeoutMs:CAPTURE_TIMEOUT_MS, idleMs:this.liveWindow ? 15_000 : 10_000,
+     onLoss:()=>this.loseLive(binding,reader),
+    });
+    this.reader=reader;
+   }
    return this.reader.read(input);
   }
   const pulse=input.action==='game';
@@ -165,7 +176,16 @@ export class NativeControl {
  async screen(permit,blocked=[]){
   this.checkPermit(permit);
   const generation=this.generation;
-  const check=()=>{if(generation!==this.generation)throw new Error('REVOKED');};
+  const check=()=>{
+   if(generation!==this.generation)throw new Error('REVOKED');
+   if(this.liveHandoff)throw Error('USER_TAKEOVER');
+  };
+  check();
+  if(this.liveReadId) {
+   if(this.busyBinding)throw Error('NATIVE_UNAVAILABLE');
+   await this.confirmLive(this.binding);
+   check();
+  }
   if(this.guide) { await this.stopChild(this.guide); check(); }
   const root=await mkdtemp(join(tmpdir(),'momo-screen-'));
   let checkCapture,frame;
@@ -249,12 +269,43 @@ export class NativeControl {
   if(!liveReadId||this.binding?.bindingId!==bindingId||this.liveReadId!==liveReadId)
    return {stopped:false};
   this.liveReadId=undefined;
+  this.observed=0;
+  this.inputProof=null;
+  this.imageVersion=null;
   const reader=this.reader;
   this.reader=null;
   await reader?.close();
   return {stopped:true};
  }
+ loseLive(binding,reader) {
+  if(this.binding!==binding||this.reader!==reader||!this.liveReadId)return;
+  this.liveHandoff=true;
+  this.inputSpent=true;
+  this.inputProof=null;
+  this.imageVersion=null;
+  this.forgetBaseline();
+  // Let a held button complete its matching up, but post no further inputs.
+  for(const child of this.pulses)if(!child.stdin.writableEnded)child.stdin.end();
+ }
+ async confirmLive(binding) {
+  if(this.confirming)throw Error('NATIVE_UNAVAILABLE');
+  const reader=this.reader, id=this.liveReadId;
+  const pending={};
+  this.confirming=pending;
+  try {
+   const result=await this.invoke({action:'confirm_live'}).catch(()=>null);
+   if(this.binding!==binding||this.reader!==reader||this.liveReadId!==id)throw Error('REVOKED');
+   if(result?.current!==true||Object.keys(result).length!==1||this.liveHandoff) {
+    this.loseLive(binding,reader);
+    await reader?.close();
+    throw Error('USER_TAKEOVER');
+   }
+  } finally {
+   if(this.confirming===pending)this.confirming=null;
+  }
+ }
  async action(command,permit,version,bindingId) {
+  if(this.liveHandoff&&this.binding?.bindingId===bindingId)throw Error('USER_TAKEOVER');
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
   else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer);
@@ -277,10 +328,11 @@ export class NativeControl {
   const check=()=>{
    if(generation!==this.generation||this.binding!==binding||
       (following&&this.liveReadId!==liveReadId))throw new Error('REVOKED');
+   if(this.liveHandoff)throw Error('USER_TAKEOVER');
    verify();
   };
   check();
-  if(!binding||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
+  if(!binding||this.confirming||this.busyBinding===binding||bindingId!==binding.bindingId)throw new Error('NATIVE_UNAVAILABLE');
   if(command.action!=='observe'&&this.locateMiss)throw new Error('STALE_OBSERVATION');
   this.busyBinding=binding;
   let root,baseTime;
@@ -288,6 +340,10 @@ export class NativeControl {
    if(this.guide) { await this.stopChild(this.guide); check(); }
    const reading=command.action==='observe';
    const game=binding.purpose==='minecraft';
+   if(this.liveReadId&&this.liveReadId!==liveReadId) {
+    await this.confirmLive(binding);
+    check();
+   }
    if(reading&&this.liveReadId&&this.liveReadId!==liveReadId) {
     await this.finishReads(bindingId,this.liveReadId);
     check();
@@ -405,7 +461,10 @@ export class NativeControl {
     input.liveWindow=true;
     input.liveUntil=Math.min(permit.expiresAt,at+2000);
    }
-   const {signature,geometry,inputProof,...response}=await this.invoke(input);
+   const {signature,geometry,inputProof,...response}=await this.invoke(input).catch(error=>{
+    if(this.binding===binding&&this.liveHandoff)throw Error(following?'REVOKED':'USER_TAKEOVER');
+    throw error;
+   });
    try { check(); }
    catch(error) {
     if(indicating&&this.binding===binding&&this.guide)await this.stopChild(this.guide);
@@ -503,6 +562,8 @@ export class NativeControl {
   this.observed=0;
   this.reuseReads=false;
   this.liveWindow=false;
+  this.liveHandoff=false;
+  this.confirming=null;
   this.foregroundOnly=false;
   this.liveReadId=undefined;
   this.earlyGuide=false;

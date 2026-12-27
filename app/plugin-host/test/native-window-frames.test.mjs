@@ -162,12 +162,19 @@ final class FakeFeed: WindowFeed {
         // The OS event can arrive just before the deadline and the next
         // authorization check just after it. Only a clean expiry may reopen.
         for systemStop in [false, true] {
-            let overlap = WindowReadSession<FakeFeed>()
+            var losses = 0
+            let overlap = WindowReadSession<FakeFeed> { losses += 1 }
             let first = currentLease()
             let feed = try overlap.follow(key, lease: first, approved: { true }) { FakeFeed() }!
             feed.interrupted = systemStop
             feed.stop()
             overlap.revalidate(at: first.deadline)
+            overlap.revalidate(at: first.deadline)
+            precondition(losses == (systemStop ? 1 : 0))
+            do {
+                try overlap.confirm()
+                precondition(!systemStop)
+            } catch WindowReadError.revoked { precondition(systemStop) }
             do {
                 _ = try overlap.follow(key, lease: currentLease(), approved: { true }) { FakeFeed() }
                 if systemStop { print("REOPENED_AFTER_STOP"); exit(2) }
@@ -178,6 +185,10 @@ final class FakeFeed: WindowFeed {
         let stale = FakeFeed()
         _ = try raced.follow(key, lease: currentLease(), approved: { stale.eligible }) { stale }
         stale.eligible = false
+        do {
+            try raced.confirm()
+            fatalError("input confirmed while focus was lost")
+        } catch WindowReadError.revoked {}
         do {
             _ = try raced.follow(key, lease: currentLease(), approved: { true }) { FakeFeed() }
             fatalError("re-armed after takeover before the periodic check")

@@ -361,6 +361,11 @@ final class WindowReadSession<Feed: WindowFeed> {
     private var live: (key: WindowSourceKey, lease: WindowLease, feed: Feed, approved: @MainActor () -> Bool)?
     private var monitor: Task<Void, Never>?
     private var interrupted = false
+    private let onInterruption: @MainActor () -> Void
+
+    init(onInterruption: @escaping @MainActor () -> Void = {}) {
+        self.onInterruption = onInterruption
+    }
 
     func stop() {
         monitor?.cancel()
@@ -372,11 +377,19 @@ final class WindowReadSession<Feed: WindowFeed> {
 
     func revalidate(at instant: DispatchTime = .now()) {
         guard let live else { return }
+        defer { if interrupted { onInterruption() } }
         guard live.lease.isActive(at: instant) else { stop(); return }
         if !live.feed.active || !live.approved() {
             interrupted = true
             stop()
         }
+    }
+
+    // Check the most recent live read before the host dispatches an action
+    // to another process. This does not read pixels, renew or reopen a feed.
+    func confirm() throws {
+        revalidate()
+        if interrupted { throw WindowReadError.revoked }
     }
 
     func follow(_ key: WindowSourceKey, lease: WindowLease, approved: @escaping @MainActor () -> Bool,
