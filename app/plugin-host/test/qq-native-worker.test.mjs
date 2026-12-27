@@ -1502,6 +1502,7 @@ test('history exposes native send status only for records authored by the authen
   await f.worker.request('onebot',{action:'history.list',echo:'own-status',params:{peerId:'654321',limit:10}});
   const rows=f.frames.find(x=>x.event==='onebot'&&x.data.echo==='own-status').data.data.messages;
   assert.deepEqual(rows.map(row=>row.nativeSendStatus),[0,1,2,3,undefined,undefined,undefined]);
+  assert.equal(rows.at(-1).senderId, '654321', 'the peer UID cannot impersonate the authenticated account');
 });
 
 test('native private operations confirm an exact friend from the current roster when indexes are cold', async () => {
@@ -1777,4 +1778,38 @@ test('overlapping downloads of one native element consume only their own files, 
     assert.equal(Buffer.from(frame.data.data.dataBase64,'base64').toString(),'contents'+index);
     assert.equal(fs.existsSync(staged[index].filePath),false);
   }
+});
+
+test('history verifies group authors before projecting a page, a quote or a record by ID', async t=>{
+  const f = await mergedFixture(t);
+  const rows = [
+    {...f.envelope,msgId:'391',msgSeq:'1',senderUin:'0'},
+    {...f.envelope,msgId:'392',msgSeq:'2',senderUid:'u_other',senderUin:'654321'},
+    {...f.envelope,msgId:'393',msgSeq:'3',peerUin:'30004'},
+    {...f.envelope,msgId:'394',msgSeq:'4',senderUid:'u_unmapped'},
+    {...f.envelope,msgId:'395',msgSeq:'5',senderUid:'u_other',senderUin:'50005'},
+    {...f.envelope,msgId:'396',msgSeq:'6',senderUid:'u_self',senderUin:'123456'},
+    ...Array.from({length:40},(_,i)=>({...f.envelope,msgId:String(400+i),msgSeq:String(7+i)})),
+  ];
+  let lookups=0, remarks=0;
+  f.uix.getUin = () => {
+    lookups++;
+    return {uinInfo:new Map([['u_peer','654321'],['u_other','50005']])};
+  };
+  f.buddy.getBuddyRemark = () => {remarks++; return new Map([['u_peer','Friend']]);};
+  f.msg.getMsgsIncludeSelf = f.msg.getMsgsBySeqList = f.msg.getMsgsByMsgId = () => ({result:0,msgList:rows});
+  const read = async (echo, args) => {
+    const params = {peerId:'group:30003',scopePeerIds:['654321'],...args};
+    await f.worker.request('onebot',{action:'history.list',params,echo});
+    return f.frames.find(row=>row.data?.echo===echo).data.data.messages;
+  };
+  const page = await read('page',{limit:50});
+  assert.deepEqual(page.map(r=>r.messageId),['391','396',...rows.slice(6).map(r=>r.msgId)]);
+  assert.equal(page[0].remark,'Friend');
+  assert.equal(lookups,1);
+  assert.equal(remarks,1);
+  assert.deepEqual(await read('by-sequence',{messageSequence:'2'}),[]);
+  assert.deepEqual(await read('by-id',{messageId:'392'}),[]);
+  assert.equal((await read('by-id-valid',{messageId:'391'}))[0].senderId,'654321');
+  assert.equal(f.reads.length,0);
 });

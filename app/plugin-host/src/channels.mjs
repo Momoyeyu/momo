@@ -298,7 +298,7 @@ export class QQChannel extends PersonalChannel {
     const permission=QQ_OPERATIONS[operation];if(!permission)throw error('INPUT','Unknown QQ action');
     if(this.closed||this.quarantined||!this.active()||this.status!=='connected'||this.actualSelfId!==this.config.expectedSelfId)throw error('PLUGIN_UNAVAILABLE','QQ account is not available');
     if(this.config.permissions?.[permission]!==true)throw error('FORBIDDEN','QQ action permission was not granted');
-    if(params.forwardElementId){
+    if(operation==='history.list'||params.forwardElementId){
       this.check(params.peerId,'history');
       // The worker checked the envelope against this exact list. A fresh
       // group grant alone cannot validate a result after its senders changed.
@@ -327,9 +327,8 @@ export class QQChannel extends PersonalChannel {
     if(['contacts.list','friends.listRequests'].includes(operation)&&this.config.allowlistEnabled)params.scopePeerIds=[...this.config.allowlist];
     const forwardSource = operation==='message.send' && params.parts[0].type==='forward_single' ? params.parts[0].sourcePeerId : undefined;
     if (qqGroup(forwardSource ?? params.peerId) && this.config.allowlistEnabled && (
-      ['stickers.collect','media.incoming','media.fetch','groups.members'].includes(operation) ||
-      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward','forward_single'].includes(part.type))) ||
-      (operation === 'history.list' && params.forwardElementId))) {
+      ['stickers.collect','media.incoming','media.fetch','groups.members','history.list'].includes(operation) ||
+      (operation === 'message.send' && params.parts.some(part => ['quote','mention','forward','forward_single'].includes(part.type))))) {
       params.scopePeerIds = [...this.config.allowlist];
     }
     if(operation==='groups.list')params.scopePeerIds=(this.config.groupAllowlist??[]).map(value=>typeof value==='string'?value:value?.peerId).map(value=>qqGroup(value)?value:`group:${value}`);

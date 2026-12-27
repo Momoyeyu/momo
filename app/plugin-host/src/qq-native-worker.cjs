@@ -304,22 +304,6 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       }),
     };
   }
-  async function enrichIdentity(details, senderUid) {
-    if (details.quotedUid === self.uid) details.quotedSenderId = self.uin;
-    else if (details.quotedUid) {
-      try {
-        const resolved = await session.getUixConvertService().getUin([details.quotedUid]);
-        const id = resolved?.uinInfo?.get(details.quotedUid);
-        if (isId(id)) details.quotedSenderId = id;
-      } catch { /* A missing quote author does not invalidate the incoming message. */ }
-    }
-    if (!details.remark && isFriend(senderUid)) {
-      try {
-        const remarks = await session.getBuddyService().getBuddyRemark?.([senderUid]);
-        details.remark = trimText(remarks?.get(senderUid), 160) || undefined;
-      } catch { /* QQ may not have populated its contact index yet. */ }
-    }
-  }
   function canCheckFriend(uid) {
     return isFriend(uid) || typeof session.getBuddyService().getBuddyListV2 === 'function';
   }
@@ -896,26 +880,64 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     if (!parts.length) parts.push({ type: 'unknown', contentStatus: 'unavailable' });
     return {text:summary.join('')||'[QQ消息]',attachments,segments,parts};
   }
-  async function normalizedHistory(rows,peer,requireConnection,partOffset=0,expandNames=true){
-    if(!Array.isArray(rows)||rows.length>1000)throw issue('INPUT');const out=[];
-    for(const row of rows){
-      if(row?.chatType!==peer.chatType||row.peerUid!==peer.peerUid||typeof row.msgId!=='string')continue;
-      let sender=row.senderUid===self.uid?self.uin:row.senderUin;
-      if(!isId(sender)&&isUid(row.senderUid)){const resolved=await session.getUixConvertService().getUin([row.senderUid]);requireConnection();sender=resolved?.uinInfo instanceof Map?resolved.uinInfo.get(row.senderUid):null;}
-      if (!isId(sender)) continue;
+  async function normalizedHistory(rows, peer, requireConnection, {peerId, scope, partOffset=0, verified=false}) {
+    if (!Array.isArray(rows) || rows.length > 1000) throw issue('INPUT');
+    const direct = peer.chatType === 1, selected = [], senders = new Set(), quotes = new Set();
+    for (const row of rows) {
+      if (row?.chatType !== peer.chatType || row.peerUid !== peer.peerUid || typeof row.msgId !== 'string' ||
+          !isUid(row.senderUid) || (!missingUin(row.peerUin) && row.peerUin !== (direct ? peerId : peer.peerUid))) continue;
+      const own = row.senderUid === self.uid;
+      if (direct && !own && row.senderUid !== peer.peerUid) continue;
+      if (!own) senders.add(row.senderUid);
+      const details = messageDetails(row);
+      if (details.quotedUid && details.quotedUid !== self.uid) quotes.add(details.quotedUid);
+      selected.push({row, details, own});
+    }
+    // History is a second ingress. Resolve once per page, including when
+    // cached numbers impersonate an allowed contact. Names are optional.
+    const ids = new Map([[self.uid, self.uin]]);
+    if (!verified) {
+      const uids = [...new Set([...senders, ...quotes])];
+      if (direct && !uids.includes(peer.peerUid)) uids.push(peer.peerUid);
+      if (uids.length) {
+        const resolved = await lookupWithDeadline(() => session.getUixConvertService().getUin(uids), 3500);
+        requireConnection();
+        if (!(resolved?.uinInfo instanceof Map)) throw issue('PEER_UNVERIFIED');
+        for (const uid of uids) {
+          const id = resolved.uinInfo.get(uid);
+          if (isId(id) && id !== self.uin) ids.set(uid, id);
+        }
+      }
+      if (direct && ids.get(peer.peerUid) !== peerId) throw issue('PEER_UNVERIFIED');
+    }
+    const out = [], missing = new Map();
+    for (const {row, details, own} of selected) {
+      const sender = verified && !own ? row.senderUin : ids.get(row.senderUid);
+      if (!isId(sender) || (!own && scope && !scope.has(sender))) continue;
+      if (!direct && !missingUin(row.senderUin) && row.senderUin !== sender) continue;
       const elements = Array.isArray(row.elements) ? row.elements : [];
       if (partOffset && partOffset >= elements.length) continue;
       const end = partOffset + 8;
       const content = normalizedElements(elements.slice(partOffset, end), partOffset);
       if (elements.length > end) content.nextPartOffset = end;
-      const details = messageDetails(row);
-      if (expandNames) await enrichIdentity(details, row.senderUid);
+      const {nickname, remark, groupCard, groupName, replyMessageId, quotedSequence, quotedUid} = details;
+      const quotedSenderId = quotedUid ? ids.get(quotedUid) : details.quotedSenderId;
+      const ownStatus = own && [0,1,2,3].includes(row.sendStatus) ? {nativeSendStatus:row.sendStatus} : {};
+      const message = {...ownStatus, messageId:row.msgId, messageSequence:messageNumber(row.msgSeq), senderId:sender,
+        time:trimText(row.msgTime,20), nickname,remark,groupCard,groupName,replyMessageId,quotedSequence,quotedSenderId,...content};
+      if (!verified && !own && !remark && isFriend(row.senderUid)) {
+        if (!missing.has(row.senderUid)) missing.set(row.senderUid, []);
+        missing.get(row.senderUid).push(message);
+      }
+      out.push(message);
+    }
+    if (missing.size && typeof session.getBuddyService().getBuddyRemark === 'function') {
+      const names = await lookupWithDeadline(() => session.getBuddyService().getBuddyRemark([...missing.keys()]), 1000);
       requireConnection();
-      const {nickname, remark, groupCard, groupName, replyMessageId, quotedSequence, quotedSenderId} = details;
-      const ownStatus = row.senderUid === self.uid && [0,1,2,3].includes(row.sendStatus)
-        ? {nativeSendStatus:row.sendStatus} : {};
-      out.push({...ownStatus,messageId:row.msgId,messageSequence:messageNumber(row.msgSeq),senderId:sender,time:trimText(row.msgTime,20),
-        nickname,remark,groupCard,groupName,replyMessageId,quotedSequence,quotedSenderId,...content});
+      if (names instanceof Map) for (const [uid, items] of missing) {
+        const remark = trimText(names.get(uid), 160);
+        if (remark) for (const item of items) item.remark = remark;
+      }
     }
     return out;
   }
@@ -1132,7 +1154,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
     const source = {...envelope,
       senderUin:peer.chatType === 1 && envelope.senderUid !== self.uid ? p.peerId : envelope.senderUin,
       elements:envelope.elements.filter(item => mergedCard(item, item?.elementType === 10 ? arkContent(item.arkElement) : null))};
-    const messages = await normalizedHistory([source], peer, requireConnection, 0, false);
+    const messages = await normalizedHistory([source], peer, requireConnection, {peerId:p.peerId,scope,verified:true});
     if (messages.length !== 1) throw issue('PEER_UNVERIFIED');
     const next = start + items.length;
     messages[0].forwarded = {elementId:p.forwardElementId, items,
@@ -1808,6 +1830,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       return;
     }
     if(action==='history.list'){
+      const options = {peerId:p.peerId, scope, partOffset:p.partOffset};
       const limit=pageLimit(p.limit,50);if(p.beforeMessageId!==undefined&&(typeof p.beforeMessageId!=='string'||p.beforeMessageId.length>200))throw issue('INPUT');
       const service = session.getMsgService();
       if (p.partOffset !== undefined && (!Number.isSafeInteger(p.partOffset) || p.partOffset < 0 ||
@@ -1817,7 +1840,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const result = sdkResult(await service.getMsgsBySeqList(peerArgument(peer), [p.messageSequence]));
         requireConnection();
         const rows = (result.msgList ?? []).filter(row => row?.msgSeq === p.messageSequence);
-        reply(echo, {messages: await normalizedHistory(rows, peer, requireConnection, p.partOffset)});
+        reply(echo, {messages: await normalizedHistory(rows, peer, requireConnection, options)});
         return;
       }
       if (p.messageId !== undefined) {
@@ -1825,7 +1848,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
         const result = sdkResult(await service.getMsgsByMsgId(peerArgument(peer), [p.messageId]));
         requireConnection();
         const rows = (result.msgList ?? []).filter(row => row?.msgId === p.messageId);
-        reply(echo, { messages: await normalizedHistory(rows, peer, requireConnection, p.partOffset) });
+        reply(echo, { messages: await normalizedHistory(rows, peer, requireConnection, options) });
         return;
       }
       const target = peerArgument(peer);
@@ -1850,7 +1873,7 @@ function createNativeWorker({ api, dataRoot, send, emojiDir, now = Date.now, onI
       if (!Array.isArray(result.msgList) || result.msgList.length > 1000) throw issue('PROVIDER_REJECTED');
       const page = result.msgList.filter(row => inPeer(row) &&
         (!boundary || row.msgId !== anchor && order(row, boundary) < 0)).sort(order).slice(-limit);
-      const messages = await normalizedHistory(page, peer, requireConnection);
+      const messages = await normalizedHistory(page, peer, requireConnection, options);
       const more = result.needContinueGetMsg === true || (result.needContinueGetMsg !== false && page.length === limit);
       reply(echo, { messages, ...(more && page.length ? {cursor:page[0].msgId} : {}) });
       return;

@@ -243,14 +243,14 @@ test('favorite sticker adapter uses the live group scope and only the host can s
   }
 });
 
-test('merged reads recheck the same group sender policy after native I/O', async t => {
-  for (const op of ['history.list','media.fetch']) {
+test('history, merged records and attachments recheck the same group sender policy after native I/O', async t => {
+  for (const [op,extra] of [['history.list',{}],['history.list',{forwardElementId:'401',forwardPath:[0]}],
+                          ['media.fetch',{forwardElementId:'401',forwardPath:[0],elementId:'505'}]]) {
     const {native,adapter}=await channel(t,{settings:{
       permissions:{receive:true,reply:true,history:true,media:true,groups:true},groupAllowlist:['777777'],
       allowlistEnabled:true, allowlist:['456789'], timeoutMs:2000,
     }});
-    const selected={peerId:'group:777777',messageId:'200',forwardElementId:'401',forwardPath:[0],
-      ...(op==='media.fetch'&&{elementId:'505'})};
+    const selected={peerId:'group:777777',messageId:'200',...extra};
     await assert.rejects(adapter.action(op,{...selected,scopePeerIds:['777777']}),{code:'INPUT'});
     await assert.rejects(adapter.action(op,{...selected,peerId:'group:999999'}),{code:'FORBIDDEN'});
     native.reply=false;
