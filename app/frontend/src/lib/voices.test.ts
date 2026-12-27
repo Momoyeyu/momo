@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
-import { referenceReplaced, ttsConfigured, ttsEndpoint, voiceKey, voiceSource } from "./asr";
+import { sameSpeechOrigin, referenceReplaced, ttsConfigured, ttsEndpoint, voiceKey, voiceSource } from "./asr";
 import { defaults, normalize } from "./settingsSchema";
 import { getSettings, subscribe, update } from "./store";
 import type { TtsConfig } from "./types";
@@ -105,4 +105,15 @@ it("keys only the active engine, endpoint and applicable transcript", () => {
   expect(voiceKey(index)).not.toBe(voiceKey({ ...index, indexKey: "changed" }));
   expect(voiceKey(gpt)).not.toBe(voiceKey({ ...gpt, prompt: "changed" }));
   expect(voiceKey({ ...gpt, voiceChoice: "second" })).toBe(voiceKey({ ...base, voiceChoice: "second" }));
+});
+
+it.each([
+  ["https://tts.invalid/path", true], ["HTTPS://TTS.invalid:443/gpt", true],
+  ["http://tts.invalid/", false], ["https://tts.invalid:8443/", false],
+  ["https://tts.invalid.example/", false], ["https://else.invalid/", false],
+  ["https://else.invalid@tts.invalid", false], ["https://tts.invalid@else.invalid", false],
+  ["https://tts.invalid\\@else.invalid", false], ["https://tts.invalid\t/path", false],
+  ["https://", false], ["", false],
+] as const)("handles credential origin %s", (url, allowed) => {
+  expect(sameSpeechOrigin("https://tts.invalid/gpt", url)).toBe(allowed);
 });

@@ -32,10 +32,15 @@ export function invalidateWarmup() {
   forgetVoiceTiming();
 }
 
+function inaudible() {
+  const {general} = getState().settings;
+  return general.voiceMuted || general.voiceVolume === 0;
+}
+
 function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const { tts } = getState().settings;
   // A lease can preload the engine. Never upload a bundled voice just to prime it.
-  if (!ttsConfigured(tts) || (!listener && voiceChoice(tts) !== "custom")) return Promise.resolve(undefined);
+  if (inaudible() || !ttsConfigured(tts) || (!listener && voiceChoice(tts) !== "custom")) return Promise.resolve(undefined);
   const key = voiceKey(tts);
   if (flight?.key === key && !flight.controller.signal.aborted) {
     if (listener) {
@@ -50,7 +55,7 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(synthesisTimeoutMs)]);
   const sample: Sample = { rate: 0, chunks: [], listener };
   const check = () => {
-    if (voiceKey(getState().settings.tts) !== key) controller.abort();
+    if (inaudible() || voiceKey(getState().settings.tts) !== key) controller.abort();
   };
   const unsubscribe = subscribe(check);
   const unwatchRecording = subscribeReferenceChanged(check);
@@ -89,6 +94,7 @@ export function warmVoice(): Promise<void> {
 
 export async function auditionVoice(signal: AbortSignal) {
   const { tts } = getState().settings;
+  if (inaudible()) return { ok: false, detail: "muted" };
   if (!ttsEndpoint(tts).url.trim()) return { ok: false, detail: "unconfigured" };
   if (!ttsConfigured(tts)) return {
     ok: false, detail: voiceChoice(tts) === "custom" ? "未上传参考音频" : "speech.reference_missing",
@@ -114,7 +120,7 @@ async function playSample(owner: AbortSignal, preset?: string) {
   const voice = new TtsPlayer();
   const syncVolume = () => {
     const {tts, general} = getState().settings;
-    if (initial !== voiceKey(tts)) controller.abort();
+    if (inaudible() || initial !== voiceKey(tts)) controller.abort();
     voice.setVolume(general.voiceMuted ? 0 : general.voiceVolume / 100);
   };
   const unsubscribe = subscribe(syncVolume);

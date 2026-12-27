@@ -8,6 +8,21 @@ export function ttsEndpoint(cfg: TtsConfig): {url: string; key: string} {
     : {url: cfg.url, key: cfg.key};
 }
 
+/** A service credential must never follow the player to another server. */
+export function sameSpeechOrigin(before: string, after: string) {
+  const origin = (address: string) => {
+    if (!/^https?:\/\//i.test(address.trim()) || /[\\\u0000-\u001f]/.test(address)) return null;
+    try {
+      const url = new URL(address);
+      return url.username || url.password ? null : url.origin;
+    } catch {
+      return null;
+    }
+  };
+  const previous = origin(before);
+  return previous !== null && previous === origin(after);
+}
+
 // Replacing a recording in place can leave every saved field unchanged.
 let revision = 0;
 const referenceListeners = new Set<() => void>();

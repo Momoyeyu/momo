@@ -56,7 +56,7 @@ export class SpeechQueue {
     if (mood === "neutral" || mood === "bright" || mood === "quiet" || mood === "comfort") this.mood = mood;
     if (!text.trim()) return;
     const {tts, general} = getSettings();
-    if (!ttsConfigured(tts)) return;
+    if (general.voiceMuted || general.voiceVolume === 0 || !ttsConfigured(tts)) return;
     const priming = cancelWarmup();
     const language = resolveChatLang(general);
     const item: Utterance = {

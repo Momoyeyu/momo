@@ -133,6 +133,17 @@ test("切换语音引擎后各自保留地址与密钥", async ({page, request})
   await expect.poll(async () => (await readState(request)).settings).toMatchObject({
     tts: {engine:"index-tts", indexUrl:"http://index.test", indexKey:"index-key", url:"http://gpt.test", key:"gpt-key"},
   });
+  await endpoint.fill("http://index.test:80/next");
+  await expect(key).toHaveValue("index-key");
+  await endpoint.fill("https://second.test/next");
+  await expect(key).toHaveValue("");
+  await expect.poll(async () => (await readState(request)).settings).toMatchObject({
+    tts:{engine:"index-tts",indexUrl:"https://second.test/next",indexKey:"",url:"http://gpt.test",key:"gpt-key"},
+  });
+  await engine.click();
+  await card.getByRole("option", {name:"GPT-SoVITS"}).click();
+  await endpoint.fill("http://gpt.test:7777");
+  await expect(key).toHaveValue("");
 });
 
 test("v1 keeps the selected voice and script across preview, chat and replay", async ({page,request}) => {

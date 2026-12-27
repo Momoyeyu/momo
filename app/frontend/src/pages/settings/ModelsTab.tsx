@@ -1,4 +1,4 @@
-import { ttsEndpoint, voiceKey, voiceSource } from "../../lib/asr";
+import { sameSpeechOrigin, ttsEndpoint, voiceKey, voiceSource } from "../../lib/asr";
 import { voiceChoice } from "../../lib/voices";
 // First-run setup owns its heading. The saved model editor shares the dialog title.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -109,6 +109,7 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
     }
     if (result.detail === "unconfigured" || result.detail.startsWith("未配置服务地址")) return t("settings.testNeedUrl");
     if (section === "tts" && customReference && !settings.tts.voice && result.detail === "speech.reference_missing") return t("settings.ttsNeedRef");
+    if (section === "tts" && result.detail === "muted") return t("settings.voiceSampleMuted");
     if (section === "tts" && result.detail.startsWith("speech.")) return t(result.detail);
     if (result.detail === "未上传参考音频") return t("settings.ttsNeedRef");
     if (result.detail === "timeout") return t("config.timeout");
@@ -197,13 +198,21 @@ export default function ModelsTab({ section, embedded = false }: { section: Endp
       setDraft(previous => ({...previous, [key]: v, vision: false, ...(key === "url" && !supportsThinking(v) ? {thinking: false} : {})}));
       return;
     }
-    const field = sec === "tts" && indexTts
-      ? key === "url" ? "indexUrl" : key === "key" ? "indexKey" : key
-      : key;
-    if (sec === "tts" && key === "engine") setShowKey(false);
-    update({
-      settings: { ...settings, [sec]: { ...settings[sec], [field]: v, ...(sec === "llm" ? {vision:false} : {}), ...(sec === "llm" && key === "url" && !supportsThinking(v) ? { thinking: false } : {}) } },
-    });
+    if (sec === "tts") {
+      const keyField = indexTts ? "indexKey" : "key";
+      const field = key === "key" ? keyField : key === "url" && indexTts ? "indexUrl" : key;
+      const tts = { ...settings.tts, [field]: v };
+      if (key === "url" && endpoint.tts.key && !sameSpeechOrigin(endpoint.tts.url, v)) {
+        tts[keyField] = "";
+        setShowKey(false);
+      }
+      if (key === "engine") setShowKey(false);
+      update({settings: {...settings, tts}});
+      return;
+    }
+    const llm = {...settings.llm, [key]: v, vision: false};
+    if (key === "url" && !supportsThinking(v)) llm.thinking = false;
+    update({settings: {...settings, llm}});
   };
 
   const keyRow = (sec: EndpointSection, disabled = false) => (

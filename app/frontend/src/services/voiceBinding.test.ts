@@ -131,3 +131,19 @@ it("a rejected upload leaves the newer recording and script available",async ()=
   await expect(uploadRefAudio(file())).rejects.toMatchObject({status:409});
   expect(getSettings().tts).toMatchObject(restored.settings.tts);
 });
+
+it("withdraws a pending import even if the player switches back before the save returns", async () => {
+  const pending=pendingValue<number>();
+  vi.mocked(patchState).mockReturnValueOnce(pending.promise);
+  const settings=getSettings();
+  update({settings:{...settings,general:{...settings.general,musicVolume:32}}});
+  const work=uploadRefAudio(file());
+  const rejected=expect(work).rejects.toMatchObject({status:409});
+  await vi.waitFor(()=>expect(patchState).toHaveBeenCalledOnce());
+  choose("alpha");
+  choose("custom");
+  pending.resolve(6);
+  await rejected;
+  expect(sent).not.toHaveBeenCalled();
+  expect(getSettings().tts).toMatchObject({voice:"player.wav",prompt:"  private text  "});
+});

@@ -42,11 +42,8 @@ void runtime()
   .then(() => {
     const { general, tts } = getSettings();
     startup.language(general.lang);
-    if (desktop() && ttsConfigured(tts)) {
-      const warmup = warmVoice();
-      if (!general.voiceMuted && general.voiceVolume > 0) {
-        voiceStartup = waitForStartupVoice(warmup).finally(() => { voiceStartup = undefined; });
-      }
+    if (desktop() && !general.voiceMuted && general.voiceVolume > 0 && ttsConfigured(tts)) {
+      voiceStartup = waitForStartupVoice(warmVoice()).finally(() => { voiceStartup = undefined; });
     }
   })
   .then(() =>

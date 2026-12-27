@@ -38,6 +38,18 @@ async function committedRevision(): Promise<number | null> {
   }
 }
 
+// A change followed by undo still cancels a request already in preparation.
+function watchSelection() {
+  const selected = voiceKey(getSettings().tts);
+  const controller = new AbortController();
+  const check = () => {
+    if (selected !== voiceKey(getSettings().tts)) controller.abort();
+  };
+  const unsubscribe = subscribe(check);
+  const release = subscribeReferenceChanged(check);
+  return {signal: controller.signal, close() { unsubscribe(); release(); }};
+}
+
 function revisionHeaders(revision: number | null): Record<string, string> {
   return revision === null ? {} : {"if-match": '"' + revision + '"'};
 }
@@ -86,24 +98,16 @@ export async function streamSpeech(
   opts: SpeakOptions,
 ): Promise<void> {
   if (opts.signal?.aborted) return;
-  const selected = voiceKey(getSettings().tts);
-  const owner = new AbortController();
-  const check = () => {
-    if (selected !== voiceKey(getSettings().tts)) owner.abort();
-  };
-  const unsubscribe = subscribe(check);
-  const release = subscribeReferenceChanged(check);
+  const owner = watchSelection();
   const signal = opts.signal ? AbortSignal.any([owner.signal, opts.signal]) : owner.signal;
   try {
     const revision = await committedRevision();
-    check();
     if (signal.aborted) return;
     const body = speechRequest(text, opts.lang, opts.intent);
     if (revision !== null) body.expectedVoice = expectedVoice();
     await readSpeech(body, revision, {...opts, signal});
   } finally {
-    unsubscribe();
-    release();
+    owner.close();
   }
 }
 
@@ -185,9 +189,14 @@ async function readSpeech(body: SpeechRequest, revision: number | null, opts: Sp
 export async function uploadRefAudio(
   file: File,
 ): Promise<{ name: string; size: number; referenceVersion?: string }> {
-  const initial = voiceKey(getSettings().tts);
-  const revision = await committedRevision();
-  if (initial !== voiceKey(getSettings().tts)) throw new SpeechError("speech.cancelled", 409);
+  const owner = watchSelection();
+  let revision: number | null;
+  try {
+    revision = await committedRevision();
+    if (owner.signal.aborted) throw new SpeechError("speech.cancelled", 409);
+  } finally {
+    owner.close();
+  }
   const form = new FormData();
   form.append("file", file, file.name);
   let res: Response;
