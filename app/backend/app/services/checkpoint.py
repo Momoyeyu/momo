@@ -426,9 +426,27 @@ def finish_turn(
 
 def latest_local_run(run_id: str) -> bool:
     """A late stop can still settle the same turn, never an older session."""
-    rows = db.query("""SELECT id, generation FROM runs
+    rows = db.query("""SELECT id, generation, status FROM runs
         WHERE source='meeting' ORDER BY rowid DESC LIMIT 1""")
-    return bool(rows and rows[0]["id"] == run_id and rows[0]["generation"] == generation())
+    return bool(rows and rows[0]["id"] == run_id and rows[0]["generation"] == generation()
+                and rows[0]["status"] != "interrupted")
+
+
+def settle_disconnected_reply(run_id: str, client_id: str, seen: str) -> bool:
+    """Record the last disconnected local turn without advancing a live phone generation."""
+    with db.tx() as c:
+        # The phone can acquire its ticket between local ticket retirement
+        # and transport cleanup. The inbox still says processing in that gap.
+        row = c.execute("""SELECT 1 FROM inbox
+            WHERE source='meeting' AND account_id=? AND run_id=?
+            AND status IN ('processing','interrupted')""", (client_id, run_id)).fetchone()
+        if not row or not latest_local_run(run_id) or pi_revoked(run_id, c):
+            return False
+        # The stream has ended. Only accept a prefix of the stored response.
+        if not _ack(c, run_id, seen):
+            return False
+        c.execute("UPDATE runs SET status='interrupted',updated_at=? WHERE id=?", (now_iso(), run_id))
+        return True
 
 
 def discard_unanswered_turn(gen: int, at: str) -> None:

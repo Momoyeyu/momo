@@ -400,12 +400,21 @@ def interrupt(req: InterruptIn) -> Response:
                 return acknowledged(checkpoint.generation())
         _stop_desktop(run_id)
     with runtime.condition:
-        # A native stop can yield to a new run. Never settle that new owner.
-        if stale():
-            return acknowledged(checkpoint.generation())
-        # Settle history before another run can enter under the old generation.
-        generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
-        runtime.retire_interrupted_reply(run_id)
+        # A disconnect can release the phone before the stop ACK arrives.
+        # Reconcile the old prefix without touching the new ticket or generation.
+        if (run_id and runtime.started and runtime.activity
+                and runtime.activity["source"] in {"qq", "virtual"}
+                and runtime.active_meeting_id() == req.leaseId):
+            generation = checkpoint.generation()
+            if req.generation not in (None, generation) or not checkpoint.settle_disconnected_reply(
+                    run_id, req.clientId, req.assistant):
+                return acknowledged(generation)
+        else:
+            if stale():
+                return acknowledged(checkpoint.generation())
+            # Settle history before another run can enter under the old generation.
+            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
+            runtime.retire_interrupted_reply(run_id)
     if req.assistant:
         memory.schedule_index()
     return acknowledged(generation)

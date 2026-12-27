@@ -466,6 +466,77 @@ def test_interruption_between_admission_and_model_start_cannot_authorize_a_new_t
     assert db.query("SELECT status FROM inbox WHERE external_id='new'")[0]["status"] == "interrupted"
 
 
+@pytest.mark.parametrize(("visible", "before_cleanup"), [
+    ("", True),  # There is no presentation token to hold the phone before cleanup.
+    ("", False),
+    ("Seen.", False),  # A visible reply retains attention until its stream is retired.
+])
+def test_phone_admitted_between_disconnect_and_stop_keeps_both_receipts(local, monkeypatch, visible, before_cleanup):
+    """A late display ACK can reconcile its own history without cancelling QQ."""
+    from app.services import dialogue_history
+    from app.services.run_context import current_run
+
+    runtime, control, _, _, calls = local
+    runtime.owner.update(OWNER)
+    monkeypatch.setattr(chat, "runtime", runtime)
+    monkeypatch.setattr(coordinator, "runtime", runtime)
+    monkeypatch.setattr("app.services.intro.restricted", lambda: False)
+    generation = checkpoint.generation()
+    row = runtime.enqueue("meeting", OWNER["clientId"], "original", REQUEST)
+    rid = row["run_id"]
+    runtime.prepare_local(OWNER["clientId"], OWNER["leaseId"])
+    with runtime.run(rid, client=OWNER["clientId"], lease=OWNER["leaseId"]):
+        runtime.inbox_status(row["id"], "processing")
+        token = current_run.set(rid)
+        try:
+            assert checkpoint.begin_turn(REQUEST, generation, "first", run_id=rid)
+            control.execute({"action":"observe"})
+            control.execute({"action":"type", "text":"private draft"}, 1)
+            if visible:
+                checkpoint.append_sentence("Seen. Unseen.", generation, "first")
+                runtime.present(rid, generation)
+            chat._stop_desktop(rid)
+            checkpoint.finish_turn(generation, "first")
+        finally:
+            current_run.reset(token)
+    if not before_cleanup:
+        runtime.abandon_local_stream(row["id"], rid)
+    identity = {"runId": rid, "generation": generation} if visible else {"messageId": "original"}
+    stop = chat.InterruptIn(**OWNER, user=REQUEST, assistant=visible, **identity)
+    with runtime.run("phone", source="qq"):
+        assert checkpoint.begin_turn("Phone", generation, "call", run_id="phone", source="qq")
+        token = current_run.set("phone")
+        try:
+            assert not control.interrupted_input()
+        finally:
+            current_run.reset(token)
+        for invalid in ({"assistant": "Never generated"}, {"generation": generation + 1},
+                        {"runId": "phone"}, {"messageId": "wrong"}):
+            chat.interrupt(stop.model_copy(update=invalid))
+            assert checkpoint.latest_local_run(rid)
+        for _ in range(2):
+            reply = chat.interrupt(stop)
+            assert int(reply.headers["x-momo-generation"]) == generation
+        if before_cleanup:
+            runtime.abandon_local_stream(row["id"], rid)
+        assert runtime.active == "phone" and checkpoint.generation() == generation
+        assert checkpoint.append_sentence("OK", generation, "call")
+        checkpoint.finish_turn(generation, "call")
+    assert calls.count("native.stop") == 1
+    # A duplicate can arrive even after the phone's own reply has finished.
+    assert int(chat.interrupt(stop).headers["x-momo-generation"]) == generation
+    with runtime.run("next", client=OWNER["clientId"], lease=OWNER["leaseId"]):
+        token = current_run.set("next")
+        try:
+            assert checkpoint.begin_turn(FOLLOW_UP, generation, "next", run_id="next")
+            page = dialogue_history.read({})
+            assert page["lastDesktopInput"]["outcome"] == "unconfirmed"
+            assert "private draft" not in str(page) and "Unseen" not in str(page)
+            assert [m["text"] for m in page["messages"]] == ([REQUEST, visible] if visible else [])
+        finally:
+            current_run.reset(token)
+
+
 def test_late_caption_cannot_reclaim_presentation_after_stop(local, monkeypatch):
     runtime = local[0]
     runtime.owner.update(OWNER)
