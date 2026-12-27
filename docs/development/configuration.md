@@ -31,6 +31,31 @@
 
 ## 语音验收
 
+### 对照台词与读法
+
+聊天、试听和重新合成的回放共用 [tts.synthesize](../../app/backend/app/services/tts.py)。应用只在这里生成待朗读的副本。字幕、记忆、历史、展示回执和参考音频逐字稿保留原文。回放命中本次对话的音频缓存时直接播放。
+
+[锁定版本的 IndexTTS](https://github.com/index-tts/index-tts/blob/d9e41aac89fd00b3d71497fddb287b7f24613712/indextts/utils/front.py#L44) 会把 `—` 映射为 `-`，中文文本处理可能接着把 `--` 念成「减减」。[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS/blob/1d9fe63d2875238bc240bd5e7b8dacaee73f8396/GPT_SoVITS/text/zh_normalization/text_normlization.py#L115-L122) 也可能把连接范围的短横念成「减」。因此要在两种协议分流前区分停顿、范围和算式。
+
+| 原台词 | 交给引擎的正文 | 判断依据 |
+| --- | --- | --- |
+| 你好呀，小夏——等一下。 | 你好呀，小夏，等一下。 | 句中停顿 |
+| 名字里有『——』吗？ | 名字里有破折号吗？ | 明确提及符号 |
+| 早上 08:05，等 3-5 分钟。 | 早上 8点零5分，等 3到5 分钟。 | 时刻与带单位的范围 |
+| -12～-5 ℃ | 负12到负5摄氏度 | 保留两端的符号 |
+| 5 - 3 = 2 | 5减3等于2 | 明确算式 |
+| `items[0]`、`Wi-Fi`、`x -- y` | 原样保留 | 下标、专名与变量 |
+| …… | 无合成请求 | 返回 204，继续下一句 |
+
+1. [流式切句](../../app/backend/app/core/sentences.py) 保留网址查询、时间和反引号里的标点。模型显式分段和 200 字硬上限仍生效。
+2. [朗读规则](../../app/backend/app/services/tts_text.py) 先保护代码和地址，再区分数字、富文本和停顿。只做本地转换，不调用模型或记录台词。符号歧义和技术串的实际发音仍需按引擎核对。
+3. [v1 读音表](../../app/backend/app/services/tts_readings.py) 通常由服务应用一次。同一名字也出现在代码里时，应用仅对正文替换一次，省去本次全局映射。旧接口仍使用原有字段。
+4. 长文本按网关的 64 段限制保守估算，优先保留紧凑写法。原文或读音替换后仍超过 2000 字时返回 422 和 `speech.line_too_long`，不截断、拆单或重发。原文自身分段太多时，服务仍可能拒绝。
+
+在 `app/backend` 运行 `uv run --frozen pytest -q tests/test_{sentences,tts_text,spoken_dialogue}.py`，对照桌面和 HTTP 请求、正文、读音表、参考逐字稿和静默响应。这些用例用固定 PCM 验证传输，音质需另做下列验收。
+
+### 真实音频验收
+
 先在 [momo-tts](https://github.com/Momoyeyu/momo-tts) 的专用测试实例发布两个引擎。两边都应没有活跃会话，模型均已休眠。准备好有权使用的单声道 WAV 和逐字文本。测试密钥目录中分别放置 `gpt-key` 和 `index-key`，每个文件只含对应的合成密钥，权限设为 `0600`。密钥、参考音和台词全部放在 Git 工作区之外。
 
 从 `app/` 运行下列命令。将 `MOMO_E2E_APP` 设为打包后的可执行文件。第一个参数是管理服务的回环地址或 HTTPS 基址，不带引擎后缀。用自己的专用测试路径替换三个文件参数。

@@ -32,6 +32,8 @@ Click the play icon beside the URL, or preview the voice in **Settings → Sound
 
 After switching engines, preview again. The first request may take longer while the model loads. Use **Replay** in the chat history to hear a line again. During the same chat, recent lines can reuse the original performance. Changing voices, switching engines or entering a new chat can cause older lines to be synthesized again.
 
+In “Wait — I have a question,” momo pauses at the dash. In “3–5 minutes,” she reads it as “to.” Lines containing only punctuation stay silent. Captions, history and reference transcripts keep their original wording.
+
 ## If the voice is silent
 
 - **Preview works, but chat is quiet.** Check the voice button in chat and the voice volume in Sound. The mic controls input only.
