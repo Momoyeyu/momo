@@ -1,7 +1,9 @@
 import AppKit
 import CoreGraphics
 import CoreMedia
+import CoreVideo
 import ScreenCaptureKit
+import VideoToolbox
 
 // Scoped to one --window-reads process. Cache only how to address the
 // window, never its pixels, permission, input evidence or lookup results.
@@ -10,6 +12,51 @@ struct WindowSourceKey: Equatable {
     let pid: Int
     let bundle: String
     let geometry: String
+
+    func uncovered(_ bounds: CGRect, above: [[String: Any]]) -> Bool {
+        for row in above {
+            guard let layer = row[kCGWindowLayer as String] as? Int else { return false }
+            // The floating pet and transient indicators never take focus.
+            if layer != 0 { continue }
+            guard let owner = row[kCGWindowOwnerPID as String] as? Int, owner != pid,
+                let box = row[kCGWindowBounds as String] as? NSDictionary,
+                let other = CGRect(dictionaryRepresentation: box), !other.isEmpty,
+                other.minX.isFinite, other.minY.isFinite, other.maxX.isFinite, other.maxY.isFinite,
+                !other.intersects(bounds)
+            else { return false }
+        }
+        return true
+    }
+}
+
+// A live read must arrive on the scoped, serial read channel. The host sets
+// the absolute expiry before writing to the pipe. Enforce both clocks so a
+// delayed read, clock correction or sleep cannot silently refresh a lease.
+struct WindowLease {
+    let deadline: DispatchTime
+    private let received: DispatchTime
+    private let issued: Int64
+    private let until: Int64
+
+    private static var milliseconds: Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded(.up)) }
+
+    init?(_ input: [String: Any], now: Int64 = milliseconds, received: DispatchTime = .now()) {
+        guard input["action"] as? String == "observe", input["purpose"] == nil, input["inputLease"] == nil,
+            (input["sequence"] as? Int ?? 0) > 0, let view = input["view"] as? String,
+            ["window", "overview", "changes", "region"].contains(view),
+            let enabled = input["liveWindow"] as? NSNumber,
+            CFGetTypeID(enabled) == CFBooleanGetTypeID(), enabled.boolValue,
+            let until = input["liveUntil"] as? Int64, now > 0, until > now, until - now <= 2000
+        else { return nil }
+        issued = now
+        self.until = until
+        self.received = received
+        deadline = received + .milliseconds(Int(until - now))
+    }
+
+    func isActive(at instant: DispatchTime = .now(), now: Int64 = milliseconds) -> Bool {
+        now >= issued && now < until && instant >= received && instant < deadline
+    }
 }
 
 @MainActor
@@ -56,13 +103,14 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
     private var latest: Value?
     private var stamp: UInt64 = 0
     private var stopped = false
+    private var paused = false
     private var sleeper: Task<Void, Never>?
 
     func offer(_ value: Value, status: SCFrameStatus, displayed: UInt64, now: UInt64) {
         if status == .blank || status == .suspended || status == .stopped { stop(); return }
         guard status == .complete, displayed <= now else { return }
         lock.withLock {
-            guard !stopped, displayed > stamp else { return }
+            guard !stopped, !paused, displayed > stamp else { return }
             latest = value
             stamp = displayed
             sleeper?.cancel()
@@ -72,7 +120,7 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
     func next(after boundary: UInt64, timeout: UInt64) async throws -> Value? {
         let timer = Task<Void, Never> { try? await Task.sleep(nanoseconds: timeout) }
         let ready = lock.withLock {
-            if stopped || (stamp > boundary && latest != nil) { return true }
+            if paused || stopped || (stamp > boundary && latest != nil) { return true }
             latest = nil
             stamp = max(stamp, boundary) // a queued pre-action callback may arrive during the wait
             sleeper = timer
@@ -83,12 +131,23 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
         return try lock.withLock {
             sleeper = nil
             defer { latest = nil }
-            guard !stopped, !Task.isCancelled else { throw CancellationError() }
+            guard !stopped, !paused, !Task.isCancelled else { throw CancellationError() }
             return stamp > boundary ? latest : nil
         }
     }
 
     var active: Bool { lock.withLock { !stopped } }
+
+    // No pixels are held between read requests. A stopped feed cannot resume.
+    func pause() {
+        lock.withLock {
+            paused = true
+            latest = nil
+            sleeper?.cancel()
+        }
+    }
+
+    func resume() { lock.withLock { paused = false } }
 
     func stop() {
         lock.withLock {
@@ -99,20 +158,39 @@ final class FreshWindowFrames<Value>: @unchecked Sendable {
     }
 }
 
-// Only the host's post-input readback can request this short wait. A
-// notification wakes the existing screenshot path; it never proves a change.
-@available(macOS 14.2, *)
-final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-    let frames = FreshWindowFrames<UInt64>()
+// Without an explicit live lease a post-input readback can only receive a
+// notification to take a new screenshot. It is not evidence of a change.
+enum WindowSample {
+    case notification
+    case pixels(CVPixelBuffer)
+}
+
+protocol WindowFeed: AnyObject {
+    var active: Bool { get }
+    func renew(_ lease: WindowLease) -> Bool
+    func stop()
+}
+
+final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, WindowFeed, @unchecked Sendable {
+    let frames = FreshWindowFrames<WindowSample>()
+    var active: Bool { frames.active }
+    private let live: Bool
     private let lock = NSLock()
     private var capture: SCStream?
     private var starting = true
+    private var expires: DispatchTime
 
+    private init(live: Bool, expires: DispatchTime) {
+        self.live = live
+        self.expires = expires
+    }
+
+    @available(macOS 14.2, *)
     @MainActor
-    static func start(_ source: WindowCapture, until deadline: DispatchTime) -> WindowChangeFeed? {
+    static func start(_ source: WindowCapture, until deadline: DispatchTime, live: Bool = false) -> WindowChangeFeed? {
         guard deadline > .now() else { return nil }
-        let feed = WindowChangeFeed()
-        let scale = min(1, 512.0 / Double(max(source.config.width, source.config.height)))
+        let feed = WindowChangeFeed(live: live, expires: deadline)
+        let scale = live ? 1 : min(1, 512.0 / Double(max(source.config.width, source.config.height)))
         let config = WindowCapture.configuration(
             width: max(2, Int(Double(source.config.width) * scale)),
             height: max(2, Int(Double(source.config.height) * scale)))
@@ -130,10 +208,28 @@ final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, @unche
             // opened the stream. Reconfirm on a late start completion.
             if error != nil || !feed.frames.active { feed.stop() }
         }
-        DispatchQueue.global().asyncAfter(deadline: deadline) { [weak feed] in
-            feed?.stop()
-        }
+        feed.scheduleStop(at: deadline)
         return feed
+    }
+
+    // A watchdog outside the main actor can cut off capture even if a bitmap
+    // conversion stalls. Only a new host-approved read can extend the deadline.
+    private func scheduleStop(at deadline: DispatchTime) {
+        DispatchQueue.global().asyncAfter(deadline: deadline) { [weak self] in
+            guard let self, self.lock.withLock({ self.expires <= .now() }) else { return }
+            self.stop()
+        }
+    }
+
+    func renew(_ lease: WindowLease) -> Bool {
+        guard lock.withLock({
+            guard live, capture != nil, frames.active, expires > .now(), lease.isActive() else { return false }
+            expires = lease.deadline
+            return true
+        }) else { return false }
+        frames.resume()
+        scheduleStop(at: lease.deadline)
+        return true
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -143,7 +239,14 @@ final class WindowChangeFeed: NSObject, SCStreamOutput, SCStreamDelegate, @unche
             let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw)
         else { return }
         let tick = (info[.displayTime] as? NSNumber)?.uint64Value ?? 0
-        frames.offer(tick, status: status, displayed: tick, now: mach_absolute_time())
+        let sampleValue: WindowSample
+        if live, status == .complete {
+            guard let image = sample.imageBuffer else { return }
+            sampleValue = .pixels(image)
+        } else {
+            sampleValue = .notification
+        }
+        frames.offer(sampleValue, status: status, displayed: tick, now: mach_absolute_time())
         if !frames.active { stop() }
     }
 
@@ -193,6 +296,8 @@ struct WindowCapture {
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
         config.includeChildWindows = false
         config.ignoreShadowsSingleWindow = true
         config.ignoreGlobalClipSingleWindow = true
@@ -201,11 +306,92 @@ struct WindowCapture {
         return config
     }
 
+    // Stream and one-shot observations, including the independent verifier
+    // just before a click, must use the same pixel representation. Never
+    // normalize away a difference in alpha, colour profile or orientation.
+    static func bitmap(_ pixel: CVPixelBuffer, width: Int, height: Int) -> CGImage? {
+        guard CVPixelBufferGetWidth(pixel) == width, CVPixelBufferGetHeight(pixel) == height,
+            CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA
+        else { return nil }
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(pixel, options: nil, imageOut: &image) == noErr,
+            let image, image.width == width, image.height == height, image.bitsPerPixel == 32
+        else { return nil }
+        return image
+    }
+
     @available(macOS 14.2, *)
     @MainActor
-    func image() async throws -> CGImage {
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard image.width == config.width, image.height == config.height else { fail("CAPTURE_FAILED") }
+    func image(_ sample: WindowSample? = nil) async throws -> CGImage {
+        if case .pixels(let pixel) = sample {
+            guard let image = Self.bitmap(pixel, width: config.width, height: config.height)
+            else { fail("CAPTURE_FAILED") }
+            return image
+        }
+        let shot = try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: config)
+        guard shot.isValid, let pixel = shot.imageBuffer,
+            let image = Self.bitmap(pixel, width: config.width, height: config.height)
+        else { fail("CAPTURE_FAILED") }
         return image
+    }
+}
+
+// The host closes this channel on handoff, revoke and task completion. An
+// idle lease may expire normally. A stopped or obscured stream, however,
+// cannot silently reopen under the same authorization.
+enum WindowReadError: String, Error {
+    case revoked = "REVOKED"
+    case moved = "TARGET_MOVED"
+}
+
+@MainActor
+final class WindowReadSession<Feed: WindowFeed> {
+    let sources = WindowSourceCache<WindowCapture>()
+    private var live: (key: WindowSourceKey, lease: WindowLease, feed: Feed, approved: @MainActor () -> Bool)?
+    private var monitor: Task<Void, Never>?
+    private var interrupted = false
+
+    func stop() {
+        monitor?.cancel()
+        monitor = nil
+        live?.feed.stop()
+        live = nil
+    }
+
+    func revalidate() {
+        guard let live else { return }
+        guard live.lease.isActive() else { stop(); return }
+        if !live.feed.active || !live.approved() {
+            interrupted = true
+            stop()
+        }
+    }
+
+    func follow(_ key: WindowSourceKey, lease: WindowLease, approved: @escaping @MainActor () -> Bool,
+                start: () -> Feed?) throws -> Feed? {
+        // The next request can beat the periodic guard. Check the previous
+        // input counters before replacing them with the new observation.
+        revalidate()
+        guard !interrupted, lease.isActive(), approved() else { stop(); throw WindowReadError.revoked }
+        let feed: Feed
+        if let live, live.lease.isActive() {
+            guard live.key == key else { stop(); throw WindowReadError.moved }
+            guard live.feed.renew(lease) else { stop(); throw WindowReadError.revoked }
+            feed = live.feed
+            monitor?.cancel()
+        } else {
+            stop()
+            guard let opened = start() else { return nil }
+            feed = opened
+        }
+        live = (key, lease, feed, approved)
+        monitor = Task { [weak self, weak feed] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+                guard !Task.isCancelled, let self, let feed, self.live?.feed === feed else { return }
+                self.revalidate()
+            }
+        }
+        return feed
     }
 }
