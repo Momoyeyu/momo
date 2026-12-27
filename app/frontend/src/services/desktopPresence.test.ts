@@ -183,6 +183,18 @@ it("forgets the live choice on focus, owner change and page exit", async () => {
   }
 });
 
+it("a different client cannot inherit the prior choice through a matching lease string", async () => {
+  const p = await petSession();
+  const original = p.currentDesktopVisit()!;
+  mock.owner = {clientId:"new-client",leaseId:original.leaseId};
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  expect(p.claimDesktopHandoff(original)).toBe(false);
+  await p.syncDesktopPresence();
+  expect(p.currentDesktopVisit()).toBeUndefined();
+  expect(sent().at(-1)).toMatchObject({clientId:"new-client", observation:false});
+  await expect(p.setWindowPreferences({liveWindow:true, actionSpeed:"fast"})).rejects.toThrow();
+});
+
 it("never lets a stale handoff stop another visit, even after delayed acknowledgements", async () => {
   const p = await import("./desktopPresence");
   p.desktopObservationAvailable(true);
