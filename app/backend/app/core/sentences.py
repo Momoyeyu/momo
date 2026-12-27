@@ -9,7 +9,7 @@
     强边界    。！？!? 与换行；英文句点单独判定（见 _period_breaks）
     弱边界    ，、；;：: 与 …  —— 仅当**当前句已达 weak_min_len**才断，
               它是「这句太长了」的安全阀，不是默认切点
-    不拆区    「」『』“”‘’（）()【】[] 与成对 *（动作标注）内部一律不断，按嵌套深度计
+    不拆区    反引号代码、网址内部与时间字段。引号、括号与 * 动作标注内部不按弱边界拆分
     硬上限    达到 hard_max_len 强制断句，避免超长段拖垮 TTS 与字幕
     合并      连写强标点（……、？！）并入上一句，不单独成句
 
@@ -22,6 +22,7 @@ ACT 控制在切句前剥离，记录纯台词码点位置；字幕与语音不�
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 
 from .performance import ActStream
@@ -36,6 +37,11 @@ PAIRS = {"「": "」", "『": "』", "“": "”", "‘": "’", "（": "）", "
 CLOSERS = set(PAIRS.values())
 #: 动作标注 *…*（开闭同符，用开关状态计）。
 STAR = "*"
+# The final character is still undecided when an SSE delta ends at a
+# colon or '?'. Only inspect the current caption (bounded by HARD_MAX_LEN).
+_URL = re.compile(r"""(?:https?://|ftp://|www\.)[^\s<>"，。！？；、（）「」\]]*$""", re.I)
+_SCHEME = re.compile(r"(?:https?|ftp)$", re.I)
+_TICKS = re.compile(r"\x60+")
 #: 所有标点（判定「这句只有标点」时用）。
 PUNCT = STRONG | WEAK | set("」』”’。.,")
 
@@ -104,6 +110,7 @@ class SentenceStream:
         self._cues: list[Cue] = []  # 正文上的指令（offset 相对 _acc 起点）
         self._stack: list[str] = []  # 成对符号嵌套状态
         self._star = False
+        self._ticks = 0
 
     # ---------- 对外 ----------
 
@@ -175,6 +182,19 @@ class SentenceStream:
         i = self._scan
         while i < len(self._acc):
             ch = self._acc[i]
+            if ch == "\x60" and (not i or self._acc[i - 1] != "\\"):
+                end = _TICKS.match(self._acc, i).end()
+                if end == len(self._acc) and not final:
+                    break
+                if not self._ticks:
+                    self._ticks = end - i
+                elif end - i == self._ticks:
+                    self._ticks = 0
+                i = end
+                continue
+            if self._ticks:
+                i += 1
+                continue
             if ch in PAIRS:
                 self._stack.append(PAIRS[ch])
                 i += 1
@@ -219,6 +239,18 @@ class SentenceStream:
     def _boundary_at(self, i: int) -> bool | None:
         """位置 i 的字符是否构成断句点。None = 还不能判断。"""
         ch = self._acc[i]
+        # Keep clock fields, URL queries, protocols and ports in one caption.
+        # A trailing "?" before whitespace is still a normal sentence ending.
+        if ch in "?!.:：" and i:
+            following = self._acc[i + 1:i + 2]
+            if not following:
+                return None
+            if ch in ":：" and self._acc[i - 1].isdigit() and following.isdigit():
+                return False
+            if ch == ":" and following == "/" and _SCHEME.search(self._acc, 0, i):
+                return False
+            if not following.isspace() and _URL.search(self._acc, 0, i + 1):
+                return False
         if ch == ".":
             return _period_breaks(self._acc, i)
         if ch in STRONG:
@@ -247,6 +279,7 @@ class SentenceStream:
         # 断句后重置嵌套状态：未闭合的引号不应永久压制断句
         self._stack = []
         self._star = False
+        self._ticks = 0
         if not text:
             return Sentence(text="", cues=[replace(c, offset=0) for c in mine]) if mine else None
         start = self._starts_segment

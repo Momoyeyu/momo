@@ -343,3 +343,30 @@ def test_name_immediately_before_cue_keeps_its_offset_in_streaming_mode():
     parts = [s for ch in chunks for s in stream.push(ch)] + stream.flush()
     assert parts[0].text == '叫我 momo就好。'
     assert parts[0].cues[0].offset == len('叫我 momo')
+
+
+@pytest.mark.parametrize("literal", [
+    "08:05", "08：05：07", "https://example.test:8743/search?q=a!b&x=1",
+    "www.Example.test/help?faq=1", "\x60a != b ? fn(1) : -2\x60",
+    "\x60\x60\x60js\nconst path = '?';\n\x60\x60\x60",
+])
+def test_long_stream_keeps_literal_tokens_and_model_breaks(literal):
+    first = "甲" * 63 + literal + " 再来。"
+    original = first + "<momo-break/>第二条。"
+    for width in (1, 2, 3, 7, len(original)):
+        stream = SentenceStream(model_boundaries=True)
+        result = [s for i in range(0, len(original), width) for s in stream.push(original[i:i+width])]
+        result += stream.flush()
+        assert [(s.text, s.starts_segment) for s in result] == [(first, False), ("第二条。", True)]
+        assert "".join(s.raw for s in result) == first + "第二条。"
+
+
+def test_unfinished_code_still_obeys_hard_limit_and_resets():
+    prefix = "\x60" + "?" * 199
+    for width in (1, 7, 300):
+        assert stream_with(prefix + "先停。下一句。", width) == [prefix, "先停。", "下一句。"]
+
+
+def test_normal_colon_still_splits_a_long_caption():
+    for first in ["甲" * 61 + "版本2：", "甲" * 61 + "提到 HTTP:"]:
+        assert stream_with(first + "另说吧。", 1) == [first, "另说吧。"]
