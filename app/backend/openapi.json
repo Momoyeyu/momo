@@ -814,6 +814,11 @@
             "title": "Leaseid",
             "type": "string"
           },
+          "liveWindow": {
+            "default": false,
+            "title": "Livewindow",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "pet",

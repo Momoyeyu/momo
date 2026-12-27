@@ -527,7 +527,8 @@ def react(
                     released = True
                 if "accepted" in content and (content.get("task") or {}).get("state") in {"queued","running","paused"}:
                     game_yielded = True
-            elif name == "computer_action" and content.get("executed") is True and args.get("after"):
+            elif (name == "computer_action" and content.get("executed") is True
+                  and (args.get("after") or "pixelsFollow" in content)):
                 # Advance only after a successful dispatch, never on a guessed
                 # version rejected before input. The old pixels are now stale.
                 latest_window_read = call["id"]
@@ -685,6 +686,8 @@ def react(
     finally:
         if held_lock:
             runtime.reasoning_lock.release()
+        if direct_owner:
+            native_control.finish_live(rid)
 
 
 def _error(message: str) -> ErrorEvent:

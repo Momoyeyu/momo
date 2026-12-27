@@ -3,6 +3,7 @@ import threading
 import math
 import time
 import unicodedata
+import uuid
 from .coordinator import runtime
 from .run_context import current_run
 from . import vision, activities
@@ -141,6 +142,8 @@ class NativeControl:
         self.can_control=False
         self.can_point=False
         self.can_guide=False
+        self.live_window=False
+        self.live_read=None
         self.text_only=False
         self.purpose=None
         self.game_tickets={}
@@ -382,8 +385,14 @@ class NativeControl:
                     raise ValueError('Application grant changed')
                 scope['gameInstance']=target['gameInstance']
             permissions.before_action(target,version,plugin=plugin)
+            # No raw desktop, background visit, game or text-only binding can
+            # start a live source. Native support is negotiated independently.
+            live = bool(visit and visit.observation and visit.live_window and not text_only
+                        and visit.mode == 'pet' and not game and visit.epoch == runtime.epoch
+                        and visit.lease == runtime.active_meeting_id())
             started=runtime.host.request('native.start',{
                 **scope,
+                **({'liveWindow': True} if live else {}),
                 'windowId':window,'ownerPid':pid,'permissions':capabilities,
                 'bundleId':target['bundleId'],'path':target['path'],
                 'permit':runtime.host.permit('native-start'),
@@ -418,6 +427,8 @@ class NativeControl:
                               and started['pointProtocol'] == 1)
             self.can_guide = (not game and not text_only and self.window_views and 'interact' in capabilities
                               and type(started.get('guideProtocol')) is int and started['guideProtocol'] == 1)
+            self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
+                                and started['liveWindowProtocol'] == 1)
             self.target=target
             self.grant={'capabilities':list(capabilities),'policyVersion':version}
             self.epoch=runtime.epoch
@@ -425,11 +436,31 @@ class NativeControl:
             self.generation+=1
             return self.status()
 
+    def finish_live(self, run_id):
+        """Retire this turn's single-window reader, not another turn's current window."""
+        with self.lock:
+            if not run_id or not self.live_read or self.live_read[0] != run_id:
+                return
+            _, read_id = self.live_read
+            self.live_read = None
+            generation, binding_id = self.generation, self.session_id
+        try:
+            runtime.host.request('native.finishReads', {'bindingId': binding_id, 'liveReadId': read_id})
+        except Exception:
+            # Never leave a stream unattended or hide an earlier model error.
+            # A failed full stop latches stop_unconfirmed and blocks re-entry.
+            try:
+                self.stop('live-reader-lost', desktop_generation=generation)
+            except Exception:
+                pass
+
     def validate(self,generation,client=None,lease=None):
         self.gate(client,lease,allow_busy=True,allow_text=self.text_only)
         if not self.target or generation!=self.generation or self.epoch!=runtime.epoch or self.fingerprint!=vision.fingerprint(state.load()['settings']['llm']):
             raise ValueError('Application grant changed')
         if not self.purpose and self.current_visit() is not self.desktop_visit:
+            raise ValueError('Application grant changed')
+        if self.live_window and self.desktop_visit.lease != runtime.active_meeting_id():
             raise ValueError('Application grant changed')
         if self.purpose and (self.game_owner != runtime.active_meeting_id() or lease is not None and lease!=self.game_owner):
             raise ValueError('Application grant changed')
@@ -610,6 +641,11 @@ class NativeControl:
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
             if not game:
                 self.desktop_run = current_run.get()
+                if (self.live_window and self.desktop_run and reading and for_projection
+                        and view in ('window', 'overview', 'changes', 'region')):
+                    if not self.live_read or self.live_read[0] != self.desktop_run:
+                        self.live_read = (self.desktop_run, uuid.uuid4().hex)
+                    params['liveReadId'] = self.live_read[1]
                 if not reading:
                     self.last_input = None
                     if (self.desktop_run and (command['action'] in window_input.FIELDS
@@ -737,6 +773,8 @@ class NativeControl:
             self.target=self.grant=None
             self.session_id=None
             self.observation=self.projection=self.baseline=None
+            self.live_window=False
+            self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False
             self.stopping=True
         try:

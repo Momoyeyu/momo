@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {NativeControl} from '../src/core/native-control.mjs';
+
+const target = {
+  bundleId:'fixture.app', path:'/Applications/Fixture.app', windowId:9, ownerPid:123,
+  bounds:{x:-80, y:20, width:600, height:400},
+};
+const id = 'a'.repeat(32);
+const permit = () => ({expiresAt:Date.now()+4000});
+
+async function select(t, {live=true, protocol={}, capture}={}) {
+  const inputs = [];
+  const host = new NativeControl(() => {}, async input => {
+    if (input.action === 'targets') return {
+      targets:[target], observationProtocol:1, readSessionProtocol:1, liveWindowProtocol:1,
+      ...protocol,
+    };
+    inputs.push(input);
+    if (input.output) writeFileSync(input.output,'fixture');
+    if (capture) await capture();
+    return {view:input.view, bounds:target.bounds, geometry:'display',
+      signature:{w:1200,h:800,tiles:['SYNTHETIC']}, sourceWidth:1200, sourceHeight:800};
+  });
+  t.after(() => host.stop());
+  const binding = await host.start({...target, permit:permit(), permissions:['observe'], liveWindow:live});
+  const read = (view='overview', readId=id, authorization=permit()) =>
+    host.observe(authorization,binding.bindingId,{view},readId);
+  return {host, inputs, binding, read};
+}
+
+test('only the current, negotiated, explicitly opted-in window can stream', async t => {
+  for (const live of [false, true, 1, 'true']) {
+    for (const session of [1, 0]) {
+      for (const version of [1, 2, true, '1', null]) {
+        const {binding, read, inputs} = await select(t,{live,
+          protocol:{readSessionProtocol:session,liveWindowProtocol:version}});
+        const enabled = live === true && session === 1 && version === 1;
+        assert.equal(binding.liveWindowProtocol === 1, enabled);
+        const outcome = await read();
+        assert.equal(inputs[0].liveWindow === true, enabled);
+        assert.equal(Object.hasOwn(inputs[0],'liveUntil'), enabled);
+        assert.ok(!JSON.stringify(outcome).includes(id));
+      }
+    }
+  }
+});
+
+test('no command field, stale lease or unsigned owner can opt in', async t => {
+  const {host, binding, inputs, read} = await select(t);
+  await host.observe(permit(),binding.bindingId,
+    {view:'overview',liveWindow:true,liveReadId:id,liveUntil:Number.MAX_SAFE_INTEGER});
+  for (const wrong of [undefined, false, {}, 1234, '', 'a'.repeat(31), 'x'.repeat(32)]) {
+    await host.observe(permit(),binding.bindingId,{view:'overview'},wrong);
+  }
+  assert.ok(inputs.every(input => !('liveWindow' in input || 'liveUntil' in input)));
+  const count = inputs.length;
+  for (const expiresAt of [Date.now()-1,0,NaN,Infinity,undefined,'4000']) {
+    await assert.rejects(read('overview',id,{expiresAt}), /STALE_PERMIT/);
+  }
+  assert.equal(inputs.length,count);
+});
+
+test('host caps the native stream at the shorter of two seconds and the existing permit', async t => {
+  const {read, inputs} = await select(t);
+  for (const duration of [1200,4000]) {
+    const start = Date.now();
+    const expiresAt = start + duration;
+    await read('window', id, {expiresAt});
+    const frame = inputs.at(-1);
+    assert.equal(frame.liveWindow, true);
+    assert.ok(frame.liveUntil > start);
+    assert.ok(frame.liveUntil <= Math.min(expiresAt, Date.now()+2000));
+    if (duration < 2000) assert.equal(frame.liveUntil, expiresAt);
+    assert.ok(!('liveReadId' in frame));
+  }
+  await read('status');
+  assert.ok(!('liveWindow' in inputs.at(-1)));
+});
+
+test('a late end only retires the matching window and read session, never the next one', async t => {
+  const {host, read, binding} = await select(t);
+  let closed = 0;
+  const reader = {async close(){closed++;}};
+  await read();
+  host.reader = reader;
+  await host.finishReads('old-binding',id);
+  await host.finishReads(binding.bindingId,'b'.repeat(32));
+  assert.equal(closed,0);
+  await host.finishReads(binding.bindingId,id);
+  assert.equal(closed,1);
+  assert.ok(!host.reader);
+  assert.equal(host.binding.bindingId,binding.bindingId);
+  await read('overview','b'.repeat(32));
+  host.reader = reader;
+  await host.finishReads(binding.bindingId,id);
+  assert.equal(closed,1);
+  await host.stop();
+  assert.equal(closed,2);
+});
+
+test('ending a read in flight drops the late reply and never publishes an input version', async t => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const {host, binding, read} = await select(t,{capture:async () => {started.resolve();await resume.promise;}});
+  const before = host.version;
+  const pending = read();
+  await started.promise;
+  await host.finishReads(binding.bindingId, id);
+  resume.resolve();
+  await assert.rejects(pending, /REVOKED/);
+  assert.equal(host.version,before);
+  assert.equal(host.observed,0);
+});

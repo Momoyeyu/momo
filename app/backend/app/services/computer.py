@@ -26,6 +26,7 @@ class DesktopVisit:
     revision: int
     mode: str
     observation: bool
+    live_window: bool = False
 
 
 class Computer:
@@ -53,7 +54,7 @@ class Computer:
         self.capture_lock = threading.Lock()
         self.visit: DesktopVisit | None = None
 
-    def set_presence(self, client, lease, mode, revision, observation):
+    def set_presence(self, client, lease, mode, revision, observation, live_window=False):
         revoking = False
         with runtime.condition:
             if lease != runtime.active_meeting_id():
@@ -62,7 +63,9 @@ class Computer:
             with self.lock:
                 old = self.visit
                 if not old or (old.lease, old.epoch) != (lease, runtime.epoch) or revision > old.revision:
-                    self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, mode == 'pet' and observation)
+                    observing = mode == 'pet' and observation is True
+                    self.visit = DesktopVisit(lease, runtime.epoch, revision, mode, observing,
+                                              observing and live_window is True)
                     if mode == 'pet' or (old and old.mode == 'pet'):
                         self.stop('desktop-mode')
                         revoking = True
@@ -71,7 +74,8 @@ class Computer:
         # Game-window grants have their own lifetime and must survive pet mode.
         if revoking:
             activity_lifecycle.desktop_visit_changed(accepted)
-        return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision}
+        return {'mode': accepted.mode, 'observation': accepted.observation, 'revision': accepted.revision,
+                **({'liveWindow': True} if accepted.live_window else {})}
 
     def pet_visit(self):
         lease = runtime.active_meeting_id()
@@ -84,7 +88,7 @@ class Computer:
     def revoke_pet_observation(self):
         with self.lock:
             if self.visit and self.visit.observation:
-                self.visit = replace(self.visit, observation=False)
+                self.visit = replace(self.visit, observation=False, live_window=False)
 
     def observe_pet(self, visit, run_id):
         """Capture one frame for this tool call. A visit alone never starts a capture loop."""

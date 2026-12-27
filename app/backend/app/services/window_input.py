@@ -70,7 +70,7 @@ def application_match(targets, name):
             and row['name'].strip().casefold() == name.strip().casefold()]
 
 
-def declaration(add, *, views, controls, text_only, point, guide=False):
+def declaration(add, *, views, controls, text_only, point, guide=False, live=False):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
         'version': {'type': 'integer', 'minimum': 1},
@@ -84,6 +84,10 @@ def declaration(add, *, views, controls, text_only, point, guide=False):
         fields['after'] = {'type': 'string', 'enum': list(READBACK)}
         evidence = ('Prefer after=changes for immediate visual feedback or after=status for focus without pixels. '
                     'Inspect the result before the next input. Dispatch or screen changes alone never prove success.')
+        if live:
+            evidence = ('Live window. Pointer, keyboard and focus actions return changes automatically. '
+                        'Use after=status for focus without pixels. Inspect feedback before continuing. '
+                        'A changed image alone never proves success.')
     named = ['press', 'set_checked']
     point_hint = ''
     if controls:

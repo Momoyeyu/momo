@@ -129,7 +129,8 @@ export class NativeControl {
   if(!Number.isInteger(params.windowId)||!Number.isInteger(params.ownerPid)||!params.permissions?.includes('observe')||
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
-  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,gameInputProtocol,readSessionProtocol}=await this.targets(params);
+  const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
+         gameInputProtocol,readSessionProtocol,liveWindowProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
   const target=targets.find(t=>t.windowId===params.windowId&&t.ownerPid===params.ownerPid);
@@ -143,6 +144,7 @@ export class NativeControl {
   this.binding={...target,...gameScope(params.purpose),permissions:[...params.permissions],bindingId:randomUUID()};
   this.windowProtocol=observationProtocol===1;
   this.reuseReads=!game&&this.windowProtocol&&readSessionProtocol===1;
+  this.liveWindow=this.reuseReads&&params.liveWindow===true&&liveWindowProtocol===1;
   this.canLocate=!game&&this.windowProtocol&&locateProtocol===1;
   this.canControl=!game&&this.windowProtocol&&controlProtocol===1&&params.permissions.includes('interact');
   this.guardInput=!game&&this.windowProtocol&&inputProtocol===1&&params.permissions.includes('interact');
@@ -150,9 +152,10 @@ export class NativeControl {
   this.canGuide=this.guardInput&&guideProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
   return {active:true,...this.binding,observationProtocol:this.windowProtocol?1:0,locateProtocol:this.canLocate?1:0,
+          ...(this.liveWindow&&{liveWindowProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
- async observe(permit,bindingId,options={}) {
+ async observe(permit,bindingId,options={},liveReadId) {
   if(this.binding?.purpose==='minecraft' && this.binding.bindingId===bindingId)this.gameReady=false;
   const view=options.view??'window';
   if(!views.has(view))throw new Error('ACTION_DENIED');
@@ -167,7 +170,21 @@ export class NativeControl {
   }
   // Never relay arbitrary model fields (including an output path or a baseline).
   const maxEdge=view==='window'&&[512,1024].includes(options.maxEdge)?options.maxEdge:undefined;
-  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge},permit,bindingId);
+  // These fields are never taken from the model command. Only the coordinator
+  // can name the ephemeral read session on a pre-authorized window.
+  const live=this.liveWindow&&typeof liveReadId==='string'&&/^[0-9a-f]{32}$/.test(liveReadId)
+   &&['window','overview','changes','region'].includes(view);
+  return this.run({action:'observe',view,base:options.base,region:options.region,maxEdge},permit,bindingId,
+                  live?liveReadId:undefined);
+ }
+ async finishReads(bindingId,liveReadId) {
+  if(!liveReadId||this.binding?.bindingId!==bindingId||this.liveReadId!==liveReadId)
+   return {stopped:false};
+  this.liveReadId=undefined;
+  const reader=this.reader;
+  this.reader=null;
+  await reader?.close();
+  return {stopped:true};
  }
  async action(command,permit,version,bindingId) {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
@@ -185,11 +202,13 @@ export class NativeControl {
   clearTimeout(this.baselineExpiry);
   this.baseline=null;
  }
- async run(command,permit,bindingId) {
+ async run(command,permit,bindingId,liveReadId) {
   const generation=this.generation,binding=this.binding;
+  let following=false;
   let verify=()=>this.checkPermit(permit);
   const check=()=>{
-   if(generation!==this.generation||this.binding!==binding)throw new Error('REVOKED');
+   if(generation!==this.generation||this.binding!==binding||
+      (following&&this.liveReadId!==liveReadId))throw new Error('REVOKED');
    verify();
   };
   check();
@@ -200,6 +219,16 @@ export class NativeControl {
   try {
    const reading=command.action==='observe';
    const game=binding.purpose==='minecraft';
+   if(reading&&this.liveReadId&&this.liveReadId!==liveReadId) {
+    await this.finishReads(bindingId,this.liveReadId);
+    check();
+   }
+   if(liveReadId) {
+    if(!reading||game||!this.liveWindow)throw Error('ACTION_DENIED');
+    if(!Number.isSafeInteger(permit?.expiresAt)||Date.now()>=permit.expiresAt)throw Error('STALE_PERMIT');
+    this.liveReadId=liveReadId;
+    following=true;
+   }
    if(game){
     if(!reading){
      validateGamePulse(command);
@@ -289,6 +318,11 @@ export class NativeControl {
    // even if the panel took a moment to close. No input inherits this grace.
    if((reading && root)||indicating)verify=this.beginCapture(permit);
    const at=Date.now();
+   if(following) {
+    if(at>=permit.expiresAt)throw Error('STALE_PERMIT');
+    input.liveWindow=true;
+    input.liveUntil=Math.min(permit.expiresAt,at+2000);
+   }
    const {signature,geometry,inputProof,...response}=await this.invoke(input);
    check();
    const named=namedRead?controlEvidence(response, command.query):null;
@@ -369,6 +403,8 @@ export class NativeControl {
   this.binding=null;
   this.observed=0;
   this.reuseReads=false;
+  this.liveWindow=false;
+  this.liveReadId=undefined;
   const closing=this.reader?.close();
   this.reader=null;
   const stopping=[...this.children].map(child=>new Promise((resolve,reject)=>{

@@ -281,6 +281,11 @@ export interface components {
             /** Leaseid */
             leaseId: string;
             /**
+             * Livewindow
+             * @default false
+             */
+            liveWindow: boolean;
+            /**
              * Mode
              * @enum {string}
              */

@@ -66,12 +66,14 @@ class DesktopPresence(DesktopFrame):
     mode: Literal['pet', 'chat']
     revision: int = Field(gt=0, le=2**53-1)
     observation: StrictBool
+    liveWindow: StrictBool = False
 
 
 @router.post('/desktop/presence')
 def desktop_presence(body: DesktopPresence, request: Request):
     require_desktop(request)
-    return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation)
+    return invoke(computer.set_presence, body.clientId, body.leaseId, body.mode, body.revision, body.observation,
+                  body.liveWindow)
 
 
 class DesktopObservation(DesktopFrame):

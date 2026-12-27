@@ -170,6 +170,15 @@ class _WindowPixels:
         self.control.validate_projection(self.generation,self.observed,publish=publish)
 
 
+def _readback(args, control):
+    """Use the same policy when reserving visual context and dispatching the input."""
+    if 'after' in args:
+        return args['after']
+    if control.live_window and args.get('action') in window_input.FIELDS:
+        return 'changes'
+    return None
+
+
 def capture_budget(call,max_edge=1536):
     """Reserve bounded pixels and receipt space before an observation is captured."""
     function=call.get('function') or {}
@@ -183,8 +192,10 @@ def capture_budget(call,max_edge=1536):
                 if args.get('view') != 'overview':
                     return []
                 window_input.parse_request(args)
-            elif args.get('after') != 'changes':
-                return []
+            else:
+                from .native_control import native_control
+                if _readback(args, native_control) != 'changes':
+                    return []
         except (ValueError, TypeError, AttributeError):
             return []
         max_edge = 512
@@ -467,7 +478,7 @@ def declarations(source='meeting'):
         if 'interact' in binding['permissions'] and (not native_control.text_only or controls):
             window_input.declaration(add, views=native_control.window_views, controls=controls,
                                      text_only=native_control.text_only, point=native_control.can_point,
-                                     guide=native_control.can_guide)
+                                     guide=native_control.can_guide, live=native_control.live_window)
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
     if not minecraft.binding and not companion_only and not native_control.text_only and can_observe:
         reaction = ' If a relevant change is seen while working, mention it when helpful.' if computer.proactive and computer.reactions else ''
@@ -511,8 +522,9 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     elif game:
         command = game_window.pulse(args)
     else:
-        command, after = window_input.parse(args, views=control.window_views, controls=control.can_control,
-                                            point=control.can_point, guide=control.can_guide)
+        command, _ = window_input.parse(args, views=control.window_views, controls=control.can_control,
+                                        point=control.can_point, guide=control.can_guide)
+        after = _readback(args, control)
         if control.text_only and (after or not control.can_control):
             raise vision.VisionError('vision.disabled')
 
