@@ -68,7 +68,7 @@ In the desktop preview, your first meeting goes like this.
 2. Go back to the title screen and select **Start**. Tell momo what to call you. Follow the guide to **Settings → Data**, check the new memory and pin it.
 3. Return to the title screen, dismiss the message and select **Start** again. Type or speak into your mic. To hear spoken replies, connect a text-to-speech service.
 
-Your chats go to the model provider you choose. With speech synthesis on, your reference recording also goes to your voice service. No sample is bundled. Choose a recording you have the right to use. Providers may charge for their services.
+Your chosen model provider processes your chats. Speech synthesis sends the text and selected reference clip to your voice service. Providers may charge for these requests. The source tree currently includes no voice samples. If your build includes voices, you can preview their samples locally. Only import recordings you have permission to use.
 
 | What you want to know | Where to start |
 | --- | --- |

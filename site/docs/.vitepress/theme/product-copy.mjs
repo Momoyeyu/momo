@@ -40,7 +40,7 @@ export const copy = {
       title: ['字还没读完，', '先看见她笑了。'], heading: '你说，她在听。',
       body: '打字，或打开麦克风。她回话的时候，一封小小的金色回信会顺着灯串跑回来。',
       detail: '语音识别已内置。想听她开口，可以接入 IndexTTS 或 GPT-SoVITS，也可以自己部署。',
-      link: '设置语音', note: '项目不附带默认音色。合成时，参考音会发给你选的语音服务。',
+      link: '设置语音', note: '若有内置声线，样本可在本机试听。合成时，台词和参考音会发给语音服务。',
     },
     extensions: {
       title: ['给她留个位置，', '就坐在手边。'],
@@ -58,7 +58,7 @@ export const copy = {
     soundtrack: { label: '原声带', description: '从《抢半拍》里爱插话的钢琴，到深夜《灯还留着》的轻声应答。这里收录十二首完整的原创配乐。', error: '暂时无法播放，请再试一次。' },
     faqTitle: '开始之前，你可能想知道。', faqs: [
       ['需要自己准备模型吗？', '需要。在设置里填入兼容 OpenAI API 的服务地址和模型名。服务要求密钥时再填写。对话会发给你选择的服务。'],
-      ['没有语音服务也能聊吗？', '能。打字和麦克风输入都能用。想听她开口，再连接语音合成服务，上传有权使用的参考录音。'],
+      ['没有语音服务也能聊吗？', '能，打字或用麦克风都可以。想听她开口，再连接语音合成服务。有内置声线时可直接选用，没有时请导入有权使用的参考录音。'],
       ['记忆和记录存在哪里？', '保存在这台电脑上。要带走旧形象附件，升级前请在旧版设置里导出完整 ZIP。备份可能含有私人对话和密钥，请妥善保管。'],
       ['现在可以在哪些设备使用？', 'v0.3.2 支持 Apple 芯片的 Mac、Windows x64 和 Linux x64。macOS 公开版通过 Fabric 连接 Minecraft，窗口共享可在开发版体验。'],
       ['momo 收费吗？', '代码在 GitHub 开放。你选用的模型、语音或其他第三方服务可能单独收费，费用与条款以对应服务为准。'],
@@ -106,7 +106,7 @@ export const copy = {
       title: ['More than words.', 'A face that responds.'], heading: 'You speak. She listens.',
       body: 'Type or use your mic. A tiny gold envelope travels back along the lights as she replies. You might catch her smiling before you finish reading.',
       detail: 'Speech recognition is built in. For spoken replies, connect IndexTTS or GPT-SoVITS, or host your own service.',
-      link: 'Set up voice', note: 'No voice sample is bundled. Your recording goes to your chosen service for speech synthesis.',
+      link: 'Set up voice', note: 'Built-in voice samples play locally when available. For spoken replies, momo sends the text and reference clip to your voice service.',
     },
     extensions: {
       title: ['A little space', 'on your desktop.'],
@@ -124,7 +124,7 @@ export const copy = {
     soundtrack: { label: 'Original soundtrack', description: 'The piano jumps in a little early. A clarinet waits for you to finish. Hear all twelve original pieces in their full album arrangements.', error: 'Couldn’t play this track. Try again.' },
     faqTitle: 'A few things before your first hello.', faqs: [
       ['Do I need a chat model?', 'Yes. In Settings, enter the URL and model name for an OpenAI-compatible service. Add an API key if required. Your messages go to the service you choose.'],
-      ['Can we chat without a voice service?', 'Yes. You can type or use your mic. To hear spoken replies, connect a text-to-speech service and add a recording you have permission to use.'],
+      ['Can we chat without a voice service?', 'Yes. You can type or use your mic. For spoken replies, connect a text-to-speech service. Choose a built-in voice if available, or import a recording you have permission to use.'],
       ['Where are my chats and memories stored?', 'On this computer. To keep old avatar attachments, export a full ZIP from Settings in the old app before upgrading. Keep the file private. It may contain conversations and API keys.'],
       ['Which devices are supported right now?', 'v0.3.2 runs on Apple silicon Macs, Windows x64 and Linux x64. On macOS, the public release connects to Minecraft through Fabric. Window sharing is in the preview build.'],
       ['How much does momo cost?', 'The source code is on GitHub. Check the rates for any model, voice or other services you connect. Those providers may charge separately.'],
@@ -172,7 +172,7 @@ export const copy = {
       title: ['読み終わる前に、', '笑顔が見えた。'], heading: 'あなたが話す。彼女が聞く。',
       body: '文字でも、マイクでも。返事が届くと、小さな金色の手紙がランプを伝って戻ってきます。',
       detail: '音声認識は内蔵しています。声での返事には IndexTTS や GPT-SoVITS を接続できます。ご自身での運用も可能です。',
-      link: '音声を設定する', note: '音声サンプルは付属しません。合成時に、登録した録音が選択したサービスに送られます。',
+      link: '音声を設定する', note: '内蔵ボイスがあれば端末上で試聴できます。音声合成時は台詞と参照音声が選んだサービスに送られます。',
     },
     extensions: {
       title: ['デスクトップの隅に、', '彼女の居場所を。'],
@@ -190,7 +190,7 @@ export const copy = {
     soundtrack: { label: 'オリジナルサウンドトラック', description: '半拍早く飛び出すピアノと、話し終わるのを待ってくれるクラリネット。全12曲をアルバム版でお楽しみください。', error: '再生できませんでした。もう一度お試しください。' },
     faqTitle: 'はじめての挨拶の前に。', faqs: [
       ['会話モデルの用意は必要？', 'はい。設定で OpenAI API 互換サービスの URL とモデル名を入力します。必要な場合は API キーも入力してください。会話は選んだサービスに送られます。'],
-      ['音声サービスがなくても話せる？', 'はい。文字でもマイクでも話せます。声での返事を聞きたいときは、音声合成サービスに接続し、使用許可のある録音を登録してください。'],
+      ['音声サービスがなくても話せる？', 'はい。文字でもマイクでも話せます。声で返事を聞きたいときは音声合成サービスに接続します。内蔵ボイスがあれば選べます。お手持ちの録音を使う場合は、使用許可のあるものをご用意ください。'],
       ['会話や記憶はどこに残る？', 'このパソコンに保存されます。以前の立ち絵の添付ファイルを残すには、更新前に旧版の設定ですべてのデータを ZIP に書き出してください。会話や API キーが含まれることがあるので、大切に保管しましょう。'],
       ['いま、どの端末で使える？', 'v0.3.2 は Apple シリコン搭載の Mac、Windows x64、Linux x64 に対応しています。macOS の配布版では Fabric で Minecraft と連携できます。開発版ではウィンドウ共有も選べます。'],
       ['料金はかかる？', 'ソースはGitHubで公開しています。選んだモデル・音声など外部サービスに、別途料金がかかる場合があります。各サービスの料金と規約を確認してください。'],
