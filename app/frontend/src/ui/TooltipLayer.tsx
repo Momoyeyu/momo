@@ -2,11 +2,11 @@ import { Button as UiButton } from "@momoyeyu/momo-ui";
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
+import { positionTooltip } from "./tooltipPlacement";
 import "../styles/controls.css";
 
 const hintSelector = "button.hint[data-tip]";
 const feedbackSelector = "[data-tip-on-activate]";
-const fieldSelector = `${hintSelector},${feedbackSelector}`;
 const trigger = (target: EventTarget | null) => target instanceof Element
   ? target.closest<HTMLElement>(".tip[data-tip],button[data-tip]") : null;
 
@@ -154,7 +154,12 @@ export default function TooltipLayer() {
       hide();
     };
     const scroll = (event: Event) => {
-      if (bubble.current && !inBubble(event.target)) hide();
+      if (!bubble.current || inBubble(event.target)) return;
+      const source = active.current;
+      // Reflowing the chat transcript can scroll it while the pet shrinks.
+      // That scroll never moved the rail or its detached controls.
+      if (source?.closest(".desktop-pet") && event.target instanceof Element && !event.target.contains(source)) return;
+      hide();
     };
     document.addEventListener("mouseover", over);
     document.addEventListener("mouseout", out);
@@ -165,7 +170,10 @@ export default function TooltipLayer() {
     // Modal backdrops stop bubbling clicks. Catch the hint before that boundary.
     document.addEventListener("click", click, true);
     document.addEventListener("keydown", key, true);
-    window.addEventListener("resize", hide);
+    const resize = () => {
+      if (!active.current?.closest(".desktop-pet")) hide();
+    };
+    window.addEventListener("resize", resize);
     window.addEventListener("blur", hide);
     return () => {
       clearTimeout(timer);
@@ -178,7 +186,7 @@ export default function TooltipLayer() {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("click", click, true);
       document.removeEventListener("keydown", key, true);
-      window.removeEventListener("resize", hide);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("blur", hide);
     };
   }, [id]);
@@ -187,46 +195,48 @@ export default function TooltipLayer() {
   useLayoutEffect(() => {
     const el = bubble.current;
     if (!anchor || !el) return;
-    // In pet mode the controls can occupy a separate column outside the
-    // portrait stage, or sit inside the rail on a narrow display.
-    const panel = anchor.closest('[data-pet-interactive][role="dialog"]')?.getBoundingClientRect();
-    const stage = document.querySelector(".app-stage")?.getBoundingClientRect();
-    const viewport = {left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth};
-    const bounds = panel ? {...viewport, left: panel.left, right: panel.right, width: panel.width} : stage ?? viewport;
-    const a = anchor.getBoundingClientRect();
-    el.style.maxWidth = `${Math.min(262, bounds.width - (panel ? 0 : 16))}px`;
-    const b = el.getBoundingClientRect();
-    // Prefer leaving the entire setting accessible, including the taller
-    // switch or slider alongside its label. Fall back to the icon on short screens.
-    const row = anchor.matches(fieldSelector) ? anchor.closest(".opt-row") : null;
-    const rect = panel ?? row?.getBoundingClientRect() ?? a;
-    // The emergency stop can sit immediately below the compact pet panel.
-    // The top gap may be a few pixels short for a multi-line translation.
-    // Use the follow row as a fallback before considering the area below.
-    const follow = panel && anchor.closest(".pet-window-follow")?.getBoundingClientRect();
-    const fitsRow = rect.top - bounds.top >= b.height + 16 || bounds.bottom - rect.bottom >= b.height + 16;
-    const gap = follow && panel.top < b.height + 16 ? follow : fitsRow ? rect : a;
-    const above = gap.top - b.height - 8, below = gap.bottom + 8;
-    const preferBelow = anchor.classList.contains("tip-b");
-    const top = preferBelow
-      ? (below + b.height <= bounds.bottom - 8 ? below : above)
-      : (above >= bounds.top + 8 ? above : below);
-    const sideRail = !panel && !!anchor.closest(".chat-toolbar");
-    const railTop = a.top + (a.height - b.height) / 2;
-    const left = sideRail ? a.left - b.width - 12 : anchor.classList.contains("tip-l") ? a.left
-      : anchor.classList.contains("tip-r") ? a.right - b.width : a.left + (a.width - b.width) / 2;
-    el.style.left = `${panel ? panel.left + (panel.width - b.width) / 2
-      : Math.max(bounds.left + 8, Math.min(left, bounds.right - b.width - 8))}px`;
-    el.style.top = `${Math.max(bounds.top + 8, Math.min(sideRail ? railTop : top, bounds.bottom - b.height - 8))}px`;
-    el.dataset.side = sideRail ? "left" : top >= a.bottom ? "bottom" : "top";
-    el.style.visibility = "visible";
+    const position = () => positionTooltip(el, anchor, !!detail);
+    position();
+    if (!anchor.closest(".desktop-pet")) return;
+    // DesktopPetControls sizes the rail from the drawer in a resize callback.
+    // Read its committed placement instead of observing the keys it just
+    // resized, which would start another resize delivery in the same frame.
+    const rail = document.querySelector(".desktop-pet-controls");
+    const layout = new MutationObserver(position);
+    if (rail) {
+      layout.observe(rail, {childList:true, attributes:true, attributeFilter:["style", "data-stack", "data-columns"]});
+      const keys = rail.querySelector(".tb-side");
+      if (keys) layout.observe(keys, {childList:true});
+    }
+    const panel = anchor.closest('[data-pet-interactive][role="dialog"]');
+    const size = panel && new ResizeObserver(position);
+    if (panel && size) size.observe(panel);
+    window.addEventListener("resize", position);
+    document.fonts.addEventListener("loadingdone", position);
+    return () => {
+      size?.disconnect();
+      layout.disconnect();
+      window.removeEventListener("resize", position);
+      document.fonts.removeEventListener("loadingdone", position);
+    };
   }, [anchor, expanded, tip, detail]);
   return anchor?.isConnected && tip ? createPortal(
     <div id={anchor.matches(hintSelector) ? id : undefined} data-feedback={anchor.matches(feedbackSelector) || undefined} ref={bubble}
       role={detail ? "dialog" : "tooltip"} aria-label={tip} className="tooltip-bubble" style={{ visibility: "hidden" }}>
       <span>{tip}</span>
       {detail && <UiButton variant="bare" type="button" className="tooltip-help" aria-expanded={expanded}
-        aria-label={t("common.detailsName", {name:tip})} onClick={() => setExpanded(value => !value)}>?</UiButton>}
+        aria-label={t("common.detailsName", {name:tip})} onClick={() => {
+          // Expanding may move this card away from the pointer. Keep its
+          // owner until dismissal instead of hovering a key underneath.
+          pinned.current = expanded ? null : anchor;
+          // A collapsed card can be replaced by a plain tooltip on the next
+          // hover. Return focus before removing its button so its late blur
+          // cannot dismiss the new control's shortcut.
+          if (expanded && bubble.current?.contains(document.activeElement)) {
+            anchor.focus({preventScroll:true});
+          }
+          setExpanded(!expanded);
+        }}>?</UiButton>}
       {expanded && detail && <p className="tooltip-detail">{detail}</p>}
     </div>, document.body,
   ) : null;

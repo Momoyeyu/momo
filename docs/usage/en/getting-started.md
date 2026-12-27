@@ -6,9 +6,9 @@ Four letters are tucked into the paper heart on the title screen. They spell mom
 
 ## Start a conversation
 
-On a Mac, choose **Not now** at the first desktop access prompt if you just want to chat. You can turn access on later in **Settings → App access**.
+On a Mac, choose **Not now** if you just want to chat. You can do this even while momo checks system permissions. To enable desktop access later, open **Settings → App access**.
 
-1. Open **Settings → Language**. Choose a display language. Chat uses the same language during setup. Afterward, you can set the two separately.
+1. In **Settings → Language**, choose a display language and select **Continue**. Chat uses the same language during setup. Afterward, you can set the two separately.
 2. Open **Models**. Enter the API URL, key and model name for an OpenAI-compatible service that supports tool calls. Leave the key blank if your local service doesn’t need one. Select **Test** beside the URL.
 3. To start with text, choose **Skip for now**. Speech recognition comes with the app. You can [set up TTS](tts.md) later to hear momo speak.
 4. Go back to the title screen and choose **Start**. Tell momo what to call you. A nickname is fine, and you can change it later.
@@ -16,7 +16,7 @@ On a Mac, choose **Not now** at the first desktop access prompt if you just want
 
 Once you see **Name saved**, you don’t need to enter it again. Wait for the guide to point to **Settings**, then pin the note. You can continue even if momo couldn’t reply. If the note was deleted, the guide will ask for your nickname again.
 
-Your chat provider processes what you send to momo. Check its terms and pricing before you begin. If the connection fails, check the URL, key and spelling of the model name, including capitalization.
+Your chat provider processes what you send to momo. Check its terms and pricing before you begin. If the connection fails, select the question mark beside the setup instructions. Your entries and the error stay visible. Check the URL, key and capitalization of the model name, then select **Test** again.
 
 You can pick up the conversation after visiting Settings or History. Going back to the title screen ends the current activity. **Quit** saves pending settings and closes the game and the background processes it started. You can quit during setup too.
 
@@ -26,7 +26,9 @@ If your provider offers Realtime, enter its full HTTPS URL ending in `/v1/realti
 
 ## Change her look
 
-The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories, voice and framing stay the same.
+The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories and framing stay the same.
+
+If your build includes voices, **Match portrait** uses the recommended voice for each portrait. To keep the same voice, [choose one by name](tts.md) in **Settings → Sound**.
 
 Try asking her to hold up a letter or pick up a controller. These are poses. She can only see your game once you share its window. If a portrait fails to load, Settings shows the fallback. Select the original portrait to retry.
 

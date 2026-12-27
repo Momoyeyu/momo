@@ -255,6 +255,30 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   const stopBox=await handoff.boundingBox();
   expect(stopBox!.y+stopBox!.height).toBeLessThan(panel!.y);
   await handoff.click({trial:true});
+  const through=page.getByRole('button',{name:copy.desktop.clickThrough,exact:true});
+  await through.hover();
+  const card=page.locator('.tooltip-bubble');
+  await card.locator('.tooltip-help').click();
+  for(const viewport of [size, {width:340,height:480}, size]){
+   await page.setViewportSize(viewport);
+   await expect(card.locator('.tooltip-detail')).toHaveText(copy.desktop.clickThroughHint);
+   await expect(card).toBeInViewport({ratio:1});
+   await expect.poll(()=>handoff.evaluate(button=>{
+    const box=button.getBoundingClientRect();
+    const tip=document.querySelector('.tooltip-bubble')?.getBoundingClientRect();
+    const separate=tip && (box.left>=tip.right || box.right<=tip.left ||
+      box.top>=tip.bottom || box.bottom<=tip.top);
+    return !!separate && [box.left+8,box.left+box.width/2,box.right-8].every(x=>
+      button.contains(document.elementFromPoint(x,box.top+box.height/2)));
+   })).toBe(true);
+   await handoff.click({trial:true,timeout:3000});
+  }
+  await expect(through).toHaveAttribute('aria-pressed','false');
+  // A pinned explanation survives hover while the stop remains clickable.
+  // Close it before checking the next control's hover shortcut.
+  await card.locator('.tooltip-help').click();
+  await expect(card.locator('.tooltip-detail')).toHaveCount(0);
+  await expect(through).toBeFocused();
   await handoff.hover();
   const shortcut = page.getByRole('tooltip',{name:'Esc × 2'});
   await expect(shortcut).toBeVisible();
@@ -301,8 +325,14 @@ for(const lang of ['zh','en','ja'] as const)test(`desktop framing, folding, hit 
   const origin=await stable.boundingBox();
   await page.mouse.move(1,1);
   await page.screenshot({path:info.outputPath('pet-handoff.png')});
+  // An emergency handoff must work directly from an expanded explanation.
+  await clickThroughToggle.hover();
+  await page.locator('.tooltip-bubble .tooltip-help').click();
+  await expect(page.locator('.tooltip-detail')).toHaveText(copy.desktop.clickThroughHint);
   await stop.click();
   await expect(stop).toHaveCount(0);
+  await expect(page.locator('.tooltip-detail')).toHaveCount(0);
+  await expect(clickThroughToggle).toHaveAttribute('aria-pressed','true');
   await expect.poll(()=>presence.at(-1)).toMatchObject({mode:'pet',observation:false});
   expect(presence.at(-1)?.liveWindow).toBeUndefined();
   await expect(page.getByRole('button',{name:copy.windowSession.off,exact:true})).toBeDisabled();
