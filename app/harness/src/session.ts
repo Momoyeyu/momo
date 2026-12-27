@@ -10,6 +10,7 @@ import { factoryFor, offerSessionReads, modelProjection } from "./extensions/reg
 import { fromWire, toWire } from "./wire.ts";
 import { qqPageContext } from "./extensions/qq.ts";
 import { LocalOutput } from "./extensions/local-output.ts";
+import { RealtimeTurn } from "./realtime.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
 import { ToolCallIds } from "./tool-call-ids.ts";
 
@@ -88,6 +89,7 @@ export class AgentSession extends SessionHooks {
   // Domains may be re-registered mid-run (e.g. after a result is paged).
   // A session ends with this single model turn. Never carry state to another one.
   private readonly domainState = new Map<string, Map<string, unknown>>();
+  private readonly realtime = new RealtimeTurn();
   private _turnIndex = 0;
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
@@ -119,7 +121,7 @@ export class AgentSession extends SessionHooks {
         const { config, callbackModel, messages, tools } = this.prepared;
         return callbackModel
           ? callbackStream(modelFor(config), rpc, { messages, tools, round: this.round - 1 }, callIds)
-          : providerStream(config, messages, tools, options.signal, undefined, callIds);
+          : providerStream(config, messages, tools, options.signal, undefined, callIds, this.realtime);
       },
       prepareNextTurnWithContext: (_turn, signal) => signal?.throwIfAborted(),
       prepareRequest: async ({ context }) => {
@@ -457,6 +459,7 @@ export class AgentSession extends SessionHooks {
         await this._extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       } finally {
         this.signal.removeEventListener("abort", abort);
+        this.realtime.close();
         this.compact.close();
         this.manager.close();
       }
