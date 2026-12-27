@@ -49,7 +49,8 @@ def _explain_label_miss(messages, latest_id):
         # application name is a different failure with its own instructions.
         if not isinstance(receipt, dict) or receipt.get("active") is not True:
             return
-        selection = {"active", "plugin", "generation", "permissions", "target", "stopping", "stopUnconfirmed"}
+        selection = {"active", "plugin", "generation", "permissions", "target", "stopping", "stopUnconfirmed",
+                     "releaseAtEnd", "releaseNotice"}
         receipt = {k: v for k, v in receipt.items() if k not in selection}
     if (not isinstance(args, dict) or args.get("view") != "locate"
             or not isinstance(receipt, dict) or set(receipt) != {"view", "match", "pixelsFollow"}

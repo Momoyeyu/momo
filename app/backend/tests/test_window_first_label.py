@@ -77,6 +77,29 @@ def test_negative_label_search_has_no_fallback_or_input_version(searchable, monk
     assert len(searchable.calls) == 3
 
 
+@pytest.mark.parametrize('match', ['unique', 'missing', 'ambiguous', 'unavailable'])
+def test_one_turn_lookup_delivers_the_crop_or_guidance_before_closing(searchable, local, monkeypatch, match):
+    from test_window_turn_release import install_stop_ack
+
+    install_stop_ack(local, monkeypatch)
+    searchable.override['match'] = match
+    notes = []
+
+    def script(results):
+        if not results:
+            return [_window_call('find', 'computer_request', **first(releaseAtEnd=True))]
+        assert 'native.stop' not in searchable.calls
+        assert results['find']['releaseAtEnd'] is True
+
+    requests = _window_turn(monkeypatch, script, notes=notes)
+    assert len(requests) == 2
+    assert requests[1][0]['find']['match'] == match
+    assert requests[1][1] == ([(512,330)] if match == 'unique' else [])
+    assert len(notes[1]) == (0 if match == 'unique' else 1)
+    assert searchable.calls.count('native.stop') == 1
+    assert not searchable.native.target and not searchable.native.stop_unconfirmed
+
+
 @pytest.mark.parametrize('extra', [
     {'query':None}, {'query':'  '}, {'query':[]}, {'query':'a\nb'}, {'query':'a\u200bb'},
     {'query':'a'*65}, {'query':' ' + 'a'*64}, {'control':'Save'}, {'view':'overview'}, {'view':'status'}, {'x':0},
