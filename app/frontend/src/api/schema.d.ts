@@ -303,6 +303,25 @@ export interface components {
             /** Visitrevision */
             visitRevision?: number | null;
         };
+        /**
+         * ExpectedVoice
+         * @description Local precondition only. No credential, imported filename, or transcript.
+         */
+        ExpectedVoice: {
+            /** Choice */
+            choice: string;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "gpt-sovits" | "index-tts";
+            /** Portrait */
+            portrait?: ("momo-k1" | "momo-k2") | null;
+            /** Preset */
+            preset?: string | null;
+            /** Referenceversion */
+            referenceVersion?: string | null;
+        };
         /** FaceIn */
         FaceIn: {
             /**
@@ -740,6 +759,7 @@ export interface components {
         };
         /** SpeechIn */
         SpeechIn: {
+            expectedVoice?: components["schemas"]["ExpectedVoice"] | null;
             /** Input */
             input: string;
             intent?: components["schemas"]["SpeechIntent"] | null;

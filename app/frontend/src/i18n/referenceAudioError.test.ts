@@ -8,6 +8,7 @@ describe("reference clip messages", () => {
     [400, "文件为空", "refEmpty"],
     [400, "文件过大（上限 10MB）", "refLarge"],
     [413, "", "refLarge"],
+    [409, "speech.cancelled", "refChanged"],
     [415, "", "refFormat"],
     [400, "不支持的音频格式：.jpg", "refFormat"],
     [400, "参考音频时长 12.8 秒，需在 3~10 秒内", "refDuration"],

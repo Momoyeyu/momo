@@ -106,3 +106,28 @@ it("cleans up an unavailable output and allows an immediate retry",async()=>{
   await expect(auditionPreset("one",signal())).resolves.toMatchObject({ok:true});
   expect(fake.closed).toHaveBeenCalledTimes(2);
 });
+
+it.each([{voiceMuted:true},{voiceVolume:0}])("never uploads a private clip or retains a preview when inaudible %o", async silent=>{
+  const settings=getSettings();
+  const tts={...settings.tts,voiceChoice:"custom"};
+  update({settings:{...settings,general:{...settings.general,...silent},tts}});
+  await warmVoice();
+  await expect(auditionVoice(signal())).resolves.toEqual({ok:false,detail:"muted"});
+  expect(streamSpeech).not.toHaveBeenCalled();
+  expect(fake.pcm).not.toHaveBeenCalled();
+});
+
+it.each([{voiceMuted:true},{voiceVolume:0}])("cancels a pending silent prime after %o", async silent=>{
+  const settings=getSettings();
+  update({settings:{...settings,tts:{...settings.tts,voiceChoice:"custom"}}});
+  let active!: AbortSignal;
+  vi.mocked(streamSpeech).mockImplementationOnce(async (_, opts)=>{
+    active=opts.signal!;
+    await new Promise<void>(done=>active.addEventListener("abort",()=>done(),{once:true}));
+  });
+  const warm=warmVoice();
+  await vi.waitFor(()=>expect(active).toBeDefined());
+  update({settings:{...getSettings(),general:{...settings.general,...silent}}});
+  await warm;
+  expect(active.aborted).toBe(true);
+});

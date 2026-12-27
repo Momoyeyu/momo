@@ -4,8 +4,8 @@ import {observeFirstAudio, forgetVoiceTiming} from "../audio/voiceTiming";
 // One short synthesis per effective voice. Keep PCM only while a listener is
 // waiting: a silent warmup never enters playback, history or persistent state.
 import { voiceChoice } from "../lib/voices";
-import { getState, flushPendingState, subscribe } from "../lib/store";
-import { ttsConfigured, ttsEndpoint, voiceKey } from "../lib/asr";
+import { getState, subscribe } from "../lib/store";
+import { subscribeReferenceChanged, ttsConfigured, ttsEndpoint, voiceKey } from "../lib/asr";
 import { streamSpeech } from "./ttsClient";
 import { fetchVoiceSample } from "./voiceCatalog";
 
@@ -32,10 +32,15 @@ export function invalidateWarmup() {
   forgetVoiceTiming();
 }
 
+function inaudible() {
+  const {general} = getState().settings;
+  return general.voiceMuted || general.voiceVolume === 0;
+}
+
 function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const { tts } = getState().settings;
   // A lease can preload the engine. Never upload a bundled voice just to prime it.
-  if (!ttsConfigured(tts) || (!listener && voiceChoice(tts) !== "custom")) return Promise.resolve(undefined);
+  if (inaudible() || !ttsConfigured(tts) || (!listener && voiceChoice(tts) !== "custom")) return Promise.resolve(undefined);
   const key = voiceKey(tts);
   if (flight?.key === key && !flight.controller.signal.aborted) {
     if (listener) {
@@ -49,11 +54,12 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(synthesisTimeoutMs)]);
   const sample: Sample = { rate: 0, chunks: [], listener };
-  const unsubscribe = subscribe(() => {
-    if (voiceKey(getState().settings.tts) !== key) controller.abort();
-  });
+  const check = () => {
+    if (inaudible() || voiceKey(getState().settings.tts) !== key) controller.abort();
+  };
+  const unsubscribe = subscribe(check);
+  const unwatchRecording = subscribeReferenceChanged(check);
   const result = (async () => {
-    await flushPendingState(); // speech reads the committed configuration on the server
     signal.throwIfAborted();
     const started = performance.now();
     await streamSpeech(auditionText, {
@@ -75,6 +81,7 @@ function prepareVoice(listener?: Listener): Promise<Sample | undefined> {
     throw error;
   }).finally(() => {
     unsubscribe();
+    unwatchRecording();
     if (flight?.controller === controller) flight = undefined;
   });
   flight = { key, controller, sample, result };
@@ -87,6 +94,7 @@ export function warmVoice(): Promise<void> {
 
 export async function auditionVoice(signal: AbortSignal) {
   const { tts } = getState().settings;
+  if (inaudible()) return { ok: false, detail: "muted" };
   if (!ttsEndpoint(tts).url.trim()) return { ok: false, detail: "unconfigured" };
   if (!ttsConfigured(tts)) return {
     ok: false, detail: voiceChoice(tts) === "custom" ? "未上传参考音频" : "speech.reference_missing",
@@ -112,10 +120,11 @@ async function playSample(owner: AbortSignal, preset?: string) {
   const voice = new TtsPlayer();
   const syncVolume = () => {
     const {tts, general} = getState().settings;
-    if (initial !== voiceKey(tts)) controller.abort();
+    if (inaudible() || initial !== voiceKey(tts)) controller.abort();
     voice.setVolume(general.voiceMuted ? 0 : general.voiceVolume / 100);
   };
   const unsubscribe = subscribe(syncVolume);
+  const unwatchRecording = subscribeReferenceChanged(syncVolume);
   let ownedFlight: typeof flight;
   let reject!: (reason: unknown) => void;
   const stopped = new Promise<never>((_, fail) => { reject = fail; });
@@ -152,6 +161,7 @@ async function playSample(owner: AbortSignal, preset?: string) {
     return {ok: true, detail: ""};
   } finally {
     unsubscribe();
+    unwatchRecording();
     signal.removeEventListener("abort", onAbort);
     if (preview === controller) preview = undefined;
     if (ownedFlight?.sample.listener === play) {

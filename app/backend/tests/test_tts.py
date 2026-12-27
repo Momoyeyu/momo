@@ -32,7 +32,8 @@ def test_status_shape():
 def test_speech_streams_pcm_with_sample_rate(monkeypatch):
     fake = _FakeStream(sr=48000)
 
-    async def synthesize(text, lang=None):
+    async def synthesize(text, lang=None, *, expected_revision):
+        assert isinstance(expected_revision, int)
         return await fake.synthesize(text, lang)
 
     monkeypatch.setattr(tts, "synthesize", synthesize)
@@ -45,7 +46,8 @@ def test_speech_streams_pcm_with_sample_rate(monkeypatch):
 
 
 def test_speech_reports_unconfigured(monkeypatch):
-    async def boom(text, lang=None):
+    async def boom(text, lang=None, *, expected_revision):
+        assert isinstance(expected_revision, int)
         raise tts.TtsError("未上传参考音频")
 
     monkeypatch.setattr(tts, "synthesize", boom)

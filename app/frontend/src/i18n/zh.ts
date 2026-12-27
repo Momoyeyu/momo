@@ -669,6 +669,7 @@ export const zh = {
     refLarge: "文件过大，请选择不超过 10 MB 的音频。",
     refDuration: "请选择 3–10 秒的音频。",
     refFormat: "不支持此格式，请更换音频。",
+    refChanged: "设置已更改，请重新选择录音。",
     refFailed: "未能保存参考音频，请重试。",
     refOffline: "连接失败，请稍后重试。",
     ttsEngine: "合成引擎",

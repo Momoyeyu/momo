@@ -333,6 +333,9 @@ def test_private_and_group_use_their_own_records_with_identical_native_ids(group
     assert "private note" in str(seen[1]) and "blue gate" not in str(seen[1])
     assert len(sdk_calls(trace,"getMultiMsg")) == len(sdk_calls(trace,"sendMsg")) == 2
     assert "fixture-hidden" not in str(seen)
+    for entry in seen:
+        assert "内容暂无法读取" not in entry["body"]
+        assert "contentStatus" not in entry["parts"][-1]
 
 
 def test_three_pages_reach_the_model_in_order_without_skipping_a_row(monkeypatch, request, tmp_path):

@@ -69,12 +69,15 @@ import { MicStreamer } from "../audio/capture";
 import { TtsPlayer } from "../audio/player";
 import { createAsr } from "../services/asrClient";
 import { chat, interrupt, acknowledgeDisplay } from "../services/chatClient";
-import { acknowledgePresentation, meetingIdentity, meetingSnapshot, subscribeMeeting } from "../services/meetingClient";
+import { acknowledgePresentation, acquireReplay, meetingIdentity, meetingSnapshot, subscribeMeeting } from "../services/meetingClient";
+import { streamSpeech } from "../services/ttsClient";
 import { ChatEngine } from "./chatEngine";
 import { currentDesktopVisit, desktopCompanionOnly } from "../services/desktopPresence";
 import { takeBackDesktop } from "../services/desktopHandoff";
-import { getSettings, update } from "../lib/store";
-import type { ChatMessage } from "../lib/types";
+import { getSettings, getState, update } from "../lib/store";
+import { referenceReplaced } from "../lib/asr";
+import { installVoices, voices } from "../lib/voices";
+import type { ChatMessage, TtsConfig } from "../lib/types";
 
 const chatMock = vi.mocked(chat);
 const interruptMock = vi.mocked(interrupt);
@@ -1272,6 +1275,200 @@ it("retiring a voice cancels pending speech without replaying its text through t
     update({settings:saved});
     push.mockRestore();
   }
+});
+
+describe("voice changes during a reply", () => {
+  const speech = vi.mocked(streamSpeech);
+  const owner = {clientId:"client", leaseId:"lease"};
+  const line = (no: number, text: string) => ({
+    t:"sentence" as const, no, text, cues:[], at:"t", runId:"run", eventId:"line-" + no, generation:7,
+  });
+  const select = (patch: Partial<TtsConfig>) => {
+    const settings = getSettings();
+    update({settings: {...settings, tts: {...settings.tts, ...patch}}});
+  };
+  let saved: ReturnType<typeof getState>;
+  let catalog: ReturnType<typeof voices>;
+  let eng: ChatEngine;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    saved = getState();
+    catalog = voices();
+    installVoices({
+      voices: ["first", "second"].map(id => ({id, language:"zh", names:{zh:id, ja:id, en:id}})),
+      portraits: {"momo-k1":"first", "momo-k2":"second"},
+    });
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    const settings = saved.settings;
+    update({avatarId:"momo-k1", settings:{
+      ...settings, general:{...settings.general, voiceMuted:false, textSpeed:100, sentenceSpeed:100},
+      tts:{...settings.tts, voiceChoice:"custom", voice:"sample.wav", indexUrl:"https://index.invalid"},
+    }});
+    eng = makeEngine().eng;
+  });
+
+  afterEach(() => {
+    eng.dispose();
+    speech.mockReset().mockResolvedValue(undefined);
+    vi.mocked(acquireReplay).mockReset();
+    installVoices(catalog);
+    update(saved);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    {field:"preset", change:() => select({voiceChoice:"second"})},
+    {field:"engine", change:() => select({engine:"index-tts"})},
+    {field:"endpoint", change:() => select({url:"https://other.invalid"})},
+    {field:"credential", change:() => select({key:"different"})},
+    {field:"transcript", change:() => select({prompt:"Changed."})},
+    {field:"saved version", change:() => select({referenceVersion:"new"})},
+    {field:"recording in place", change:referenceReplaced},
+  ])(
+    "keeps delayed sentences text-only after changing the $field, even after undo and unmute",
+    async ({change}) => {
+      let resume!: () => void;
+      const delayed = new Promise<void>(resolve => { resume = resolve; });
+      chatMock.mockImplementationOnce(async function* (_text, signal) {
+        yield line(0, "First.");
+        await Promise.race([delayed, untilAborted(signal)]);
+        yield line(1, "Later.");
+        yield line(2, "Last.");
+        yield {t:"done"};
+      });
+      speech.mockImplementationOnce((_, callbacks) => untilAborted(callbacks.signal));
+      const push = vi.spyOn(TtsPlayer.prototype, "push");
+      eng.sendText("One");
+      await vi.advanceTimersByTimeAsync(40);
+      const first = speech.mock.calls[0][1];
+      const original = getSettings().tts;
+      change();
+      expect(first.signal?.aborted).toBe(true);
+      update({settings:{...getSettings(), tts:original}});
+      eng.setMuted(true);
+      eng.setMuted(false);
+      resume();
+      first.onSampleRate?.(24_000);
+      first.onChunk(Uint8Array.of(7,0));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(speech.mock.calls.map(([text]) => text)).toEqual(["First."]);
+      expect(push).not.toHaveBeenCalled();
+      expect(eng.history.map(m => m.text)).toEqual(["One", "First.", "Later.", "Last."]);
+      expect(acknowledgeDisplay).toHaveBeenLastCalledWith("run", 7, "First.Later.Last.", owner);
+      expect(eng.status).toBe("idle");
+      chatMock.mockImplementationOnce(async function* () {
+        yield {...line(0,"New."), runId:"new", eventId:"new-line"};
+        yield {t:"done"};
+      });
+      eng.sendText("Two");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(speech.mock.calls.map(([text]) => text)).toEqual(["First.", "New."]);
+    },
+  );
+
+  it.each([
+    {choice:"follow", second:"second"},
+    {choice:"follow", second:"first"},
+    {choice:"first", second:"second"},
+  ])("respects $choice when a portrait receipt recommends $second before the first sentence", async ({choice, second}) => {
+    installVoices({...voices(), portraits:{"momo-k1":"first", "momo-k2":second}});
+    select({voiceChoice:choice});
+    chatMock.mockImplementationOnce(async function* () {
+      yield {t:"settings_changed", patch:{avatarId:"momo-k2"}};
+      yield line(0, "First.");
+      referenceReplaced(); // An import that is not the selected source must leave a fixed preset alone.
+      yield {t:"settings_changed", patch:{avatarId:"momo-k1"}};
+      yield line(1, "Last.");
+      yield {t:"done"};
+    });
+    eng.sendText("Ask");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(eng.history.map(m => m.text)).toEqual(["Ask", "First.", "Last."]);
+    expect(speech.mock.calls.map(([text]) => text)).toEqual(choice === "follow" ? [] : ["First.", "Last."]);
+  });
+
+  it("drops buffered preset PCM and never submits hidden captions through a newly selected import", async () => {
+    select({voiceChoice:"first"});
+    chatMock.mockImplementationOnce(async function* () {
+      yield line(0, "First.");
+      await new Promise(resolve => setTimeout(resolve, 160));
+      yield line(1, "Hidden.");
+      yield {t:"done"};
+    });
+    speech.mockImplementationOnce(async (_, callbacks) => {
+      callbacks.onSampleRate?.(32_000);
+      callbacks.onChunk(Uint8Array.of(4,0));
+      await untilAborted(callbacks.signal);
+    });
+    const push = vi.spyOn(TtsPlayer.prototype, "push");
+    eng.sendText("Ask");
+    await vi.advanceTimersByTimeAsync(40);
+    eng.setSceneActive(false);
+    select({voiceChoice:"custom"});
+    expect(speech.mock.calls[0][1].signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(eng.display).toBe("First.");
+    eng.setSceneActive(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(eng.history.map(m => m.text)).toEqual(["Ask", "First.", "Hidden."]);
+    expect(speech).toHaveBeenCalledOnce();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("retires a pending replay grant and drops completed clips even if the original voice returns", async () => {
+    chatMock.mockImplementationOnce(async function* () {
+      yield line(0, "Recorded.");
+      yield {t:"done"};
+    });
+    speech.mockImplementation(async (_, callbacks) => {
+      callbacks.onSampleRate?.(24_000);
+      callbacks.onChunk(Uint8Array.of(1,0));
+    });
+    eng.sendText("Ask");
+    await vi.advanceTimersByTimeAsync(500);
+    const message = eng.history.at(-1)!;
+    const permit = {runId:"run", token:"allowed", generation:7, text:message.text};
+    const grant = vi.mocked(acquireReplay).mockResolvedValue(permit);
+    await eng.replayMessage(message);
+    expect(speech).toHaveBeenCalledOnce(); // The completed line was cached.
+    let allow!: (value: typeof permit) => void;
+    grant.mockReturnValueOnce(new Promise(resolve => { allow = resolve; }));
+    const pending = eng.replayMessage(message);
+    select({voiceChoice:"second"});
+    select({voiceChoice:"custom"});
+    allow({...permit, token:"late"});
+    await pending;
+    await eng.stopReplay();
+    expect(acknowledgePresentation).toHaveBeenLastCalledWith("run", "late", 7, "stopped", "", owner);
+    expect(speech).toHaveBeenCalledOnce();
+    await eng.replayMessage(message);
+    expect(speech).toHaveBeenCalledTimes(2);
+    expect(speech.mock.calls.at(-1)?.[1].intent?.scene).toBe("replay");
+  });
+
+  it("cannot cache old replay audio when the reference changes during the completion receipt", async () => {
+    const message: ChatMessage = {id:"row", role:"assistant", text:"Replay.", at:"t", runId:"run", eventId:"line"};
+    vi.mocked(acquireReplay).mockResolvedValue({runId:"run", token:"permit", generation:7, text:message.text});
+    let acknowledge!: () => void;
+    vi.mocked(acknowledgePresentation).mockReturnValueOnce(new Promise(resolve => { acknowledge = resolve; }));
+    speech.mockImplementation(async (_, callbacks) => {
+      callbacks.onSampleRate?.(24_000);
+      callbacks.onChunk(Uint8Array.of(3,0));
+    });
+    const pending = eng.replayMessage(message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(acknowledgePresentation).toHaveBeenCalledWith("run", "permit", 7, "completed", message.text, owner);
+    referenceReplaced();
+    acknowledge();
+    await pending;
+    expect(acknowledgePresentation).toHaveBeenCalledOnce();
+    await eng.replayMessage(message);
+    await eng.replayMessage(message);
+    expect(speech).toHaveBeenCalledTimes(2);
+    expect(acquireReplay).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe('QQ follow-ups', () => {

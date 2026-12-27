@@ -33,6 +33,11 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
  const drag=(phase:'start'|'move'|'end',point?:{x:number;y:number})=>{void window.momoDesktop?.dragPetWindow?.(phase,point).catch(()=>{dragging.current=false;});};
  useEffect(()=>{const stop=()=>{dragging.current=false;drag('end');};window.addEventListener('blur',stop);return()=>{window.removeEventListener('blur',stop);stop();};},[]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
+ useEffect(() => {
+  if (!error) return;
+  const timer = window.setTimeout(() => setError(false), 3000);
+  return () => window.clearTimeout(timer);
+ }, [error]);
  useEffect(()=>{
   if(state.mode==='pet')void window.momoDesktop?.setGameOverlay?.(playing).catch(()=>setError(true));
  },[state.mode,playing]);
@@ -57,7 +62,12 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    const columns = fit(1) >= 24 ? 1 : fit(2) >= 24 ? 2 : 4;
    rail.dataset.columns = String(columns);
    rail.style.setProperty('--pet-key-height', Math.max(24, Math.min(28, fit(columns))) + 'px');
-   rail.style.bottom = Math.min(bottom, Math.max(8, innerHeight - rail.offsetHeight - 8)) + 'px';
+   // With no native side column, leave the sheet's footprint available
+   // for the controls if the space next to the rail is too narrow or short.
+   const stack = innerWidth - rail.offsetWidth < 248 || room < 182;
+   const offset = Math.min(Math.max(bottom, stack ? 136 : 0), innerHeight - rail.offsetHeight - 8);
+   rail.toggleAttribute('data-stack', stack);
+   rail.style.setProperty('--pet-rail-bottom', Math.max(8, offset) + 'px');
   };
   // Resizing our own rail from a ResizeObserver callback creates a WebKit
   // notification loop. Observe its actual inputs instead.
@@ -82,7 +92,8 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    onPointerUp={()=>{dragging.current=false;drag('end');}}
    onPointerCancel={()=>{dragging.current=false;drag('end');}}
    onLostPointerCapture={()=>{dragging.current=false;drag('end');}}/>
-  {host&&createPortal(<div className="chat-toolbar desktop-pet-controls" role="toolbar" aria-label={t('desktop.controls')} data-pet-interactive>
+  {host&&createPortal(<div className="chat-toolbar desktop-pet-controls" role="toolbar" aria-label={t('desktop.controls')} data-pet-interactive
+    onClickCapture={() => setError(false)}>
    <div className="tb-side">
     <Button className="tb tb-framing tip" aria-label={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip-detail={t('desktop.drag')} onClick={onFrame}><Icon name={closeUp?'frameFull':'frameClose'}/></Button>
     <ProactiveResponseToggle/>

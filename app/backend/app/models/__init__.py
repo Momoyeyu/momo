@@ -44,6 +44,7 @@ class TtsConfig(TypedDict):
     indexKey: NotRequired[str]
     voiceChoice: NotRequired[str]  # follow, custom, or a shipped preset ID
     voice: str
+    referenceVersion: NotRequired[str]
     prompt: str
 
 

@@ -1248,6 +1248,8 @@ test('merged record ingress recognizes Ark bytes, XML and QQNT cards, deduplicat
     assert.equal(part.type,'forward');
     assert.match(part.elementId,/^[A-Za-z0-9_-]{1,160}$/);
     assert.notEqual(part.elementId,'0');
+    assert.equal(part.contentStatus,undefined);
+    assert.doesNotMatch(event.raw_message,/内容暂无法读取/);
     return part.elementId;
   });
   assert.equal(new Set(handles).size,cards.length);

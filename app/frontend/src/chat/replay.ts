@@ -36,7 +36,7 @@ export class HistoryReplay {
         !message.runId || !message.eventId) return;
     const owner = meetingIdentity();
     const settings = getSettings();
-    if (!owner || !ttsConfigured(settings.tts)) return;
+    if (!owner || settings.general.voiceMuted || settings.general.voiceVolume === 0 || !ttsConfigured(settings.tts)) return;
     const replay: Replay = {
       owner,
       permit: acquireReplay(message.runId, message.eventId),

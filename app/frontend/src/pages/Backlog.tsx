@@ -66,7 +66,7 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
   const [failed, setFailed] = useState(false);
   const [retry,setRetry] = useState(0);
   const pageRequest = useRef<AbortController | null>(null);
-  const preserveScroll = useRef<{height:number;top:number} | null>(null);
+  const preserveScroll = useRef<{height:number; top:number; row:Element | null; y:number} | null>(null);
   const initialized = useRef(false);
   const previousHeight = useRef(0);
   const messages = mergeHistory(saved, engine.history.slice(-100));
@@ -103,6 +103,19 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
       const anchor = preserveScroll.current;
       element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
       preserveScroll.current = null;
+      // Offscreen rows have estimated heights. In WebKit those estimates
+      // settle after scrolling, so correct against the actual retained row.
+      const {row, y} = anchor;
+      if (row && element.contains(row)) {
+        const pin = () => {
+          const delta = row.getBoundingClientRect().top - y;
+          if (Math.abs(delta) >= 1) element.scrollTop += delta;
+          previousHeight.current = element.scrollHeight;
+        };
+        pin();
+        const frame = requestAnimationFrame(pin);
+        return () => cancelAnimationFrame(frame);
+      }
     } else if (!initialized.current) {
       element.scrollTop = element.scrollHeight;
       initialized.current = true;
@@ -126,7 +139,10 @@ export default function Backlog({embedded = false}: {embedded?: boolean} = {}) {
       const page = await historyPage(before, request.signal);
       if (request.signal.aborted) return;
       const element = listRef.current;
-      if (element) preserveScroll.current = {height:element.scrollHeight,top:element.scrollTop};
+      if (element) {
+        const row = element.querySelector(".bl-item");
+        preserveScroll.current = {height:element.scrollHeight, top:element.scrollTop, row, y:row?.getBoundingClientRect().top ?? 0};
+      }
       setSaved(previous => mergeHistory(previous,page.messages.map(storedMessage)));
       setBefore(page.nextBefore);setHasMore(page.hasMore);
     } catch {if (!request.signal.aborted) setFailed(true);}

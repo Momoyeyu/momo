@@ -4,9 +4,9 @@
   right: calc(100% + 10px);
   bottom: 40px;
   box-sizing: border-box;
-  width: min(236px, calc(100vw - 78px));
+  width: min(236px, 100vw - 100% - 30px);
   /* Leave the bottom of the rail free for the player's take-over button. */
-  max-height: min(calc(100dvh - 32px), calc(100% - 52px));
+  max-height: calc(100dvh - var(--pet-rail-bottom, 160px) - 48px);
   overflow: auto;
   padding: 12px 14px 14px;
   color: var(--text);
@@ -24,8 +24,24 @@
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-.desktop-pet-controls:has(.pet-interrupt:not(.pet-handoff-inline)) .pet-window-options {
+.desktop-pet-controls:not([data-stack]):has(.pet-interrupt:not(.pet-handoff-inline)) .pet-window-options {
   bottom: 2px;
+}
+/* Short inline visits borrow the drawer's slot. The draft stays mounted and
+   the rail, eye and emergency stop keep their positions as the menu opens. */
+.desktop-pet-controls[data-stack] .pet-window-options {
+  inset: calc(100% + 8px) 0 auto auto;
+  width: min(236px, 100vw - 20px);
+  max-height: calc(var(--pet-rail-bottom) - 16px);
+  padding: 7px 9px 9px;
+  font-size: 12px;
+}
+.desktop-pet-controls[data-stack] .pet-window-options header {top: 8px; right: 6px;}
+.desktop-pet-controls[data-stack] .pet-window-speed-label {margin: 3px 0 4px;}
+.desktop-pet:has(.desktop-pet-controls[data-stack] .pet-window-options) .dialog-drawer {
+  visibility: hidden;
+  pointer-events: none;
+  transition: none;
 }
 .pet-window-options.is-beside {
   position: fixed;

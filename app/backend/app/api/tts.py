@@ -4,15 +4,36 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
+from fastapi.routing import APIRoute
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..services import tts, tts_sessions, voice_catalog
+from ..contracts.portraits import PortraitId
+from ..services import state, tts, tts_sessions, voice_catalog
 from ..services.prompt import conversation_lang
 from ..services.tts_text import SpeechTooLong
+from .state import parse_revision
 
-router = APIRouter()
+
+class VoiceRoute(APIRoute):
+    """Pin older clients before multipart/JSON parsing can suspend the request."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        if "POST" not in self.methods:
+            return handle
+
+        async def bound(request: Request):
+            if "if-match" not in request.headers:
+                headers = [*request.scope["headers"], (b"if-match", str(state.revision()).encode("ascii"))]
+                request = Request({**request.scope, "headers": headers}, request.receive)
+            return await handle(request)
+
+        return bound
+
+
+router = APIRouter(route_class=VoiceRoute)
 
 
 class SpeechIntent(BaseModel):
@@ -26,8 +47,20 @@ class SpeechIntent(BaseModel):
 Reading = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z一-鿿ぁ-ゟァ-ヿ々ー ]+$")]
 
 
+class ExpectedVoice(BaseModel):
+    """Local precondition only. No credential, imported filename, or transcript."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    engine: Literal["gpt-sovits", "index-tts"]
+    choice: str = Field(min_length=1, max_length=48)
+    portrait: PortraitId | None = None
+    preset: str | None = Field(default=None, max_length=48)
+    referenceVersion: str | None = Field(default=None, max_length=64)
+
+
 class SpeechIn(BaseModel):
     input: str
+    expectedVoice: ExpectedVoice | None = None
     lang: str | None = None
     intent: SpeechIntent | None = None
     pronunciations: dict[Reading, Reading] | None = Field(default=None, max_length=1)
@@ -36,19 +69,26 @@ class SpeechIn(BaseModel):
 class _SpeechResponse(StreamingResponse):
     """Observe disconnects while the provider is still generating its first byte."""
 
-    def __init__(self, body: SpeechIn):
+    def __init__(self, body: SpeechIn, expected_revision: int | None = None):
         self.speech = body
+        self.expected_revision = expected_revision
         super().__init__((), media_type="audio/pcm", headers={"Cache-Control": "no-store"})
 
     async def stream_response(self, send):
         body = self.speech
         options = {}
+        if self.expected_revision is not None:
+            options["expected_revision"] = self.expected_revision
+        if body.expectedVoice is not None:
+            options["expected_voice"] = body.expectedVoice.model_dump(exclude_none=True)
         if body.intent:
             options["intent"] = body.intent.model_dump(exclude_none=True)
         if body.pronunciations:
             options["pronunciations"] = body.pronunciations
         try:
             stream = await tts.synthesize(body.input, body.lang or conversation_lang(), **options)
+        except state.RevisionConflict as error:
+            raise HTTPException(409, "speech.cancelled") from error
         except SpeechTooLong as error:
             raise HTTPException(status_code=422, detail="speech.line_too_long") from error
         except tts.TtsError as error:
@@ -111,18 +151,25 @@ def voice_sample(id: str) -> Response:
 
 
 @router.post("/api/tts/speech")
-async def speech(body: SpeechIn) -> StreamingResponse:
+async def speech(body: SpeechIn, if_match: Annotated[str | None, Header()] = None) -> StreamingResponse:
     if not body.input.strip():
         raise HTTPException(status_code=400, detail="input 为空")
-    return _SpeechResponse(body)
+    return _SpeechResponse(body, parse_revision(if_match))
 
 
 @router.post("/api/tts/ref")
-async def upload_ref(file: UploadFile = File(...)) -> dict:
-    """上传参考音频。重复上传覆盖旧文件（state 里只记文件名）。"""
+async def upload_ref(file: UploadFile = File(...), if_match: Annotated[str | None, Header()] = None) -> dict:
+    """Bind the import to the profile that requested it, even for an older client."""
+    expected = parse_revision(if_match)
+    if expected is None:
+        expected = state.revision()
+    elif expected != state.revision():
+        raise HTTPException(409, "speech.cancelled")
     data = await file.read(tts.MAX_REF_BYTES + 1)
     try:
-        info = tts.save_ref(file.filename or "", data)
+        info = tts.save_ref(file.filename or "", data, expected_revision=expected)
+    except state.RevisionConflict as e:
+        raise HTTPException(409, "speech.cancelled") from e
     except tts.TtsError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     tts_sessions.sessions.wake()

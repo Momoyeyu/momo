@@ -160,7 +160,7 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 .desktop-pet .input-row .send-btn,.desktop-pet .input-row .mic-btn,.desktop-pet .input-row .held-draft{width:28px;height:28px;min-height:28px}
 .desktop-pet .modal-overlay{width:100vw;height:100vh}
 /* Same rail, icon geometry and progressive tooltips as chat. */
-.desktop-pet .chat-toolbar.desktop-pet-controls{display:block;position:fixed;top:auto;bottom:160px;transform:none;right:10px;z-index:30;animation:none}
+.desktop-pet .chat-toolbar.desktop-pet-controls{display:block;position:fixed;top:auto;bottom:var(--pet-rail-bottom,160px);transform:none;right:10px;z-index:30;animation:none}
 .desktop-pet-controls .tb{app-region:no-drag;-webkit-app-region:no-drag}
 .desktop-pet-controls .is-active{color:var(--accent);background:rgba(231,190,119,.1)}
 .desktop-pet-drag{pointer-events:auto;position:fixed;z-index:1;top:32px;bottom:30px;left:calc((100% - 56px)/2 - 70px);width:140px;cursor:grab;touch-action:none;user-select:none}
@@ -186,10 +186,25 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
   white-space:nowrap;
 }
 .desktop-pet-controls .pet-interrupt svg {fill:currentColor}
-.desktop-pet-controls .pet-handoff-inline {top:auto;bottom:0;right:calc(100% + 6px)}
+.desktop-pet-controls .pet-handoff-inline,
+.desktop-pet-controls[data-stack] .pet-interrupt {top:auto;bottom:0;right:calc(100% + 6px)}
 .desktop-pet-controls .pet-interrupt:hover,
 .desktop-pet-controls .pet-interrupt:focus-visible {border-color:var(--accent);color:var(--accent-strong)}
-.desktop-pet-controls [role=alert]{position:absolute;right:54px;top:0;width:180px;background:var(--panel-solid);padding:10px;border-radius:8px;font-size:12px}
+/* A failed switch uses the same free column as the inline visit menu. */
+.desktop-pet-controls > [role=alert] {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 0;
+  width: min(220px, 100vw - 100% - 26px);
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--panel-solid);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.desktop-pet .chat-error {left: 8px; top: 8px; font-size: 12px; padding: 6px 8px;}
+
 .desktop-pet .dialog-drawer{transition:transform .28s ease,opacity .2s ease;z-index:20}
 .desktop-pet .pet-dialog-collapsed .dialog-drawer{transform:translateY(calc(var(--drawer-travel,180px) + 40px));opacity:0;visibility:hidden;pointer-events:none;transition:transform .28s ease,opacity .2s ease,visibility 0s .28s}
 .desktop-pet .pet-dialog-collapsed .dialog-reopen{display:none}
@@ -224,12 +239,6 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 .desktop-pet .desktop-pet-controls .tb:focus-visible {outline-offset: -2px;}
 /* In the shortest view the stop action still needs its own hit region.
    Retain its accessible name when only the stop glyph fits beside the rail. */
-/* An expanded drawer owns the area below the rail. */
-.desktop-pet:has(.chat-page:not(.pet-dialog-collapsed)) .desktop-pet-controls .pet-interrupt {
-  top: auto;
-  right: calc(100% + 8px);
-  bottom: 0;
-}
 .desktop-pet .desktop-pet-controls[data-columns="4"] .pet-interrupt {
   top: auto;
   right: calc(100% + 8px);
@@ -248,8 +257,23 @@ html.desktop-pet,html.desktop-pet body,html.desktop-pet #root{background:transpa
 
 .desktop-pet .desktop-pet-controls .tb svg{width:18px;height:18px}
 .desktop-pet .desktop-pet-controls .tb-framing{margin-bottom:7px}
-.desktop-pet .desktop-pet-controls .has-warning::before{content:'';position:absolute;width:5px;height:5px;right:3px;top:3px;border-radius:50%;background:var(--accent)}
-.desktop-pet .app-stage{position:fixed;right:0;left:auto;width:var(--pet-scene-width,100vw)}
+/* ::before belongs to the animated hover tab and is invisible at rest. */
+.desktop-pet .desktop-pet-controls .has-warning::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  right: 1px;
+  top: 1px;
+  border-radius: 50%;
+  background: var(--ink-yellow);
+  box-shadow: 0 0 0 1px var(--ink-base);
+  pointer-events: none;
+}
+/* Only a genuine side panel has a fixed scene width. A fallback panel
+   uses the live viewport even when the host zoom changes while open. */
+.desktop-pet .app-stage {position:fixed; right:0; left:auto; width:min(100vw, var(--pet-scene-width,100vw))}
+.desktop-pet:not(.pet-panel-open) .app-stage {width:100vw}
 .desktop-pet-drag{left:calc(var(--pet-panel-width,0px) + (var(--pet-scene-width,100vw) - 56px)/2 - 70px)}
 .desktop-pet-drag.is-close{left:calc(var(--pet-panel-width,0px) + 14px);width:calc(var(--pet-scene-width,100vw) - 84px)}
 .pet-utility{position:fixed;z-index:40;left:10px;bottom:20px;width:min(270px,calc(100vw - 70px));max-height:calc(100vh - 40px);display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;padding:12px;background:var(--panel-solid);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px #0004;font-size:12px;outline:none}

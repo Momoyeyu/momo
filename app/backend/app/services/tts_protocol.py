@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import os
+import stat
+from collections.abc import Callable
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,23 +49,52 @@ class Reference:
     path: Path = field(repr=False)
     transcript: str = field(repr=False)
     language: str = "auto"
-    digest: str | None = None
+    digest: str | None = field(default=None, repr=False)
+    current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    _stamp: tuple = field(init=False, repr=False)
+
+    def __post_init__(self):
+        # Pin the file before the first await, including for legacy saves without a digest.
+        object.__setattr__(self, "_stamp", self._file_identity())
+
+    def _file_identity(self, fd: int | None = None) -> tuple:
+        try:
+            info = self.path.lstat() if fd is None else os.fstat(fd)
+        except OSError as error:
+            raise TtsError("speech.reference_missing") from error
+        if not stat.S_ISREG(info.st_mode):
+            raise TtsError("speech.reference_missing")
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    def validate(self) -> None:
+        if self._file_identity() != self._stamp:
+            raise TtsError("speech.reference_missing")
+        if self.current and not self.current():
+            raise TtsError("speech.cancelled")
 
     def identity(self) -> tuple:
-        stat = self.path.stat()
-        return (self.path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
-                self.transcript, self.language, self.digest)
+        self.validate()
+        return self.path, self._stamp, self.transcript, self.language, self.digest
 
     async def encoded(self) -> str:
         def read():
-            if self.path.is_symlink() or not self.path.is_file():
-                raise TtsError("speech.reference_missing")
-            data = self.path.read_bytes()
-            if self.digest and hashlib.sha256(data).hexdigest() != self.digest:
+            with self.path.open("rb") as stream:
+                if self._file_identity(stream.fileno()) != self._stamp:
+                    raise TtsError("speech.reference_missing")
+                data = stream.read()
+                if self._file_identity(stream.fileno()) != self._stamp:
+                    raise TtsError("speech.reference_missing")
+            if self.digest is not None and hashlib.sha256(data).hexdigest() != self.digest:
                 raise TtsError("speech.reference_missing")
             return base64.b64encode(data).decode("ascii")
 
-        return await asyncio.to_thread(read)
+        self.validate()
+        try:
+            result = await asyncio.to_thread(read)
+        except OSError as error:
+            raise TtsError("speech.reference_missing") from error
+        self.validate()
+        return result
 
     def prompt_language(self, speech_language: str) -> str:
         """Older GPT endpoints have no auto mode for a cross-language prompt."""

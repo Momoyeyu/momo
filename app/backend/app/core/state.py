@@ -168,6 +168,9 @@ class RevisionConflict(ValueError):
 
 
 _committed = None
+# A restored standalone profile may have byte-identical YAML and a different
+# recording. The desktop store already advances its revision on restore.
+_restore_generation = 0
 
 
 def _accept(snapshot):
@@ -205,15 +208,19 @@ def revision() -> int:
         try:
             contents = STATE_PATH.read_bytes()
         except FileNotFoundError:
-            return 0
-        return int.from_bytes(hashlib.blake2b(contents, digest_size=6).digest(), "big")
+            if not _restore_generation:
+                return 0
+            contents = b""
+        digest = hashlib.blake2b(contents, digest_size=6, salt=_restore_generation.to_bytes(8, "big"))
+        return int.from_bytes(digest.digest(), "big")
 
 
 def close_settings() -> None:
     """Release SQLite before the archive service swaps or restores profile directories."""
-    global _committed
+    global _committed, _restore_generation
     with configuration_lock:
         _committed = None
+        _restore_generation += 1
         if runtime_link.managed():
             runtime_link.call("settings.close", {})
 

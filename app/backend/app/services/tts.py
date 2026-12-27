@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import tempfile
+from collections.abc import Callable
 from contextlib import aclosing
 from pathlib import Path
 
@@ -27,9 +29,28 @@ REF_EXTS = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
 def _cfg() -> dict:
     """Resolve follow mode only for this request. Never persist the derived ID."""
     cfg, portrait = state.voice_settings()
+    return _resolve(cfg, portrait)
+
+
+def _resolve(cfg: dict, portrait: str) -> dict:
     if voice_catalog.choice(cfg) == "follow":
-        cfg["voiceChoice"] = voice_catalog.catalog().portraits.get(portrait, "follow")
+        return {**cfg, "voiceChoice": voice_catalog.catalog().portraits.get(portrait, "follow")}
     return cfg
+
+
+def _selection() -> tuple[dict, dict]:
+    cfg, portrait = state.voice_settings()
+    mode = voice_catalog.choice(cfg)
+    expected = {"engine": engine(cfg), "choice": mode}
+    if mode == "follow":
+        expected["portrait"] = portrait
+    resolved = _resolve(cfg, portrait)
+    if mode == "custom":
+        if cfg.get("referenceVersion"):
+            expected["referenceVersion"] = cfg["referenceVersion"]
+    else:
+        expected["preset"] = voice_catalog.choice(resolved)
+    return resolved, expected
 
 
 def ref_path(cfg: dict) -> Path | None:
@@ -41,20 +62,20 @@ def ref_path(cfg: dict) -> Path | None:
     return p if p.is_file() and not p.is_symlink() else None
 
 
-def reference(cfg: dict) -> Reference | None:
+def reference(cfg: dict, current: Callable[[], bool] | None = None) -> Reference | None:
     choice = voice_catalog.choice(cfg)
     include_text = engine(cfg) == "gpt-sovits"
     if choice == "custom":
         path = ref_path(cfg)
         prompt = (cfg.get("prompt") or "") if include_text else ""
-        return Reference(path, prompt) if path else None
+        return Reference(path, prompt, digest=cfg.get("referenceVersion"), current=current) if path else None
     preset = voice_catalog.catalog().voices.get(choice)
     if preset:
-        return Reference(preset.path, preset.transcript if include_text else "", preset.language, preset.digest)
+        return Reference(preset.path, preset.transcript if include_text else "", preset.language, preset.digest, current)
     return None
 
 
-def save_ref(filename: str, data: bytes) -> dict:
+def save_ref(filename: str, data: bytes, *, expected_revision: int | None = None) -> dict:
     """保存参考音频（覆盖旧文件）并写入 state；返回元信息。"""
     ext = Path(filename or "").suffix.lower()
     if ext not in REF_EXTS:
@@ -67,12 +88,15 @@ def save_ref(filename: str, data: bytes) -> dict:
     # The selected provider validates duration and decoding, including formats
     # unavailable in the desktop package. Keep only the local file constraints.
     name = Path(filename.replace("\\", "/")).name.strip() or f"{REF_STEM}{ext}"
+    version = hashlib.sha256(data).hexdigest()
     with db._lock, state.configuration_lock:
-        _replace_reference(name, data)
-    return {"name": name, "size": len(data)}
+        if expected_revision is not None and state.revision() != expected_revision:
+            raise state.RevisionConflict("Settings changed")
+        _replace_reference(name, data, version)
+    return {"name": name, "size": len(data), "referenceVersion": version}
 
 
-def _replace_reference(name: str, data: bytes) -> None:
+def _replace_reference(name: str, data: bytes, version: str) -> None:
     """Keep the old reference available until the corresponding settings patch commits."""
     REF_DIR.mkdir(parents=True, exist_ok=True)
     target = REF_DIR / name
@@ -84,7 +108,11 @@ def _replace_reference(name: str, data: bytes) -> None:
             os.replace(target, prior)
         try:
             os.replace(staged, target)
-            state.patch_state({"tts": {**state.section("tts"), "voice": name, "voiceChoice": "custom"}})
+            cfg = state.section("tts")
+            cfg.update(voice=name, referenceVersion=version)
+            # Import writes the player's slot. Only the picker selects a voice.
+            # Older saves infer custom whenever a recording is present.
+            state.patch_state({"tts": cfg})
         except BaseException:
             if prior.exists() or prior.is_symlink():
                 os.replace(prior, target)
@@ -145,22 +173,46 @@ async def _stream(
 
 async def synthesize(
     text: str, lang: str | None = None, *, intent: dict | None = None,
-    pronunciations: dict | None = None,
+    pronunciations: dict | None = None, expected_revision: int | None = None,
+    expected_voice: dict | None = None,
 ):
     """Return the source rate and PCM stream, or None for a silent caption."""
     language = lang or conversation_lang()
     spoken = spoken_text(text, language)
     if not spoken:
         return None
-    cfg = _cfg()
-    target = provider(cfg)
-    if not target.base:
-        raise TtsError("TTS 未配置")
-    ref = reference(cfg)
+    with state.configuration_lock:
+        if expected_revision is not None and state.revision() != expected_revision:
+            raise state.RevisionConflict("Settings changed")
+        if expected_voice is not None:
+            cfg, selection = _selection()
+            if selection != expected_voice:
+                raise state.RevisionConflict("Voice changed")
+        else:
+            cfg = _cfg()
+        target = provider(cfg)
+        if not target.base:
+            raise TtsError("TTS 未配置")
+        # Re-check the effective source after provider discovery, warmup and any
+        # reference-missing retry. Never carry a new clip to an old endpoint.
+        def still_selected() -> bool:
+            if expected_voice is None:
+                return _cfg() == cfg
+            now, choice = _selection()
+            return choice == expected_voice and now == cfg
+
+        cfg = dict(cfg)
+        ref = reference(cfg, still_selected)
     if ref is None:
         raise TtsError("未上传参考音频" if voice_catalog.choice(cfg) == "custom" else "speech.reference_missing")
     source = _stream(target, ref, text, spoken, language, intent, pronunciations)
-    rate = await anext(source)
+    try:
+        rate = await anext(source)
+        # Discovery and synthesis can both outlive a reference change.
+        ref.validate()
+    except BaseException:
+        await source.aclose()
+        raise
     return rate, source
 
 

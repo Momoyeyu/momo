@@ -184,8 +184,12 @@ def test_prompt_only_legacy_save_and_explicit_import(library):
     configure(voiceChoice="follow")
     assert tts.reference(tts._cfg()).path == root / "alpha.wav"
     tts.save_ref("mine.wav", b"replacement")
-    assert state.section("tts")["voiceChoice"] == "custom"
-    assert tts.reference(tts._cfg()) == tts.Reference(tts.REF_DIR / "mine.wav", CUSTOM)
+    assert state.section("tts")["voiceChoice"] == "follow"
+    assert tts.reference(tts._cfg()).path == root / "alpha.wav"
+    configure(voiceChoice="custom")
+    assert tts.reference(tts._cfg()) == tts.Reference(
+        tts.REF_DIR / "mine.wav", CUSTOM, digest=hashlib.sha256(b"replacement").hexdigest(),
+    )
 
 
 @pytest.mark.parametrize("legacy", [False, True])
