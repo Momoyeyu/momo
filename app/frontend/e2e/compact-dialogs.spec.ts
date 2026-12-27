@@ -57,8 +57,20 @@ for (const lang of ["zh", "en", "ja"] as const) {
     const add = page.locator(".add-modal");
     const field = add.getByRole("textbox");
     await expect(field).toBeFocused();
+    const save = add.getByRole("button", { name: copy.common.save, exact: true });
+    await expect(save).toBeDisabled();
+    const background = () => save.evaluate(async (button) => {
+      const style = getComputedStyle(button);
+      await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
+      return style.backgroundColor;
+    });
+    const idle = await background();
+    await save.hover();
+    expect(await background()).toBe(idle);
     await field.fill("First line\nSecond line");
-    await add.getByRole("button", { name: copy.common.save, exact: true }).click();
+    await expect(save).toBeEnabled();
+    expect(await background()).not.toBe(idle);
+    await save.click();
     await expect(add.getByRole("alert")).toBeVisible();
     await expect(field).toHaveValue("First line\nSecond line");
     expect(await field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);

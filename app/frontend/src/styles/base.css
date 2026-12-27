@@ -323,7 +323,8 @@ button {
     transform 0.15s ease;
 }
 
-button:hover {
+/* Disabled controls must stay still. Keep the base selector's specificity. */
+button:hover:where(:enabled) {
   background: var(--accent-hover);
   box-shadow: none;
 }
@@ -334,7 +335,7 @@ a:focus-visible {
   outline-offset: 3px;
 }
 
-button:active {
+button:active:where(:enabled) {
   transform: translateY(1px);
 }
 
@@ -359,7 +360,7 @@ button.ghost {
   font-weight: 500;
 }
 
-button.ghost:hover {
+button.ghost:hover:where(:enabled) {
   background: var(--accent-soft);
   border-color: var(--line-strong);
   color: var(--text);

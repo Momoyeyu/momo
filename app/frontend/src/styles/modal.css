@@ -128,7 +128,7 @@
   border: 1px solid var(--danger-line);
 }
 
-.btn-danger:hover {
+.btn-danger:hover:where(:enabled) {
   background: var(--danger-bg);
   filter: brightness(1.12);
 }
