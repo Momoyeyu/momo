@@ -1,4 +1,5 @@
 import {AUDIO_GRACE_MS, firstAudioBudget, observeFirstAudio} from "../audio/voiceTiming";
+import {trailingQuietSamples} from "../audio/pcm";
 import {resolveChatLang} from "../i18n";
 import {ttsConfigured} from "../lib/asr";
 import {getSettings} from "../lib/store";
@@ -15,6 +16,7 @@ interface Utterance {
   capture?: ReturnType<SpokenLines["capture"]>;
   rate?: number;
   appliedRate?: number;
+  quietTailSamples?: number;
   text: string;
   language: string;
   intent: SpeechIntent;
@@ -117,6 +119,7 @@ export class SpeechQueue {
       });
     } catch (reason) {
       item.capture = undefined;
+      item.quietTailSamples = undefined;
       item.chunks.length = 0;
       if (!signal.aborted && !this.reported) {
         this.reported = true;
@@ -165,13 +168,27 @@ export class SpeechQueue {
       this.output.sampleRate(item.rate);
       item.appliedRate = item.rate;
     }
-    for (const pcm of item.chunks) this.output.push(pcm);
+    for (const pcm of item.chunks) {
+      // Only measure packets handed to the device. A quiet packet can extend
+      // a spoken line's tail but an entirely silent response earns no credit.
+      const quiet = trailingQuietSamples(pcm);
+      if (quiet * 2 < pcm.byteLength) item.quietTailSamples = quiet;
+      else if (item.quietTailSamples !== undefined) item.quietTailSamples += quiet;
+      this.output.push(pcm);
+    }
     item.chunks.length = 0; // The device owns the samples now.
   }
 
   pause(paused: boolean) {
     this.paused = paused;
     if (!paused) this.flush();
+  }
+
+  /** Silence that has already played at the end of this line. */
+  get trailingQuietMs(): number {
+    const item = this.items.get(this.current);
+    if (!item?.rate || !item.done || item.chunks.length || this.output.playing) return 0;
+    return Math.floor((item.quietTailSamples ?? 0) * 1000 / item.rate);
   }
 
   get firstAudioGrace(): number {

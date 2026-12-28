@@ -861,7 +861,10 @@ export class ChatEngine {
       if (remaining > 0) return clock.schedule(remaining);
     }
 
-    const pause = item.length ? sentencePauseMs(sentenceSpeed) : 0;
+    // Count a played silent tail toward the selected pause, but only for
+    // time the full subtitle was already visible. Never cut audio or read time.
+    const playedPause = audio === "drained" ? Math.min(elapsed, speech.trailingQuietMs) : 0;
+    const pause = item.length ? Math.max(0, sentencePauseMs(sentenceSpeed) - playedPause) : 0;
     advanceSubtitle(disp, now + pause);
     if (disp.idx < turn.sentences.length) clock.schedule(pause);
     this.maybeFinish(turn);

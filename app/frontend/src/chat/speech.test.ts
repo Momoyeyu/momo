@@ -493,3 +493,74 @@ it("retires a silent caption without a grace wait or a clip and plays the next s
   expect(recordings.find(next, "小夏，明天 8点零5分 见。", "zh")).toBeUndefined();
   expect(error).not.toHaveBeenCalled();
 });
+
+it.each([16000, 22050, 24000, 32000, 44100, 48000])("counts the final quiet run only after %i Hz playback drains", async rate => {
+  const queue = new SpeechQueue(output, changed, error);
+  const finish = holdNextStream();
+  queue.enqueue(0, "言いかけて。");
+  const {onSampleRate, onChunk} = speech.mock.calls[0][1];
+  onSampleRate?.(rate);
+  const head = new Uint8Array(rate * 2);
+  head[0] = 96;
+  const last = new Uint8Array(2 + rate / 5);
+  last[0] = 25;
+  const quiet = new Uint8Array(rate * 2 / 5);
+  onChunk(head);
+  onChunk(last);
+  onChunk(quiet);
+  expect(queue.trailingQuietMs).toBe(0);
+  output.playing = true;
+  finish();
+  await Promise.resolve();
+  expect(queue.trailingQuietMs).toBe(0);
+  output.playing = false;
+  expect(queue.state(1000)).toBe("drained");
+  expect(queue.trailingQuietMs).toBe(300);
+  expect(output.push.mock.calls.map(x => x[0])).toEqual([head, last, quiet]);
+  queue.advance(1);
+  expect(queue.trailingQuietMs).toBe(0);
+});
+
+it("does not shorten a pause after an empty, inaudible, or broken response", async () => {
+  const queue = new SpeechQueue(output, changed, error);
+  const finish = holdNextStream();
+  queue.enqueue(0, "…");
+  const a = speech.mock.calls[0][1];
+  a.onSampleRate?.(16000);
+  a.onChunk(new Uint8Array(32000));
+  finish();
+  await Promise.resolve();
+  expect(queue.trailingQuietMs).toBe(0);
+  speech.mockImplementationOnce(async (_, o) => {
+    o.onSampleRate?.(16000);
+    const chunk = new Uint8Array(32000);
+    chunk[0] = 60;
+    o.onChunk(chunk);
+    throw Error("lost");
+  });
+  queue.advance(1);
+  queue.enqueue(1, "またね。");
+  await Promise.resolve();
+  expect(error).toHaveBeenCalledOnce();
+  expect(queue.trailingQuietMs).toBe(0);
+});
+
+it("resets the tail on a faint pickup and never counts a queued or interrupted clip", async () => {
+  const queue = new SpeechQueue(output, changed, error);
+  const finish = holdNextStream();
+  queue.pause(true);
+  queue.enqueue(0, "おかえり。");
+  const {onSampleRate, onChunk} = speech.mock.calls[0][1];
+  onSampleRate?.(16000);
+  onChunk(Uint8Array.of(25, 0));
+  onChunk(new Uint8Array(16000));
+  onChunk(Uint8Array.of(231, 255));  // −25, just outside the quiet range.
+  onChunk(new Uint8Array(640));
+  finish();
+  await Promise.resolve();
+  expect(queue.trailingQuietMs).toBe(0);
+  queue.pause(false);
+  expect(queue.trailingQuietMs).toBe(20);
+  queue.clear();
+  expect(queue.trailingQuietMs).toBe(0);
+});

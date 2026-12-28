@@ -147,3 +147,14 @@ export function s16leToFloat32(pcm: Uint8Array): Float32Array {
   }
   return out;
 }
+
+/** Count only trailing near-silence in an aligned s16le packet. Inspect the
+ * original samples before volume adjustment, never the player's gain. */
+export function trailingQuietSamples(pcm: Uint8Array): number {
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  const end = pcm.byteLength - pcm.byteLength % 2;
+  let offset = end;
+  // The gateway uses this same ±24 threshold, just below −62 dBFS.
+  while (offset >= 2 && Math.abs(view.getInt16(offset - 2, true)) <= 24) offset -= 2;
+  return (end - offset) / 2;
+}

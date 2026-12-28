@@ -5,6 +5,7 @@ import {
   S16leFramer,
   floatToS16le,
   s16leToFloat32,
+  trailingQuietSamples,
 } from "./pcm";
 
 describe("floatToS16le / s16leToFloat32", () => {
@@ -182,4 +183,16 @@ it("keeps one full 16 kHz frame without waiting for another input sample", () =>
   const frame = new S16leFramer(16000);
   expect(frame.push(new Float32Array(512))[0]).toHaveLength(1024);
   expect(frame.flush()).toBeNull();
+});
+
+describe("trailingQuietSamples", () => {
+  it("respects signed little-endian thresholds, offsets, and logical view boundaries", () => {
+    const raw = Uint8Array.of(0, 25, 0, 24, 0, 232, 255, 0, 0, 231, 255);
+    expect(trailingQuietSamples(raw.subarray(1, 9))).toBe(3);
+    expect(trailingQuietSamples(raw.subarray(1))).toBe(0);
+    expect(trailingQuietSamples(raw.subarray(1, 2))).toBe(0);
+    expect(trailingQuietSamples(raw.subarray(3, 8))).toBe(2);
+    expect(trailingQuietSamples(new Uint8Array())).toBe(0);
+    expect(trailingQuietSamples(Uint8Array.of(0, 128))).toBe(0);
+  });
 });

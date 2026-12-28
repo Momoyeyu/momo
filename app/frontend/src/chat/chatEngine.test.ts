@@ -1146,6 +1146,56 @@ it.each([
   }
 });
 
+it.each([
+  {speed: 60, tail: 300, displayTime: 600, expected: 560},
+  {speed: 60, tail: 300, displayTime: 80, expected: 800},
+  {speed: 60, tail: 0, displayTime: 600, expected: 880},
+  {speed: 100, tail: 320, displayTime: 600, expected: 40},
+  {speed: 0, tail: 320, displayTime: 600, expected: 1680},
+])("counts a $tail ms PCM tail once with $displayTime ms fully visible at pace $speed", async ({speed, tail, displayTime, expected}) => {
+  const {streamSpeech} = await import("../services/ttsClient");
+  const settings = getSettings();
+  vi.useFakeTimers();
+  update({settings: {...settings, tts: {...settings.tts, voice: "reference"},
+    general: {...settings.general, textSpeed: 100, sentenceSpeed: speed, voiceMuted: false}}});
+  const push = vi.spyOn(TtsPlayer.prototype, "push");
+  // 16 kHz, two bytes per sample. Keep the entire clip, including the tail.
+  const line = new Uint8Array(2 + tail * 32);
+  line[0] = 64;
+  const next = Uint8Array.of(60, 0);
+  chatMock.mockImplementationOnce(async function* () {
+    yield {t: "sentence", no: 0, text: "First", cues: [], at: "t"};
+    yield {t: "sentence", no: 1, text: "Second", cues: [], at: "t"};
+    yield {t: "done"};
+  });
+  const speech = vi.mocked(streamSpeech);
+  speech.mockImplementationOnce(async (_, callbacks) => {
+    callbacks.onSampleRate?.(16000);
+    callbacks.onChunk(line);
+    await new Promise(resolve => setTimeout(resolve, displayTime));
+  });
+  speech.mockImplementationOnce(async (_, callbacks) => callbacks.onChunk(next));
+  const {eng} = makeEngine();
+  try {
+    eng.sendText("Go");
+    // The end of the stream wakes the next display frame.
+    await vi.advanceTimersByTimeAsync(displayTime + 40);
+    expect(eng.display).toBe("First");
+    expect(push).toHaveBeenCalledExactlyOnceWith(line);
+    await vi.advanceTimersByTimeAsync(expected - 1);
+    expect(eng.display).toBe("First");
+    expect(push).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(eng.display).toBe("Second");
+    expect(push.mock.calls).toEqual([[line], [next]]);
+  } finally {
+    eng.dispose();
+    push.mockRestore();
+    update({settings});
+    vi.useRealTimers();
+  }
+});
+
 it('game decisions share the normal engine without a fabricated player message',async()=>{
  vi.mocked(meetingIdentity).mockReturnValue({clientId:'owner',leaseId:'lease'});
  chatMock.mockImplementation(async function*(){yield {t:'done'};});
