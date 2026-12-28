@@ -411,7 +411,11 @@ export class EchoReference {
     // High frequencies and partial frames may have no coarse match after
     // decimation. Only a full-rate waveform match can suppress them.
     let center = coarse ?? end;
-    const exact = this.clock?.match(frame, power, center + this.written - this.used, inputFrame, locked);
+    // An initial vowel may match a different period. Check the next packet
+    // and the first voiced frame after a gap against the full playback clock.
+    const verify = this.aligned && (this.aligned.count === 1 || this.aligned.age >= 4);
+    const exact = this.clock?.match(frame, power, center + this.written - this.used, inputFrame,
+      !locked ? "acquire" : verify ? "verify" : "track");
     if (exact) {
       this.reacquiring = false;
       this.aligned = {

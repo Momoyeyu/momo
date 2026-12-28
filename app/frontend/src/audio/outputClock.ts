@@ -96,7 +96,9 @@ export class OutputClock {
     return position;
   }
 
-  match(frame: Float32Array, power: number, position: number, captured: number, locked: boolean) {
+  match(frame: Float32Array, power: number, position: number, captured: number,
+    search: "acquire" | "verify" | "track") {
+    const locked = search !== "acquire";
     if (frame.length > this.offsets.length) return;
     const size = this.history.length;
     const phase = captured * this.rate % ASR_SAMPLE_RATE;
@@ -106,9 +108,10 @@ export class OutputClock {
     const origin = align(position);
     const radius = Math.ceil(this.rate / ASR_SAMPLE_RATE) * (locked ? 1 : 2);
     let best = 0, peak = 0, offset = 0;
+    let trackedScore = 0, trackedGain = 0;
 
-    // Try the tracked phase first, then its immediate neighbours. Only an
-    // ambiguous initial match needs the wider hardware-frame search.
+    // Check the tracked phase first. Only acquisition or a doubtful lock
+    // warrants a full search. Never replace a delay on a sparse score alone.
     for (let pass = -1; pass <= 2 * radius + 1; pass++) {
       let candidate: number;
       if (pass < 0) {
@@ -118,7 +121,7 @@ export class OutputClock {
         candidate = pass - radius;
         if (candidate === this.phase) continue;
       } else {
-        if (locked) break;
+        if (search === "track" || (locked && this.confidence >= 2 && trackedScore > .4)) break;
         const start = this.locatePhase(frame, span);
         if (start === undefined) break;
         candidate = start - origin;
@@ -135,6 +138,10 @@ export class OutputClock {
       }
       if (energy < frame.length * 1e-10) continue;
       const score = dot * dot / (energy * power);
+      if (pass < 0) {
+        trackedScore = score;
+        trackedGain = dot / energy;
+      }
       if (score > best && Math.abs(dot / energy) <= MAX_ECHO_GAIN) {
         best = score;
         peak = dot / energy;
@@ -155,9 +162,13 @@ export class OutputClock {
     }
     // Once the digital path is known, subtract only the predicted signal.
     // A quiet interjection must not become part of the next gain estimate.
-    if (!locked || this.confidence < 2 || best < .08 || offset !== this.phase ||
-        Math.abs(peak / this.gain - 1) > .4) return;
-    const head = (origin + offset + size) % size;
+    if (!locked || this.phase === undefined || this.confidence < 2 ||
+        trackedScore < .08 || Math.abs(trackedGain / this.gain - 1) > .4) return;
+    // Two voices at similar pitches can put a neighbour slightly ahead.
+    // Keep the verified delay unless moving would halve the residual energy.
+    if (offset !== this.phase && (this.confidence < 4 || trackedScore < .4 ||
+        1 - best < .5 * (1 - trackedScore))) return;
+    const head = (origin + this.phase + size) % size;
     for (let i = 0; i < frame.length; i++) frame[i] -= this.gain * this.sample(head, i);
     return {shift: 0, gain: this.gain};
   }

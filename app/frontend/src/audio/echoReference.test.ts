@@ -571,3 +571,76 @@ it.each([44100, 48000, 96000])("rechecks a lone weak match before quiet speech a
   expect(target).toBeGreaterThan(0);
   expect(error).toBeLessThan(target * .01);
 });
+
+// Compare capture with a second resampler fed only the player's voice.
+// A gate that silences both signals would pass a pure echo test.
+function checkQuietVoice(
+  rate: number, output: Float32Array, lead: number, delay: number, player: Float32Array,
+) {
+  const block = Math.ceil(rate * .032);
+  const echo = new EchoReference();
+  const capture = new S16leFramer(rate, 16000, 32, frame => echo.reduce(frame));
+  const clean = new S16leFramer(rate);
+  let sent = 0, energy = 0, error = 0;
+  echo.start(rate);
+  try {
+    for (let offset = 0; offset < player.length; offset += block) {
+      const end = lead + offset + block;
+      echo.append(output.subarray(sent, end), rate, undefined, sent);
+      sent = end;
+      const voice = player.subarray(offset, offset + block);
+      const mixed = voice.map((x, i) => x + .58 * output[lead - delay + offset + i]);
+      const packets = capture.push(mixed, echo.isLoopback(mixed));
+      const expected = clean.push(voice);
+      expect(packets).toHaveLength(expected.length);
+      expected.forEach((frame, i) => {
+        const target = s16leToFloat32(frame);
+        const voicePower = power(target);
+        if (!voicePower) return;
+        energy += voicePower;
+        error += power(s16leToFloat32(packets[i]).map((x, j) => x - target[j]));
+      });
+    }
+  } finally {
+    echo.stop();
+  }
+  expect(energy).toBeGreaterThan(0);
+  expect(error / energy).toBeLessThan(.01);
+}
+
+it.each([44100, 48000, 96000])("keeps a quiet vowel near the speaker pitch at %i Hz", rate => {
+  // Two nearby fundamentals beat against each other. The best correlation
+  // wanders by a few hardware samples even though the echo never moved.
+  const block = Math.ceil(rate * .032);
+  const phase = (i: number, hz: number) => 2 * Math.PI * hz * i / rate;
+  const output = Float32Array.from({length: 24 * block}, (_, i) => {
+    const t = phase(i, 297);
+    return .145 * Math.sin(t) + .04 * Math.sin(2 * t + .62) + .009 * Math.sin(4 * t);
+  });
+  const player = Float32Array.from({length: 20 * block}, (_, i) =>
+    i < 10 * block ? 0 : .033 * Math.sin(phase(i + 1, 308)));
+  checkQuietVoice(rate, output, 4 * block, 4 * block - 1, player);
+});
+
+it.each([[44100, 235], [48000, 312], [96000, 373], [44100, 441]])(
+  "rechecks the %i Hz output clock after opening over a %i Hz vowel", (rate, pitch) => {
+    // Starting halfway through a vowel can give an almost perfect match
+    // one or more periods away. A pause separates it from a new syllable.
+    const block = Math.ceil(rate * .032);
+    const lead = Math.floor(.38 * rate);
+    const delay = Math.round(.128 * rate) + 1;
+    const phase = (i: number, hz: number) => 2 * Math.PI * i * hz / rate;
+    const output = Float32Array.from({length: lead + 22 * block}, (_, i) => {
+      const t = (i - lead + delay) / rate;
+      if (t < .22) {
+        const p = phase(i, pitch);
+        return .19 * Math.sin(p) + .081 * Math.sin(2 * p + .63) + .009 * Math.sin(3.1 * p + .8);
+      }
+      if (t < .41) return 0;
+      const p = phase(i, pitch + 21) + t * t * 22;
+      return .21 * Math.sin(p) + .041 * Math.sin(3 * p - .7);
+    });
+    const player = Float32Array.from({length: 22 * block}, (_, i) =>
+      i < 15 * block ? 0 : .021 * Math.sin(phase(i, 202)) + .01 * Math.sin(phase(i, 612)));
+    checkQuietVoice(rate, output, lead, delay, player);
+  });
