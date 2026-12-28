@@ -302,6 +302,92 @@ it("carries a standalone mood cue into the next spoken line but never across tur
   ]);
 });
 
+const face = (name: string, offset = 0, intensity = 1) =>
+  ({id: name, offset, expression: {name, intensity}});
+
+it("reads the first face of each line independently, before prefetched audio starts", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 1, 1, 12));
+  const queue = new SpeechQueue(output, changed, error);
+  holdNextStream();
+  speech.mockImplementation(async (_text, callbacks) => { callbacks.onChunk(Uint8Array.of(5, 0)); });
+  queue.enqueue(0, "Welcome back.", [face("happy"), face("concern", 7)]);
+  queue.enqueue(1, "Just saying.", [face("shy")]);
+  queue.enqueue(2, "Is something wrong?", [face("concern")]);
+  queue.enqueue(3, "Listening.");
+  expect(speech).toHaveBeenCalledOnce();
+  speech.mock.calls[0][1].onChunk(Uint8Array.of(5, 0));
+  queue.advance(1);
+  expect(speech.mock.calls.map(([text, options]) => [text, options.intent])).toEqual([
+    ["Welcome back.", {scene: "day", mood: "bright"}],
+    ["Just saying.", {scene: "day", mood: "quiet"}],
+    ["Is something wrong?", {scene: "day", mood: "comfort"}],
+    ["Listening.", {scene: "day", mood: "neutral"}],
+  ]);
+  queue.clear();
+});
+
+it("only a leading expression can guide delivery and only for the next spoken line", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 1, 1, 8));
+  speech.mockResolvedValue(undefined);
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "", [face("happy")]);
+  queue.enqueue(1, " ", [{id: "prop", offset: 0, motion: "hold-gamepad"}]);
+  expect(speech).not.toHaveBeenCalled();
+  queue.enqueue(2, "Morning!", [], true);
+  queue.enqueue(3, "No cue.", [face("happy", 2)]);
+  queue.advance(2);
+  await Promise.resolve();
+  expect(speech.mock.calls[1][1].intent).toEqual({scene: "morning", mood: "neutral"});
+  expect(speech.mock.calls[0][1].intent).toEqual({scene: "intro", mood: "bright"});
+  queue.clear();
+});
+
+it.each(["neutral", "quiet", "bright", "comfort"] as const)(
+  "respects an explicit %s direction across faces and consecutive lines", async mood => {
+    speech.mockResolvedValue(undefined);
+    const queue = new SpeechQueue(output, changed, error);
+    queue.enqueue(0, "One", [face("happy"), {id: "tone", offset: 0, mood}]);
+    queue.enqueue(1, "Two", [face("shy")]);
+    await vi.waitFor(() => expect(speech).toHaveBeenCalledTimes(2));
+    expect(speech.mock.calls.map(([, options]) => options.intent?.mood)).toEqual([mood, mood]);
+  },
+);
+
+it("keeps night playback subdued and leaves non-voice cues out of the request", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 1, 1, 23));
+  speech.mockResolvedValue(undefined);
+  const checks = [
+    [face("happy")], [face("pout")], [face("surprised")], [face("curious")],
+    [face("shy", 0, 0)], [face("shy", 0, NaN)], [face("concern", -1)],
+    [face("shy", 1)], [face("shy"), {id: "reset", offset: 0, expression: null}],
+    [face("unknown")], [{id: "music", offset: 0, music: "next" as const}],
+  ];
+  for (const cues of checks) new SpeechQueue(output, changed, error).enqueue(0, "Line", cues);
+  expect(speech).toHaveBeenCalledTimes(checks.length);
+  for (const [text, opts] of speech.mock.calls) {
+    expect(text).toBe("Line");
+    expect(opts.intent).toEqual({scene: "night", mood: "neutral"});
+  }
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "Brilliant!", [{id: "tone", offset: 0, mood: "bright"}]);
+  expect(speech.mock.calls.at(-1)?.[1].intent).toEqual({scene: "night", mood: "bright"});
+});
+
+it("uses the final face at the same position and clears a pending face on interruption", () => {
+  speech.mockResolvedValue(undefined);
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0, "", [face("shy")]);
+  queue.clear();
+  queue.enqueue(0, "Really?");
+  expect(speech.mock.calls[0][1].intent?.mood).toBe("neutral");
+  const second = new SpeechQueue(output, changed, error);
+  second.enqueue(0, "I'm here.", [face("happy"), face("concern")]);
+  expect(speech.mock.calls[1][1].intent?.mood).toBe("comfort");
+});
+
 it("holds a burst to the current line and two ahead, then cancels the rest in one pass", async () => {
   for (let i=0;i<5;i++) holdNextStream();
   const queue = new SpeechQueue(output,changed,error);

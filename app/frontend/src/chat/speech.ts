@@ -4,7 +4,7 @@ import {resolveChatLang} from "../i18n";
 import {ttsConfigured} from "../lib/asr";
 import {getSettings} from "../lib/store";
 import type {PerformanceCue} from "../stage/performanceTypes";
-import {roomPhase} from "../stage/roomTime";
+import {roomPhase, type RoomPhase} from "../stage/roomTime";
 import {streamSpeech, type SpeechIntent} from "../services/ttsClient";
 import {probeTts} from "../services/probe";
 import {cancelWarmup} from "../services/ttsWarmup";
@@ -36,13 +36,26 @@ const PREFETCH_LINES = 2;
 const STARTUP_AUDIO_MS = 720;
 const MAX_LEAD_IN_MS = 112;
 
+// Only the opening face can guide a whole, unsplit line. A later expression
+// still plays on stage, but must not change the preceding words or the BGM.
+function faceMood(face: PerformanceCue["expression"], phase: RoomPhase): NonNullable<SpeechIntent["mood"]> {
+  if (!face || !Number.isFinite(face.intensity) || face.intensity <= 0) return "neutral";
+  if (face.name === "concern") return "comfort";
+  if (face.name === "shy") return "quiet";
+  // The service softens neutral speech at night. Let explicit directions
+  // override it, but a smile alone should not wake the player.
+  if (face.name === "happy" && phase !== "night") return "bright";
+  return "neutral";
+}
+
 /** Synthesize ahead, but feed the player only in subtitle order. One queue per turn. */
 export class SpeechQueue {
   private readonly items = new Map<number, Utterance>();
   private current = 0;
   private paused = false;
   private reported = false;
-  private mood: NonNullable<SpeechIntent["mood"]> = "neutral";
+  private turnMood?: NonNullable<SpeechIntent["mood"]>;
+  private pendingFace?: PerformanceCue["expression"];
 
   constructor(
     private readonly output: Pick<AudioOutput, "push" | "playing" | "sampleRate">,
@@ -55,16 +68,24 @@ export class SpeechQueue {
     // Pi emits one ACT mood for a whole reply, possibly in a control-only
     // event. Keep it local to this turn, including any prefetched sentences.
     const mood = cues.find(cue => cue?.mood)?.mood;
-    if (mood === "neutral" || mood === "bright" || mood === "quiet" || mood === "comfort") this.mood = mood;
+    if (mood === "neutral" || mood === "bright" || mood === "quiet" || mood === "comfort") this.turnMood = mood;
+    // A standalone cue belongs to the next sentence. Match the stage when
+    // a correction and the original face share the same subtitle offset.
+    for (const cue of cues) {
+      if (cue?.offset === 0 && "expression" in cue) this.pendingFace = cue.expression;
+    }
     if (!text.trim()) return;
+    const face = this.pendingFace;
+    this.pendingFace = undefined;
     const {tts, general} = getSettings();
     if (general.voiceMuted || general.voiceVolume === 0 || !ttsConfigured(tts)) return;
     const priming = cancelWarmup();
     const language = resolveChatLang(general);
+    const phase = roomPhase(new Date().getHours());
     const item: Utterance = {
       capture: identity && this.recordings?.capture(identity, text, language),
       text, language, waitMs: firstAudioBudget(tts, text),
-      intent: {mood: this.mood, scene: opening ? "intro" : roomPhase(new Date().getHours())},
+      intent: {mood: this.turnMood ?? faceMood(face, phase), scene: opening ? "intro" : phase},
       controller: new AbortController(), chunks: [], received: false, started: false, done: false,
     };
     this.items.set(index, item);
@@ -229,6 +250,7 @@ export class SpeechQueue {
   }
 
   clear() {
+    this.pendingFace = undefined;
     for (const index of this.items.keys()) this.retire(index);
   }
 }
