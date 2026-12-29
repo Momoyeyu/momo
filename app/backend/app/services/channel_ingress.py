@@ -36,13 +36,25 @@ class InboxFull(CoordinationError):
     """The host retains this message until a durable slot is available."""
 
 
+# Text adapters stop retrying an attempt after the SDK ACK window. Keep a
+# failed first frame at the front for that window only. QQ owns its own retry
+# sequence and may legitimately retry the same identifier much later.
+IM_ACK_SECONDS = 2.0
+
+
+@dataclass(frozen=True)
+class _Frame:
+    data: dict
+    deadline: float
+
+
 @dataclass(eq=False)
 class _Channel:
     request: Callable
     channel_id: str | None
     source: str
-    pending: dict[str, dict] = field(default_factory=dict)
-    gap: str | None = None
+    pending: dict[str, _Frame] = field(default_factory=dict)
+    gap: tuple[str, float] | None = None
     worker: threading.Thread | None = None
 
     def owns(self, request):
@@ -182,13 +194,21 @@ class ChannelInbox:
         source = data.get("source", "qq" if plugin == "momo-qq" and channel_id is None else None)
         with self._condition:
             channel = self._resolve(key, request, channel_id, source)
-            if not channel or inbox_id in channel.pending or (channel.gap and channel.gap != inbox_id):
+            if not channel or inbox_id in channel.pending:
                 return False
+            now = time.monotonic()
+            deadline = float("inf") if channel.source == "qq" else now + IM_ACK_SECONDS
+            if channel.gap:
+                blocked, until = channel.gap
+                if blocked == inbox_id:
+                    deadline = until  # Retries do not extend the original attempt.
+                elif now < until:
+                    return False
             if len(channel.pending) >= self.LIMIT:
-                channel.gap = inbox_id
+                channel.gap = (inbox_id, deadline)
                 return False
             channel.gap = None
-            channel.pending[inbox_id] = dict(data)
+            channel.pending[inbox_id] = _Frame(dict(data), deadline)
             if channel.worker is None:
                 worker = threading.Thread(target=lambda: self._drain(worker, channel, key),
                                           name="momo-channel-ingress", daemon=True)
@@ -200,18 +220,18 @@ class ChannelInbox:
                     self._running.pop(worker)
                     channel.worker = None
                     channel.pending.clear()
-                    channel.gap = inbox_id
+                    channel.gap = (inbox_id, deadline)
                     return False
             self._condition.notify_all()
             return True
 
     def _record_prefix(self, batch, legacy, current):
         committed = []
-        for inbox_id, data in batch:
+        for inbox_id, frame in batch:
             if not current():
                 break
             try:
-                status = self._record(data, current)
+                status = self._record(frame.data, current)
             except InboxFull:
                 break
             except Exception:
@@ -246,7 +266,8 @@ class ChannelInbox:
                     if len(committed) < len(batch):
                         # The earliest declined ID blocks newer frames on this
                         # channel only. Its sender owns all redelivery buffers.
-                        channel.gap = batch[len(committed)][0]
+                        inbox_id, frame = batch[len(committed)]
+                        channel.gap = (inbox_id, frame.deadline)
                         channel.pending.clear()
                     else:
                         for inbox_id, _ in committed:

@@ -449,3 +449,68 @@ def test_retired_qq_cannot_reopen_through_an_unversioned_packet(deferred):
     for run in deferred:
         run()
     assert calls == [dict(pluginId=QQ[0], accountId="a", channelId="new", inboxId="4")]
+
+@pytest.mark.parametrize("failure", ["store", "capacity", "thread"])
+def test_expired_host_attempt_cannot_leave_a_permanent_gap(deferred, monkeypatch, failure):
+    """Eight retries share one two-second lease; later frames do not renew it."""
+    clock, writes = [0.0], []
+    monkeypatch.setattr(channel_ingress.time, "monotonic", lambda: clock[0])
+    def store(data, _current):
+        if data["inboxId"] == "first":
+            raise channel_ingress.InboxFull()
+        writes.append(data["inboxId"])
+        return "committed"
+
+    def request(*args):
+        pass
+
+    inbox = channel_ingress.ChannelInbox(store)
+    inbox.bind(*IM, "channel", request)
+    first, next_item = (event(IM, "channel", item) for item in ("first", "next"))
+    if failure == "capacity":
+        inbox.LIMIT = 1
+        assert inbox.submit(event(IM, "channel", "old"), request)
+        assert not inbox.submit(first, request)
+        deferred.pop()()
+    elif failure == "thread":
+        with monkeypatch.context() as m:
+            def unavailable(self):
+                raise RuntimeError("unavailable")
+            m.setattr(channel_ingress.threading.Thread, "start", unavailable)
+            assert not inbox.submit(first, request)
+    else:
+        assert inbox.submit(first, request)
+        deferred.pop()()
+    for index in range(1, 8):
+        clock[0] = index / 4
+        assert not inbox.submit(next_item, request)
+        assert inbox.submit(first, request)
+        deferred.pop()()
+    clock[0] = 1.99
+    assert not inbox.submit(next_item, request)
+    clock[0] = 2.01
+    assert inbox.submit(next_item, request)
+    deferred.pop()()
+    assert writes[-1] == "next" and writes.count("next") == 1
+
+
+def test_legacy_qq_keeps_order_until_its_actual_retry_or_retirement(deferred, monkeypatch):
+    clock, calls = [0.0], []
+    monkeypatch.setattr(channel_ingress.time, "monotonic", lambda: clock[0])
+    def store(data, _current):
+        if not clock[0]:
+            raise channel_ingress.InboxFull()
+        calls.append(data["inboxId"])
+
+    def request(*args):
+        pass
+
+    inbox = channel_ingress.ChannelInbox(store)
+    assert inbox.submit(event(QQ, "c", "lost"), request)
+    deferred.pop()()
+    clock[0] = 120
+    assert not inbox.submit(event(QQ, "c", "later"), request)
+    assert inbox.submit(event(QQ, "c", "lost"), request)
+    assert inbox.submit(event(QQ, "c", "later"), request)
+    deferred.pop()()
+    assert calls == ["lost", "later"]
