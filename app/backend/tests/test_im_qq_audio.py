@@ -13,8 +13,9 @@ from fastapi.testclient import TestClient
 from app.contracts.errors import HostError
 from app.core import db, state
 from app.main import app
-from app.services import asr, checkpoint, dialogue_input, qq_audio, social_media, tts
-from app.services.coordinator import Coordinator
+from app.services import asr, checkpoint, delivery_ledger, dialogue_input, llm, qq_audio, social_media, tts
+from app.services.channel_processing import process_channel
+from app.services.coordinator import ChannelAdmission, Coordinator
 from app.services.social import social
 from conftest import configured_native_social
 from test_qq_actions_integration import (
@@ -141,24 +142,48 @@ def test_forwarded_audio_requires_an_explicit_child_read_and_recovers_after_asr_
     assert [r["elementTypes"] for r in sdk_calls(trace, "sendMsg")] == [[4]]
 
 
-@pytest.mark.parametrize("failure", [
-    "legacy-handle", "expired", "empty-result", "missing-bytes", "bad-base64",
-    "odd-pcm", "wrong-kind", "silent", "decoder-error",
-])
-def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
-        enabled_qq_mod, monkeypatch, failure):
-    account = configured_native_social(social)
-    core = Coordinator()
-    core.mode = "meeting"
-    # An old cached handle is not permission to download a native element.
-    ref = {"mediaId": "cached-audio"} if failure == "legacy-handle" else {"elementId": "voice"}
+def private_voice(core, **ref):
+    account = social._account("qq")
     core.event("inbox", {
         "source": "qq", "pluginId": "momo-qq", "accountId": account["accountId"],
         "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private",
         "policyRevision": account["policyRevision"], "externalMessageId": "61001", "text": "まだ待って",
         "attachments": [{"kind": "audio", **ref}],
     })
-    row, = db.query("SELECT * FROM inbox WHERE source='qq'")
+    row = delivery_ledger.next_queued()
+    assert row and json.loads(row["attachments"]) == [{"kind": "audio", **ref}]
+    return row
+
+
+def test_legacy_voice_handle_without_element_keeps_the_text_turn(full_chain, monkeypatch):
+    core, trace = full_chain
+    row = private_voice(core, mediaId="cached-audio")
+    model = Mock(return_value=iter([{"type": "text", "delta": "はい。"}]))
+    monkeypatch.setattr(llm, "chat_stream", model)
+    fetch = Mock(side_effect=AssertionError("Old handles cannot identify a native element"))
+    monkeypatch.setattr(core, "social_action", fetch)
+    with core.run(row["run_id"], "qq", account_id=row["account_id"]) as admission:
+        process_channel(core, row, ChannelAdmission(*admission))
+    assert delivery_ledger.incoming_for_run(row["run_id"])["status"] == "completed"
+    fetch.assert_not_called()
+    model.assert_called_once()
+    data, media, system, _ = projection((model.call_args.args[1], model.call_args.kwargs["tools"]))
+    assert data["body"] == "まだ待って" and not media and "could not be transcribed" in system
+    assert not dialogue_input.media_for_runs([row["run_id"]])
+    sent, = sdk_calls(trace, "sendMsg")
+    assert sent["elementTypes"] == [1]
+
+
+@pytest.mark.parametrize("failure", [
+    "expired", "empty-result", "missing-bytes", "bad-base64", "odd-pcm",
+    "wrong-kind", "silent", "decoder-error",
+])
+def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
+        enabled_qq_mod, monkeypatch, failure):
+    configured_native_social(social)
+    core = Coordinator()
+    core.mode = "meeting"
+    row = private_voice(core, elementId="voice")
     pcm = bytes(3200)
     fetch = Mock(return_value={"result": {
         "mime": "audio/x-momo-pcm16", "dataBase64": base64.b64encode(pcm).decode(),
@@ -175,6 +200,9 @@ def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
         fetch.return_value["result"]["dataBase64"] = "not!base64"
     elif failure == "odd-pcm":
         fetch.return_value["result"]["dataBase64"] = "YQ=="
+    elif failure == "silent":
+        # The in-process adapter also accepts base64 bytes before JSON serialization.
+        fetch.return_value["result"]["dataBase64"] = base64.b64encode(pcm)
 
     # Keep the production transcribe/close path. A silent clip is still playable.
     recognizer = Mock()
@@ -184,10 +212,7 @@ def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
     if failure == "decoder-error":
         decoder.transcribe_recording.side_effect = asr.AsrError("private-decoder-diagnostic")
     content = dialogue_input.from_inbox(row, fetch)
-    if failure == "legacy-handle":
-        fetch.assert_not_called()
-    else:
-        fetch.assert_called_once_with({"peerId": "20002", "messageId": "61001", "elementId": "voice"})
+    fetch.assert_called_once_with({"peerId": "20002", "messageId": "61001", "elementId": "voice"})
     assert content.text == "まだ待って" and not content.speech
     note, = content.notes
     assert "could not be transcribed" in note and "diagnostic" not in note
