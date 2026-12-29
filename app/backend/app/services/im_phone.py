@@ -1,6 +1,7 @@
 """Read-only bot conversations. Native routes stay in the ledger, never in the webview."""
 from __future__ import annotations
 
+from base64 import b32encode
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -189,6 +190,23 @@ def _incoming(row, event):
     }
 
 
+def _topics(latest):
+    # The audience digest is stable across reconnects and contains no readable
+    # platform id. Extend short labels only when two visible topics collide.
+    tokens = {row["id"]: b32encode(bytes.fromhex(row["audience"][3:])).decode("ascii").rstrip("=")
+              for row, event in latest if event.threadId}
+    counts = Counter(token[:6] for token in tokens.values())
+    labels = {}
+    for key, token in tokens.items():
+        width = 6
+        if counts[token[:6]] > 1:
+            while width < len(token) and any(
+                    other != key and text.startswith(token[:width]) for other, text in tokens.items()):
+                width += 1
+        labels[key] = "••" + token[:width]
+    return labels
+
+
 def _view(account, pending, peer, before):
     latest = [(row, event) for row in _recent(account) if (event := _allowed(account, row))]
     page = _page(account, peer, before)
@@ -196,15 +214,17 @@ def _view(account, pending, peer, before):
     page = page[:PAGE_SIZE]
     replies = _replies({row["id"]: (row, event) for row, event in latest + page})
     conversations = []
+    topics = _topics(latest)
     for row, event in latest:
         key = _chat(row)
         sent = replies[row["id"]]
         preview = next((reply["text"] for reply, _ in reversed(sent) if reply["status"] == "accepted"),
-                       event.text or f"[{event.contentType}]")
+                       event.text)
         conversations.append({
             "id": key, "name": _conversation_name(account, event), "kind": event.conversationKind,
             "preview": preview[:120], "pending": pending[key],
-            **({"topic": im_identity.hint(event.threadId)} if event.threadId else {}),
+            **({"topic": topics[row["id"]]} if event.threadId else {}),
+            **({"previewContentType": event.contentType} if not preview and event.contentType != "text" else {}),
         })
     messages = []
     operations = []
@@ -229,6 +249,7 @@ def read(registry, app, peer, before, policy_revision):
             "id": key, "accountId": account["accountId"], "provider": account["provider"],
             "name": account["name"], "enabled": True, "status": account["status"], "pending": sum(pending.values()),
             "policyRevision": account["policyRevision"],
+            **{k: account[k] for k in ("slotNumber", "accountLabel") if k in account},
         })
         if key == app:
             if policy_revision is not None and policy_revision != account["policyRevision"]:

@@ -82,6 +82,7 @@ def public(account, descriptor, state=None):
     return im.IMAccount(
         id=account["provider"], provider=account["provider"], name=descriptor["name"],
         accountId=account["accountId"], policyRevision=account["policyRevision"],
+        slotNumber=account.get("slotNumber"), accountLabel=hints.get("appIdHint") or hints.get("selfIdHint"),
         enabled=account["enabled"], status=connected.get("status", "disconnected"), code=connected.get("code"),
         configured=account["configured"], hasCredential=bool(account.get("credentialRef")),
         permissions=account["permissions"], groupAllowlist=account["groupAllowlist"], **hints,
@@ -137,6 +138,17 @@ class IMAccounts(PrivateAccounts):
 
     filename = "im-v1.json"
     lock = threading.RLock()
+
+    def _read(self):
+        # Registration order is durable. Count all slots, including cleared and
+        # disconnected ones, before reducing the collection for the phone.
+        rows = super()._read()
+        counts = {}
+        for row in rows.values():
+            key = row["provider"]
+            counts[key] = counts.get(key, 0) + 1
+            row["slotNumber"] = counts[key]
+        return rows
 
     def _snapshot(self, descriptor, selection):
         account = self._read().get(selection.accountId)
@@ -227,7 +239,10 @@ class IMAccounts(PrivateAccounts):
             old = self.check_registration(descriptor, form)
             if old and old["selfId"] != self_id or form.selfId is not None and form.selfId != self_id:
                 raise IMError("IDENTITY_MISMATCH")
+            ordinal = old["slotNumber"] if old else 1 + sum(
+                saved["provider"] == descriptor["id"] for saved in self._read().values())
             account = {
+                "slotNumber": ordinal,
                 "accountId": form.accountId or uuid.uuid4().hex, "provider": descriptor["id"],
                 "pluginId": descriptor["pluginId"], "modId": descriptor["modId"], "auth": descriptor["auth"],
                 "appId": form.appId, "tenantId": form.tenantId, "selfId": self_id,

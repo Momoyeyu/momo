@@ -1032,6 +1032,17 @@
             "title": "Accountid",
             "type": "string"
           },
+          "accountLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accountlabel"
+          },
           "appIdHint": {
             "anyOf": [
               {
@@ -1139,6 +1150,19 @@
               }
             ],
             "title": "Selfidhint"
+          },
+          "slotNumber": {
+            "anyOf": [
+              {
+                "maximum": 64.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slotnumber"
           },
           "status": {
             "enum": [

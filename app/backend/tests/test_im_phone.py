@@ -397,3 +397,58 @@ def test_account_service_and_phone_share_policy_even_after_reconnection(client, 
     changed = grant(client, active, ownerPeerId="different-owner")
     read = ok(client.get("/api/phone", params=params | {"policyRevision": changed["policyRevision"]}))
     assert not read["messages"] and not read["conversations"] and not read["pending"]
+
+
+def test_tile_numbers_survive_disconnected_slots_restart_and_unrelated_provider(client, host):
+    from im_fixtures import BOT, FORM, OFFLINE, ROOT, SELF, select
+
+    slots = []
+    for number in (1, 2, 3):
+        row = save(client, FORM | {"appId": f"example-app-{number}-same"})
+        slots.append(connect(client, grant(client, row, ownerPeerId=OWNER)))
+    assert [s["slotNumber"] for s in slots] == [1, 2, 3]
+    local = save(client, {"selfId": SELF, "policyRevision": 0}, OFFLINE)
+    assert local["slotNumber"] == 1
+    first = ok(client.post(BOT + "/disconnect", json=select(slots[0])))
+    db.reset()
+
+    def check():
+        public = {row["accountId"]: row for row in ok(client.get(ROOT))["accounts"] if row["provider"] == "feishu"}
+        tiles = ok(client.get("/api/phone"))["apps"]
+        assert [tile["slotNumber"] for tile in tiles] == [2, 3]
+        for tile in tiles:
+            row = public[tile["accountId"]]
+            assert (tile["slotNumber"], tile["accountLabel"]) == (row["slotNumber"], row["accountLabel"])
+            assert "example-app" not in json.dumps(tile) and "tenantId" not in tile
+            assert tile["accountLabel"].startswith("••")
+
+    check()
+    ok(client.post(BOT + "/credentials", json=select(first) | {"clear": True}))
+    check()
+
+
+def test_two_threads_with_identical_suffixes_remain_distinct_when_new_activity_moves_them(visible):
+    threads = ("first-hidden-987", "second-hidden-987", "x", "y")
+    keys = [receive(i + 1, GROUP | {"threadId": topic}) for i, topic in enumerate(threads)]
+    def labels():
+        conversations = phone.snapshot(app=SLOT)["conversations"]
+        return {row["id"]: row["topic"] for row in conversations}
+    initial = labels()
+    assert len(set(initial.values())) == 4
+    assert all(value.startswith("••") and len(value) <= 12 for value in initial.values())
+    receive(10, GROUP | {"threadId": threads[0], "text": "on top"})
+    assert labels() == initial
+    for key in keys:
+        snapshot = phone.snapshot(key, app=SLOT)
+        assert next(row["topic"] for row in snapshot["conversations"] if row["id"] == key) == initial[key]
+        assert not any(topic in json.dumps(snapshot) for topic in threads[:2])
+
+
+@pytest.mark.parametrize("kind", ["image", "audio", "video", "file", "sticker", "future-proprietary"])
+def test_only_non_text_previews_carry_a_type(visible, kind):
+    receive(1, PRIVATE | {"contentType": kind, "text": ""}, status="unsupported")
+    preview, = phone.snapshot(app=SLOT)["conversations"]
+    assert preview["preview"] == "" and preview["previewContentType"] == kind
+    receive(2, PRIVATE | {"contentType": "text", "text": f"[{kind}]"})
+    literal, = phone.snapshot(app=SLOT)["conversations"]
+    assert literal["preview"] == f"[{kind}]" and "previewContentType" not in literal

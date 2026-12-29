@@ -352,6 +352,8 @@ export interface components {
         IMAccount: {
             /** Accountid */
             accountId: string;
+            /** Accountlabel */
+            accountLabel?: string | null;
             /** Appidhint */
             appIdHint?: string | null;
             /** Code */
@@ -377,6 +379,8 @@ export interface components {
             provider: string;
             /** Selfidhint */
             selfIdHint?: string | null;
+            /** Slotnumber */
+            slotNumber?: number | null;
             /**
              * Status
              * @enum {string}
