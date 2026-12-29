@@ -19,6 +19,16 @@ export const zh = {
     synthesis_failed: "未能合成语音，请检查服务状态。",
     unsupported_language: "当前语音引擎不支持该对话语言。",
   },
+  about: {
+    title: "关于",
+    version: "版本 {version}",
+    author: "作者",
+    personal: "你可以出于非商业目的游玩和修改 momo，仅限本人使用。",
+    restrictions: "未经另行书面授权，不得商用或对外分发。",
+    thirdParty: "第三方内容适用各自的许可。",
+    license: "完整许可",
+    notices: "第三方声明",
+  },
   config: {
     notSet: "未配置",
     dialogue: "对话",

@@ -10,7 +10,7 @@ import Button from '../ui/Button';
 import '../styles/intro.css';
 
 type Rect={x:number;y:number;width:number;height:number};
-type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;greeting?:'shown'|'empty'};
+type Box=Rect&{stageWidth:number;stageHeight:number;dialog?:Rect;quit?:Rect;about?:Rect;namePinned?:boolean;pinPending?:boolean;pinFailed?:boolean;greeting?:'shown'|'empty'};
 
 const errorMessages = {
  model:'intro.modelError',
@@ -25,6 +25,11 @@ const errorMessages = {
 // A first-run guide restricts navigation, but leaving the app remains available.
 function quitTicket(target: HTMLElement | null) {
  return target?.closest('.title-menu')?.querySelector<HTMLElement>('[data-intro="quit"]') ?? null;
+}
+
+// A first-time player can read the license before supplying a model or a name.
+function aboutEntry(target: HTMLElement | null) {
+ return target?.closest('.config-document')?.querySelector<HTMLElement>('[data-intro="about"]') ?? null;
 }
 
 function revealInSettings(element: HTMLElement) {
@@ -137,6 +142,8 @@ export default function IntroGuide({ready}:{ready:boolean}){
      const next:Box={x:Math.max(0,r.x-stage.x-7),y:Math.max(0,r.y-stage.y-7),width:Math.min(stage.width,r.width+14),height:Math.min(stage.height,r.height+14),stageWidth:stage.width,stageHeight:stage.height};
      const quit=quitTicket(el)?.getBoundingClientRect();
      if(quit)next.quit={x:quit.x-stage.x-2,y:quit.y-stage.y,width:quit.width+4,height:quit.height+2};
+     const about=aboutEntry(el)?.getBoundingClientRect();
+     if(about)next.about={x:about.x-stage.x,y:about.y-stage.y,width:about.width,height:about.height};
      if(anchor==='chat-settings'){
        const chat=getChatEngine();
        if(chat.replyTextShown)next.greeting=chat.display?'shown':'empty';
@@ -166,15 +173,20 @@ export default function IntroGuide({ready}:{ready:boolean}){
    const activeTarget=targetReady?target.current:null;
    const structuralTarget=document.querySelector<HTMLElement>(`.page-wrap:not([aria-hidden]) [data-intro="${anchor}"]`);
    const quit=quitTicket(structuralTarget);
-   const protectedNodes=[phase==='celebration'?null:structuralTarget,quit,panel.current].filter((el):el is HTMLElement=>!!el);
-   const allowed=[phase==='celebration'?null:activeTarget,quit,panel.current].filter((el):el is HTMLElement=>!!el);
+   const about=aboutEntry(structuralTarget);
+   const protectedNodes=[phase==='celebration'?null:structuralTarget,quit,panel.current,about].filter((el):el is HTMLElement=>!!el);
+   const allowed=[phase==='celebration'?null:activeTarget,quit,panel.current,activeTarget && about].filter((el):el is HTMLElement=>!!el);
    const changed=new Map<HTMLElement,boolean>();
    // Inert siblings at every fork, never an ancestor containing the target.
    for(const leaf of protectedNodes){for(let p=leaf.parentElement;p&&p!==document.body;p=p.parentElement){for(const child of p.children){if(child instanceof HTMLElement && !protectedNodes.some(a=>child===a||child.contains(a))&&!child.hasAttribute('inert')){changed.set(child,child.inert);child.dataset.introInert='true';child.inert=true;}}}}
-   const permits=(node:EventTarget|null)=>node instanceof Node && allowed.some(el=>el===node||el.contains(node));
+   // Let the reader handle its own focus and backdrop. Other settings stay locked.
+   const reading=(node:EventTarget|null)=>about && node instanceof Element &&
+     node.closest('.modal-overlay')?.querySelector('.about-dialog');
+   const permits=(node:EventTarget|null)=>reading(node) || (node instanceof Node && allowed.some(el=>el===node||el.contains(node)));
    const focusables=()=>allowed.flatMap(el=>Array.from(el.matches('button,input,a,[tabindex]')?[el,...el.querySelectorAll<HTMLElement>('button,input,a,[tabindex]')]:el.querySelectorAll<HTMLElement>('button,input,a,[tabindex]'))).filter(el=>!el.closest('[inert]:not([data-intro-inert])')&&!el.hasAttribute('disabled')&&el.tabIndex>=0&&el.getClientRects().length>0);
    const focus=()=>{if(!permits(document.activeElement))(focusables()[0]??panel.current)?.focus({preventScroll:true});};
    const key=(e:KeyboardEvent)=>{
+     if(reading(e.target))return;
      if(e.key==='Tab'){
        e.preventDefault();
        const list=focusables(),i=list.indexOf(document.activeElement as HTMLElement);
@@ -245,6 +257,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const rectangle=(r:Rect)=>`M${r.x} ${r.y} h${r.width} v${r.height} h-${r.width} Z`;
  let holes=targetReady&&phase!=='celebration'?rectangle(box):'';
  if(box?.quit&&phase!=='celebration')holes+=rectangle(box.quit);
+ if(box?.about&&targetReady&&phase!=='celebration')holes+=rectangle(box.about);
  if(box?.dialog){
    const d=box.dialog;
    // Input is inside the dialogue: use one union hole, not overlapping XOR cuts.

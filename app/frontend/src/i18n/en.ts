@@ -19,6 +19,16 @@ export const en: Dict = {
     synthesis_failed: "Speech synthesis failed. Check the voice service.",
     unsupported_language: "This voice engine does not support the dialogue language.",
   },
+  about: {
+    title: "About",
+    version: "Version {version}",
+    author: "Created by",
+    personal: "You may play and modify momo for your own noncommercial use.",
+    restrictions: "Commercial use and distribution require separate written permission.",
+    thirdParty: "Third-party materials have their own licenses.",
+    license: "Full license",
+    notices: "Third-party notices",
+  },
   config: {
     notSet: "Not set up",
     dialogue: "Chat",

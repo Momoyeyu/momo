@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import {guardWebProxy} from './dev/web-origin.ts';
 
@@ -24,6 +25,12 @@ const strip = (name: string) => (path: string) =>
 
 export default defineConfig({
   plugins: [react()],
+  // Bundle only these three values. No access to local files from the WebView.
+  define: {
+    __MOMO_VERSION__: JSON.stringify(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version),
+    __MOMO_LICENSE__: JSON.stringify(readFileSync(new URL("../../LICENSE.md", import.meta.url), "utf8")),
+    __MOMO_NOTICES__: JSON.stringify(readFileSync(new URL("../../THIRD_PARTY_NOTICES.md", import.meta.url), "utf8")),
+  },
   build: env("MOMO_DESKTOP_BUILD") ? {
     rolldownOptions: { input: ["index.html", "permission-guide.html"] },
   } : undefined,
