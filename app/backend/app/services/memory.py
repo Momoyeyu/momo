@@ -146,6 +146,10 @@ def _check_sources(conn, ids):
         )
 
 
+def _ensure_run_audiences(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS run_audiences(run_id TEXT PRIMARY KEY,audience TEXT NOT NULL)")
+
+
 def _suppress_memory_sources(conn, mem_id, protected=()):
     # Working transcripts may contain copies of recalled facts in tool outputs.
     # They are private scratch for one run; the canonical, source-filtered event
@@ -160,23 +164,15 @@ def _suppress_memory_sources(conn, mem_id, protected=()):
             UPDATE pi_harness_sessions SET revoked=1, leaf_id=NULL, revision=revision+1
             WHERE audience=? AND revoked=0
         """, (_audience.get(),))
-    ids = [
-        r["event_id"]
-        for r in conn.execute(
-            "SELECT event_id FROM memory_sources WHERE memory_id=?", (mem_id,)
-        )
-    ]
     # Legacy/manual memories have no proven origin. Suppress only this
     # audience's existing transcript; another contact's data is independent.
-    conn.execute("CREATE TABLE IF NOT EXISTS run_audiences(run_id TEXT PRIMARY KEY,audience TEXT NOT NULL)")
-    if not ids:
-        ids = [
-            r["event_id"]
-            for r in conn.execute(
-                "SELECT m.event_id FROM messages m LEFT JOIN run_audiences a ON a.run_id=m.run_id WHERE m.session_id='live' AND COALESCE(a.audience,'owner')=?", (_audience.get(),)
-            )
-        ]
-    for eid in ids:
+    _ensure_run_audiences(conn)
+    query = """SELECT m.event_id FROM messages m LEFT JOIN run_audiences a ON a.run_id=m.run_id
+        WHERE m.session_id='live'
+        AND COALESCE(a.audience, CASE WHEN m.source IN ('meeting','legacy') THEN 'owner' END)=:audience"""
+    if conn.execute("SELECT 1 FROM memory_sources WHERE memory_id=?", (mem_id,)).fetchone():
+        query += " AND m.event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=:memory)"
+    for (eid,) in conn.execute(query, {"audience": _audience.get(), "memory": mem_id}):
         if eid in protected:
             continue
         conn.execute(
@@ -229,49 +225,74 @@ def _stage_pending(conn, operation, mem_id, content=None, pinned=None):
     return True
 
 
+def _pending_audience(conn, run_id: str) -> str | None:
+    """Resolve the recorded turn, even when a receipt arrives on another thread."""
+    _ensure_run_audiences(conn)
+    run = conn.execute("""
+        SELECT r.source, a.audience FROM runs r LEFT JOIN run_audiences a ON a.run_id=r.id
+        WHERE r.id=? AND r.generation=(SELECT generation FROM sessions WHERE id='live')
+    """, (run_id,)).fetchone()
+    if run is None:
+        return None
+
+    audience = run["audience"]
+    # The inbox is lazy and may be absent in a local-only or pre-IM save.
+    if conn.execute("SELECT 1 FROM pragma_table_info('inbox') WHERE name='audience'").fetchone():
+        bindings = conn.execute("SELECT source,audience FROM inbox WHERE run_id=? LIMIT 2", (run_id,)).fetchall()
+        if bindings:
+            if len(bindings) != 1 or bindings[0]["source"] != run["source"]:
+                return None
+            bound = bindings[0]["audience"]
+            if not isinstance(bound, str) or not bound.strip() or (audience is not None and audience != bound):
+                return None
+            if audience is None:
+                # Preserve the recovered legacy binding for subsequent forgets.
+                conn.execute("INSERT INTO run_audiences VALUES(?,?)", (run_id, bound))
+            audience = bound
+    if audience is None and run["source"] in {"meeting", "legacy"}:
+        return "owner"
+    return audience if isinstance(audience, str) and audience.strip() else None
+
+
 def apply_pending(conn, run_id):
-    """Called in the display ACK transaction; no side effects outside SQLite."""
-    gen = int(
-        conn.execute("SELECT generation FROM sessions WHERE id='live'").fetchone()[0]
-    )
-    for item in conn.execute(
-        "SELECT * FROM pending_memory_mutations WHERE run_id=? AND status='pending'",
-        (run_id,),
-    ).fetchall():
-        row = memories.row_in(conn, item["memory_id"])
-        if row is None or int(item["generation"]) != gen:
-            status = "cancelled"
-        else:
-            fresh = [
-                r["event_id"]
-                for r in conn.execute(
-                    "SELECT event_id FROM messages WHERE run_id=?", (run_id,)
-                )
-            ]
-            if item["operation"] in {"update", "delete"}:
-                _suppress_memory_sources(
-                    conn,
-                    item["memory_id"],
-                    protected=fresh if item["operation"] == "update" else (),
-                )
-                vectors.drop(conn, item["memory_id"])
-            if item["operation"] == "update":
-                memories.set_content(conn, item["memory_id"], item["content"])
-                fresh = [
-                    r["event_id"]
-                    for r in conn.execute(
-                        "SELECT event_id FROM messages WHERE run_id=?", (run_id,)
-                    )
-                ]
-                _replace_sources(conn, item["memory_id"], fresh)
-            elif item["operation"] == "delete":
-                memories.delete(conn, item["memory_id"])
-            elif item["operation"] == "pin":
-                memories.set_pinned(conn, item["memory_id"], bool(item["pinned"]))
+    """Apply confirmed mutations in the same SQLite transaction as the receipt."""
+    items = conn.execute("""
+        SELECT p.*, COALESCE(a.audience,'owner') AS audience, m.id AS target,
+               s.generation AS current_generation
+        FROM pending_memory_mutations p
+        JOIN sessions s ON s.id='live'
+        LEFT JOIN memories m ON m.id=p.memory_id
+        LEFT JOIN memory_audiences a ON a.memory_id=m.id
+        WHERE p.run_id=? AND p.status='pending'
+    """, (run_id,)).fetchall()
+    if not items:
+        return
+    audience = _pending_audience(conn, run_id)
+    fresh = [row[0] for row in conn.execute("SELECT event_id FROM messages WHERE run_id=?", (run_id,))]
+    for item in items:
+        mem_id, operation = item["memory_id"], item["operation"]
+        status = "cancelled"
+        if (
+            item["target"] is not None
+            and item["generation"] == item["current_generation"]
+            and audience == item["audience"]
+            and operation in {"update", "delete", "pin"}
+        ):
+            with audience_scope(audience):
+                if operation in {"update", "delete"}:
+                    _suppress_memory_sources(conn, mem_id, protected=fresh if operation == "update" else ())
+                    vectors.drop(conn, mem_id)
+                if operation == "update":
+                    memories.set_content(conn, mem_id, item["content"])
+                    _replace_sources(conn, mem_id, fresh)
+                elif operation == "delete":
+                    memories.delete(conn, mem_id)
+                else:
+                    memories.set_pinned(conn, mem_id, bool(item["pinned"]))
             status = "applied"
         conn.execute(
             "UPDATE pending_memory_mutations SET status=? WHERE run_id=? AND memory_id=?",
-            (status, run_id, item["memory_id"]),
+            (status, run_id, mem_id),
         )
 
 
