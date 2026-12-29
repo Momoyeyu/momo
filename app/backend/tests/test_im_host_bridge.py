@@ -108,6 +108,7 @@ class Bridge:
         mods.set_enabled(IDENT, True)
         assert mods.integration_root(IDENT).is_relative_to(self.root)
         assert not self.records("probe")
+        return archive.getvalue()
 
     def configure(self):
         account = save(self.client)
@@ -168,6 +169,26 @@ def bridge(tmp_path, monkeypatch, signer):
 
 def inbox():
     return db.query("SELECT * FROM inbox ORDER BY seq")
+
+
+def test_same_signed_upload_leaves_the_live_channel_and_private_grant_untouched(bridge):
+    transport, signer = bridge
+    payload = transport.install(signer, [])
+    transport.core.enter("local")
+    slot = transport.configure()
+
+    def snapshot():
+        items = ok(transport.client.get("/api/social/accounts"))["accounts"]
+        return next(a for a in items if a.get("accountId") == slot["accountId"])
+
+    transport.wait(lambda: snapshot()["status"] == "connected")
+    before = snapshot()
+    assert before["hasCredential"] and before["groupAllowlist"] and before["ownerPeerIdHint"]
+    uploaded = transport.client.post("/api/mods", files={"file": ("again.momomod", payload)})
+    assert uploaded.status_code == 200 and uploaded.json()["enabled"]
+    assert snapshot() == before
+    assert len(transport.records("create")) == 1
+    assert not transport.records("stop") and not transport.records("close")
 
 
 def test_signed_adapter_replies_only_to_approved_routes_then_disconnects(bridge):

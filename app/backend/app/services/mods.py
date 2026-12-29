@@ -53,6 +53,17 @@ class ModRuntimeError(RuntimeError):
     pass
 
 
+class IMReplacementRequired(ModRuntimeError):
+    """Replacing an enabled bot retires every local account for that mod."""
+
+    def __init__(self, manifest, revision):
+        super().__init__("Confirm IM account revocation before replacement")
+        self.ident = manifest["id"]
+        self.name = mod_bundle.INTEGRATIONS[self.ident]["name"]
+        self.version = manifest["version"]
+        self.revision = revision
+
+
 def _root():
     return state.DATA_DIR.resolve() / "mods"
 
@@ -209,7 +220,7 @@ def im_providers():
     return providers
 
 
-def _binding(record):
+def _verified_root(record):
     m = record["manifest"]
     # _read or stage already verified the signed inventory. Recheck the files
     # against it before the host is allowed to load an entrypoint.
@@ -226,11 +237,17 @@ def _binding(record):
         with target.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 raise ValueError("Installed integration checksum mismatch")
+    return root
+
+
+def _binding(record):
+    root = _verified_root(record)
+    m = record["manifest"]
     private = state.DATA_DIR.resolve() / "mod-data" / m["id"]
     private.mkdir(mode=0o700, parents=True, exist_ok=True)
     entry = m["entrypoints"][mod_bundle.current_platform()]
     result = {"modRoot": str(root), "modEntrypoint": str(root / entry), "privateRoot": str(private.resolve()),
-              "entryHash": files[entry]}
+              "entryHash": m["files"][entry]}
     if "im" in m:
         result["im"] = m["im"]
     if "settingsTools" in m:
@@ -358,7 +375,17 @@ def official_catalog():
             for row in _OFFICIAL_CATALOG]
 
 
-def install(bundle, *, expected_release=None):
+def _same_im_package(old, manifest):
+    if old.get("runtimeError") or old["manifest"] != manifest:
+        return False
+    try:
+        _verified_root(old)
+    except (OSError, ValueError):
+        return False  # A verified re-import can repair an incomplete installation.
+    return True
+
+
+def install(bundle, *, expected_release=None, replace_revision=None):
     packages = _root() / "packages"
     packages.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=packages, prefix=".stage-") as stage:
@@ -369,25 +396,38 @@ def install(bundle, *, expected_release=None):
         if expected_release and (manifest["kind"] != "integration" or (ident, manifest["version"]) != expected_release):
             raise ValueError("Official release identity mismatch")
         with _lock:
+            damaged = False
             try:
                 old = _read(ident)
             except InvalidRecord:
-                # Stage and verify the replacement first. Never reuse a damaged
-                # package pointer or carry its permissions into the new install.
-                if manifest["kind"] == "integration":
-                    _stop_integration(ident)
+                # Never reuse an untrusted pointer, even if the incoming package matches.
+                damaged = True
                 old = None
             if expected_release and old:
                 current = tuple(map(int, old["manifest"]["version"].split(".")))
                 offered = tuple(map(int, manifest["version"].split(".")))
                 if current >= offered:
                     return _public(old)
+            retiring = old and (old["enabled"] or old.get("runtimeError"))
+            if retiring and _social(ident) and _same_im_package(old, manifest):
+                return _public(old)
+            # Only a verified incoming bot can request a confirmation. Bind it to
+            # both inventories, including same-version builds, before any teardown.
+            if mod_bundle.OFFICIAL.get(ident) == "im" and (retiring or damaged):
+                previous = _record_path(ident).read_bytes()
+                revision = hashlib.sha256(previous + b"\0" + manifest["signature"].encode()).hexdigest()
+                if replace_revision != revision:
+                    raise IMReplacementRequired(manifest, revision)
+            elif replace_revision is not None:
+                raise ModRuntimeError("The selected integration changed")
+            if damaged and manifest["kind"] == "integration":
+                _stop_integration(ident)
             record = {"manifest": manifest, "package": uuid.uuid4().hex, "enabled": False}
             directory = _directory(record)
             root.rename(directory)
             _retiring.add(ident)
             try:
-                if old and manifest["kind"] == "integration" and (old["enabled"] or old.get("runtimeError")):
+                if retiring and manifest["kind"] == "integration":
                     _stop(old, updating=True)
                     if old["enabled"]:
                         record = _enable(record, fallback=old)
@@ -511,7 +551,7 @@ def _download_release(url, bundle):
             time.sleep(0.35)
 
 
-def install_official(ident):
+def install_official(ident, *, replace_revision=None):
     listing = next((row for row in official_catalog() if row["id"] == ident), None)
     if listing is None:
         raise KeyError(ident)
@@ -521,4 +561,4 @@ def install_official(ident):
     url = f"https://github.com/Momoyeyu/momo-plugin/releases/download/v{version}/{ident}-{version}.momomod"
     with tempfile.TemporaryFile() as bundle:
         _download_release(url, bundle)
-        return install(bundle, expected_release=(ident, version))
+        return install(bundle, expected_release=(ident, version), replace_revision=replace_revision)

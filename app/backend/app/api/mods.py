@@ -41,13 +41,18 @@ class Toggle(BaseModel):
     enabled: StrictBool
 
 
-def invoke(fn, *args):
+def invoke(fn, *args, **kwargs):
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except KeyError:
         raise HTTPException(404, "Mod or resource unavailable") from None
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
+    except mods.IMReplacementRequired as error:
+        raise HTTPException(409, {
+            "code": "IM_REPLACE", "id": error.ident, "name": error.name,
+            "version": error.version, "revision": error.revision,
+        }, headers={"Cache-Control": "no-store"}) from None
     except mods.ModRuntimeError as error:
         raise HTTPException(409, str(error)) from error
 
@@ -58,10 +63,10 @@ def listing():
 
 
 @router.post("")
-def install(file: UploadFile):
+def install(file: UploadFile, replaceRevision: str | None = None):
     if not (file.filename or "").lower().endswith(".momomod"):
         raise HTTPException(400, "Expected .momomod package")
-    return invoke(mods.install, file.file)
+    return invoke(mods.install, file.file, replace_revision=replaceRevision)
 
 
 @router.get("/official")
@@ -70,8 +75,8 @@ def official_catalog():
 
 
 @router.post("/official/{ident}")
-def official(ident: str):
-    return invoke(mods.install_official, ident)
+def official(ident: str, replaceRevision: str | None = None):
+    return invoke(mods.install_official, ident, replace_revision=replaceRevision)
 
 
 @router.patch("/{ident}")

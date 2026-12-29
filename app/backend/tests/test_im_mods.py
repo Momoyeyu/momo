@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from app.core.plugin_host import PluginHost
 from app.services import mod_bundle, mods
 from app.services.coordinator import runtime
-from test_mods import Host, package
+from test_mods import Host, client, package
 
 HOST = Path(__file__).resolve().parents[2] / "plugin-host"
 FEISHU = {"modId": "momo.feishu", **mod_bundle.INTEGRATIONS["momo.feishu"]["im"]}
@@ -74,6 +74,8 @@ def test_legacy_and_new_qq_and_independent_text_installations(signer, monkeypatc
     legacy, = host.calls
     assert "im" not in legacy["binding"]
     assert mods.im_providers() == []
+    assert mods.install(qq("1.1.19"))["enabled"]
+    assert host.calls == [legacy] and not withdrawn
     mods.install(bot(signer))
     assert mods.im_providers() == []
     mods.set_enabled("momo.feishu", True)
@@ -86,7 +88,10 @@ def test_legacy_and_new_qq_and_independent_text_installations(signer, monkeypatc
     assert "im" not in host.calls[-1]["binding"]
     assert withdrawn == ["personal", "personal"]
     host.calls.clear()
-    mods.install(bot(signer, version="1.0.1"))
+    with pytest.raises(mods.IMReplacementRequired) as pending:
+        mods.install(bot(signer, version="1.0.1"))
+    assert not host.calls and withdrawn == ["personal", "personal"]
+    mods.install(bot(signer, version="1.0.1"), replace_revision=pending.value.revision)
     assert withdrawn[-1] == "momo.feishu"
     assert all(item["id"] == "momo.feishu" for item in host.calls)
     assert mods.integration_version(key) == (1, 1, 19)
@@ -98,6 +103,94 @@ def test_legacy_and_new_qq_and_independent_text_installations(signer, monkeypatc
     host.reject_stop = False
     mods.uninstall("momo.feishu")
     assert mods.integration_version(key) == (1, 1, 19)
+
+
+@pytest.fixture
+def active_bot(signer, monkeypatch):
+    host, revoked = Host(), []
+    monkeypatch.setattr(runtime, "host", host)
+    monkeypatch.setattr(mods, "_invalidate_im", revoked.append)
+    mods.install(bot(signer))
+    mods.set_enabled("momo.feishu", True)
+    host.calls.clear()
+    return host, revoked
+
+
+def upload(archive, revision=None):
+    # Filenames do not identify integrations. The verified manifest does.
+    params = {} if revision is None else {"replaceRevision": revision}
+    return client.post("/api/mods", params=params, files={"file": ("sample.momomod", archive.getvalue())})
+
+
+def test_reimport_preserves_live_slots_and_still_checks_both_inventories(signer, active_bot):
+    host, revoked = active_bot
+    old = mods.integration_root("momo.feishu")
+    unchanged = upload(bot(signer))
+    assert unchanged.status_code == 200 and unchanged.json()["enabled"]
+    assert mods.integration_root("momo.feishu") == old
+    wrong = upload(bot(Ed25519PrivateKey.generate()))
+    assert wrong.status_code == 400 and "signature" in wrong.text
+    (old / "src/entry.mjs").write_bytes(b"damaged")
+    repair = upload(bot(signer))
+    assert repair.status_code == 409 and repair.json()["detail"]["code"] == "IM_REPLACE"
+    assert not host.calls and not revoked
+    assert upload(bot(signer), repair.json()["detail"]["revision"]).status_code == 200
+    assert revoked == ["momo.feishu"]
+    assert (mods.integration_root("momo.feishu") / "src/entry.mjs").read_bytes() == b"export default 0"
+
+
+def test_damaged_bot_selection_requires_confirmation_before_retirement(signer, active_bot):
+    host, revoked = active_bot
+    path = mods._record_path("momo.feishu")
+    path.write_bytes(b"{")
+    warning = upload(bot(signer))
+    assert warning.status_code == 409 and warning.json()["detail"]["code"] == "IM_REPLACE"
+    assert not host.calls and not revoked and path.read_bytes() == b"{"
+    repaired = upload(bot(signer), warning.json()["detail"]["revision"])
+    assert repaired.status_code == 200 and not repaired.json()["enabled"]
+    assert revoked == ["momo.feishu"] and len(host.calls) == 1
+
+
+@pytest.mark.parametrize("official", [False, True])
+def test_replace_binds_confirmation_to_the_old_installation_and_exact_incoming_package(
+        signer, active_bot, official, monkeypatch):
+    host, revoked = active_bot
+    old = mods.integration_root("momo.feishu")
+    version = "1.0.1" if official else "1.0.0"
+    incoming = bot(signer, version=version, files={"src/entry.mjs": b"replacement"})
+    if official:
+        monkeypatch.setattr(mods, "_OFFICIAL_CATALOG", ({"id": "momo.feishu", "name": "Feishu",
+                            "version": version, "platforms": ["darwin-arm64"]},))
+        monkeypatch.setattr(mods, "_download_release", lambda url, f: f.write(incoming.getvalue()))
+        def submit(revision=None):
+            query = {"replaceRevision": revision} if revision else {}
+            return client.post("/api/mods/official/momo.feishu", params=query)
+    else:
+        def submit(revision=None):
+            return upload(incoming, revision)
+
+    response = submit()
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert set(detail) == {"code", "name", "id", "version", "revision"}
+    assert detail["code"] == "IM_REPLACE" and detail["id"] == "momo.feishu" and detail["version"] == version
+    revision = detail["revision"]
+    assert len(revision) == 64 and bytes.fromhex(revision)
+    wrong_package = upload(bot(signer, version=version, files={"src/entry.mjs": b"other"}), revision)
+    assert wrong_package.status_code == 409 and wrong_package.json()["detail"]["revision"] != revision
+    assert upload(package(), revision).status_code == 409
+    assert not host.calls and not revoked and mods.integration_root("momo.feishu") == old
+    assert list(old.parent.iterdir()) == [old]
+    assert submit(revision).status_code == 200 and revoked == ["momo.feishu"]
+    assert len(host.calls) == 2 and host.calls[0]["binding"] is None
+    assert (mods.integration_root("momo.feishu") / "src/entry.mjs").read_bytes() == b"replacement"
+    # The same prior package reinstalled later is a different selection.
+    mods.set_enabled("momo.feishu", False)
+    mods.install(bot(signer))
+    mods.set_enabled("momo.feishu", True)
+    stale = submit(revision)
+    assert stale.status_code == 409 and stale.json()["detail"]["revision"] != revision
+    assert revoked == ["momo.feishu", "momo.feishu"]
 
 
 @pytest.mark.parametrize("change", ["hardlink", "symlink", "extra", "altered"])

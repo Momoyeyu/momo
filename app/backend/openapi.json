@@ -6216,6 +6216,24 @@
       },
       "post": {
         "operationId": "install_api_mods_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "replaceRevision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Replacerevision"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -6276,6 +6294,22 @@
             "schema": {
               "title": "Ident",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "replaceRevision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Replacerevision"
             }
           }
         ],

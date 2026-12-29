@@ -545,7 +545,8 @@ def test_official_download_restarts_from_zero_and_installs_once(monkeypatch, fai
 
         yield Stream()
 
-    def install(bundle, *, expected_release):
+    def install(bundle, *, expected_release, replace_revision):
+        assert replace_revision is None
         bundle.seek(0)
         installs.append((bundle.read(), expected_release))
         return "done"
