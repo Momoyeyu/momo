@@ -34,7 +34,7 @@ export default function ChannelView({
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const anchor = useRef({height:0, top:0});
-  const identity = JSON.stringify([provider, data?.accountKey, peer]);
+  const identity = JSON.stringify([provider, data?.streamId, data?.accountKey, data?.policyRevision, peer]);
   const conversation = data?.conversations.find(row => row.id === peer);
   const peerName = displayName(peer, data?.conversationName, conversation?.name);
   const contact = t(contactKey);

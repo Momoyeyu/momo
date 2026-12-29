@@ -8,6 +8,7 @@ interface View {
   open: boolean;
   update: (next: PhoneSnapshot) => void;
   unavailable: () => void;
+  invalidate?: () => void;
 }
 
 function covers(snapshot: PhoneVersion | undefined, event: PhoneVersion) {
@@ -63,6 +64,8 @@ export function subscribeSnapshot(view: View) {
 
   const unsubscribe = subscribePhoneChanges(change => {
     if (change.kind === "attention" || covers(displayed, change)) return;
+    // Block old pages immediately, including a page already being fetched.
+    if (change.kind === "account" || change.kind === "reset") view.invalidate?.();
     hiddenDraft = undefined;
     if (change.kind === "typing" && (!open || !view.peer)) {
       if (view.peer) hiddenDraft = change;

@@ -2,8 +2,8 @@ import type {APIRequestContext, Page} from "./fixtures";
 import type {PhoneChange, PhoneVersion} from "../../contracts/phone";
 
 /** Let synthetic projection changes arrive over the browser's real EventSource listener. */
-export async function phoneEvents(page: Page, request: APIRequestContext) {
-  const {streamId, revision} = await (await request.get("/api/phone")).json() as PhoneVersion;
+export async function phoneEvents(page: Page, request: APIRequestContext | PhoneVersion) {
+  const {streamId, revision} = "get" in request ? await (await request.get("/api/phone")).json() as PhoneVersion : request;
   const version = {streamId, revision};
   await page.addInitScript(() => {
     window.EventSource = class extends EventSource {
