@@ -110,6 +110,12 @@ class CoreResources(unittest.TestCase):
                 self.assertTrue((host / 'resources/native-control' / name).is_file())
             self.assertFalse(any('minecraft' in p.name or 'qq-' in p.name for p in host.rglob('*')))
             self.assertFalse((host / 'node_modules').exists())
+            im = package / 'node_modules/@momoyeyu/im-sdk'
+            self.assertEqual((host / 'src/core/im-sdk.mjs').read_bytes(), (im / 'index.mjs').read_bytes())
+            self.assertEqual((host / 'src/core/integrations.json').read_bytes(),
+                             (package / 'src/core/integrations.json').read_bytes())
+            for name in ('LICENSE.md', 'THIRD_PARTY_NOTICES.md', 'licenses/legacy-MIT.txt'):
+                self.assertEqual((host / 'licenses/im-sdk' / name).read_bytes(), (im / name).read_bytes())
             notices = (host / 'licenses/mcp.txt').read_text(encoding='utf-8')
             self.assertIn('@modelcontextprotocol/sdk@', notices)
             self.assertIn('zod@', notices)

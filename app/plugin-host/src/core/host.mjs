@@ -1,6 +1,7 @@
 import { CAPTURE_TIMEOUT_MS, NativeControl } from './native-control.mjs';
-import { isAbsolute, relative, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { loadIntegration, registeredChannel, registration } from './integrations.mjs';
+import { IMChannels } from './im-channels.mjs';
+import { bindingOf, checkInstance } from './im-sdk.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fail, HostError, HOST_PROTOCOL_VERSION, opaque, validateRequest } from './host-protocol.mjs';
 
@@ -35,6 +36,13 @@ export class PluginHost {
     this.heartbeatMs = 5000;
     this.lastHeartbeat = 0;
     this.plugins = new Map();
+    this.im = new IMChannels({
+      event: (name, data) => this.event(name, data),
+      active: () => !this.closed && !this.paused && this.now() - this.lastHeartbeat <= this.heartbeatMs,
+      checkPermit: permit => this.checkPermit(permit),
+      beginCommand: (permit, kind) => this.beginCommand(permit, kind),
+      receipt: (command, status, facts) => this.receipt(command, status, facts),
+    });
     this.commands = new Map();
     this.channelQuarantines = new Map();
     this.inflight = new Map();
@@ -97,10 +105,14 @@ export class PluginHost {
       permit => this.checkPermit(permit), null, permit => this.beginCapture(permit)
     );
     if (message.method === 'mods.configure') {
-      if (!['momo.qq', 'momo.minecraft'].includes(params.id)) fail('CONFIG', 'Unknown official Mod');
+      const spec = registration(params.id);
       if (this.configuringMods.has(params.id)) fail('BUSY', 'Mod lifecycle change in progress');
       this.configuringMods.add(params.id);
       this.retiringMods.add(params.id);
+      if (spec.family === 'im') {
+        // A slow MCP handshake or native QQ login must not delay a revocation.
+        return this.configureIM(params, spec).finally(() => this.configuringMods.delete(params.id));
+      }
       if (params.id === 'momo.qq' && this.plugins.has('momo-qq'))
         this.plugins.get('momo-qq').enabled = false;
       return this.mutate(() => this.configureMod(params)).finally(() => this.configuringMods.delete(params.id));
@@ -165,9 +177,11 @@ export class PluginHost {
         this.expireHeartbeat();
         if (!Number.isSafeInteger(params.activityEpoch) || params.activityEpoch < this.epoch) fail('STALE_EPOCH', 'Activity epoch is stale');
         // Heartbeats extend an existing grant, never unpause after failure/revocation.
-        if (!this.boundEpoch) { this.epoch = params.activityEpoch; this.boundEpoch = true; this.paused = false; }
+        const initial = !this.boundEpoch;
+        if (initial) { this.epoch = params.activityEpoch; this.boundEpoch = true; this.paused = false; }
         else if (params.activityEpoch !== this.epoch) fail('EPOCH_MISMATCH', 'Revoke before changing activity epoch');
         this.lastHeartbeat = this.now();
+        if (initial) this.im.grant();
         return { hostInstance: this.hostInstance, activityEpoch: this.epoch, paused: this.paused };
       }
       case 'revoke': {
@@ -176,12 +190,13 @@ export class PluginHost {
         this.awaitingGrant = false;
         this.boundEpoch = true;
         this.epoch = params.activityEpoch;
+        const stoppedIM = this.im.stop().then(() => true, () => false);
         return this.mutate(async () => {
           if (this.expiredStop) {
             await this.expiredStop;
             this.expiredStop = undefined;
           }
-          const result = await this.stopAll('revoked');
+          const result = await this.stopAll('revoked', stoppedIM);
           // A stopped host may receive a new explicit grant; heartbeat alone cannot do so.
           this.awaitingGrant = result.stopped;
           return { ...result, activityEpoch: this.epoch };
@@ -190,9 +205,11 @@ export class PluginHost {
       case 'grant': {
         if (this.unresolved.size || !this.awaitingGrant || params.activityEpoch !== this.epoch) fail('PAUSED', 'A successful revoke and reconciled command outcomes are required before grant');
         await Promise.all([...this.plugins.values()].filter(plugin => plugin.enabled && plugin.channel?.grant).map(plugin => plugin.channel.grant()));
+        if (this.closed || !this.awaitingGrant || params.activityEpoch !== this.epoch) fail('PAUSED', 'Grant superseded');
         this.awaitingGrant = false;
         this.lastHeartbeat = this.now();
         this.paused = false;
+        this.im.grant();
         return { activityEpoch: this.epoch, paused: false };
       }
       case 'plugins.configure': {
@@ -217,12 +234,17 @@ export class PluginHost {
       case 'plugins.callTool': return this.callTool(params);
       case 'commands.reconcile': return this.reconcileCommand(params);
       case 'qq.settleUnknown': return this.settleUnknownQQ(params);
-      case 'channels.health': return this.channelHealth(params);
+      case 'channels.probe': return this.im.probe(params);
+      case 'channels.connect': return this.im.connect(params);
+      case 'channels.disconnect': return this.im.disconnect(params);
+      case 'channels.restore': return this.im.restore(params);
+      case 'channels.health': return this.im.has(params.pluginId) ? this.im.health(params) : this.channelHealth(params);
       case 'channels.friendProfile': return this.channelFriendProfile(params);
       case 'channels.conversationNames': return this.channelConversationNames(params);
-      case 'channels.send': return this.sendChannel(params);
+      case 'channels.send': return this.im.has(params.pluginId) || 'route' in params || 'deliveryId' in params
+        ? this.im.send(params) : this.sendChannel(params);
       case 'channels.action': return this.actionChannel(params);
-      case 'channels.ack': return this.ackChannel(params);
+      case 'channels.ack': return this.im.has(params.pluginId) ? this.im.ack(params) : this.ackChannel(params);
       case 'qq.runtime.status': return this.qqRuntime.status({ authenticatedDetail: params.authenticatedDetail === true, restoreDetail: params.restoreDetail === true });
       case 'qq.runtime.begin': return this.qqRuntimeAction('begin', { ownerAction: params.ownerAction === true, expectedSelfId: params.expectedSelfId });
       case 'qq.runtime.restore': return this.qqRuntimeAction('restore', { ownerAction: params.ownerAction === true, expectedSelfId: params.expectedSelfId, expectedAttemptId: params.expectedAttemptId, expectedLoginRevision: params.expectedLoginRevision });
@@ -242,26 +264,25 @@ export class PluginHost {
     }
   }
 
-  async configureMod({ id, binding }) {
-    let entry;
+  async configureIM({ id, binding }, spec) {
+    await this.im.stop({ pluginId: spec.im.pluginId, close: true });
     if (binding !== null) {
-      if (!binding || typeof binding.modRoot !== 'string' || typeof binding.modEntrypoint !== 'string' ||
-          !isAbsolute(binding.modRoot) || !isAbsolute(binding.modEntrypoint))
-        fail('CONFIG', 'Expected a verified installation path');
-      const inside = relative(binding.modRoot, binding.modEntrypoint);
-      if (!inside || inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside))
-        fail('CONFIG', 'Mod entrypoint is outside the installation');
-      entry = await import(pathToFileURL(binding.modEntrypoint).href);
-      if (binding.settingsTools && (typeof entry.prepareSettingsChange !== 'function'
-          || !/^[0-9a-f]{32}$/.test(binding.packageRevision)
-          || !Array.isArray(binding.settingsTools)))
-        fail('MOD_SETTINGS_UNAVAILABLE', 'Invalid signed Mod settings binding');
+      const provider = await loadIntegration(id, binding);
+      if (this.closed) fail('CLOSED', 'Host is closed');
+      this.im.install(provider);
     }
+    this.retiringMods.delete(id);
+    return { id, enabled: binding !== null, stopped: binding === null };
+  }
+
+  async configureMod({ id, binding }) {
+    const entry = binding === null ? undefined : (await loadIntegration(id, binding)).implementation;
+    if (this.closed) fail('CLOSED', 'Host is closed');
     if (id === 'momo.minecraft') {
       await this.minecraft?.stop();
       this.minecraft = entry?.createMinecraftAdapter();
       this.minecraftModule = entry;
-    } else {
+    } else if (id === 'momo.qq') {
       const plugin = this.plugins.get('momo-qq');
       if (plugin) {
         plugin.enabled = false;
@@ -281,7 +302,7 @@ export class PluginHost {
       }
       this.qqRuntime = entry && await entry.openQQ(binding);
       this.qqModule = entry;
-    }
+    } else fail('CONFIG', 'Unknown integration family');
     this.modSettings.delete(id);
     if (binding?.settingsTools) this.modSettings.set(id, {
       names: new Set(binding.settingsTools), revision: binding.packageRevision,
@@ -381,6 +402,7 @@ export class PluginHost {
     for (const config of plugins) {
       if (!config || !/^[A-Za-z0-9_-]{1,64}$/.test(config.id ?? '') || !['mcp', 'virtual', 'qq'].includes(config.type) || desired.has(config.id)) fail('CONFIG', 'Invalid or duplicate plugin');
       if (config.type === 'qq' && config.id !== `momo-${config.type}`) fail('CONFIG', 'Only reviewed official channel adapters are supported');
+      if (config.type !== 'qq' && registeredChannel(config.id)) fail('CONFIG', 'Reserved IM channel ID');
       if (config.enabled !== false) desired.set(config.id, config);
     }
     return desired;
@@ -429,7 +451,7 @@ export class PluginHost {
     // Scope redelivery and delayed ACKs to this channel, even after a
     // reconnect with identical account settings and provider message IDs.
     plugin.channelId = randomUUID();
-    plugin.channel = new this.qqModule.QQChannel(plugin.config, {
+    const qq = {
       nativeRuntime: this.qqRuntime,
       structuredDisplay: true,
       now: this.now,
@@ -450,7 +472,22 @@ export class PluginHost {
         this.unresolved.delete(commandId);
         this.receipt(command, status, { ...facts, late: true });
       },
-    });
+    };
+    const adapter = this.qqModule.imAdapter;
+    if (adapter) {
+      const { accountId, expectedSelfId: selfId, policyRevision } = plugin.config;
+      const binding = bindingOf(adapter.descriptor, {
+        source: 'qq', pluginId: plugin.id, accountId, appId: accountId, tenantId: 'personal', selfId,
+        policyRevision, channelId: plugin.channelId,
+      });
+      plugin.lifetime = new AbortController();
+      plugin.channel = checkInstance(await adapter.create({
+        binding, config: plugin.config, signal: plugin.lifetime.signal, qq,
+      }));
+    } else {
+      // Signed QQ packages through 1.1.19 predate the IM factory.
+      plugin.channel = new this.qqModule.QQChannel(plugin.config, qq);
+    }
     await plugin.channel.connect();
     if (!this.paused && plugin.channel.grant) await plugin.channel.grant();
     if (this.channelQuarantines.get(plugin.id) === plugin.fingerprint) plugin.channel.quarantine();
@@ -871,6 +908,7 @@ export class PluginHost {
   async closePluginConnectionOwned(plugin) {
     plugin.connected = false;
     plugin.tools = [];
+    plugin.lifetime?.abort();
     for (const controller of plugin.controllers) controller.abort();
     try { await plugin.channel?.close(); }
     catch { fail('PLUGIN_STOP', 'Plugin channel stop could not be confirmed'); }
@@ -883,7 +921,7 @@ export class PluginHost {
     await this.closePluginConnection(plugin);
   }
 
-  async stopAll(reason) {
+  async stopAll(reason, imStop = this.im.stop({ close: this.closed }).then(() => true, () => false)) {
     this.computer.observing = false;
     this.computer.generation++;
     await this.stopActivity(undefined, reason);
@@ -893,7 +931,8 @@ export class PluginHost {
     for (const item of active) item.controller.abort();
     const closing = [...new Set(active.map(item => item.plugin))].map(plugin => this.closePluginConnection(plugin));
     const channelStops = [...(this.nativeControl ? [this.nativeControl.stop()] : []),...channels.map(plugin => plugin.channel.stop()), this.minecraft?.stop()];
-    const settled = Promise.allSettled([...closing, ...active.map(item => item.promise), ...channelStops]).then(results => results.every(result => result.status === 'fulfilled' && (result.value?.executorQuiescent !== false)));
+    const settled = Promise.allSettled([imStop, ...closing, ...active.map(item => item.promise), ...channelStops])
+      .then(results => results[0].value === true && results.every(result => result.status === 'fulfilled' && result.value?.executorQuiescent !== false));
     let stopTimer;
     const stopped = await Promise.race([settled, new Promise(resolve => { stopTimer = setTimeout(() => resolve(false), this.stopTimeoutMs); })]);
     clearTimeout(stopTimer);

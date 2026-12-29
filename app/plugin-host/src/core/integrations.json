@@ -1,0 +1,34 @@
+{
+  "momo.qq": {
+    "name": "QQ",
+    "release": "1.1.19",
+    "family": "qq",
+    "legacyThrough": "1.1.19",
+    "platforms": ["darwin-arm64"],
+    "entry": "src/entry.mjs",
+    "im": {
+      "version": 1, "provider": "qq", "pluginId": "momo-qq", "kind": "personal",
+      "capabilities": ["receive", "reply", "groups", "directMention", "proactive", "contacts",
+        "history", "media", "friendRequests", "groupManagement", "groupProactiveReply"],
+      "settings": {"auth": "native", "fields": ["ownerPeerId"]}
+    }
+  },
+  "momo.minecraft": {
+    "name": "Minecraft",
+    "release": "1.0.4",
+    "family": "minecraft",
+    "platforms": ["darwin-arm64"],
+    "entry": "src/minecraft-adapter.mjs"
+  },
+  "momo.feishu": {
+    "name": "Feishu",
+    "family": "im",
+    "platforms": ["darwin-arm64", "win32-x64"],
+    "entry": "src/entry.mjs",
+    "im": {
+      "version": 1, "provider": "feishu", "pluginId": "momo-feishu", "kind": "bot",
+      "capabilities": ["receive", "reply", "groups", "directMention", "threads"],
+      "settings": {"auth": "appSecret", "fields": ["appId", "tenantId", "selfId", "ownerPeerId"]}
+    }
+  }
+}

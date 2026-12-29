@@ -33,8 +33,11 @@ def package(*, ident="artist.evening", version="1.0.0", files=None, key=None, **
     if key:
         del manifest["resources"]
         host = mod_bundle.current_platform()
+        registration = mod_bundle.INTEGRATIONS[ident]
+        if registration.get("legacyThrough") and tuple(map(int, version.split("."))) > (1, 1, 19):
+            manifest.update(im={"modId": ident, **registration["im"]}, momoApi="^1.1.0")
         manifest.update(kind="integration", capabilities=[mod_bundle.OFFICIAL[ident]],
-                        platforms=[host], entrypoints={host: "entry.mjs"})
+                        platforms=[host], entrypoints={host: registration["entry"]})
     manifest.update(changes)
     if key:
         canonical = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
@@ -126,20 +129,21 @@ class Host:
 
 @pytest.fixture
 def integration(monkeypatch):
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
     signer = Ed25519PrivateKey.generate()
     monkeypatch.setattr(mod_bundle, "PUBLIC_KEY", base64.b64encode(signer.public_key().public_bytes_raw()).decode())
     host = Host()
     monkeypatch.setattr(runtime, "host", host)
 
     def build(ident="momo.minecraft", **fields):
-        return package(ident=ident, files={"entry.mjs": b"export default 0"}, key=signer, **fields)
+        return package(ident=ident, files={mod_bundle.INTEGRATIONS[ident]["entry"]: b"export default 0"}, key=signer, **fields)
     return host, build
 
 
 def test_official_signature_and_independent_stop(integration, tmp_path):
     host, build = integration
     with pytest.raises(ValueError, match="signature"):
-        mods.install(package(ident="momo.qq", files={"entry.mjs": b""}, key=Ed25519PrivateKey.generate()))
+        mods.install(package(ident="momo.qq", files={"src/entry.mjs": b""}, key=Ed25519PrivateKey.generate()))
     for ident in ("momo.minecraft", "momo.qq"):
         assert not mods.install(build(ident))["enabled"]
     assert host.calls == [] and not activities.snapshot()["enabled"]["minecraft"]
@@ -160,6 +164,7 @@ def test_official_signature_and_independent_stop(integration, tmp_path):
 
 @pytest.mark.parametrize("interleaving", ["none", "policy_change", "disable_mod"])
 def test_signed_mod_settings_tool_runs_through_pi_and_updates_real_account(monkeypatch, interleaving):
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
     from app.core import db, state
     from app.services import llm
     from app.services import intro, mod_settings_tools
@@ -181,7 +186,7 @@ def test_signed_mod_settings_tool_runs_through_pi_and_updates_real_account(monke
     tool = {"name": name, "description": "Change proactive QQ group replies.",
             "parameters": {"type": "object", "properties": {"enabled": {"type": "boolean"}},
                            "required": ["enabled"], "additionalProperties": False}}
-    mods.install(package(ident="momo.qq", files={"entry.mjs": entry}, key=signer,
+    mods.install(package(ident="momo.qq", files={"src/entry.mjs": entry}, key=signer,
                          momoApi="^1.1.0", settingsTools=[tool]))
     assert mod_settings_tools.declarations(source="meeting") == []
     cfg = state.load()
@@ -238,7 +243,7 @@ def test_restart_revalidates_executable_and_preserves_core(integration):
     restarted = Host()
     mods.restore(restarted)
     assert restarted.calls[0]["binding"]
-    (mods.integration_root("momo.minecraft") / "entry.mjs").write_bytes(b"changed")
+    (mods.integration_root("momo.minecraft") / "src/minecraft-adapter.mjs").write_bytes(b"changed")
     mods.restore(restarted)
     assert not mods.integration_root("momo.minecraft")
     assert "checksum" in mods.installed_catalog()["mods"][0]["runtimeError"]
@@ -650,7 +655,7 @@ def test_repair_stops_only_verified_package_id_and_does_not_inherit_grants(integ
     path.write_bytes(damaged)
     host.calls.clear()
     with pytest.raises(ValueError, match="signature"):
-        mods.install(package(ident=ident, files={"entry.mjs": b""}, key=Ed25519PrivateKey.generate()))
+        mods.install(package(ident=ident, files={mod_bundle.INTEGRATIONS[ident]["entry"]: b""}, key=Ed25519PrivateKey.generate()))
     assert host.calls == []
     host.reject_stop = True
     with pytest.raises(mods.ModRuntimeError, match="stop unconfirmed"):
