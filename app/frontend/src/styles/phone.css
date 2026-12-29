@@ -325,3 +325,17 @@
 .phone-notes p[data-pinned=true]::before {
  left:-14px;top:0;width:10px;height:18px;
 }
+
+.phone-app-header:has(.phone-channel-heading) {grid-template-columns:32px minmax(0,1fr);padding-inline:7px 14px}
+.phone-channel-heading {padding-inline-end:min(10cqi,20px)}
+.phone-channel-title {min-width:0; display:flex; align-items:baseline; justify-content:center; gap:4px}
+.phone-channel-title .phone-topic {flex:none; max-width:58%; color:var(--accent)}
+.phone-conversation .phone-topic {display:block; font:inherit; font-size:10px; color:var(--ink-mint); overflow-wrap:anywhere}
+.phone-connection-warning {position:absolute; inset:auto -2px -2px auto; width:15px; height:15px;
+  background:var(--ink-yellow); color:var(--ink-base); border-radius:50%; font:700 11px/15px var(--font-ui)}
+.phone-app>span:last-child {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+@container (max-width:218px) {
+ .phone-app-header:has(.phone-channel-heading){padding-inline:7px 12px}
+ .phone-channel-heading {padding-inline-end:0}
+ .phone-channel-title .phone-app-title:only-child {font-size:11px}
+}

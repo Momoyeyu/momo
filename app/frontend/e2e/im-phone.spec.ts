@@ -105,3 +105,66 @@ test('the first unread thread stays visible and compact windows keep both return
   await page.locator('.dialog-reopen').click({timeout:2500});
   await expect(page.locator('.phone-toggle')).toHaveAttribute('aria-expanded','false');
 });
+
+for (const lang of ['zh','en','ja'] as const) {
+  test('two bot slots, named topics, keyboard and unsupported content · '+lang,async ({page},info) => {
+    await installImOffline(page,lang);
+    await page.setViewportSize({width:640,height:360});
+    const copy = {zh,en,ja}[lang];
+    const kinds = ['audio','image','video','file','sticker','unknown'] as const;
+    const slots = ['纸飞机','月亮船'].map((name,index) => ({
+      id:'tile-'+index, provider:'feishu', name:'飞书 · '+name, enabled:true, pending:0,
+      accountId:'opaque-slot-'+index,policyRevision:3,status:index ? 'attention_required' : 'connected',
+    }));
+    await page.route('**/api/phone?**',route => {
+      const query = new URL(route.request().url()).searchParams;
+      const tile = slots.find(row=>row.id===query.get('app'));
+      const peer = query.get('peer');
+      return route.fulfill({json:{
+        streamId:'dual',revision:1,apps:slots,accountKey:tile?.accountId ?? '',policyRevision:tile?.policyRevision,
+        conversations:['•• R7','•• B4'].map((topic,i) => ({
+          id:'chat-'+i,name:'Design Club',topic,kind:'group',pending:0,preview:'Hello',
+        })),
+        messages:!peer ? [] : kinds.map((contentType,index)=>({
+          id:'in-'+index,direction:'in',status:'unsupported',speaker:'hidden',speakerName:'Rin',
+          contentType:contentType === 'unknown' ? 'vendor:unmapped' : contentType,text:'',at:String(index),
+        })),
+        pending:0,operations:[],hasMore:false,nextBefore:null,activity:null,
+      }});
+    });
+    await bootChat(page);
+    await page.locator('.phone-toggle').click();
+    const phone = page.locator('.phone-surface');
+    const tiles = phone.locator('[data-source=feishu]');
+    await expect(tiles.first()).toContainText('纸飞机');
+    await expect(tiles.last()).toContainText('月亮船');
+    await expect(tiles.last()).toHaveAttribute('aria-description',copy.im.attention_required);
+    await phone.screenshot({path:info.outputPath('slots-'+lang+'.png')});
+    await tiles.first().press('Enter');
+    const back = phone.locator('.phone-app-header .phone-nav');
+    await expect(back).toBeFocused();
+    const rows = phone.locator('.phone-conversation');
+    await expect(rows.first()).toContainText('•• R7');
+    await expect(rows.last()).toContainText('•• B4');
+    await phone.screenshot({path:info.outputPath('topics-'+lang+'.png')});
+    await page.keyboard.press('Tab');
+    const focus = await page.evaluate(() => [document.activeElement?.tagName,document.activeElement?.className]);
+    await expect(rows.first(),JSON.stringify(focus)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(back).toBeFocused();
+    await expect(phone.locator('.phone-channel-heading')).toContainText('纸飞机');
+    await expect(phone.locator('.phone-channel-heading')).toContainText('•• R7');
+    await expect(phone.locator('.phone-message p')).toHaveText(kinds.map(kind=>copy.messageKind[kind]));
+    await expect(phone.locator('audio,img,.phone-message button')).toHaveCount(0);
+    await expect(phone).not.toContainText(/opaque-slot-|vendor:unmapped/);
+    await phone.screenshot({path:info.outputPath('types-'+lang+'.png')});
+    await back.press('Enter');
+    await expect(rows.first()).toBeFocused();
+    await rows.last().press('Enter');
+    await expect(phone.locator('.phone-channel-heading')).toContainText('•• B4');
+    await phone.locator('.phone-home-bar').click();
+    await tiles.last().click();
+    await expect(phone.locator('.phone-app-title')).toContainText('月亮船');
+    await expect(phone.locator('.phone-operation')).toHaveText(copy.im.attention_required);
+  });
+}

@@ -34,10 +34,10 @@ describe("QQ display labels", () => {
     expect(qqText("",["[quoted_audio]"],translate)).toBe("[quoted_audio]");
   });
   it("has a short label in all three UI languages for every supported kind", () => {
-    const kinds = Object.keys(zh.qqMessage);
+    const kinds = Object.keys(zh.messageKind);
     for (const dictionary of [zh,en,ja]) {
-      expect(Object.keys(dictionary.qqMessage).sort()).toEqual([...kinds].sort());
-      for (const label of Object.values(dictionary.qqMessage)) expect(label.trim().length).toBeGreaterThan(0);
+      expect(Object.keys(dictionary.messageKind).sort()).toEqual([...kinds].sort());
+      for (const label of Object.values(dictionary.messageKind)) expect(label.trim().length).toBeGreaterThan(0);
     }
     expect(qqText("", kinds.map(type=>({type})), translate)).not.toMatch(/[\p{Script=Han}]|qqMessage\./u);
   });

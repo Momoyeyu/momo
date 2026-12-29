@@ -1,4 +1,5 @@
 import type { useT } from "../i18n";
+import {contentLabel} from "./socialDisplay";
 import type { ChatMessage, StoredMessage } from "./types";
 
 type Parts = StoredMessage["displayParts"];
@@ -13,9 +14,7 @@ export function qqText(text: string, parts: Parts, t: Translate): string {
     if (typeof part === "string") return part;
     // Quoted media has a text label only. It cannot stand in for an outer
     // attachment that the bubble has actually rendered (or vice versa).
-    const key = "qqMessage." + (part.type.startsWith("quoted_") ? part.type.slice(7) : part.type);
-    const value = t(key);
-    const label = value === key ? t("qqMessage.unknown") : value;
+    const label = contentLabel(part.type.startsWith("quoted_") ? part.type.slice(7) : part.type, t);
     const detail = part.detail ? ": " + part.detail : part.id ? " #" + part.id : "";
     return "[" + label + detail + "]";
   }).join("");

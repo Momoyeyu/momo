@@ -7,7 +7,7 @@ import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from
 import type {PhoneSnapshot} from '../services/phoneClient';
 import {phoneApps, phoneRevision, subscribePhoneApps} from './registry';
 import {visibleApps} from './channelApps';
-import {platformName} from '../lib/socialDisplay';
+import {channelName, connectionKey} from '../lib/socialDisplay';
 import PhoneField from './PhoneField';
 import BlurPresence from '../effects/BlurPresence';
 import {usePhoneChannel} from './usePhoneChannel';
@@ -88,7 +88,11 @@ export default function PhoneSurface({
   });
   const apps = visibleApps(registered, channelApps);
   const phoneAppFor = (activity: PhoneSnapshot['activity']) =>
-    apps.find((a) => a.source && a.source === (activity?.toolSource ?? activity?.source));
+    apps.find(a => {
+      if (!a.source || a.source !== (activity?.toolSource ?? activity?.source)) return false;
+      const tile = channelApps.find(item => item.id === a.id);
+      return !tile?.accountId || tile.accountId === activity?.accountId;
+    });
   // The fast attention feed must not be hidden by a slower, idle phone snapshot.
   const activity = phoneAppFor(attention.activity) ? attention.activity : data?.activity;
   const busyApp = phoneAppFor(activity ?? null);
@@ -263,12 +267,17 @@ export default function PhoneSurface({
                   </div>
                   <Grid className="phone-apps" columns={3} align="start">
                     {apps.map((a) => {
-                      const channel = channelApps.find((p) => p.id === a.id);
+                      const channel = channelApps.find(p => p.enabled && p.id === a.id && p.provider === a.source);
+                      const label = a.labelKey ? t(a.labelKey) : channel && channelName(channel,channelApps,t);
+                      const attention = channel?.status && channel.status !== 'connected'
+                        ? t(connectionKey(channel.status)) : undefined;
                       return (
                         <UiButton variant="bare"
                           className="phone-app"
                           data-app={a.id}
                           data-source={a.source}
+                          aria-description={attention}
+                          title={attention ? label + ' · ' + attention : label}
                           key={a.id}
                           onClick={event => {
                             if (event.detail === 0) focusNext.current = pageControl;
@@ -278,8 +287,9 @@ export default function PhoneSurface({
                           <span className="phone-app-icon">
                             {a.icon}
                             {(channel?.pending ?? 0) > 0 && <i className="phone-dot" />}
+                            {attention && <i className="phone-connection-warning" aria-hidden="true">!</i>}
                           </span>
-                          <span>{a.labelKey ? t(a.labelKey) : channel && platformName(channel.provider, t, channel.name)}</span>
+                          <span>{label}</span>
                         </UiButton>
                       );
                     })}

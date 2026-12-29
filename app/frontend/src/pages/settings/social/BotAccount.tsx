@@ -1,5 +1,6 @@
 import {useId, useState, type FormEvent} from 'react';
 import type {IMAccount, IMProvider, IMRegistration} from '../../../../../contracts/im';
+import {connectionKey} from '../../../lib/socialDisplay';
 import {useT} from '../../../i18n';
 import {imErrorKey, type IMChange} from '../../../services/imClient';
 import Button from '../../../ui/Button';
@@ -94,8 +95,7 @@ export default function BotAccount({provider, account, apply, busy, cancel, perm
         <h3>{t('im.identity')}</h3>
         <Hint label={t('im.identity')} text={t('im.inactive')}/>
         <span role="status" className="im-connection" data-status={account.status}>
-          {t(account.status === 'identity_mismatch' || account.status === 'attention_required'
-            ? 'im.' + account.status : 'social.status.' + account.status)}
+          {t(connectionKey(account.status))}
         </span>
       </div>
       {canStop ? <Button variant="ghost" size="sm" disabled={busy}

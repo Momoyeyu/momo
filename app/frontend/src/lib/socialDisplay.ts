@@ -1,5 +1,5 @@
 import type {useT} from '../i18n';
-import type {PhoneMessage} from '../services/phoneClient';
+import type {PhoneMessage, PhoneTile} from '../services/phoneClient';
 
 type Translate = ReturnType<typeof useT>;
 
@@ -7,6 +7,36 @@ type Translate = ReturnType<typeof useT>;
 export function platformName(provider: string, t: Translate, name?: string) {
   if (provider === 'qq' || provider === 'feishu') return t('social.providers.' + provider);
   return name?.trim() || provider;
+}
+
+/** A provider can have multiple slots. Only the public label or its visible ordinal
+ * is displayed. App, account and conversation IDs are routing keys. */
+export function channelName(tile: PhoneTile, channels: PhoneTile[], t: Translate) {
+  const label = (channel:PhoneTile) => {
+    const platform = platformName(channel.provider,t,channel.name);
+    if (channel.name && channel.name !== channel.accountId && channel.name !== channel.id) {
+      const [prefix, ...parts] = channel.name.split(' · ');
+      if (parts.length && [channel.provider,platform,'飞书','飛書','Feishu'].includes(prefix))
+        return [platform,...parts].join(' · ');
+    }
+    return platform;
+  };
+  const name = label(tile);
+  const same = channels.filter(row => row.enabled && row.provider === tile.provider && label(row) === name);
+  return same.length > 1 ? name + ' · ' + (same.findIndex(row => row.id === tile.id)+1) : name;
+}
+
+export function contentLabel(contentType: string | undefined, t: Translate) {
+  const key = 'messageKind.' + contentType;
+  return contentType && /^[a-z_]+$/.test(contentType) && t(key) !== key ? t(key) : t('messageKind.unknown');
+}
+
+export function connectionKey(status: string) {
+  switch (status) {
+    case 'connected': case 'connecting': case 'disconnected': case 'paused': return 'social.status.' + status;
+    case 'identity_mismatch': case 'attention_required': return 'im.' + status;
+    default: return 'social.status.unavailable';
+  }
 }
 
 export function deliveryKey(status: string) {
@@ -26,6 +56,7 @@ export function phoneStatusKey({direction, status}: Pick<PhoneMessage,'direction
   if (direction === 'out') return deliveryKey(status);
   switch (status) {
     case 'processing': return 'phone.processing';
+    case 'interrupted': return 'im.interrupted';
     case 'queued': case 'held_focus': case 'held_inactive': case 'held_paused': case 'held_interrupt':
       return 'phone.pending';
     case 'failed': case 'unsupported': case 'cancelled': return deliveryKey(status);

@@ -1,5 +1,6 @@
 import {ambient} from "../audio/ambient";
 import {musicDirector} from "../audio/director";
+import {phoneSource} from "../lib/phoneActivity";
 import {ServiceError} from "../lib/errors";
 import {getSettings, newId, subscribe, updateGeneral} from "../lib/store";
 import type {ChatMessage, ChatStatus, ImageRef, StoredMessage} from "../lib/types";
@@ -385,8 +386,7 @@ export class ChatEngine {
   }
 
   private usingPhone() {
-    const activity = meetingSnapshot().attention.activity;
-    return activity?.source === "qq" || activity?.toolSource === "qq";
+    return !!phoneSource(meetingSnapshot().attention.activity);
   }
 
   private clearFollowUps() {

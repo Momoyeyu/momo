@@ -101,7 +101,7 @@ export const en: Dict = {
   browser: {"connected": "Connected", "disconnected": "Disconnected", "dismiss":"Close","title": "Browser", "hint": "Read approved websites in an isolated environment. momo can observe and interact through normal chat using your visual model.", "active": "On", "inactive": "Off", "configure": "Configure", "readOnly": "This version reads page snapshots. It does not use your browser sessions or support sign-in, form submission, or cross-site resources.", "interact": "Page interaction", "interactHint": "Allow clicking, typing and scrolling in the isolated snapshot. No content is submitted to websites.", "hosts": "Allowed websites", "add": "Add", "removeHost": "Remove site", "start": "Enable", "stop": "Disable", "url": "Page address", "visit": "Open", "preview": "Isolated browser view", "invalidHost": "Enter up to 20 exact domains. Omit https://, paths and wildcards.", "error": "Browser action could not complete. Check vision, runtime resources, and permission for the page and redirect domains."},
   computer: {"chatHint": "Return to chat to ask momo about the shared screen.", "title": "Desktop companion", "hint": "Start a chat, then choose a window or screen to share. Images go to your verified vision model.", "start": "Share a screen", "stop": "Stop observing", "ask": "Ask", "question": "Ask about the screen", "error": "Observation paused. Check vision and sharing permissions, or restart the chat.", "windowReady": "Window selected. You can connect after starting a conversation.", "requiresBoot": "Select Start on the title screen first.", "controlUnavailable": "Computer control unavailable: the isolated execution environment is not ready."},
   vision: {"deleteFailed": "Couldn’t delete this image. Try again.", "delete": "Delete image", "deleteConfirm": "Delete this image from this device? Chat text stays, but the image can’t be viewed or analyzed here again.", "label": "Vision", "hint": "The test sends your model a generated image of digits. Once verified, enable Vision to paste images in Chat. QQ images follow chat permissions. Verify again if the URL, API key or model changes.", "verify": "Verify vision", "verified": "Vision verified", "notVerified": "Image test failed. Vision can’t be enabled yet.", "checkFailed": "Verification failed. Check image support and connection settings, then try again.", "disabled": "Verify and enable Vision in Models first.", "changed": "Vision settings changed. Send the image again.", "size": "Try a smaller image. Maximum 10 MiB per file.", "count": "Up to 4 images per message.", "format": "Can’t read this image. Use PNG, JPEG, WebP or GIF up to 20 megapixels.", "libraryFull": "Image storage is full. Delete images you no longer need.", "unavailable": "Image unavailable or access denied.", "uploadFailed": "Couldn’t prepare the image. Try again.", "historyDenied": "Access to past images hasn’t been granted.", "preview": "View image", "image": "Image", "draft": "Images to send", "loading": "Preparing…", "remove": "Remove attachment", "retry": "Retry", "still": "Still frame", "close": "Close image"},
-  qqMessage: {
+  messageKind: {
     quote: "Reply",
     face: "Emoji",
     sticker: "Sticker",
@@ -482,7 +482,7 @@ export const en: Dict = {
   "focusHint": "Pause mod activity without disconnecting or changing permissions. Turn off focus to allow activity again.",
   "stopPhone": "Pause phone activity",
   "resumePhone": "Resume phone activity",
-  "qq": "Replying on QQ…",
+  "replying": "Replying on {platform}…",
   "controlError": "Couldn’t change the status. Try again."
 },
   meeting: {
@@ -607,7 +607,7 @@ export const en: Dict = {
       sight: "Looking at the screen…",
       tune: "Checking settings…",
       tools: "Using a tool…",
-      letter: "Using QQ…",
+      letter: "Checking messages…",
       play: "Checking the game…",
     },
     result: {

@@ -15,14 +15,15 @@ const channelIcons = new Map([
 export function visibleApps(registered: PhoneApp[], channels: PhoneSnapshot['apps']) {
   const apps = registered.filter(app => app.labelKey);
   const used = new Set(apps.map(app => app.id));
-  for (const {id, provider, enabled, name} of channels) {
+  for (const tile of channels) {
+    const {id, provider, enabled} = tile;
     if (!enabled || !id || !provider || used.has(id)) continue;
     used.add(id);
     const local = registered.find(app => app.id === id);
     if (local && local.source !== provider) continue;
     apps.push(local ?? {
       id, source: provider, icon: channelIcons.get(provider) ?? <Icon name="message"/>, followActivity: false,
-      render: props => <ChannelView {...props} key={id} provider={provider} name={name}/>,
+      render: props => <ChannelView {...props} key={id} provider={provider} tile={tile} channels={channels}/>,
     });
   }
   return apps;
