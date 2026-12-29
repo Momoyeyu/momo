@@ -1,3 +1,4 @@
+import type {IMAccountLabel} from '../../../contracts/im';
 import type {useT} from '../i18n';
 import type {PhoneMessage, PhoneTile} from '../services/phoneClient';
 
@@ -9,9 +10,23 @@ export function platformName(provider: string, t: Translate, name?: string) {
   return name?.trim() || provider;
 }
 
-/** A provider can have multiple slots. Only the public label or its visible ordinal
- * is displayed. App, account and conversation IDs are routing keys. */
+export function registrationHint(value:unknown) {
+  if (typeof value !== 'string' || !value) return undefined;
+  return /^[•*…]{2,}[^\s]{0,8}$/u.test(value) ? value : '••••';
+}
+
+/** Never renumber connected accounts when an earlier slot goes offline. */
+export function slotName(slot:IMAccountLabel, t:Translate, platform?:string) {
+  const n = slot.slotNumber;
+  if (!Number.isSafeInteger(n) || !n || n < 1) return undefined;
+  const name = platform ? platform+' '+n : t('im.slot',{n:String(n)});
+  return [name,registrationHint(slot.accountLabel)].filter(Boolean).join(' · ');
+}
+
+/** Older snapshots only supplied display names. Never show internal routing keys. */
 export function channelName(tile: PhoneTile, channels: PhoneTile[], t: Translate) {
+  const stable = slotName(tile,t,platformName(tile.provider,t,tile.name));
+  if (stable) return stable;
   const label = (channel:PhoneTile) => {
     const platform = platformName(channel.provider,t,channel.name);
     if (channel.name && channel.name !== channel.accountId && channel.name !== channel.id) {

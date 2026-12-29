@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {IMAccount, IMProvider, IMRecord} from '../../../../../contracts/im';
+import {slotName} from '../../../lib/socialDisplay';
 import {useT} from '../../../i18n';
 import {botRecords, changeBot, closeUnknown, IMError, imErrorKey, supportsGroups, type IMChange} from '../../../services/imClient';
 import Button from '../../../ui/Button';
@@ -140,8 +141,8 @@ export default function BotSettings({provider, accounts, update, refresh, busy}:
     });
     return done;
   };
-  const slotLabel = (row:IMAccount,index:number) =>
-    [t('im.slot',{n:String(index+1)}),row.appIdHint || row.selfIdHint].filter(Boolean).join(' · ');
+  const slotLabel = (row:IMAccount,index:number) => slotName(row,t)
+    ?? slotName({slotNumber:index+1,accountLabel:row.appIdHint || row.selfIdHint},t)!;
   const key = JSON.stringify([selection,account?.policyRevision]);
   const unavailable = !!selection && !account;
   return <>

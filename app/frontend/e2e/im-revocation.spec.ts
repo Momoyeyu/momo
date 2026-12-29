@@ -46,7 +46,7 @@ for (const lang of ['zh','en','ja'] as const) for (const removeGroup of [false,t
     await expect(bubbles).toHaveText(removeGroup ? [] : ['Aster']);
     await expect(view.getByText('Old draft')).toHaveCount(0);
     await changes.changed('account');
-    if (removeGroup) await expect(view.locator('.phone-conversation')).toHaveCount(1);
+    if (removeGroup) await expect(view.locator('.phone-conversation')).toHaveCount(phone.conversations.length);
     await expect(bubbles).toHaveText(removeGroup ? [] : ['Aster']);
   });
 }

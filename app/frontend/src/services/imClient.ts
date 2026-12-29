@@ -4,6 +4,7 @@ import type {IMAccount, IMCode, IMConfigure, IMCredentials, IMGroup, IMProvider,
 import {jsonBody} from './http';
 import {runtimeFetch} from './runtime';
 import {zh} from '../i18n/zh';
+import {registrationHint} from '../lib/socialDisplay';
 
 type ObjectValue = Record<string,unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -45,9 +46,6 @@ function checkedGroups(groups: IMGroup[]): IMGroup[] {
 
 // Only the server's masked hints belong in a public model. A malformed response must
 // never silently move the editor or its record list to a different local account.
-const hint = (value: unknown) => typeof value === 'string' && value
-  ? /^[•*…]{2,}[^\s]{0,8}$/u.test(value) ? value : '••••' : undefined;
-
 export function readBotAccount(value: unknown, provider: string, selection?: IMSelection): IMAccount {
   if (!object(value) || value.provider !== provider || !validId(value.accountId)
       || typeof value.policyRevision !== 'number' || !Number.isSafeInteger(value.policyRevision)
@@ -59,9 +57,10 @@ export function readBotAccount(value: unknown, provider: string, selection?: IMS
   const {id,accountId,policyRevision,name,status,code,permissions} = account;
   return {
     provider,id,accountId,name,policyRevision,status,code,
+    slotNumber:account.slotNumber, accountLabel:registrationHint(account.accountLabel),
     configured:account.configured === true, enabled:account.enabled === true,
-    hasCredential:account.hasCredential === true, appIdHint:hint(account.appIdHint),
-    tenantIdHint:hint(account.tenantIdHint), selfIdHint:hint(account.selfIdHint), ownerPeerIdHint:hint(account.ownerPeerIdHint),
+    hasCredential:account.hasCredential === true, appIdHint:registrationHint(account.appIdHint),
+    tenantIdHint:registrationHint(account.tenantIdHint), selfIdHint:registrationHint(account.selfIdHint), ownerPeerIdHint:registrationHint(account.ownerPeerIdHint),
     permissions:{receive:permissions.receive === true,reply:permissions.reply === true,groups:permissions.groups === true},
     groupAllowlist:checkedGroups(account.groupAllowlist),
   };

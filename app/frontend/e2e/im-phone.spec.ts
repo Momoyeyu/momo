@@ -168,3 +168,51 @@ for (const lang of ['zh','en','ja'] as const) {
     await expect(phone.locator('.phone-operation')).toHaveText(copy.im.attention_required);
   });
 }
+
+for (const lang of ['zh','en','ja'] as const) {
+  test('stable slots, distinct topics and typed previews without interpreting literal text · '+lang,async({page},info) => {
+    await installImOffline(page,lang);
+    const copy = {zh,en,ja}[lang];
+    const tiles = [2,3].map(slotNumber=>({
+      slotNumber,accountLabel:'••••bot',provider:'feishu',name:'Feishu',pending:0,enabled:true,status:'connected',
+      id:'tile-'+slotNumber,accountId:'hidden-'+slotNumber,policyRevision:6,
+    }));
+    const rows = [
+      {id:'r1',topic:'••K73C9P',preview:'Hi'},
+      {id:'r2',topic:'••F82A9P',preview:'Hi'},
+      {id:'r3',preview:'[image]'},
+      {id:'r4',preview:'',previewContentType:'image'},
+      {id:'r5',preview:'',previewContentType:'audio'},
+      {id:'r6',preview:'',previewContentType:'vendor.unknown'},
+    ].map(row=>({name:'Club',kind:'group',pending:0,...row}));
+    await page.route('**/api/phone?**',route => {
+      const query = new URL(route.request().url()).searchParams;
+      const tile = tiles.find(row=>row.id===query.get('app'));
+      return route.fulfill({json:{
+        streamId:'slots',revision:1,apps:tiles,accountKey:tile?.accountId ?? '',policyRevision:tile?.policyRevision,
+        conversations:rows,messages:[],operations:[],hasMore:false,nextBefore:null,activity:null,
+      }});
+    });
+    await bootChat(page);
+    await page.setViewportSize({width:960,height:540});
+    await page.locator('.phone-toggle').click();
+    const phone = page.locator('.phone-surface');
+    const label = copy.social.providers.feishu+' 2 · ••••bot';
+    const channels = phone.locator('[data-source=feishu]');
+    await expect(channels).toHaveText([label,copy.social.providers.feishu+' 3 · ••••bot']);
+    await expect(channels.first()).toHaveAccessibleName(label);
+    await channels.first().click();
+    const conversations = phone.locator('.phone-conversation');
+    await expect(conversations.locator('span')).toHaveText(['Hi','Hi','[image]',copy.messageKind.image,
+      copy.messageKind.audio,copy.messageKind.unknown]);
+    await expect(conversations.locator('.phone-topic')).toHaveText(rows.slice(0,2).map(r=>copy.im.topic+' · '+r.topic));
+    await phone.screenshot({path:info.outputPath('previews-'+lang+'.png')});
+    for (let i=0;i<2;i++) {
+      await conversations.nth(i).press('Enter');
+      await expect(phone.locator('.phone-account-label')).toHaveText(label);
+      await expect(phone.locator('.phone-channel-heading .phone-topic')).toHaveText(rows[i].topic!);
+      await phone.locator('.phone-app-header .phone-nav').press('Enter');
+    }
+    await expect(phone).not.toContainText(/hidden-|vendor\.unknown/);
+  });
+}

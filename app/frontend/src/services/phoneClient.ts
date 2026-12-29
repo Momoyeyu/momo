@@ -1,6 +1,6 @@
 import { command, withQuery } from "../../../contracts/commands";
 import type { ImageRef, StoredMessage } from "../lib/types";
-import type { IMConversation, IMPhoneApp, IMPhoneMessage, IMPhoneScope } from "../../../contracts/im";
+import type { IMAccountLabel, IMConversation, IMPhoneApp, IMPhoneMessage, IMPhoneScope } from "../../../contracts/im";
 import type { PhoneVersion } from "../../../contracts/phone";
 import { apiJson } from "./http";
 export interface PhoneMessage extends Omit<IMPhoneMessage,"status"> {
@@ -24,7 +24,7 @@ export interface PhoneActivity {
   accountId?: string;
 }
 // Legacy native tiles expose neither a bot account slot nor a grant revision.
-export type PhoneTile = Pick<IMPhoneApp,"id"|"name"|"provider"|"enabled"|"pending">
+export type PhoneTile = IMAccountLabel & Pick<IMPhoneApp,"id"|"name"|"provider"|"enabled"|"pending">
   & Partial<Pick<IMPhoneApp,"accountId"|"policyRevision"|"status">>;
 
 export interface PhoneSnapshot extends PhoneVersion {

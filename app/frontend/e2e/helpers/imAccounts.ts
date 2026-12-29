@@ -35,7 +35,7 @@ export async function installImAccounts(page:Page, {configured=true, multiple=fa
   providers.push({...providers[0], id:'text', name:'Text', modId:'test.text', pluginId:'test-text',
     auth:'none', fields:['selfId','ownerPeerId'], capabilities:{receive:true, reply:true}});
   if (!configured) accounts.length = records.length = 0;
-  else if (multiple) accounts.push({...structuredClone(sample), accountId:'app2', appIdHint:'••••2',
+  else if (multiple) accounts.push({...structuredClone(sample), accountId:'app2', slotNumber:2,accountLabel:'••••2',appIdHint:'••••2',
     status:'disconnected', enabled:false, permissions:{...sample.permissions, groups:false}, groupAllowlist:[]});
   let nextSlot = accounts.length + 1;
   const calls: Call[] = [];
@@ -80,11 +80,12 @@ export async function installImAccounts(page:Page, {configured=true, multiple=fa
       if (!account) {
         while (accounts.some(a => a.accountId === 'app'+nextSlot)) nextSlot++;
         account = {...structuredClone(sample), id:provider, provider, name:spec.name,
-          accountId:'app'+nextSlot++, policyRevision:0};
+          slotNumber:nextSlot,accountId:'app'+nextSlot++, policyRevision:0};
         accounts.push(account);
       }
       Object.assign(account, {configured:!clear, hasCredential:!clear && spec.auth === 'appSecret',
         enabled:false, status:'disconnected', groupAllowlist:[], ownerPeerIdHint:undefined, code:undefined,
+        accountLabel:clear ? undefined : spec.auth === 'none' ? sample.selfIdHint : sample.appIdHint,
         appIdHint:!clear && spec.fields.includes('appId') ? sample.appIdHint : undefined,
         tenantIdHint:!clear && spec.fields.includes('tenantId') ? sample.tenantIdHint : undefined,
         selfIdHint:!clear && spec.fields.includes('selfId') ? sample.selfIdHint : undefined});

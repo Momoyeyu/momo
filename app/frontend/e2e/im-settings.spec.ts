@@ -243,3 +243,20 @@ test('after a credential failure the retry field is reachable, scoped and empty'
   await expect(button(sheet,en.im.disconnect)).toBeFocused();
   expect(accounts[0].enabled).toBe(true);
 });
+
+test('settings preserve a stable provider slot across status changes and reordering',async({page}) => {
+  await installImOffline(page,'en');
+  const {accounts} = await installImAccounts(page,{multiple:true});
+  accounts[0].slotNumber = 3;
+  accounts[0].accountLabel = '••••bot';
+  accounts[1].slotNumber = 2;
+  accounts[1].accountLabel = '••••bot';
+  const sheet = await open(page,en);
+  await expect(sheet.locator('.sel-face')).toContainText('Account 3 · ••••bot');
+  await sheet.locator('.sel-face').click();
+  await sheet.getByRole('option').nth(1).click();
+  await expect(sheet.locator('.sel-face')).toContainText('Account 2 · ••••bot');
+  await button(sheet,en.im.connect).click();
+  await expect(sheet.locator('.im-connection')).toHaveText(en.social.status.connected);
+  await expect(sheet.locator('.sel-face')).toContainText('Account 2 · ••••bot');
+});

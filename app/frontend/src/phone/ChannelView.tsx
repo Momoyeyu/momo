@@ -29,7 +29,8 @@ function person(id?: string, ...names: (string | undefined)[]) {
 export default function ChannelView({
   data, peer, setPeer, setApp, choosePeer, messages, loading, cursor, earlier,
   provider, tile, channels, contactKey = 'social.contact', displayName = person, isGroup,
-  preview = item => item.preview,
+  preview = (item,translate) => item.previewContentType && !item.preview
+    ? contentLabel(item.previewContentType,translate) : item.preview,
   bubble = (message,translate) => message.status === 'unsupported'
     ? <p>{contentLabel(message.contentType, translate)}</p> : message.text && <p>{message.text}</p>,
 }: ChannelProps) {
@@ -102,7 +103,7 @@ export default function ChannelView({
         </svg>
       </Button>
       <div className="phone-channel-heading">
-        {peer && <small title={platform}>{platform}</small>}
+        {peer && <small className="phone-account-label" title={platform}>{platform}</small>}
         <div className="phone-channel-title">
           <span className="phone-app-title" title={title}>{title}</span>
           {thread && <small className="phone-topic" title={t('im.topic') + ' · ' + thread}>{thread}</small>}
