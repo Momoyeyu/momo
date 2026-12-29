@@ -43,6 +43,22 @@ async function copyModels(sourceRoot, destinationRoot) {
 }
 exports.copyModels = copyModels;
 
+// Copy the same legal texts to every platform before sealing the executable.
+exports.copyNotices = async function copyNotices(destination) {
+  const repo = path.resolve(__dirname, "../../..");
+  const files = [
+    "LICENSE.md",
+    "THIRD_PARTY_NOTICES.md",
+    "app/desktop/notices/RUST-NOTICES.txt",
+  ];
+  for (const file of files) {
+    await fs.copyFile(
+      path.join(repo, file),
+      path.join(destination, path.basename(file)),
+    );
+  }
+};
+
 const resourceNames = [
   "backend",
   "models",

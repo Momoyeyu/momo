@@ -3,7 +3,7 @@
   "productName": "momo",
   "description": "momo companion desktop",
   "author": "momoyeyu",
-  "license": "MIT",
+  "license": "SEE LICENSE IN ../LICENSE.md",
   "private": true,
   "version": "0.4.0",
   "packageManager": "pnpm@12.6.0",

@@ -1,8 +1,8 @@
 # 一起参与 momo
 
-欢迎通过体验反馈、翻译、设计或代码参与。先看看 [项目介绍](README.md)，再选择一个你在意的小地方。
+欢迎分享体验、翻译建议和设计想法。提交代码或素材前，请先确认下方的授权要求。先看看 [项目介绍](README.md)，再选择一个你在意的小地方。
 
-English and Japanese contributions are welcome. You can write issues and pull requests in Chinese, English, or Japanese. Start with the [English README](README_EN.md) or [日本語 README](README_JA.md); the detailed development guides currently use Chinese.
+Feedback is welcome in Chinese, English and Japanese. Before submitting code, translations or assets, agree with Momoyeyu in writing on the rights needed to modify, distribute and commercially release your work. Start with the [English README](README_EN.md) or [日本語 README](README_JA.md); the detailed development guides currently use Chinese.
 
 ## 反馈与想法
 
@@ -27,10 +27,12 @@ English and Japanese contributions are welcome. You can write issues and pull re
 
 让一次 PR 解决一个清楚的问题，说明修改后的行为和实际验证结果。界面改动附截图；涉及持久数据时，用隔离测试目录验证并保留回退方式。只运行与改动相关的检查，不必为每个文案改动重建全部平台安装包。
 
-当前先完成 macOS 体验，再推进 Windows；Linux 是次要可选方向，不增加手机 / 平板界面。用户数据、密钥、参考录音和测试产物不进入提交。新增模型或素材时，保留来源、许可与必要校验信息，第三方内容不自动适用仓库的 MIT 许可。
+当前先完成 macOS 体验，再推进 Windows；Linux 是次要可选方向，不增加手机 / 平板界面。用户数据、密钥、参考录音和测试产物不进入提交。新增模型或素材时，保留来源、许可与必要校验信息，第三方内容遵守其原有条款。
 
 提交信息使用一行 Conventional Commit，例如 `fix: preserve the selected guide language`。不需要把整个开发过程写进 PR，说明问题、结果与验证即可。
 
 ## 许可
 
-原创贡献遵循项目的 [MIT 许可](LICENSE.md)。引入或修改第三方内容时，遵循其原许可并更新 [第三方声明](THIRD_PARTY_NOTICES.md)；不要把模型、字体或其他依赖重新标为 MIT。
+项目采用 [momo 个人使用许可](LICENSE.md)，允许非商业的自用修改。欢迎直接提交问题和建议。若希望把代码、翻译或素材合入游戏，请先与 Momoyeyu 书面确认权利来源，以及修改、分发和商业发行所需的授权范围。未确认前，请勿提交包含受保护内容的补丁或素材。提交本身不代表转让著作权。
+
+引入第三方内容前，须核对其许可是否允许预期用途，保留所需的署名、许可文本与来源，并更新[第三方声明](THIRD_PARTY_NOTICES.md)。此前依据其他条款取得的许可保持不变。

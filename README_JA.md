@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="アプリの検証状況"></a>
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml/badge.svg?branch=master" alt="ウェブサイトの検証状況"></a>
-  <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="プロジェクトのコード：MITライセンス"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="個人利用ライセンス"></a>
 </p>
 
 メインブランチは **Rust + Tauri のデスクトップ開発版（0.4.0）** です。現在の公開版は **v0.3.2** です。以前の立ち絵の添付ファイルを残すには、更新前に旧版で[すべてのデータを ZIP に書き出して](docs/usage/ja/data.md)ください。
@@ -87,10 +87,10 @@
 
 - **試して、伝える**：[不具合やアイデアを報告](https://github.com/Momoyeyu/momo/issues)し、何が起きたか、どのような体験を期待したかを教えてください。
 - **文章・翻訳・デザイン**：中国語・英語・日本語の表現の改善や、話し合える画面案を歓迎します。
-- **コードとツール**：画面、記憶の体験、音声、信頼できる拡張など。[貢献ガイド](CONTRIBUTING.md)から開発と検証の案内へ進めます。
+- **コードとツール** 技術的な問題のご報告も歓迎します。コードや素材を提出する前に[貢献ガイド](CONTRIBUTING.md)を読み、利用許諾の範囲をご相談ください。
 
 ## 謝辞とライセンス
 
 AIキャラクターや一緒に過ごす体験に取り組む[AIRI](https://github.com/moeru-ai/airi)などのオープンソースプロジェクトに感謝します。開発版ではオリジナルの K1 が標準で、K2 にも切り替えられます。フォント、音声認識、検索モデル、音声サービスも、それぞれの上流プロジェクトの成果を利用しています。
 
-プロジェクトのコードは[MITライセンス](LICENSE.md)で提供します。外部のモデル、フォント、依存関係、紹介素材には、それぞれの利用条件が適用されます。リポジトリのMITライセンスで置き換わるものではありません。出典、ライセンス、再配布に関する注意事項は[第三者ライセンスの説明](THIRD_PARTY_NOTICES.md)をご覧ください。
+© 2026 Momoyeyu。[momo 個人利用ライセンス](LICENSE.md)により、非営利の個人利用に限りプレイ、ビルド、自分用の改変ができます。商用利用や、原版・改変版・保護された素材の第三者への配布には別途書面による許諾が必要です。紹介には公式リンクをご利用ください。旧版で付与された権利は変わりません。[第三者の利用条件](THIRD_PARTY_NOTICES.md)もご覧ください。

@@ -1,6 +1,6 @@
 # Third-party resources and notices
 
-The [MIT license](LICENSE.md) covers momo's original code. It does not replace the licenses of third-party software, character assets, fonts, or model weights. Keep the applicable copyright notices and license texts when redistributing these components.
+The [momo Personal Use License](LICENSE.md) covers the original material specified there. Third-party software, artwork, fonts, model weights and other separately licensed material retain their own terms. Keep their applicable copyright notices and license texts. Earlier versions retain the grants made with them, including the [prior MIT license for project code](https://github.com/Momoyeyu/momo/blob/c69dfd604fca84294f488c16b859ccb9fb9fe04e/LICENSE.md).
 
 The application ships with the original [K1 and K2 portraits](app/frontend/public/portraits/), local fonts and pinned speech and retrieval resources. The [v0.3.2 notices](https://github.com/Momoyeyu/momo/blob/v0.3.2/THIRD_PARTY_NOTICES.md) cover the character and runtime included in that earlier release.
 

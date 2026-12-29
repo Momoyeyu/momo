@@ -10,9 +10,3 @@ ignore-dev-dependencies = true
 ignore-build-dependencies = true
 [private]
 ignore = true
-
-[momo-sdk.clarify]
-license = "MIT"
-[[momo-sdk.clarify.files]]
-path = "../../LICENSE.md"
-checksum = "34c0d53131f7a969d8c2aea0f3afa0aa8d859931154acd23ac65f62008e34572"

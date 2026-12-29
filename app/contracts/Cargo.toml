@@ -5,7 +5,8 @@ description = "momo's public desktop operations and framed streaming protocol"
 repository = "https://github.com/Momoyeyu/momo"
 edition.workspace = true
 rust-version.workspace = true
-license-file = "../../LICENSE.md"
+license-file.workspace = true
+publish = false
 include = ["src/**", "tests/**", "build.rs", "commands.ts", "README.md"]
 
 [dependencies]

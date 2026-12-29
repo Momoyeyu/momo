@@ -26,7 +26,7 @@ const { licenses } = JSON.parse(
 
 const lines = [
   "momo | Rust desktop software and third-party notices",
-  "The momo application, runtime and SDK share the MIT license listed under momo-sdk.",
+  "For the momo application, runtime and SDK, see the accompanying LICENSE.md.",
   "Third-party sources for each version are available from the linked registry pages.",
   "This list covers all supported desktop targets. It excludes the test driver.",
   "",
@@ -36,26 +36,19 @@ for (const { name, id, text, used_by } of licenses) {
   lines.push("-".repeat(64), name + " (" + id + ")", "");
   for (const { crate } of used_by) {
     const { name, version } = crate;
-    const url =
-      name === "momo-sdk"
-        ? crate.repository
-        : `https://crates.io/crates/${name}/${version}`;
+    const url = `https://crates.io/crates/${name}/${version}`;
     lines.push(`  ${name} ${version}   ${url}`);
     packages.add(name);
   }
   lines.push("", text.trimEnd(), "");
 }
-for (const name of [
-  "momo-sdk",
-  "tauri",
-  "wry",
-  "webview2-com-sys",
-  "webkit2gtk",
-]) {
+for (const name of ["tauri", "wry", "webview2-com-sys", "webkit2gtk"]) {
   if (!packages.has(name)) throw Error("Incomplete notices: " + name);
 }
 if (packages.has("tauri-plugin-wdio-webdriver"))
   throw Error("Unexpected test driver");
+if (["momo-sdk", "momo-runtime", "momo-desktop"].some((n) => packages.has(n)))
+  throw Error("First-party code must use the bundled LICENSE.md");
 const output = lines
   .join("\n")
   .replace(/\r\n/g, "\n")

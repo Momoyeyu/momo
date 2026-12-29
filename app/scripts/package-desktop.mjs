@@ -65,10 +65,7 @@ try {
     await copyFile(join(target, exe), join(product, exe));
   }
   await mkdir(destination, { recursive: true });
-  await copyFile(
-    join(app, "desktop/notices/RUST-NOTICES.txt"),
-    join(destination, "RUST-NOTICES.txt"),
-  );
+  await resources.copyNotices(destination);
   for (const item of resources.resourceNames) {
     if (item === "models") await resources.copyModels(input, destination);
     else

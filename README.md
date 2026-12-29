@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="应用检查状态"></a>
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml/badge.svg?branch=master" alt="官网检查状态"></a>
-  <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="项目代码：MIT 许可"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="个人使用许可"></a>
 </p>
 
 主干是尚未发布的 **Rust + Tauri 桌面开发版 0.4.0**。当前公开版为 **v0.3.2**。要保留旧形象附件，换版前请在旧版[导出完整 ZIP](docs/usage/data.md)。
@@ -85,10 +85,10 @@
 
 - **体验与反馈**：[报告问题或提出想法](https://github.com/Momoyeyu/momo/issues)，告诉我们发生了什么，以及你希望怎样相处。
 - **文案、翻译与设计**：欢迎改进中文、英文、日文表达，或分享可以讨论的界面方案。
-- **代码与工具**：界面、记忆体验、语音、可信拓展都可以参与，从 [贡献指南](CONTRIBUTING.md) 找到开发与验证入口。
+- **代码与工具** 欢迎反馈技术问题。提交代码或素材前，请先阅读[贡献指南](CONTRIBUTING.md)并确认授权范围。
 
 ## 致谢与许可
 
 感谢 [AIRI](https://github.com/moeru-ai/airi) 等开源项目为 AI 角色与陪伴体验提供启发。开发版默认使用原创形象 K1，也可切换 K2。字体、语音识别、检索模型与语音服务都建立在各自的上游工作之上。
 
-项目代码按 [MIT 许可](LICENSE.md) 提供。第三方模型、字体、依赖与展示素材遵守各自条款，仓库的 MIT 许可不替代它们。来源、许可与再分发注意事项见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+© 2026 Momoyeyu。依照 [momo 个人使用许可](LICENSE.md)，你可以为个人非商业目的游玩、编译和自用修改。未经另行书面授权，不得商用或对外分发原版、修改版及受保护的素材。欢迎分享官方链接。旧版已授予的权利保持不变。第三方内容适用[各自的许可](THIRD_PARTY_NOTICES.md)。

@@ -58,6 +58,22 @@ const {
   writeMacPrivacyStrings,
 } = resources;
 
+test("all bundles carry the project license and separate third-party terms", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momo-notices-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await resources.copyNotices(root);
+  for (const file of ["LICENSE.md", "THIRD_PARTY_NOTICES.md"]) {
+    assert.deepEqual(
+      await readFile(path.join(root, file)),
+      await readFile(new URL("../../../" + file, import.meta.url)),
+    );
+  }
+  const notices = await readFile(path.join(root, "RUST-NOTICES.txt"), "utf8");
+  assert.match(notices, /LICENSE\.md/);
+  assert.match(notices, /https:\/\/crates\.io\/crates\/tauri\//);
+  assert.doesNotMatch(notices, /^ +momo-(sdk|runtime|desktop) /m);
+});
+
 test("macOS microphone permission follows the system language before launch", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "momo-privacy-"));
   try {

@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="Application checks"></a>
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-site.yml/badge.svg?branch=master" alt="Website checks"></a>
-  <a href="LICENSE.md"><img src="https://img.shields.io/badge/code-MIT-E7BE77?labelColor=28232E" alt="Project code: MIT license"></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="Personal use license"></a>
 </p>
 
 The main branch contains the **Rust + Tauri desktop preview (0.4.0)**. The public release is **v0.3.2**. To keep your old avatar attachments, [export a full ZIP](docs/usage/en/data.md) in the old app before upgrading.
@@ -87,10 +87,10 @@ Code is one way to help. A specific experience report, a more natural translatio
 
 - **Try it and share feedback**: [report a problem or suggest an idea](https://github.com/Momoyeyu/momo/issues), including what happened and how you hoped the experience would feel.
 - **Writing, translation, and design**: help improve Chinese, English, and Japanese wording, or share an interface proposal we can discuss.
-- **Code and tools**: work on the interface, memory experience, voice, or trusted extensions. The [contributing guide](CONTRIBUTING.md) links to development and validation instructions.
+- **Code and tools** Technical feedback is welcome. Before contributing code or assets, read the [contributing guide](CONTRIBUTING.md) and agree on permissions.
 
 ## Thanks and licenses
 
 Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The development build opens with the original K1 portrait. K2 is also available. The fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
 
-Project code is available under the [MIT license](LICENSE.md). Third-party models, fonts, dependencies, and showcase materials retain their own terms; the repository’s MIT license does not replace them. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources, licenses, and redistribution considerations.
+© 2026 Momoyeyu. The [momo Personal Use License](LICENSE.md) permits personal, noncommercial play, builds and private modifications. Commercial use and distribution of originals, modifications or protected assets require separate written permission. Please share official links. Earlier grants are unaffected. See [third-party terms](THIRD_PARTY_NOTICES.md).
