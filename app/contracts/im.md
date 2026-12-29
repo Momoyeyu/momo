@@ -29,3 +29,9 @@
 ## 宿主
 
 私有管道见[受信宿主端口](im-host.md)。host.incoming 和 host.private 是 IM SDK bindEvent 之后的负载。连接的身份和权限版本由本机可信侧固定，入站回执 status 取 committed、duplicate、ignored。host.reply 只含原消息路由、固定 deliveryId 和可见文字。host.receipt 是适配器的投递结果。凭据、连接代次、原始平台请求、应用令牌和联系人原始资料不能进入手机、对话或归档。
+
+### 账号和预览
+
+- IMAccount 和 IMPhoneApp 共用 slotNumber（同一平台从 1 开始，断开其他账号不重排），accountLabel 是同一个脱敏提示。新响应使用 slotNumber，旧响应可回退原显示规则。不要将账号路由键作为名称。
+- 文字预览只读 preview，包括玩家自己写的 [image]。非文字占位的 preview 为空，按 previewContentType 使用消息详情同一套本地化，未知值显示通用标签。
+- 话题的 topic 是后端生成的稳定短标签，不含原 ID。标题与列表使用同一项 topic，不按尾号自行缩写。

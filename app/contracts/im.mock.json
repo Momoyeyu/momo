@@ -46,7 +46,9 @@
             "label": "测试群",
             "memberIds": ["u1"]
           }
-        ]
+        ],
+        "slotNumber": 1,
+        "accountLabel": "••••app"
       }
     ]
   },
@@ -100,7 +102,9 @@
         "enabled": true,
         "status": "connected",
         "pending": 0,
-        "policyRevision": 1
+        "policyRevision": 1,
+        "slotNumber": 1,
+        "accountLabel": "••••app"
       }
     ],
     "accountKey": "app1",
@@ -110,7 +114,7 @@
         "id": "chat_group",
         "kind": "group",
         "name": "测试群",
-        "topic": "••••",
+        "topic": "••K73C9P",
         "preview": "看到一只猫。",
         "pending": 0
       },
@@ -119,6 +123,14 @@
         "kind": "private",
         "name": "••••",
         "preview": "你好",
+        "pending": 0
+      },
+      {
+        "id": "chat_unsupported",
+        "name": "••••",
+        "kind": "private",
+        "preview": "",
+        "previewContentType": "image",
         "pending": 0
       }
     ],

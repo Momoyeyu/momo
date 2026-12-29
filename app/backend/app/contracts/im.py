@@ -109,6 +109,8 @@ class IMGrants(IMPermissions):
 
 
 class IMAccount(IMSelection):
+    slotNumber: int | None = Field(default=None, ge=1, le=64)
+    accountLabel: str | None = None
     id: Identifier
     provider: Identifier
     name: Identifier

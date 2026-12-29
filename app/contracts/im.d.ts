@@ -44,7 +44,13 @@ export interface IMGroup {
   /** Explicit grant per group. Membership never enables a direct message. */
   memberIds: string[];
 }
-export interface IMAccount extends IMSelection {
+/** One-based stable provider slot, independent of which accounts are online. */
+export interface IMAccountLabel {
+  slotNumber?: number;
+  /** Masked registration hint only. Never a raw platform or local id. */
+  accountLabel?: string;
+}
+export interface IMAccount extends IMSelection, IMAccountLabel {
   id: string;
   provider: string;
   name: string;
@@ -144,7 +150,7 @@ export interface IMPhoneScope {
   accountKey: string;
   policyRevision: number;
 }
-export interface IMPhoneApp extends IMSelection {
+export interface IMPhoneApp extends IMSelection, IMAccountLabel {
   id: string;
   provider: string;
   name: string;
@@ -158,6 +164,8 @@ export interface IMConversation {
   kind: "private" | "group";
   topic?: string;
   preview: string;
+  /** Only for unsupported non-text content. A bracketed string in preview remains literal. */
+  previewContentType?: string;
   pending: number;
 }
 export interface IMPhoneMessage {

@@ -34,6 +34,11 @@ def test_consumer_and_host_agree_on_the_sample():
     assert fixture["phone"]["apps"][0]["accountId"] == account.accountId
     assert fixture["phone"]["apps"][0]["policyRevision"] == fixture["phone"]["policyRevision"] == account.policyRevision
     assert fixture["phone"]["messages"][-1]["status"] == "accepted"
+    tile = fixture["phone"]["apps"][0]
+    assert tile["slotNumber"] == account.slotNumber == 1
+    assert tile["accountLabel"] == account.accountLabel
+    media = fixture["phone"]["conversations"][-1]
+    assert media["preview"] == "" and media["previewContentType"] == "image"
     public = json.dumps([fixture[k] for k in ("phone", "social", "records")])
     for field in ("channelId", "credentialRef", "appSecret", "senderId", "tenantId", "selfId", "appId", "ownerPeerId"):
         assert f'"{field}":' not in public
