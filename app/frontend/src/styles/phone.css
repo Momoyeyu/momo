@@ -32,6 +32,8 @@
 .phone-surface .phone-nav:active{transform:scale(.94)}
 .phone-app-header{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;align-items:center;gap:6px;min-height:46px;flex:none;padding:0 12px 8px;border-bottom:1px solid var(--line-faint)}
 .phone-app-title{margin:0;font-size:13px;font-weight:500;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.phone-channel-heading{min-width:0;display:grid;text-align:center;line-height:1.35}
+.phone-channel-heading small{color:var(--ink-mint);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phone-app-header h2.phone-app-title{white-space:normal;overflow-wrap:anywhere;color:var(--ink-paper);font-weight:650}
 /* Keep the top of the poster clear of the app grid, even on the small stage. */
 .phone-home{
@@ -68,6 +70,7 @@
 .phone-app-icon::after{z-index:-1;background:var(--sky-grain,none),var(--stock);transform:rotate(var(--tilt))}
 .phone-app[data-app="notebook"] .phone-app-icon{--stock:var(--ink-yellow);color:var(--ink-base)}
 .phone-app[data-app="clock"] .phone-app-icon{--stock:var(--ink-mint);--tilt:3deg;color:var(--ink-base)}
+.phone-app[data-source="feishu"] .phone-app-icon{--stock:var(--ink-paper);color:var(--ink-base);--tilt:3deg}
 .phone-app-icon,.phone-dial-trigger{grid-template:minmax(0,1fr) / minmax(0,1fr)}
 .phone-app-icon svg{width:68%;height:auto;display:block;min-width:0}
 .phone-app:is(:hover,:focus-visible) .phone-app-icon{transform:translateY(-2px) rotate(-3deg)}
@@ -289,6 +292,18 @@
  .phone-clock.momo-container {padding:3px 7px 6px}
  .phone-dial .momo-clock-face p {margin-top:0; font-size:10px}
  .phone-home {padding-block:10px}
+ /* On a short stage the idle, read-only composer must not displace the reply. */
+ .phone-composer[data-mode="idle"] {display:none}
+ .phone-composer {padding:2px 9px 0}
+ .phone-composer-field {min-height:0;max-height:24px;padding:2px 6px;line-height:18px}
+ .phone-composer[data-mode="error"] .phone-composer-field {display:none}
+ .phone-composer-error {padding:0 4px}
+ .phone-scroll {padding:2px 9px;scroll-padding-block:3px}
+ .phone-message {margin:3px 0;padding:4px 8px}
+ .phone-message.out {margin-left:auto}
+ .phone-message p {margin-top:1px;line-height:1.5}
+ .phone-conversation {padding:7px 3px}
+ .phone-apps.momo-grid {--momo-layout-gap:10px 6px}
 }
 @container (max-width:150px){
  /* The paper may lose a scrollbar's width. Keep the date inside its tab. */
@@ -309,4 +324,18 @@
 .phone-notes p[data-pinned=true] {position:relative}
 .phone-notes p[data-pinned=true]::before {
  left:-14px;top:0;width:10px;height:18px;
+}
+
+.phone-app-header:has(.phone-channel-heading) {grid-template-columns:32px minmax(0,1fr);padding-inline:7px 14px}
+.phone-channel-heading {padding-inline-end:min(10cqi,20px)}
+.phone-channel-title {min-width:0; display:flex; align-items:baseline; justify-content:center; gap:4px}
+.phone-channel-title .phone-topic {flex:none; max-width:58%; color:var(--accent)}
+.phone-conversation .phone-topic {display:block; font:inherit; font-size:10px; color:var(--ink-mint); overflow-wrap:anywhere}
+.phone-connection-warning {position:absolute; inset:auto -2px -2px auto; width:15px; height:15px;
+  background:var(--ink-yellow); color:var(--ink-base); border-radius:50%; font:700 11px/15px var(--font-ui)}
+.phone-app>span:last-child {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+@container (max-width:218px) {
+ .phone-app-header:has(.phone-channel-heading){padding-inline:7px 12px}
+ .phone-channel-heading {padding-inline-end:0}
+ .phone-channel-title .phone-app-title:only-child {font-size:11px}
 }

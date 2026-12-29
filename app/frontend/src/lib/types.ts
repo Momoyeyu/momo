@@ -39,18 +39,23 @@ export interface TtsConfig {
 // 与后端契约同形的类型由 OpenAPI 生成（api/types.ts），这里只转出 ——
 // 页面继续从 lib/types 取类型，不必关心它们从哪来。
 export type { Memory } from "../api/types";
-/** Durable transcript identity, independent of the prompt's bounded context window. */
-export type StoredMessage = import("../api/types").StoredMessage & {
+/** Durable transcript identity, shared by saved pages and live history. */
+interface TranscriptIdentity {
   eventId?: string;
   runId?: string;
   source?: string;
   accountId?: string;
+  tenantId?: string;
+  conversationKind?: "private" | "group";
+  threadId?: string;
   peerId?: string;
   senderId?: string;
   speakerName?: string;
   conversationName?: string;
   externalMessageId?: string | null;
   seq?: number;
+}
+export type StoredMessage = import("../api/types").StoredMessage & TranscriptIdentity & {
   voices?:string[]; images?: ImageRef[];
 };
 
@@ -135,19 +140,9 @@ export interface Settings {
   extensions: McpExtension[];
 }
 
-export interface ChatMessage {
+export interface ChatMessage extends TranscriptIdentity {
   id: string;
   displayParts?: StoredMessage["displayParts"];
-  eventId?: string;
-  runId?: string;
-  source?: string;
-  accountId?: string;
-  peerId?: string;
-  senderId?: string;
-  speakerName?: string;
-  conversationName?: string;
-  externalMessageId?: string | null;
-  seq?: number;
   voices?:string[]; images?: ImageRef[];
   role: "user" | "assistant";
   text: string;

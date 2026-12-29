@@ -19,7 +19,7 @@ import IconButton from '../../ui/IconButton';
 import DialogBackButton from '../../ui/DialogBackButton';
 import Modal from '../../ui/Modal';
 import Switch from '../../ui/Switch';
-import QQSettings from './QQSettings';
+import SocialSettings from './social/SocialSettings';
 import MinecraftCompanion from '../../features/minecraft/MinecraftCompanion';
 import RetiredSocialRecords from './RetiredSocialRecords';
 
@@ -126,14 +126,15 @@ export default function ModsPanel(){
   function setEnabled(mod: InstalledMod, enabled: boolean) {
     void run({action:'configure',id:mod.id,enabled});
   }
-  const name=item?.name??'';
+  const displayName = (mod:InstalledMod | OfficialMod) => mod.id === 'momo.feishu' ? t('social.providers.feishu') : mod.name;
+  const name=item ? displayName(item) : '';
   const entries=view==='installed' ? mods : catalog?.filter(mod=>{
     const owned=mods.find(item=>item.id===mod.id);
     return !owned || mod.version.localeCompare(owned.version,'en',{numeric:true})>0;
   })??[];
   const missing=view==='installed' && unavailable.length>0;
   const filterable=entries.length>5;
-  const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
+  const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name+' '+displayName(mod)).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
   const paging=clampPage(page,matches.length,5);
   return <>
     <SettingsEntry label={code('library')} icon="extensions" action={code('manageLibrary')}
@@ -180,17 +181,17 @@ export default function ModsPanel(){
           <IconButton icon="backlog" label={t('social.retiredLibrary')} tip={t('social.retiredLibrary')}
             disabled={busy} onClick={() => setHistory(true)}/>
         </FieldRow>}
-        {matches.slice(paging.page*5,paging.page*5+5).map(mod=><FieldRow key={mod.id} label={mod.name}>
+        {matches.slice(paging.page*5,paging.page*5+5).map(mod=><FieldRow key={mod.id} label={displayName(mod)}>
           {'enabled' in mod ? <Cluster className="mod-row-actions" wrap={false}>
-            {mod.runtimeError&&<IconButton icon="warning" label={t('modManager.retryStopName',{name:mod.name})}
+            {mod.runtimeError&&<IconButton icon="warning" label={t('modManager.retryStopName',{name:displayName(mod)})}
               tip={code('runtimeError')} disabled={busy} onClick={()=>setEnabled(mod,false)}/>}
-            <Switch title={mod.name} on={mod.enabled} disabled={busy} onChange={enabled=>setEnabled(mod,enabled)}/>
-            {mod.kind==='content' ? <IconButton icon="backlog" label={t('common.detailsName',{name:mod.name})}
+            <Switch title={displayName(mod)} on={mod.enabled} disabled={busy} onChange={enabled=>setEnabled(mod,enabled)}/>
+            {mod.kind==='content' ? <IconButton icon="backlog" label={t('common.detailsName',{name:displayName(mod)})}
               tip={code('details')} disabled={busy} onClick={()=>open({id:mod.id,mode:'details'})}/>
-            : <IconButton icon="gear" label={t('modManager.configureName',{name:mod.name})}
+            : <IconButton icon="gear" label={t('modManager.configureName',{name:displayName(mod)})}
               tip={code(mod.enabled?'configure':'enableToConfigure')} disabled={busy||!mod.enabled}
               onClick={()=>open({id:mod.id,mode:'configure'})}/>}
-            <IconButton icon="trash" label={t('modManager.removeName',{name:mod.name})}
+            <IconButton icon="trash" label={t('modManager.removeName',{name:displayName(mod)})}
               tip={code('removeIcon')} danger disabled={busy} onClick={()=>open({id:mod.id,mode:'remove'})}/>
           </Cluster> : downloadAction(mod)}
         </FieldRow>)}
@@ -203,9 +204,9 @@ export default function ModsPanel(){
       message={code('removeHint')} error={error ? code(error) : undefined} danger busy={busy}
       confirmLabel={code('remove')} onCancel={closeSelection}
       onConfirm={() => void run({action:'remove',id:selection.id})}/>}
-    {selection?.mode==='configure'&&item?.enabled&&(item.id==='momo.qq'
-      ? <QQSettings onClose={closeSelection}/>
-      : item.id==='momo.minecraft'&&<MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection} onGameplayStarted={()=>navigate('chat')}/>)}
+    {selection?.mode==='configure'&&item?.enabled&&(item.id==='momo.minecraft'
+      ? <MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection} onGameplayStarted={()=>navigate('chat')}/>
+      : <SocialSettings key={item.id} mod={item} onClose={closeSelection}/>)}
     {selection?.mode==='details'&&item&&<Modal label={name} onClose={closeSelection} className="extension-modal">
       <div className="extension-detail">
         <header className="settings-dialog-heading mod-dialog-heading">

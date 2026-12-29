@@ -33,6 +33,8 @@ import { getState, updateGeneral, speakerName, subscribe } from "../lib/store";
 import { ttsConfigured } from "../lib/asr";
 import Button from "../ui/Button";
 import Icon from "../ui/Icon";
+import {phoneSource} from "../lib/phoneActivity";
+import {platformName} from "../lib/socialDisplay";
 import PhoneSurface from "../phone/PhoneSurface";
 import FirstMeeting from "../components/FirstMeeting";
 import DialogBox from "../components/DialogBox";
@@ -289,7 +291,8 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   };
 
   const busy = status === "thinking" || status === "speaking";
-  const phoneBusy=(attention.activity?.source==='qq'||attention.activity?.toolSource==='qq');
+  const phoneProvider = phoneSource(attention.activity);
+  const phoneBusy = !!phoneProvider;
   const control=async(action:Parameters<typeof controlAttention>[0])=>{
     setControlling(true);
     try {
@@ -326,7 +329,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
           status={<>
             {interactive && !introActive && !phoneOpen && desktopWindow.mode !== "pet" &&
               <MemoryBookmark key={leaseId}/>}
-            {phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.qq')}</div> : showStatus ? (
+            {phoneBusy ? <div className="chat-status chat-phone-status" role="status"><span className="phone-status-icon"><Icon name="phone" size={14}/></span>{t('attention.replying',{platform:platformName(phoneProvider,t)})}</div> : showStatus ? (
               <ActivityLine status={status} label={t(STATUS_LABEL_KEYS[status])}
                 visible={interactive && !introActive && !collapsed}/>
             ) : undefined}

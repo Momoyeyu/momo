@@ -1,6 +1,6 @@
 import {useLayoutEffect, useMemo, useRef, useState} from "react";
 import {phoneSnapshot, type PhoneSnapshot} from "../services/phoneClient";
-import {mergePhoneMessages, phoneIdentityChanged} from "./projection";
+import {mergePhoneMessages, phoneIdentityChanged, samePhoneScope, visibleScope} from "./projection";
 import {subscribeSnapshot} from "./subscribeSnapshot";
 
 interface Channel {
@@ -28,6 +28,7 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const account = useRef("");
+  const [invalidated,setInvalidated] = useState(false);
   const page = useRef<AbortController | null>(null);
   const feed = useRef<ReturnType<typeof subscribeSnapshot> | null>(null);
 
@@ -41,23 +42,47 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
     account.current = "";
     setView(undefined);
     setFailed(false);
+    setInvalidated(false);
   }, [lease]);
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active) {
+      // Re-entering chat after editing grants must not expose a cached frame.
+      setInvalidated(true);
+      setView(undefined);
+      return;
+    }
+    let reset = false;
     feed.current = subscribeSnapshot({
       app, peer, open,
+      invalidate() {
+        reset = true;
+        cancelPage();
+        setInvalidated(true);
+      },
       update(snapshot) {
         const identity = JSON.stringify([app, snapshot.accountKey]);
         const changed = phoneIdentityChanged(account.current, identity);
         account.current = identity;
+        const hidden = !visibleScope(snapshot, app, peer);
+        // Account events are shared across all apps. With a scope revision we
+        // can keep authorized pages after an unrelated account changes.
+        const authoritative = (reset && snapshot.policyRevision === undefined)
+          || hidden || changed || !snapshot.hasMore;
+        reset = false;
         setFailed(false);
-        if (changed) {
-          cancelPage();
-          setPeer(undefined);
+        setInvalidated(false);
+        if (authoritative) cancelPage();
+        if (changed || hidden) {
+          if (peer) setPeer(undefined);
+          // Keep the launcher, never the selected peer's previous page or draft.
+          setView({channel,snapshot:{...snapshot,conversationName:undefined,messages:[],operations:[],
+            draft:null,hasMore:false,nextBefore:null,conversations:visibleScope(snapshot,app) ? snapshot.conversations : []}});
+          return;
         }
         setView(previous => {
-          if (changed || previous?.channel !== channel) return {channel, snapshot};
+          if (authoritative || previous?.channel !== channel || !samePhoneScope(previous.snapshot,snapshot))
+            return {channel, snapshot};
           const messages = mergePhoneMessages(previous.snapshot.messages, snapshot.messages);
           return {...previous, snapshot: {...snapshot, messages}};
         });
@@ -80,13 +105,13 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
   const latest = view?.channel.lease === lease ? view.snapshot : undefined;
   const selected = view?.channel === channel ? view : undefined;
   const data = useMemo(() => {
-    if (failed || !latest) return null;
+    if (invalidated || failed || !latest) return null;
     if (selected) return selected.snapshot;
     if (view?.channel.app !== app) return null;
     // The conversation title and list are useful while a different peer's first page loads.
     return {...latest, conversationName: undefined, messages: [], operations: [], draft: null,
       hasMore: false, nextBefore: null};
-  }, [app, failed, latest, selected, view]);
+  }, [app, failed, invalidated, latest, selected, view]);
 
   async function earlier() {
     const cursor = selected?.cursor ?? data;
@@ -96,10 +121,16 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
     page.current = controller;
     setLoading(true);
     try {
-      const older = await phoneSnapshot(peer, before, controller.signal, app, cursor?.nextOutgoing);
-      if (controller.signal.aborted || older.accountKey !== data.accountKey) return;
+      const older = await phoneSnapshot(peer, before, controller.signal, app, cursor?.nextOutgoing, data.policyRevision);
+      if (controller.signal.aborted) return;
+      if (!samePhoneScope(data,older) || !visibleScope(older,app,peer)) {
+        setInvalidated(true);
+        setView(undefined);
+        feed.current?.refresh();
+        return;
+      }
       setView(previous => {
-        if (previous?.channel !== channel || previous.snapshot.accountKey !== older.accountKey) return previous;
+        if (previous?.channel !== channel || !samePhoneScope(previous.snapshot,older)) return previous;
         const messages = mergePhoneMessages(older.messages, previous.snapshot.messages);
         return {channel, snapshot: {...previous.snapshot, messages},
           cursor: {nextBefore:older.nextBefore, nextOutgoing:older.nextOutgoing}};
@@ -119,7 +150,7 @@ export function usePhoneChannel({active, lease, open, app, peer, setPeer}: Optio
 
   return {
     data, failed, loading, earlier,
-    cursor: selected?.cursor?.nextBefore,
+    cursor: data ? selected?.cursor?.nextBefore : undefined,
     messages: data?.messages ?? [],
     channelApps: latest?.apps ?? [],
   };

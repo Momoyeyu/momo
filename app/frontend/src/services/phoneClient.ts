@@ -1,18 +1,13 @@
 import { command, withQuery } from "../../../contracts/commands";
 import type { ImageRef, StoredMessage } from "../lib/types";
+import type { IMAccountLabel, IMConversation, IMPhoneApp, IMPhoneMessage, IMPhoneScope } from "../../../contracts/im";
 import type { PhoneVersion } from "../../../contracts/phone";
 import { apiJson } from "./http";
-export interface PhoneMessage {
-  id: string;
+export interface PhoneMessage extends Omit<IMPhoneMessage,"status"> {
   displayParts?: StoredMessage["displayParts"];
-  text: string;
   voices?: string[];
   images?: ImageRef[];
-  direction: "in" | "out";
-  speaker: string;
-  speakerName?: string;
   status: string;
-  at: string;
 }
 export interface PhoneDraft {
   runId: string;
@@ -28,26 +23,21 @@ export interface PhoneActivity {
   toolSource?: string;
   accountId?: string;
 }
+// Legacy native tiles expose neither a bot account slot nor a grant revision.
+export type PhoneTile = IMAccountLabel & Pick<IMPhoneApp,"id"|"name"|"provider"|"enabled"|"pending">
+  & Partial<Pick<IMPhoneApp,"accountId"|"policyRevision"|"status">>;
+
 export interface PhoneSnapshot extends PhoneVersion {
-  apps: {
-    id: string;
-    provider: string;
-    name: string;
-    enabled: boolean;
-    pending: number;
-  }[];
+  apps: PhoneTile[];
   accountKey: string;
+  policyRevision?: IMPhoneScope["policyRevision"];
   selfNickname?: string;
   conversationName?: string;
   pending: number;
-  conversations: {
-    id: string;
+  conversations: (Omit<IMConversation, "name"> & {
     name?: string;
-    kind: "private" | "group";
-    pending: number;
-    preview: string;
     previewParts?: StoredMessage["displayParts"];
-  }[];
+  })[];
   messages: PhoneMessage[];
   operations: {
     id: string;
@@ -67,12 +57,14 @@ export function phoneSnapshot(
   peer?: string,
   before?: number,
   signal?: AbortSignal,
-  app = "momo-qq",
+  app = "",
   beforeSend?: string,
+  policyRevision?: number,
 ): Promise<PhoneSnapshot> {
   const params = new URLSearchParams({ app });
   if (peer) params.set("peer", peer);
   if (before !== undefined) params.set("before", String(before));
   if (beforeSend) params.set("beforeSend", beforeSend);
+  if (policyRevision !== undefined) params.set("policyRevision", String(policyRevision));
   return apiJson(withQuery(command("phone.snapshot"), params), { signal });
 }

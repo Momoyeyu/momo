@@ -1565,17 +1565,19 @@ describe("voice changes during a reply", () => {
   });
 });
 
-describe('QQ follow-ups', () => {
+describe('phone follow-ups', () => {
+  let source = 'qq';
   let busy = true;
   let notify: (()=>void) | undefined;
   beforeEach(() => {
     busy = true;
+    source = 'qq';
     notify = undefined;
     vi.mocked(meetingIdentity).mockReturnValue({clientId:'client',leaseId:'boot'});
     vi.mocked(meetingSnapshot).mockImplementation(() => ({
       state:'active', lease:null,
       attention:{busy,activation:'active',presentation:null,focus:false,phonePaused:false,
-        activity:busy?{source:'qq',phase:'sending',runId:'remote'}:null},
+        activity:busy?{source,phase:'sending',runId:'remote'}:null},
     }));
     vi.mocked(subscribeMeeting).mockImplementation(fn => {
       notify=fn;
@@ -1674,7 +1676,8 @@ describe('QQ follow-ups', () => {
       expect(eng.heldDrafts).toBe(0);
     } finally {eng.dispose();}
   });
-  it('keeps the current QQ task, serializes text and drains without extra activity events',async()=>{
+  it.each(['qq','feishu','paperchat'])('keeps the current %s task, serializes text and drains without extra activity events',async provider=>{
+    source = provider;
     let finish!:()=>void;
     const ready = new Promise<void>(resolve=>{finish=resolve;});
     chatMock.mockImplementation(async function*(text){

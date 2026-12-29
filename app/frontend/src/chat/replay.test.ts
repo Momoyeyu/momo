@@ -33,6 +33,30 @@ beforeEach(() => {
 });
 afterEach(() => vi.resetAllMocks());
 
+it.each(["qq", "feishu", "wechat", "virtual", "third-party", ""])(
+  "never requests a replay grant or speech for an external or unknown source (%s)", async source => {
+    const replay = new HistoryReplay(output);
+    await replay.play({...message, source});
+    expect(grant).not.toHaveBeenCalled();
+    expect(speech).not.toHaveBeenCalled();
+    expect(output.push).not.toHaveBeenCalled();
+    expect(ack).not.toHaveBeenCalled();
+  },
+);
+
+it("rejects unlabelled remote records but allows the next local sentence", async () => {
+  const replay = new HistoryReplay(output);
+  for (const metadata of [{peerId:"dm9"}, {externalMessageId:"m1"}, {speakerName:"Rin"},
+    {conversationName:"Study"}, {tenantId:"t1"}, {threadId:"th1"}, {displayParts:[{type:"image"}]}]) {
+    await replay.play({...message, ...metadata});
+  }
+  expect(grant).not.toHaveBeenCalled();
+  expect(speech).not.toHaveBeenCalled();
+  await replay.play({...message, source:"meeting"});
+  expect(grant).toHaveBeenCalledExactlyOnceWith(message.runId, message.eventId);
+  expect(speech).toHaveBeenCalledOnce();
+});
+
 it("releases a late replay grant once, before the next turn can start", async () => {
   const replay = new HistoryReplay(output);
   let grantPermit!: (value: typeof permit) => void;

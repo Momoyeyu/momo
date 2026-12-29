@@ -17,7 +17,7 @@ import { qqBubble } from "../lib/qqMessage";
 import Button from "../ui/Button";
 import {historyPage} from "../services/lifeClient";
 import {meetingIdentity} from "../services/meetingClient";
-import {groupTranscript, mergeHistory, storedMessage} from "../chat/transcript";
+import {groupTranscript, isLocalMessage, mergeHistory, storedMessage, transcriptAttribution} from "../chat/transcript";
 import type {ChatMessage} from "../lib/types";
 import BlankPage from "../art/BlankPage";
 import MessageMedia from "../components/MessageMedia";
@@ -186,8 +186,7 @@ export default function Backlog({embedded = false, active = true}: {embedded?: b
           {groups.map(group => {
             const m = group.messages[0]!;
             const playing = replaying === m.id;
-            const groupChat=m.peerId?.startsWith('group:');
-            const qqSpeaker=m.speakerName||(m.role==='assistant'?t('phone.self'):!groupChat&&m.conversationName||t('phone.contact'));
+            const {speaker, origin} = transcriptAttribution(m, name, t);
             const replayHint = !voiceReady ? t("backlog.replayNeedTts")
               : settings.general.voiceVolume === 0 ? t("settings.voiceSampleMuted")
               : muted ? t("backlog.replayMuted")
@@ -196,9 +195,9 @@ export default function Backlog({embedded = false, active = true}: {embedded?: b
             return <div key={group.id} className={`bl-item ${m.role}`} data-run-id={m.runId}
               data-replaying={playing || undefined}>
               <div className="bl-name">
-                {m.source==='qq'?<span title={m.senderId||m.peerId}>{qqSpeaker} · {groupChat?(m.conversationName||t('phone.group')):'QQ'}</span>:m.role==='user'?t('chat.you'):name}
-                <small className="muted">{m.source==='meeting'?t('config.dialogue'):!m.source?t('phone.unknown'):m.source==='qq'?'':m.source}</small>
-                {m.role === "assistant" && m.source!=="qq" && (
+                <span title={m.source === 'qq' ? m.senderId || m.peerId : undefined}>{speaker}</span>
+                <small className="muted">{origin}</small>
+                {m.role === "assistant" && isLocalMessage(m) && (
                   <Button
                     className="bl-replay"
                     aria-busy={playing}
