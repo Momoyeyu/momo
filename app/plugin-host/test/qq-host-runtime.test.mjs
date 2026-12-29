@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { PluginHost, HostError } from './fixtures/installed-qq.mjs';
-import { QQRuntimeError } from '../src/qq-runtime.mjs';
+import { PluginHost, HostError, QQRuntimeError } from './fixtures/installed-qq.mjs';
 
 const token = 'managed-runtime-host-test-'.repeat(2);
 const tick = () => new Promise(resolve => setImmediate(resolve));

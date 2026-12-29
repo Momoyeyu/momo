@@ -12,10 +12,11 @@
     "bundle:mcp": "node scripts/bundle-mcp.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2"
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@momoyeyu/im-sdk": "file:vendor/momoyeyu-im-sdk-1.0.1.tgz"
   },
   "devDependencies": {
-    "esbuild": "0.28.2",
-    "silk-wasm": "3.7.1"
+    "@momoyeyu/qq-fixture": "file:vendor/momoyeyu-qq-fixture-1.2.0.tgz",
+    "esbuild": "0.28.2"
   }
 }

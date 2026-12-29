@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {PluginHost} from './fixtures/installed-qq.mjs';
-import {ChannelError} from '../src/channels.mjs';
+import {PluginHost,ChannelError} from './fixtures/installed-qq.mjs';
 
 function setup(t,action){
  const host=new PluginHost();host.coreInstance='core';host.epoch=1;host.paused=false;host.lastHeartbeat=Date.now();
