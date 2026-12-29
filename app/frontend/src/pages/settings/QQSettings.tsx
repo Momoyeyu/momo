@@ -1,85 +1,51 @@
-import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
-import {useT} from '../../i18n';
-import {socialAccounts,type SocialAccount} from '../../services/socialClient';
+import {useEffect,useRef,useState} from 'react';
+import type {SocialAccount} from '../../services/socialClient';
 import {observeQQRuntime,type QQLoginErrorCode,type QQRuntimeAction,type QQRuntimeState} from '../../services/qqRuntimeClient';
-import DialogBackButton from '../../ui/DialogBackButton';
-import Modal from '../../ui/Modal';
-import '../../styles/social.css';
+import QQAccountSettings from './QQAccountSettings';
 
-const QQAccountSettings=lazy(()=>import('./QQAccountSettings'));
-export default function QQSettings({onClose}:{onClose:()=>void}){
-  const t=useT();const [account,setAccount]=useState<SocialAccount|null>(null);
-  const [error,setError]=useState(false);const [pending,setPending]=useState(false);
+export default function QQSettings({account, refresh, update, busy}:{
+  account:SocialAccount;
+  refresh:()=>Promise<void>;
+  update:(account:SocialAccount)=>void;
+  busy:(value:boolean)=>void;
+}){
   const [runtime,setRuntime]=useState<QQRuntimeState|null>(null);
   const [runtimeError,setRuntimeError]=useState<QQLoginErrorCode|null>(null);
   const [runtimeBusy,setRuntimeBusy]=useState(false);
   const [pendingAction,setPendingAction]=useState<QQRuntimeAction|null>(null);
   const observer=useRef<ReturnType<typeof observeQQRuntime>|null>(null);
-  const alive=useRef(true);const accountRead=useRef(0);const readingAccounts=useRef(0);const actionLock=useRef(false);
-  const refresh=useCallback(async()=>{
-    const own=++accountRead.current;readingAccounts.current++;
-    try{
-      const result=await socialAccounts();
-      if(alive.current&&own===accountRead.current)setAccount(result.accounts.find(account=>account.provider==='qq')??null);
-    }
-    finally{readingAccounts.current--;}
-  },[]);
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;accountRead.current++;};},[]);
-  useEffect(()=>{
-    const request=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
-    const poll=async()=>{
-      try{
-        if(document.visibilityState==='hidden'||actionLock.current||readingAccounts.current>0)return;
-        await refresh();
-        if(!request.signal.aborted)setError(false);
-      }catch{if(!request.signal.aborted)setError(true);}
-      finally{if(!request.signal.aborted)timer=setTimeout(()=>void poll(),2500);}
-    };
-    void poll();return()=>{request.abort();clearTimeout(timer);accountRead.current++;};
-  },[refresh]);
+  const actionLock=useRef(false);
+  const alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   useEffect(()=>{
     let identity:string|null=null;
     // Closing settings stops observation without ending the native login.
     const observation=observeQQRuntime({onState:state=>{
       setRuntime(state);
-      if(state?.connected&&identity!==state.actualSelfId){identity=state.actualSelfId;void refresh().catch(()=>setError(true));}
+      if(state?.connected&&identity!==state.actualSelfId){identity=state.actualSelfId;void refresh();}
       else if(state&&!state.connected)identity=null;
     },onError:setRuntimeError,onBusy:setRuntimeBusy});
     observer.current=observation;observation.start();
     return()=>{observer.current=null;observation.dispose();setRuntimeBusy(false);};
   },[refresh]);
   const updateAccount=(next:SocialAccount)=>{
-    if(!alive.current)return;
-    accountRead.current++;
-    setAccount(current=>current && current.accountId===next.accountId && current.expectedSelfId===next.expectedSelfId
-      && next.policyRevision>=current.policyRevision ? next : current);
+    if(alive.current && account.accountId===next.accountId && account.expectedSelfId===next.expectedSelfId
+      && next.policyRevision>=account.policyRevision)update(next);
   };
   const run=async(action:'begin'|'forget')=>{
     if(actionLock.current||!observer.current||!runtime||(action==='begin'?runtime.connected:!runtime.connected))return;
-    actionLock.current=true;setPendingAction(action);setPending(true);setError(false);
+    actionLock.current=true;setPendingAction(action);busy(true);
     try{await observer.current.act(action);}
     finally{
       // Forget may disable business even when credential removal fails. Read
       // actual account state; an earlier persistence failure must not look OFF.
-      try{await refresh();}catch{if(alive.current)setError(true);}
-      actionLock.current=false;if(alive.current){setPending(false);setPendingAction(null);}
+      if(alive.current)await refresh();
+      actionLock.current=false;
+      if(alive.current){busy(false);setPendingAction(null);}
     }
   };
-  const busy=pending||runtimeBusy;
-  const provider=t('social.providers.qq');
-  const loading=<p role="status">{t('social.loading')}</p>;
-  return <Modal className="social-modal qq-settings" label={t('social.modalTitle',{provider})} onClose={onClose}>
-    <header className="settings-dialog-heading social-modal-heading">
-      <DialogBackButton onClick={onClose}/>
-      <h2>{provider}</h2>
-      <span className="muted">{t('social.accountSettings')}</span>
-      {error&&<p role="alert" className="social-error qq-load-error">{t('social.loadError')}</p>}
-    </header>
-    {account?<Suspense fallback={loading}>
-      <QQAccountSettings account={account} runtime={runtime} runtimeError={runtimeError}
-        busy={busy} pendingAction={pendingAction} onLogin={()=>void run('begin')}
-        onLogout={()=>void run('forget')}
-        onAccountChanged={updateAccount} refresh={refresh}/>
-    </Suspense>:!error&&loading}
-  </Modal>;
+  return <QQAccountSettings key={JSON.stringify([account.accountId, account.expectedSelfId])}
+    account={account} runtime={runtime} runtimeError={runtimeError}
+    busy={!!pendingAction||runtimeBusy} pendingAction={pendingAction} onLogin={()=>void run('begin')}
+    onLogout={()=>void run('forget')} onAccountChanged={updateAccount} refresh={refresh}/>;
 }

@@ -1,6 +1,7 @@
-import {Button as UiButton} from "@momoyeyu/momo-ui";
+import SocialTabs, {type SocialTab} from './social/SocialTabs';
+import Records from './social/Records';
 import {qqDisplayName} from '../../lib/qqDisplayName';
-import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,useCallback} from 'react';
 import {useT} from '../../i18n';
 import {DEFAULT_PROACTIVE_POLICY,socialPreferenceWriter,socialRecords,type SocialAccount,type SocialRecord} from '../../services/socialClient';
 import type {EditableSocialPermission,SocialPreferencePatch} from '../../services/socialPreferences';
@@ -16,7 +17,6 @@ import QQLoginPanel from './QQLoginPanel';
 import QQOwnerBinding from './QQOwnerBinding';
 import {useQQNames} from './useQQNames';
 
-const TABS=['account','permissions','records'] as const;
 const HOURS=Array.from({length:24},(_,i)=>({value:String(i),label:`${String(i).padStart(2,'0')}:00`}));
 function Choice({id, options, current, change}:{
   id:string; options:readonly string[]; current:string; change:(value:string)=>void;
@@ -43,7 +43,7 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
 }){
   const t=useT();const provider=account.provider;
   const [draft,setDraft]=useState(()=>preferences(account));
-  const [tab,setTab]=useState<(typeof TABS)[number]>('account');
+  const [tab,setTab]=useState<SocialTab>('account');
   const [more,setMore]=useState(false);
   const details=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
@@ -63,8 +63,8 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
   const people=draft.ownerOnly?'onlyMe':draft.allowlistEnabled?'listed':'everyone';
   const trigger=!draft.permissions.groups?'off':draft.permissions.groupProactiveReply?'relevant':'mentions';
   const [saving,setSaving]=useState(false);const [saveError,setSaveError]=useState(false);const [saved,setSaved]=useState(false);
-  const [records,setRecords]=useState<SocialRecord[]>([]);const [loadingRecords,setLoadingRecords]=useState(false);const [recordError,setRecordError]=useState(false);
-  const buttons=useRef<(HTMLButtonElement|null)[]>([]);const alive=useRef(true);
+  const readRecords=useCallback((signal:AbortSignal)=>socialRecords(provider,signal),[provider]);
+  const alive=useRef(true);
   const confirmed=useRef(account);const accountChanged=useRef(onAccountChanged);accountChanged.current=onAccountChanged;
   const [writer]=useState(()=>socialPreferenceWriter(provider));
   useEffect(()=>{
@@ -81,29 +81,8 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
     });
     return()=>{alive.current=false;unsubscribe();void writer.flush();};
   },[writer]);
-  useEffect(()=>{
-    if(tab!=='records')return;
-    const request=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
-    setLoadingRecords(true);setRecordError(false);
-    const poll=async()=>{
-      try{
-        if(document.visibilityState==='hidden')return;
-        const result=await socialRecords(provider,request.signal);
-        if(!request.signal.aborted){setRecords(result);setRecordError(false);}
-      }catch{if(!request.signal.aborted)setRecordError(true);}
-      finally{if(!request.signal.aborted){setLoadingRecords(false);timer=setTimeout(()=>void poll(),2500);}}
-    };
-    void poll();return()=>{request.abort();clearTimeout(timer);};
-  },[tab,provider]);
   const patch=(value:SocialPreferencePatch)=>{
     setSaved(false);setSaveError(false);setDraft(current=>({...current,...value,permissions:{...current.permissions,...value.permissions},proactivePolicy:{...current.proactivePolicy,...value.proactivePolicy}}));writer.patch(value);
-  };
-  const navigateTab=(event:KeyboardEvent<HTMLButtonElement>,index:number)=>{
-    let next=index;
-    if(event.key==='ArrowRight')next=(index+1)%TABS.length;
-    else if(event.key==='ArrowLeft')next=(index+TABS.length-1)%TABS.length;
-    else if(event.key==='Home')next=0;else if(event.key==='End')next=TABS.length-1;else return;
-    event.preventDefault();setTab(TABS[next]!);buttons.current[next]?.focus();
   };
   const names=useQQNames(account,tab==='account'&&account.ownerPeerId?[account.ownerPeerId]:[]);
   const recordLabel=(record:SocialRecord)=>{
@@ -118,19 +97,18 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         disabled={disabled} onChange={value=>patch({permissions:{[permission]:value}})}/>
     </FieldRow>
   );
-  const index=TABS.indexOf(tab);
   return <>
-    <nav className="settings-view-tabs social-tabs" role="tablist" aria-label={t('social.accountSettings')}>{TABS.map((id,i)=><UiButton variant="bare" type="button" ref={element=>{buttons.current[i]=element;}} id={`social-tab-${id}`} key={id} role="tab" aria-selected={tab===id} aria-controls={`social-panel-${id}`} tabIndex={tab===id?0:-1} onKeyDown={event=>navigateTab(event,i)} onClick={()=>setTab(id)}>{t(`social.tabs.${id}`)}</UiButton>)}</nav>
-    <div className="social-viewport"><div className="social-track" style={{transform:`translateX(${-index*100}%)`}}>
-      <section id="social-panel-account" role="tabpanel" aria-labelledby="social-tab-account" aria-hidden={tab!=='account'} inert={tab!=='account'} className="social-pane qq-account-pane">
+    <SocialTabs tab={tab} select={setTab} accountClass="qq-account-pane" panes={{
+      account: <>
         <QQLoginPanel selfNickname={runtime?.actualSelfId===account.expectedSelfId?account.selfNickname:undefined} runtime={runtime} error={runtimeError} busy={busy} pendingAction={pendingAction}
           messagingPaused={!account.enabled && account.status!=='quarantined' && !!account.expectedSelfId && account.expectedSelfId===runtime?.actualSelfId}
           onLogin={onLogin} onLogout={onLogout}/>
-        {account.error?<p className="social-error">{account.error}</p>:null}
+        {account.error && !runtimeError && !runtime?.error &&
+          <p role="alert" className="social-error">{t('social.login.errors.RUNTIME_UNAVAILABLE')}</p>}
         <QQOwnerBinding ownerName={account.ownerPeerId?names.get(account.ownerPeerId):undefined} key={JSON.stringify([account.accountId,account.expectedSelfId,account.ownerPeerId])} account={account} onAccountChanged={onAccountChanged} refresh={refresh}/>
         {account.status==='quarantined'?<p className="social-help">{t('social.unknownHold')}</p>:null}
-      </section>
-      <section id="social-panel-permissions" role="tabpanel" aria-labelledby="social-tab-permissions" aria-hidden={tab!=='permissions'} inert={tab!=='permissions'} className="social-pane">
+      </>,
+      permissions: <>
         <section className="social-permission-group qq-people" aria-labelledby="qq-people-label">
           <div className="qq-choice">
             <div className="social-permission-heading">
@@ -173,17 +151,15 @@ export default function QQAccountSettings({account,runtime,runtimeError,busy,pen
         </section>
           {more&&account.expectedSelfId&&<QQMediaLibrary key={account.expectedSelfId}/>}
         </div>
-      </section>
-      <section id="social-panel-records" role="tabpanel" tabIndex={0} aria-labelledby="social-tab-records" aria-hidden={tab!=='records'} inert={tab!=='records'} className="social-pane">
-        <div className="social-record-heading"><h3>{t('social.operationRecords')}</h3></div>
-        {recordError?<p role="alert" className="social-error">{t('social.recordsError')}</p>:null}
-        {loadingRecords?<p className="muted">{t('social.loading')}</p>:records.length===0?<p className="social-empty-records">{t('social.noRecords')}</p>:records.map(record=><article className="social-record" key={record.commandId}>
-          <div className="social-record-top"><strong>{recordLabel(record)}</strong><span>{t(`social.delivery.${record.status}`)===`social.delivery.${record.status}`?t('social.delivery.unknown'):t(`social.delivery.${record.status}`)}</span></div>
-          <code>{record.commandId}</code>{record.createdAt?<time>{record.createdAt}</time>:null}{record.evidence?<pre className="social-record-evidence">{typeof record.evidence==='string'?record.evidence:JSON.stringify(record.evidence,null,2)}</pre>:null}{record.error?<p className="social-error">{record.error}</p>:null}
-          {record.status==='unknown'?<p className="social-help">{t('social.unknownHold')}</p>:null}
-        </article>)}
-      </section>
-    </div></div>
+      </>,
+      records: tab==='records' && <Records key={JSON.stringify([account.accountId,account.expectedSelfId])}
+        read={readRecords} label={recordLabel} detail={record=><>
+          {record.evidence && <pre className="social-record-evidence">{typeof record.evidence==='string'
+            ? record.evidence : JSON.stringify(record.evidence,null,2)}</pre>}
+          {record.error && <p className="social-error">{t('social.actionError')}</p>}
+          {record.status==='unknown' && <p className="social-help">{t('social.unknownHold')}</p>}
+        </>}/>,
+    }}/>
     {tab==='permissions'&&<footer className="social-modal-footer"><span className={`social-save-state${saveError?' is-error':''}`} role={saveError?'alert':'status'}>{t(saveError?'social.saveError':saving?'social.saving':saved?'social.saved':'social.autoSave')}</span></footer>}
   </>;
 }

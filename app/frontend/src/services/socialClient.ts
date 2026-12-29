@@ -1,3 +1,5 @@
+import type { IMAccount, IMProvider } from "../../../contracts/im";
+import { botProvider, readBotAccount } from "./imClient";
 import { command } from "../../../contracts/commands";
 import { apiJson, jsonBody } from "./http";
 import {
@@ -6,7 +8,7 @@ import {
   type SocialPreferencePatch,
 } from "./socialPreferences";
 
-export type SocialProvider = "qq";
+type NativeProvider = "qq";
 export type SocialPermissions = Record<
   "receive" | "reply" | "proactive" | "contacts" | "history",
   boolean
@@ -40,7 +42,7 @@ export interface SocialPeer {
   label?: string;
 }
 export interface SocialAccount {
-  provider: SocialProvider;
+  provider: NativeProvider;
   id: string;
   enabled: boolean;
   accountId: string;
@@ -92,7 +94,6 @@ export interface RetiredSocialRecord {
   createdAt: string;
   deliveryStatus: "unknown";
 }
-export const SOCIAL_PROVIDERS: readonly SocialProvider[] = ["qq"];
 export function accountDraft(account: SocialAccount): SocialDraft {
   // Owner identity is saved separately from permission edits.
   return {
@@ -110,19 +111,41 @@ export function accountDraft(account: SocialAccount): SocialDraft {
     groupAllowlist: account.groupAllowlist?.map((peer) => ({ ...peer })),
   };
 }
-export async function socialAccounts(
-  signal?: AbortSignal,
-): Promise<{ accounts: SocialAccount[]; providers: unknown[] }> {
-  const response = await apiJson<{
-    accounts: SocialAccount[];
-    providers: unknown[];
-  }>(command("social.accounts"), { signal });
+interface SocialDirectory {
+  accounts: (SocialAccount | IMAccount)[];
+  providers: unknown[];
+}
+export type SocialSettingsModel =
+  | {kind:"native"; account:SocialAccount}
+  | {kind:"bot"; provider:IMProvider; accounts:IMAccount[]};
+
+function isNative(account: SocialAccount | IMAccount): account is SocialAccount {
+  return account?.provider === "qq" && "allowlist" in account && Array.isArray(account.allowlist);
+}
+
+export function settingsForMod(directory: SocialDirectory, modId: string): SocialSettingsModel | null {
+  if (modId === "momo.qq") {
+    const account = directory.accounts.find(isNative);
+    if (!account) throw Error("Missing QQ account");
+    return {kind:"native",account};
+  }
+  const provider = botProvider(directory.providers,modId);
+  if (!provider) return null;
+  const accounts = directory.accounts.filter(account => account?.provider === provider.id)
+    .map(account => readBotAccount(account,provider.id));
+  if (new Set(accounts.map(account => account.accountId)).size !== accounts.length)
+    throw Error("Ambiguous account");
+  return {kind:"bot",provider,accounts};
+}
+
+export async function socialAccounts(signal?: AbortSignal): Promise<SocialDirectory> {
+  const response = await apiJson<SocialDirectory>(command("social.accounts"), {signal,cache:"no-store"});
   if (!Array.isArray(response?.accounts) || !Array.isArray(response.providers))
     throw new Error("Invalid social accounts response");
   return response;
 }
 export function saveSocialAccount(
-  provider: SocialProvider,
+  provider: NativeProvider,
   draft: Partial<SocialDraft>,
 ): Promise<SocialAccount> {
   const {
@@ -149,7 +172,7 @@ export function saveSocialAccount(
   return apiJson(command("social.configure", provider), jsonBody(body));
 }
 export function saveSocialPreferences(
-  provider: SocialProvider,
+  provider: NativeProvider,
   patch: SocialPreferencePatch,
 ): Promise<SocialAccount> {
   const {
@@ -174,18 +197,16 @@ export function saveSocialPreferences(
 }
 // Each provider has one write order even when a modal or settings page unmounts.
 const preferenceWriters = new Map<
-  SocialProvider,
+  NativeProvider,
   ReturnType<typeof createSocialPreferenceWriter<SocialAccount>>
 >();
-export function socialPreferenceWriter(provider: SocialProvider) {
+export function socialPreferenceWriter(provider: NativeProvider) {
   let writer = preferenceWriters.get(provider);
   if (!writer) {
     writer = createSocialPreferenceWriter({
       save: (patch) => saveSocialPreferences(provider, patch),
       read: async () => {
-        const next = (await socialAccounts()).accounts.find(
-          (account) => account.provider === provider,
-        );
+        const next = (await socialAccounts()).accounts.find(isNative);
         if (!next) throw new Error("Missing account");
         return next;
       },
@@ -195,7 +216,7 @@ export function socialPreferenceWriter(provider: SocialProvider) {
   return writer;
 }
 export function connectSocialAccount(
-  provider: SocialProvider,
+  provider: NativeProvider,
   connect: boolean,
 ): Promise<SocialAccount> {
   return apiJson(
@@ -204,12 +225,12 @@ export function connectSocialAccount(
   );
 }
 export function resumeSocialAccount(
-  provider: SocialProvider,
+  provider: NativeProvider,
 ): Promise<SocialAccount> {
   return apiJson(command("social.resume", provider), jsonBody({}));
 }
 export async function socialRecords(
-  provider: SocialProvider,
+  provider: NativeProvider,
   signal?: AbortSignal,
 ): Promise<SocialRecord[]> {
   const result = await apiJson<{ records: SocialRecord[] }>(
@@ -219,7 +240,7 @@ export async function socialRecords(
   return result.records;
 }
 export function reconcileSocialRecord(
-  provider: SocialProvider,
+  provider: NativeProvider,
   commandId: string,
   outcome: "completed" | "failed" | "closed_unknown",
 ): Promise<unknown> {
