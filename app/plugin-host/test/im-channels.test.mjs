@@ -157,7 +157,50 @@ test('ACK loss retransmits one stable ID; a missing commit eventually fails with
   assert.deepEqual(await x.ack(event), {acknowledged:false});
   assert.equal((await x.send(event)).receipt.status, 'failed');
   const retry = await x.commit(channel, dm);
-  assert.equal(retry.inboxId, event.inboxId);
+  assert.notEqual(retry.inboxId, event.inboxId);
+});
+
+test('a late ACK cannot settle a new attempt or grant its changed sender a reply', async t => {
+  const x = await setup(t);
+  const channel = await x.connect();
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const first = channel.receive(group);
+  const old = x.items().at(-1);
+  now += 2100;
+  const retry = channel.receive({...group, senderId:'u2', text:'different'});
+  const next = x.items().at(-1);
+  await assert.rejects(first,{code:'ACK_TIMEOUT'});
+  const ack = await x.ack(old);
+  const second = await x.ack(next,'duplicate');
+  const result = await retry;
+  assert.deepEqual(ack,{acknowledged:false});
+  assert.notEqual(old.inboxId,next.inboxId);
+  assert.deepEqual(second,{acknowledged:true});
+  assert.deepEqual(result,{status:'duplicate'});
+  await x.request('channels.restore',{...lane(base),events:[old]});
+  assert.equal((await x.send(next)).receipt.status,'failed');
+  assert.deepEqual(x.writes,[]);
+  assert.equal((await x.send(old)).receipt.status,'accepted');
+  assert.equal(x.writes[0].route.senderId,'u1');
+});
+
+test('a durable original route wins over a conflicting in-memory acknowledgement, in either order', async t => {
+  const x = await setup(t);
+  const channel = await x.connect();
+  for (const first of [true,false]) {
+    const original = {...group, ...base, externalMessageId:String(first),contentType:'text'};
+    const pending = channel.receive({...original,senderId:'u2'});
+    const retry = x.items().at(-1);
+    const restore = () => x.request('channels.restore',{...lane(base),events:[original]});
+    if (first) await restore();
+    await x.ack(retry);
+    await pending;
+    if (!first) await restore();
+    assert.equal((await x.send(retry)).receipt.status,'failed');
+    assert.equal((await x.send(original)).receipt.status,'accepted');
+  }
+  assert.deepEqual(x.writes.map(x => x.route.senderId),['u1','u1']);
 });
 
 test('one full lane, an ignored batch and stale ACKs do not consume a different account', async t => {
