@@ -67,7 +67,7 @@ export function phoneSnapshot(
   peer?: string,
   before?: number,
   signal?: AbortSignal,
-  app = "momo-qq",
+  app = "",
   beforeSend?: string,
 ): Promise<PhoneSnapshot> {
   const params = new URLSearchParams({ app });

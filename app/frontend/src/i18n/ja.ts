@@ -236,7 +236,8 @@ export const ja: Dict = {
   "official": "公式プラグイン",
   "officialHint": "momo 自身のアカウントを使います。接続・権限・記録は個別に設定し、起動後のみ実行します。",
   "providers": {
-    "qq": "QQ"
+    "qq": "QQ",
+    "feishu": "飛書"
   },
   "noAccount": "アカウント未設定",
   "configure": "設定",
@@ -367,7 +368,10 @@ export const ja: Dict = {
   "refresh": "更新",
   "noRecords": "操作履歴はまだありません。",
   "unknownPeer": "不明な相手またはグループ",
+  "contact": "連絡先",
   "delivery": {
+    "accepted": "サービスが受け付けました",
+    "unsupported": "未対応",
     "pending": "待機中",
     "queued": "待機中",
     "dispatched": "送信操作済み・確認待ち",

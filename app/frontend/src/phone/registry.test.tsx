@@ -17,3 +17,19 @@ describe('platform phone',()=>{
   expect(autoPhone(true,false,false,true)).toBe(true);
  });
 });
+
+import {visibleApps} from './channelApps';
+
+it('lists registered channels without replacing a built-in or running another plugin’s renderer', () => {
+  const builtin = {id:'clock', labelKey:'phone.clock', icon:'clock'};
+  const known = {id:'known', source:'known', icon:'bound'};
+  const channel = (id:string, provider=id, enabled=true) => ({id,provider,enabled,name:provider,pending:0});
+  const apps = visibleApps([builtin,known], [
+    channel('clock'), channel('off','off',false), channel('third'), channel('third'), channel('known','wrong'),
+  ]);
+  expect(apps.map(app => app.id)).toEqual(['clock','third']);
+  expect(apps[0]).toBe(builtin);
+  expect(apps[1].followActivity).toBe(false);
+  expect(apps[1].render).toBeTypeOf('function');
+  expect(visibleApps([builtin,known],[channel('known')])).toEqual([builtin,known]);
+});

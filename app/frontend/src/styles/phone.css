@@ -32,6 +32,8 @@
 .phone-surface .phone-nav:active{transform:scale(.94)}
 .phone-app-header{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;align-items:center;gap:6px;min-height:46px;flex:none;padding:0 12px 8px;border-bottom:1px solid var(--line-faint)}
 .phone-app-title{margin:0;font-size:13px;font-weight:500;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.phone-channel-heading{min-width:0;display:grid;text-align:center;line-height:1.35}
+.phone-channel-heading small{color:var(--ink-mint);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .phone-app-header h2.phone-app-title{white-space:normal;overflow-wrap:anywhere;color:var(--ink-paper);font-weight:650}
 /* Keep the top of the poster clear of the app grid, even on the small stage. */
 .phone-home{
@@ -68,6 +70,7 @@
 .phone-app-icon::after{z-index:-1;background:var(--sky-grain,none),var(--stock);transform:rotate(var(--tilt))}
 .phone-app[data-app="notebook"] .phone-app-icon{--stock:var(--ink-yellow);color:var(--ink-base)}
 .phone-app[data-app="clock"] .phone-app-icon{--stock:var(--ink-mint);--tilt:3deg;color:var(--ink-base)}
+.phone-app[data-app="momo-feishu"] .phone-app-icon{--stock:var(--ink-paper);color:var(--ink-base);--tilt:3deg}
 .phone-app-icon,.phone-dial-trigger{grid-template:minmax(0,1fr) / minmax(0,1fr)}
 .phone-app-icon svg{width:68%;height:auto;display:block;min-width:0}
 .phone-app:is(:hover,:focus-visible) .phone-app-icon{transform:translateY(-2px) rotate(-3deg)}
@@ -245,7 +248,9 @@
  .phone-top{min-height:40px;padding:5px 9px 3px 13px;gap:4px}
  .phone-app-header{padding:0 6px 3px;min-height:35px;gap:1px}
  .phone-app-title{font-size:12px}
- .phone-app-header h2.phone-app-title{font-size:clamp(11px,8cqi,12px)}
+ .phone-channel-heading{min-width:0;display:grid;text-align:center;line-height:1.35}
+.phone-channel-heading small{color:var(--ink-mint);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.phone-app-header h2.phone-app-title{font-size:clamp(11px,8cqi,12px)}
  .phone-home-bar{margin:10px 0}
  /* Keep the active choice clear of the home bar even when the localized
     date occupies one line. Let the shared picker measure the space above. */

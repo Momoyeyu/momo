@@ -236,7 +236,8 @@ export const zh = {
   "official": "官方插件",
   "officialHint": "让 momo 使用自己的账号。每项插件的连接、权限与记录独立设置；只有启动后才会执行。",
   "providers": {
-    "qq": "QQ"
+    "qq": "QQ",
+    "feishu": "飞书"
   },
   "noAccount": "尚未配置账号",
   "configure": "配置",
@@ -367,7 +368,10 @@ export const zh = {
   "refresh": "刷新",
   "noRecords": "还没有操作记录。",
   "unknownPeer": "未知联系人或群",
+  "contact": "联系人",
   "delivery": {
+    "accepted": "平台已接受",
+    "unsupported": "暂不支持",
     "pending": "排队中",
     "queued": "排队中",
     "dispatched": "已提交，待核对",

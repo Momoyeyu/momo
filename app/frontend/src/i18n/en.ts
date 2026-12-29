@@ -236,7 +236,8 @@ export const en: Dict = {
   "official": "Official plugins",
   "officialHint": "momo uses her own accounts. Each plugin has its own connection, permissions and history. Start a chat to use them.",
   "providers": {
-    "qq": "QQ"
+    "qq": "QQ",
+    "feishu": "Feishu"
   },
   "noAccount": "No account configured",
   "configure": "Configure",
@@ -367,7 +368,10 @@ export const en: Dict = {
   "refresh": "Refresh",
   "noRecords": "No activity yet.",
   "unknownPeer": "Unknown contact or group",
+  "contact": "Contact",
   "delivery": {
+    "accepted": "Accepted by platform",
+    "unsupported": "Unsupported",
     "pending": "Queued",
     "queued": "Queued",
     "dispatched": "Submitted; verify result",
