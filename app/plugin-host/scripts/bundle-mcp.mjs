@@ -1,7 +1,7 @@
 /** Build the private MCP client used by the staged Node plugin host. */
 import { build } from 'esbuild';
 import { isBuiltin } from 'node:module';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,3 +54,13 @@ for (const directory of [...dependencies].sort()) {
 if (!notices.length) throw Error('Empty MCP dependency graph');
 await mkdir(path.join(destination, 'licenses'), { recursive: true });
 await writeFile(path.join(destination, 'licenses/mcp.txt'), notices.join('\n\n'));
+
+// Only the stateless IM validator ships in the host. Provider transports
+// and dev-only fixtures are supplied separately and never copied here.
+const im = path.join(root, 'node_modules/@momoyeyu/im-sdk');
+await copyFile(path.join(im, 'index.mjs'), path.join(destination, 'src/core/im-sdk.mjs'));
+for (const file of ['LICENSE.md', 'THIRD_PARTY_NOTICES.md', 'licenses/legacy-MIT.txt']) {
+  const target = path.join(destination, 'licenses/im-sdk', file);
+  await mkdir(path.dirname(target), { recursive: true });
+  await copyFile(path.join(im, file), target);
+}

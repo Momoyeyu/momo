@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 
@@ -81,9 +82,10 @@ test('native resource failures retain a bounded code over the pipe', async t => 
 });
 
 async function enableMinecraft(req) {
-  const modRoot = fileURLToPath(new URL('../src/', import.meta.url));
+  const modRoot = fileURLToPath(new URL('../', import.meta.url)).slice(0, -1);
   const modEntrypoint = fileURLToPath(new URL('../src/minecraft-adapter.mjs', import.meta.url));
-  await req('mods.configure', { id: 'momo.minecraft', binding: { modRoot, modEntrypoint } });
+  const entryHash = createHash('sha256').update(await readFile(modEntrypoint)).digest('hex');
+  await req('mods.configure', { id: 'momo.minecraft', binding: { modRoot, modEntrypoint, entryHash } });
 }
 
 test('Minecraft argument rejections keep their known outcome over the real pipe', async t => {

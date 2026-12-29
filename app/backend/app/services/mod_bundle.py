@@ -15,7 +15,6 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 
-OFFICIAL = {"momo.qq": "qq", "momo.minecraft": "minecraft"}
 PUBLIC_KEY = "Sv8CXdlNcwQGqAsAkg++MoXizS3tTl3JbRj8q2pWAT4="
 MAX_BUNDLE = 1024 * 1024 * 1024
 MAX_EXPANDED = 1536 * 1024 * 1024
@@ -82,6 +81,44 @@ def read_json(data):
     return json.loads(data, object_pairs_hook=unique)
 
 
+# Both the frozen backend and Node use this same file from the trusted
+# application tree. A package, a profile and an IPC caller cannot add roots.
+def _registry():
+    root = (Path(sys.executable).resolve().parents[1] if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parents[3])
+    return read_json((root / "plugin-host/src/core/integrations.json").read_bytes())
+
+
+INTEGRATIONS = _registry()
+OFFICIAL = {ident: spec["family"] for ident, spec in INTEGRATIONS.items()}
+
+
+def _im_descriptor(manifest, registration):
+    """Check the signed request against the desktop ceiling, before extraction."""
+    im = manifest.get("im")
+    ceiling = registration.get("im")
+    if "im" not in manifest:
+        if not ceiling:
+            return
+        legacy = registration.get("legacyThrough")
+        if legacy and tuple(map(int, manifest["version"].split("."))) <= tuple(map(int, legacy.split("."))):
+            return
+        raise ValueError("Missing required IM descriptor")
+    if (not ceiling or not isinstance(im, dict) or type(im.get("version")) is not int or im["version"] != 1
+            or manifest["momoApi"] not in ("^1.1.0", "1.1.0") or not isinstance(im.get("capabilities"), list)):
+        raise ValueError("Unsupported IM descriptor")
+    caps = im["capabilities"]
+    if (len(caps) > len(ceiling["capabilities"]) or any(not isinstance(c, str) for c in caps)
+            or len(set(caps)) != len(caps) or not {"receive", "reply"} <= set(caps) <= set(ceiling["capabilities"])
+            or ("groups" not in caps and any(c in caps for c in ("directMention", "groupManagement", "groupProactiveReply")))
+            or im != {**ceiling, "modId": manifest["id"], "capabilities": caps}):
+        raise ValueError("IM identity, settings or capabilities exceed registration")
+    # The personal adapter retains its native command surface. It cannot
+    # declare a smaller permission set and still expose the legacy operations.
+    if registration["family"] == "qq" and set(caps) != set(ceiling["capabilities"]):
+        raise ValueError("Incomplete personal IM contract")
+
+
 def validate_manifest(m):
     if not isinstance(m, dict):
         raise ValueError("Expected manifest object")
@@ -90,6 +127,8 @@ def validate_manifest(m):
     extra = {"resources"} if kind == "content" else {"capabilities", "entrypoints", "signature"}
     if kind == "integration" and "settingsTools" in m:
         extra.add("settingsTools")
+    if kind == "integration" and "im" in m:
+        extra.add("im")
     if set(m) != shared | extra or type(m["formatVersion"]) is not int or m["formatVersion"] != 1:
         raise ValueError("Unsupported manifest fields or format")
     ident = mod_id(m["id"])
@@ -116,7 +155,7 @@ def validate_manifest(m):
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid SHA-256 checksum")
     if kind == "content":
-        if ident.startswith("momo.") or not isinstance(m["resources"], list) or not m["resources"]:
+        if ident in INTEGRATIONS or ident.startswith("momo.") or not isinstance(m["resources"], list) or not m["resources"]:
             raise ValueError("Invalid content manifest")
         declared = []
         portrait_slots = set()
@@ -134,15 +173,18 @@ def validate_manifest(m):
             declared.append(path)
         if set(declared) != set(files) or len(declared) != len(files):
             raise ValueError("Content package must declare every media file once")
-    elif kind == "integration" and ident in OFFICIAL:
+    elif kind == "integration" and ident in INTEGRATIONS:
+        spec = INTEGRATIONS[ident]
+        _im_descriptor(m, spec)
         if "settingsTools" in m:
-            if m["momoApi"] not in ("^1.1.0", "1.1.0"):
+            if spec["family"] == "im" or m["momoApi"] not in ("^1.1.0", "1.1.0"):
                 raise ValueError("Mod settings tools require momo API 1.1")
             _settings_tools(ident, m["settingsTools"])
         entries = m["entrypoints"]
-        if (not isinstance(entries, dict) or set(entries) != set(platforms) or "*" in platforms
-                or any(safe_path(entry) not in files or not entry.endswith(".mjs") for entry in entries.values())
-                or m["capabilities"] != [OFFICIAL[ident]]):
+        if (not isinstance(entries, dict) or set(entries) != set(platforms) or len(entries) != len(platforms)
+                or not set(platforms) <= set(spec["platforms"]) or spec["entry"] not in files
+                or any(entry != spec["entry"] for entry in entries.values())
+                or m["capabilities"] != [spec["family"]]):
             raise ValueError("Invalid official entrypoint or capabilities")
         canonical = json.dumps({k: v for k, v in m.items() if k != "signature"},
                                sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()

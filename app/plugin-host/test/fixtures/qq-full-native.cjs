@@ -2,7 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),readline=require('node:readline');
 const signedRoot = process.env.QQ_FIXTURE_SIGNED_ROOT;
-const {createNativeWorker} = require(signedRoot ? path.join(signedRoot, 'src/qq-native-worker.cjs') : '../../src/qq-native-worker.cjs');
+const {createNativeWorker} = require(signedRoot ? path.resolve(signedRoot, 'src/qq-native-worker.cjs') : '@momoyeyu/qq-fixture/worker');
 const dataRoot=process.argv[2];fs.mkdirSync(dataRoot,{recursive:true,mode:0o700});
 const write=value=>process.stdout.write('MOMO_QQ_IPC '+JSON.stringify(value)+'\n');
 const trace=(method,args={})=>fs.appendFileSync(path.join(dataRoot,'sdk-calls.ndjson'),JSON.stringify({method,...args})+'\n');

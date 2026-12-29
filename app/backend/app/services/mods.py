@@ -24,6 +24,17 @@ _lock = threading.RLock()
 _retiring = set()
 _stop_minecraft: Callable[[], None] | None = None
 _invalidate_qq: Callable[[], None] | None = None
+_invalidate_im: Callable[[str], None] | None = None
+
+
+def bind_im_stop(invalidate: Callable[[str], None]) -> None:
+    """The account service owns grants and credentials for all text adapters."""
+    global _invalidate_im
+    _invalidate_im = invalidate
+
+
+def _social(ident):
+    return "im" in mod_bundle.INTEGRATIONS.get(ident, {})
 
 
 def bind_minecraft_stop(stop: Callable[[], None]) -> None:
@@ -101,7 +112,8 @@ def _save(record):
             f.flush()
             os.fsync(f.fileno())
         os.replace(name, target)
-        if record["manifest"]["id"] == "momo.qq" and "momo.qq" not in _retiring:
+        ident = record["manifest"]["id"]
+        if _social(ident) and ident not in _retiring:
             phone_events.changed("account")
     finally:
         Path(name).unlink(missing_ok=True)
@@ -187,6 +199,16 @@ def integration_version(ident):
     return tuple(map(int, record["manifest"]["version"].split(".")))
 
 
+def im_providers():
+    """Pure projection. Reading this list must never start or load a provider."""
+    providers = []
+    for ident, spec in mod_bundle.INTEGRATIONS.items():
+        if "im" in spec and (record := _active_integration(ident)):
+            if im := record["manifest"].get("im"):
+                providers.append({**im, "name": spec["name"]})
+    return providers
+
+
 def _binding(record):
     m = record["manifest"]
     # _read or stage already verified the signed inventory. Recheck the files
@@ -194,17 +216,23 @@ def _binding(record):
     root = _directory(record)
     files = m["files"]
     if (root.resolve() != root.absolute() or not root.is_dir()
-            or any(p.is_symlink() or (not p.is_dir() and str(p.relative_to(root).as_posix()) not in files)
+            or any(p.is_symlink() or (not p.is_dir() and p.relative_to(root).as_posix() not in files)
                    for p in root.rglob("*"))):
         raise ValueError("Installed integration has unexpected files")
     for path, expected in files.items():
-        with (root / path).open("rb") as f:
+        target = root / path
+        if target.resolve() != target or not target.is_file() or target.stat().st_nlink != 1:
+            raise ValueError("Invalid installed integration file")
+        with target.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != expected:
                 raise ValueError("Installed integration checksum mismatch")
     private = state.DATA_DIR.resolve() / "mod-data" / m["id"]
     private.mkdir(mode=0o700, parents=True, exist_ok=True)
-    result = {"modRoot": str(root.resolve()), "modEntrypoint": str((root / m["entrypoints"][mod_bundle.current_platform()]).resolve()),
-              "privateRoot": str(private.resolve())}
+    entry = m["entrypoints"][mod_bundle.current_platform()]
+    result = {"modRoot": str(root), "modEntrypoint": str(root / entry), "privateRoot": str(private.resolve()),
+              "entryHash": files[entry]}
+    if "im" in m:
+        result["im"] = m["im"]
     if "settingsTools" in m:
         result["settingsTools"] = [tool["name"] for tool in m["settingsTools"]]
         result["packageRevision"] = record["package"]
@@ -232,7 +260,12 @@ def _configure(ident, binding, host=None):
 
 def _stop_integration(ident):
     try:
-        _configure(ident, None)
+        # A failed transport shutdown must not keep private bot grants alive.
+        try:
+            _configure(ident, None)
+        finally:
+            if mod_bundle.OFFICIAL[ident] == "im" and _invalidate_im:
+                _invalidate_im(ident)
         if ident == "momo.qq":
             if _invalidate_qq is None:
                 raise ModRuntimeError("QQ account service unavailable")
@@ -313,9 +346,9 @@ def restore(host):
 
 
 # Published assets from the independent momo-plugin repository.
-_OFFICIAL_CATALOG = (
-    {"id": "momo.qq", "name": "QQ", "version": "1.1.19", "platforms": ("darwin-arm64",)},
-    {"id": "momo.minecraft", "name": "Minecraft", "version": "1.0.4", "platforms": ("darwin-arm64",)},
+_OFFICIAL_CATALOG = tuple(
+    {"id": ident, "name": spec["name"], "version": spec["release"], "platforms": tuple(spec["platforms"])}
+    for ident, spec in mod_bundle.INTEGRATIONS.items() if spec.get("release")
 )
 
 
@@ -369,7 +402,7 @@ def install(bundle, *, expected_release=None):
                 raise
             finally:
                 _retiring.discard(ident)
-                if ident == "momo.qq":
+                if _social(ident):
                     phone_events.changed("account")
                 if old and ident == "momo.qq" and integration_root(ident):
                     runtime.refresh_social_plugins()
@@ -415,7 +448,7 @@ def uninstall(ident):
             if private.resolve() == private and cache.exists() and not cache.is_symlink():
                 shutil.rmtree(cache)
         _record_path(ident).unlink()
-        if ident == "momo.qq":
+        if _social(ident):
             phone_events.changed("account")
         _retire_package(record)
         return {"ok": True}
