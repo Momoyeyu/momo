@@ -196,6 +196,10 @@ def queue_observed_if_room(inbox_id: str, text: str) -> bool:
 
 def set_inbox_status(inbox_id: str, status: str, failure_code: str | None) -> None:
     with db.tx() as conn:
+        if status == "unknown":
+            source = conn.execute("SELECT run_id FROM inbox WHERE id=? AND im_event IS NOT NULL", (inbox_id,)).fetchone()
+            if source:
+                status = im_delivery.final_status(conn, source["run_id"], status)
         row = conn.execute("""UPDATE inbox SET status=?,failure_code=? WHERE id=?
                               AND (status IS NOT ? OR failure_code IS NOT ?) RETURNING source""",
                            (status, failure_code, inbox_id, status, failure_code)).fetchone()
@@ -348,8 +352,13 @@ def register_command(run_id: str, command_id: str, epoch: int, method: str, para
 def record_dispatch_error(command_id: str, status: str) -> None:
     """A transport error must not overwrite a receipt committed while the RPC was pending."""
     with db.tx() as conn:
-        conn.execute("UPDATE outbox SET status=? WHERE command_id=? AND status IN ('pending','executing')",
-                     (status, command_id))
+        changed = conn.execute("""UPDATE outbox SET status=? WHERE command_id=?
+                               AND status IN ('pending','executing') RETURNING payload""",
+                               (status, command_id)).fetchone()
+        if changed and status == "unknown":
+            payload = json.loads(changed["payload"])
+            if payload.get("deliveryId"):
+                im_delivery.hold_following(conn, payload)
 
 
 def segment_status(run_id: str, segment_id: str) -> str | None:

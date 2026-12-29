@@ -490,5 +490,7 @@ class IMSession:
                             payload.get(k) != row[k] for k in ("accountId", "pluginId", "selfId", "tenantId", "appId"))):
                     raise IMError("STALE_CONFIG")
                 conn.execute("UPDATE outbox SET status='closed_unknown' WHERE command_id=?", (form.commandId,))
+                conn.execute("""UPDATE inbox SET status='closed_unknown' WHERE run_id=? AND im_event IS NOT NULL
+                             AND status='unknown'""", (command["run_id"],))
         phone_events.changed("delivery")
         return self.records(descriptor, form.accountId)

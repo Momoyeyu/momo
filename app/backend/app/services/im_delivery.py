@@ -43,6 +43,33 @@ def validated(command, payload, receipt):
     return {**required, **evidence.model_dump(exclude_none=True)}
 
 
+def hold_following(conn, payload):
+    """Block this connection's other turns together with the uncertain write."""
+    conn.execute("""UPDATE inbox SET status='held_unknown'
+        WHERE source=? AND account_id=? AND policy_revision=? AND im_event IS NOT NULL
+          AND status IN ('queued','held_inactive','held_focus','held_interrupt','held_paused')
+          AND json_extract(im_event,'$.channelId')=?""",
+        (payload["source"], payload["accountId"], str(payload["policyRevision"]), payload["channelId"]))
+
+
+def final_status(conn, run_id, status):
+    """A late fact may win either side of the consumer's final inbox update."""
+    if status != "unknown":
+        return status
+    row = conn.execute("""SELECT o.status,result.status AS turn FROM outbox o
+             JOIN runs result ON result.id=o.run_id WHERE o.run_id=?
+             AND json_extract(o.payload,'$.deliveryId') IS NOT NULL
+             ORDER BY json_extract(o.payload,'$.segment.index') DESC LIMIT 1""", (run_id,)).fetchone()
+    if not row:
+        return status
+    if row["status"] == "accepted":
+        # Preserve the published prefix without regenerating a skipped suffix.
+        return "completed" if row["turn"] == "shown" else "interrupted"
+    if row["status"] in {"failed", "unsupported", "cancelled", "closed_unknown"}:
+        return row["status"]
+    return status
+
+
 def apply(conn, command, payload, incoming):
     """Advance pending/unknown at most once. A late receipt is evidence, never a new command."""
     from .checkpoint import record_external_reply
@@ -68,13 +95,14 @@ def apply(conn, command, payload, incoming):
         if not record_external_reply(conn, command, payload):
             return False
         payload["segment"]["presented"] = True
-        if previous in {"unknown", "closed_unknown"}:
-            # Never regenerate a suffix that was skipped after an uncertain send.
-            conn.execute("""UPDATE inbox SET status=CASE WHEN EXISTS(
-                SELECT 1 FROM runs WHERE id=? AND status='shown') THEN 'completed' ELSE 'interrupted' END
-                WHERE run_id=? AND status='unknown'""", (run_id, run_id))
     conn.execute("INSERT INTO command_receipts(command_id,receipt,at) VALUES(?,?,?)",
                  (command["command_id"], encoded, db.now_iso()))
     conn.execute("UPDATE outbox SET status=?,payload=?,receipt=? WHERE command_id=?",
                  (status, json.dumps(payload), encoded, command["command_id"]))
+    if status == "unknown":
+        hold_following(conn, payload)
+    elif previous in {"unknown", "closed_unknown"}:
+        conn.execute("""UPDATE inbox SET status=? WHERE run_id=? AND im_event IS NOT NULL
+                        AND status IN ('unknown','closed_unknown')""",
+                     (final_status(conn, run_id, "unknown"), run_id))
     return True

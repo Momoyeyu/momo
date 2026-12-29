@@ -365,3 +365,42 @@ def test_uncertain_receipt_pauses_only_the_same_account_and_late_evidence_releas
     assert [sent["route"]["externalMessageId"] for sent in transport.sent] == [
         first["raw_external_id"], "next",
     ]
+
+
+@pytest.mark.parametrize("notice", ["accepted", "failed", "cancelled", "unsupported"])
+@pytest.mark.parametrize("timing", ["while_releasing", "after_release"])
+def test_late_receipt_unblocks_an_already_waiting_turn_without_changing_its_route(
+        transport, notice, timing, monkeypatch):
+    transport.outcome = lambda _: {}
+    assert transport.incoming() == "committed"
+    assert transport.incoming(externalMessageId="waiting-before-A", group=True) == "committed"
+    def settle():
+        receipt = transport.replies[0].copy()
+        if notice != "accepted":
+            receipt.pop("externalMessageId")
+            receipt["status"] = notice
+        runtime.record_receipt(receipt)
+        runtime.record_receipt(receipt)
+
+    release = runtime.inbox_status
+    def intercepted(identifier, status, **kwargs):
+        if status == "unknown" and timing == "while_releasing":
+            settle()
+        return release(identifier, status, **kwargs)
+
+    monkeypatch.setattr(runtime, "inbox_status", intercepted)
+    first = transport.process()
+    if timing == "after_release":
+        assert db.query("SELECT status FROM inbox ORDER BY seq DESC LIMIT 1")[0][0] == "held_unknown"
+        runtime._release_held()
+        assert delivery_ledger.next_queued() is None
+        settle()
+    assert delivery_ledger.incoming_for_run(first["run_id"])["status"] == (
+        "completed" if notice == "accepted" else notice)
+    assert len(transport.sent) == 1
+    transport.outcome = lambda r: r
+    second = transport.process()
+    assert second["raw_external_id"] == "waiting-before-A"
+    assert second["status"] == "completed"
+    assert [s["route"]["peerId"] for s in transport.sent] == ["dm9", "g1"]
+    assert len(db.query("SELECT * FROM runs")) == 2
