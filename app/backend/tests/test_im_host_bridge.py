@@ -25,6 +25,7 @@ from app.services import (
 )
 from im_fixtures import BOT, GROUP, MOCK, OWNER, SECRET, SELF, connect, grant, ok, save, select
 from test_mods import package
+from test_qq_actions_integration import full_chain, native_qq_environment, qq_package, sdk_private_text
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENT = "momo.feishu"
@@ -130,7 +131,17 @@ class Bridge:
 
 
 @pytest.fixture
-def bridge(tmp_path, monkeypatch):
+def signer(monkeypatch):
+    monkeypatch.setattr(activity_lifecycle, "_controllers", {})
+    monkeypatch.setattr(intro, "restricted", lambda: False)
+    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(mod_bundle, "PUBLIC_KEY", base64.b64encode(key.public_key().public_bytes_raw()).decode())
+    return key
+
+
+@pytest.fixture
+def bridge(tmp_path, monkeypatch, signer):
     assert state.DATA_DIR == tmp_path
     node = shutil.which("node")
     assert node, "the real IM host requires Node"
@@ -139,11 +150,6 @@ def bridge(tmp_path, monkeypatch):
     monkeypatch.setenv("MOMO_HARNESS_ENTRY", str(ROOT / "harness/dist/cli.mjs"))
     for key in ("MOMO_QQ_RUNTIME_CONFIG", "MOMO_DESKTOP_TOKEN", "MOMO_TEST_VIRTUAL", "NODE_OPTIONS"):
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(activity_lifecycle, "_controllers", {})
-    monkeypatch.setattr(intro, "restricted", lambda: False)
-    monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
-    signer = Ed25519PrivateKey.generate()
-    monkeypatch.setattr(mod_bundle, "PUBLIC_KEY", base64.b64encode(signer.public_key().public_bytes_raw()).decode())
     core = coordinator.Coordinator()
     for module in (coordinator, social_api, phone):
         monkeypatch.setattr(module, "runtime", core)
@@ -439,3 +445,79 @@ def test_maintenance_retires_restored_work_and_accepts_only_fresh_events(bridge)
     assert len(transport.prompts) == 1
     assert [item["route"] for item in transport.records("send")] == [current.route()] * 2
     core.leave("fresh-local", lease["leaseId"])
+
+
+def test_qq_and_bot_share_the_host_without_sharing_their_ack_or_reply(
+    qq_package, tmp_path, request, monkeypatch, signer,
+):
+    """Block bot inference until QQ has committed a colliding ID on the same stdio pipe."""
+    monkeypatch.setenv("QQ_FIXTURE_INCOMING", "1")
+    integration = mods.integration_root
+    core, trace = request.getfixturevalue("full_chain")
+    # The QQ-only fixture supplies an installed root for every lookup. Resolve
+    # the separately signed bot package through the real inventory.
+    fixture_root = mods.integration_root
+    monkeypatch.setattr(mods, "integration_root",
+                        lambda key: fixture_root(key) if key == "momo.qq" else integration(key))
+    monkeypatch.setattr(social_api, "runtime", core)
+    monkeypatch.setattr(phone, "runtime", core)
+    blocked, release = threading.Event(), threading.Event()
+    prompts, sends, acknowledgements = [], [], set()
+    original_request = core.host.request
+
+    def observe(method, params=None, **kwargs):
+        if method == "channels.send":
+            sends.append((params["pluginId"], params["text"]))
+        result = original_request(method, params, **kwargs)
+        if method == "channels.ack":
+            acknowledgements.add(params["pluginId"])
+        return result
+
+    def provider(_cfg, messages, tools=None, **kwargs):
+        body = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+        prompts.append(body)
+        if "bot input" in str(body):
+            assert "QQ input" not in str(body)
+            assert not any(t["function"]["name"].startswith("qq") for t in tools)
+            blocked.set()
+            assert release.wait(timeout=15)
+            yield {"type": "text", "delta": "bot answer"}
+        else:
+            assert "QQ input" in str(body) and "bot input" not in str(body)
+            yield {"type": "text", "delta": "QQ answer"}
+
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    monkeypatch.setattr(core.host, "request", observe)
+    with closing(TestClient(app)) as client:
+        transport = Bridge(core, client, tmp_path)
+        original = inbound("private", senderId=OWNER, externalMessageId="90056", text="bot input")
+        transport.install(signer, [original, original])
+        worker = threading.Thread(target=core._worker, args=(channel_processing.process_channel,), daemon=True)
+        core.worker_thread = worker
+        worker.start()
+        try:
+            slot = transport.configure()
+            assert blocked.wait(timeout=8)
+            sdk_private_text(tmp_path, "u_peer", "20002", "90056", "QQ input")
+            transport.wait(lambda: acknowledgements == {"momo-qq", "momo-feishu"})
+            assert not sends and len(prompts) == 1
+            assert [r["source"] for r in inbox()] == ["feishu", "qq"]
+            assert len({r["audience"] for r in inbox()}) == 2
+            release.set()
+            transport.wait(lambda: all(r["status"] == "completed" for r in inbox())
+                           and len(transport.records("ack")) == 2)
+            assert sends == [("momo-feishu", "bot answer"), ("momo-qq", "QQ answer")]
+            assert len(prompts) == 2
+            assert transport.records("ack") == ["committed", "duplicate"]
+            client.post(BOT + "/disconnect", json=select(slot)).raise_for_status()
+            assert core.host.request("channels.health", {"pluginId": "momo-qq"})["status"] == "connected"
+            sdk_private_text(tmp_path, "u_peer", "20002", "90057", "QQ input again")
+            transport.wait(lambda: len(inbox()) == 3 and inbox()[-1]["status"] == "completed")
+            assert sends[-1] == ("momo-qq", "QQ answer") and len(prompts) == len(sends) == 3
+            assert sum(json.loads(line)["method"] == "sendMsg" for line in trace.read_text().splitlines()) == 2
+        finally:
+            release.set()
+            core.stop_inbox()
+            worker.join(timeout=5)
+            pi_transport.shutdown()
+            assert not worker.is_alive()
