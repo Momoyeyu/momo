@@ -90,6 +90,93 @@ describe("Mod service operations", () => {
     });
   });
 
+  const bot = { id: "momo.feishu", name: "Feishu", version: "1.1.0" };
+  const warning = { code: "IM_REPLACE", ...bot, revision: "0a".repeat(32) };
+  const conflict = (detail: unknown, status = 409) =>
+    Response.json({ detail }, { status });
+
+  it("never replays either install before confirmation, even when a new revision arrives", async () => {
+    const file = new File(["replacement"], "bot.momomod");
+    for (const request of [
+      { action: "install", file },
+      { action: "installOfficial", id: bot.id },
+    ] as const) {
+      send.mockReset();
+      const changed = { ...warning, revision: "b".repeat(64) };
+      send
+        .mockResolvedValueOnce(conflict({ ...warning, extra: "do not show" }))
+        .mockResolvedValueOnce(conflict(changed))
+        .mockResolvedValueOnce(Response.json({ ...record, ...bot }));
+      const path =
+        request.action === "install"
+          ? "/api/mods"
+          : "/api/mods/official/" + bot.id;
+      const first = await changeMod(request);
+      expect(first).toEqual({
+        ...bot,
+        revision: warning.revision,
+        change: request,
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(sent().path).toBe(path);
+      if (!first || typeof first !== "object")
+        throw Error("expected replacement");
+      const second = await changeMod({
+        ...first.change,
+        replaceRevision: first.revision,
+      });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(sent(1).path).toBe(path + "?replaceRevision=" + warning.revision);
+      if (!second || typeof second !== "object")
+        throw Error("expected a new decision");
+      expect(second.revision).toBe(changed.revision);
+      expect(
+        await changeMod({ ...second.change, replaceRevision: second.revision }),
+      ).toBeNull();
+      expect(sent(2).path).toBe(path + "?replaceRevision=" + changed.revision);
+      for (const index of [0, 1, 2]) {
+        const { body } = sent(index);
+        if (request.action === "install")
+          expect((body as FormData).get("file")).toBe(file);
+        else expect(body).toBeUndefined();
+      }
+    }
+  });
+
+  it("does not treat an unrelated, mismatched or malformed response as an install decision", async () => {
+    for (const response of [
+      conflict(warning, 400),
+      conflict("ordinary conflict"),
+      conflict({ ...warning, code: "OTHER" }),
+      conflict({ ...warning, id: "momo.qq" }),
+      conflict({ ...warning, name: "" }),
+      conflict({ ...warning, revision: "A".repeat(64) }),
+      conflict({ ...warning, revision: "a".repeat(63) }),
+      conflict({ ...warning, revision: warning.revision + "&extra=1" }),
+      conflict({ ...warning, version: "1.0.3?" }),
+    ]) {
+      send.mockResolvedValueOnce(response);
+      expect(await changeMod({ action: "installOfficial", id: bot.id })).toBe(
+        "actionError",
+      );
+    }
+    send.mockResolvedValueOnce(conflict(warning));
+    expect(await changeMod({ action: "remove", id: bot.id })).toBe(
+      "actionError",
+    );
+    send.mockResolvedValueOnce(conflict(warning));
+    expect(
+      await changeMod({ action: "configure", id: bot.id, enabled: false }),
+    ).toBe("actionError");
+  });
+
+  it("rejects malformed approvals before making another request", async () => {
+    await expect(
+      changeMod({ action: "installOfficial", id: bot.id, replaceRevision: "" }),
+    ).rejects.toThrow("Invalid mod revision");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("a slow list never overwrites an acknowledged change or removal", async () => {
     let complete!: (response: Response) => void;
     send.mockImplementationOnce(

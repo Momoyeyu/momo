@@ -179,6 +179,9 @@ export const en: Dict = {
     confirm: "Got it",
   },
   im: {
+    "replaceMod": "Replace mod",
+    "replaceWarning": "Replacing this mod disconnects all its accounts and clears their saved credentials and chat permissions. You’ll need to set them up again.",
+    "replaceChanged": "The mod changed. Check again before replacing it. All its accounts will disconnect and lose their saved credentials and chat permissions.",
     "revokeAll": "All accounts in this mod will disconnect and lose their saved credentials and chat permissions. To pause just one, choose Disconnect in its settings.",
     "automatic": "Detect automatically",
     "slot": "Account {n}",

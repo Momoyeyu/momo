@@ -185,6 +185,115 @@ for (const lang of ['zh','en','ja'] as const) {
     expect(calls.filter(call => call.method !== 'GET').map(call => call.action)).toEqual(['reconcile']);
   });
 
+  test('offline IM · local and catalog replacements need a current decision · '+lang, async ({page},info) => {
+    await installImOffline(page,lang);
+    const manager = copy.modManager;
+    const bot = {id:'momo.feishu',name:'飞书',version:'1.1.0',compatible:true};
+    const requests: {path:string; query:string}[] = [];
+    const local = '/api/mods', official = '/api/mods/official/'+bot.id;
+    const file = {name:'local.momomod',mimeType:'application/octet-stream',buffer:Buffer.from('synthetic body')};
+    // WebKit excludes the file bytes from intercepted multipart requests.
+    // Inspect the FormData at the renderer boundary in both engines.
+    const uploads: boolean[] = [];
+    await page.exposeFunction('checkTestUpload',(same:boolean) => uploads.push(same));
+    await page.addInitScript(({name,body}) => {
+      const send = window.fetch.bind(window);
+      window.fetch = async (resource, init) => {
+        if (init?.body instanceof FormData) {
+          const part = init.body.get('file');
+          const verify = (window as Window & {checkTestUpload?:(ok:boolean)=>Promise<void>}).checkTestUpload!;
+          await verify(part instanceof File && part.name === name && await part.text() === body);
+        }
+        return send(resource,init);
+      };
+    },{name:file.name,body:file.buffer.toString()});
+    let revision = 'a'.repeat(64), version = bot.version;
+    let unchanged = false, failDownload = false;
+    await page.route('**/api/mods**',async route => {
+      const request = route.request(), {pathname,search} = new URL(request.url());
+      if (pathname === '/api/mods/official') return route.fulfill({json:{mods:[bot]}});
+      if (request.method() !== 'POST') return route.fallback();
+      requests.push({path:pathname,query:search});
+      if (failDownload && pathname === official && search) {
+        return route.fulfill({status:409,json:{detail:'Official release download failed.'}});
+      }
+      if (pathname === local) {
+        expect(request.headers()['content-type']).toContain('multipart/form-data');
+      }
+      if (unchanged || search === '?replaceRevision='+revision) return route.fulfill({
+        json:{...bot,version,enabled:true,kind:'integration',capabilities:['im'],resources:[]},
+      });
+      return route.fulfill({status:409,json:{detail:{code:'IM_REPLACE',...bot,version,revision}}});
+    });
+    await gotoRoute(page,'settings');
+    await page.locator('[aria-controls=config-customize]').click();
+    await button(page,manager.manageLibrary).click();
+    const library = page.locator('.mod-library'), dialog = page.locator('.confirm-box');
+    const choose = library.locator('input[type=file]');
+    const confirm = button(dialog,im.replaceMod);
+    await shortWindow(page);
+    for (const path of [local,official]) {
+      const index = requests.length;
+      await button(library,manager.catalog).click();
+      const trigger = button(library,path===local ? manager.import : manager.update);
+      const submit = async () => {
+        await trigger.focus();
+        if (path===local) await choose.setInputFiles(file);
+        else await trigger.press('Enter');
+      };
+      await submit();
+      await expect(dialog).toContainText(im.replaceWarning);
+      await expect(button(dialog,common.cancel)).toBeFocused();
+      await expect(dialog).toContainText(social.providers.feishu+' · '+version);
+      await expect(dialog).not.toContainText(revision);
+      expect(await hitsCenter(confirm)).toBe(true);
+      await expect(choose).toHaveValue('');
+      if (path===local) await button(dialog,common.cancel).click();
+      else await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      expect(requests.slice(index)).toEqual([{path,query:''}]);
+      await submit();
+      await expect(dialog).toContainText(im.replaceWarning);
+      const original = revision;
+      revision = path===local ? 'b'.repeat(64) : 'c'.repeat(64);
+      if (path===official) version = '1.2.0';
+      await confirm.press('Enter');
+      await expect(dialog).toContainText(im.replaceChanged);
+      await expect(button(dialog,common.cancel)).toBeFocused();
+      await expect(dialog).toContainText(social.providers.feishu+' · '+version);
+      expect(requests.length).toBe(index+3);
+      expect(await hitsCenter(confirm)).toBe(true);
+      await page.screenshot({path:info.outputPath('recheck-'+(path===local?'file-':'catalog-')+lang+'.png')});
+      await confirm.dblclick();
+      await expect(dialog).toHaveCount(0);
+      await expect(button(library,manager.installed)).toHaveAttribute('aria-pressed','true');
+      expect(requests.slice(index+1)).toEqual([
+        {path,query:''},{path,query:'?replaceRevision='+original},{path,query:'?replaceRevision='+revision},
+      ]);
+    }
+    // A failed, confirmed update must not authorize the next attempt.
+    failDownload = true;
+    await button(library,manager.catalog).click();
+    await button(library,manager.update).press('Enter');
+    await expect(dialog).toContainText(im.replaceWarning);
+    await confirm.press('Enter');
+    const retry = button(library,manager.downloadAgain);
+    await expect(retry).toBeFocused();
+    await retry.press('Enter');
+    await expect(dialog).toContainText(im.replaceWarning);
+    await page.keyboard.press('Escape');
+    expect(requests.slice(-3)).toEqual([
+      {path:official,query:''},{path:official,query:'?replaceRevision='+revision},{path:official,query:''},
+    ]);
+    unchanged = true;
+    await choose.setInputFiles(file);
+    await expect(button(library,manager.installed)).toHaveAttribute('aria-pressed','true');
+    await expect(dialog).toHaveCount(0);
+    expect(requests.at(-1)).toEqual({path:local,query:''});
+    expect(uploads).toEqual([true,true,true,true,true]);
+  });
+
   test('offline IM · direct-only provider requests just its own identifiers · '+lang, async ({page}) => {
     await installImOffline(page,lang);
     const {accounts} = await installImAccounts(page,{configured:false});

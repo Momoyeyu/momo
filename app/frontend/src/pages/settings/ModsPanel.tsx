@@ -6,7 +6,7 @@ import {useT} from '../../i18n';
 import {refreshActivities} from '../../services/extensionActivities';
 import {
   changeMod, officialMods, refreshMods, useMods,
-  type InstalledMod, type ModChange, type OfficialMod,
+  type InstalledMod, type ModChange, type ModReplacement, type OfficialMod,
 } from '../../services/mods';
 import {retiredSocialRecords, type RetiredSocialRecord} from '../../services/socialClient';
 import Confirm from '../../ui/Confirm';
@@ -44,6 +44,7 @@ export default function ModsPanel(){
   const [catalogFailed,setCatalogFailed]=useState(false);
   const [catalogRetry,setCatalogRetry]=useState(0);
   const [selection,select]=useState<Selection|null>(null);
+  const [replacement,setReplacement]=useState<ModReplacement|null>(null);
   const [page,setPage]=useState(0);
   const [query,setQuery]=useState('');
   const [pending,setPending]=useState<ModChange|null>(null), [error,setError]=useState('');
@@ -74,7 +75,11 @@ export default function ModsPanel(){
     setPage(0);
     setQuery('');
   }
-  function closeLibrary(){if(!working.current)setManager(false);}
+  function closeLibrary(){
+    if(working.current)return;
+    setReplacement(null);
+    setManager(false);
+  }
   function open(next:Selection|null){if(!working.current){setError('');select(next);}}
   const closeSelection=()=>open(null);
   async function run(change: ModChange){
@@ -82,6 +87,11 @@ export default function ModsPanel(){
     working.current=true;setPending(change);setError('');setFailedDownloadId(null);
     try{
       const failure = await changeMod(change);
+      if(failure && typeof failure==='object'){
+        setReplacement(failure);
+        return;
+      }
+      setReplacement(null);
       if(failure==='download' && change.action==='installOfficial'){
         // A signed package never reached installation. Keep this exact row
         // and its focus instead of reloading a different (installed) list.
@@ -98,12 +108,15 @@ export default function ModsPanel(){
       try{await refreshMods();}
       catch{setError('listError');return;}
       await refreshActivities().catch(()=>{});
-    }catch{setError('actionError');}
+    }catch{setReplacement(null);setError('actionError');}
     finally{working.current=false;setPending(null);}
   }
   function button(label:string,onClick:()=>void,disabled=false,loading=false){
-    return <Button className="config-action" size="sm" variant="ghost" disabled={disabled||busy}
-      aria-busy={loading||undefined} onClick={onClick}>{loading?t('config.loading'):code(label)}</Button>;
+    // Keep the import trigger focusable while the file is checked. The modal
+    // can then return keyboard focus to it on cancellation, as for downloads.
+    return <Button className="config-action" size="sm" variant="ghost" disabled={disabled||(busy&&!loading)}
+      aria-busy={loading||undefined} aria-disabled={loading||undefined}
+      onClick={onClick}>{loading?t('config.loading'):code(label)}</Button>;
   }
   function downloadAction(mod: OfficialMod) {
     const failed=failedDownloadId===mod.id;
@@ -129,7 +142,7 @@ export default function ModsPanel(){
     if (!enabled && clearsAccounts(mod)) open({id:mod.id,mode:'disable'});
     else void run({action:'configure',id:mod.id,enabled});
   }
-  const displayName = (mod:InstalledMod | OfficialMod) => mod.id === 'momo.feishu' ? t('social.providers.feishu') : mod.name;
+  const displayName = (mod:Pick<InstalledMod,'id'|'name'>) => mod.id === 'momo.feishu' ? t('social.providers.feishu') : mod.name;
   const name=item ? displayName(item) : '';
   const entries=view==='installed' ? mods : catalog?.filter(mod=>{
     const owned=mods.find(item=>item.id===mod.id);
@@ -203,6 +216,12 @@ export default function ModsPanel(){
       {!selection&&error&&<p role="alert">{code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}</p>}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}
+    {replacement && <Confirm key={replacement.revision} title={t('im.replaceMod')} danger busy={busy}
+      subject={displayName(replacement)+' · '+replacement.version}
+      message={t(replacement.change.replaceRevision ? 'im.replaceChanged' : 'im.replaceWarning')}
+      confirmLabel={t('im.replaceMod')}
+      onCancel={() => setReplacement(null)}
+      onConfirm={() => void run({...replacement.change,replaceRevision:replacement.revision})}/>}
     {(selection?.mode === 'disable' || selection?.mode === 'remove') &&
       <Confirm title={code(selection.mode)} subject={name} danger busy={busy}
         message={clearsAccounts(item) ? t('im.revokeAll') : code('removeHint')}

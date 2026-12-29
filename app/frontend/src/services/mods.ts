@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { command } from "../../../contracts/commands";
+import { command, withQuery } from "../../../contracts/commands";
 import { apiJson, jsonBody } from "./http";
 import { runtimeFetch } from "./runtime";
 
@@ -26,9 +26,16 @@ export type OfficialMod = {
   version: string;
   compatible: boolean;
 };
-export type ModChange =
+type Install = (
   | { action: "install"; file: File }
   | { action: "installOfficial"; id: string }
+) & { replaceRevision?: string };
+export type ModReplacement = Pick<OfficialMod, "id" | "name" | "version"> & {
+  change: Install;
+  revision: string;
+};
+export type ModChange =
+  | Install
   | { action: "configure"; id: string; enabled: boolean }
   | { action: "remove"; id: string };
 type ModFailure =
@@ -71,15 +78,56 @@ export async function officialMods(
   return result.mods;
 }
 
+const validRevision = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
+function installTarget(change: Install) {
+  const target =
+    change.action === "install"
+      ? command("mods.install")
+      : command("mods.installOfficial", change.id);
+  if (change.replaceRevision === undefined) return target;
+  if (!validRevision(change.replaceRevision))
+    throw Error("Invalid mod revision");
+  return withQuery(
+    target,
+    new URLSearchParams({ replaceRevision: change.replaceRevision }),
+  );
+}
+
+// Retain the original file or catalog choice only for this decision. A later
+// 409 is a new decision, including when two signed builds have the same version.
+function replacement(
+  change: Install,
+  detail: Record<string, unknown>,
+): ModReplacement | "actionError" {
+  const { id, name, version, revision } = detail;
+  if (
+    typeof id !== "string" ||
+    id.length > 80 ||
+    !/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(id) ||
+    (change.action === "installOfficial" && id !== change.id) ||
+    typeof name !== "string" ||
+    !name.trim() ||
+    name.length > 100 ||
+    /[\x00-\x1f\x7f]/.test(name) ||
+    typeof version !== "string" ||
+    !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version) ||
+    !validRevision(revision)
+  )
+    return "actionError";
+  return { id, name, version, revision, change };
+}
+
 function submit(change: ModChange): Promise<Response> {
   switch (change.action) {
     case "install": {
       const body = new FormData();
       body.append("file", change.file);
-      return runtimeFetch(command("mods.install"), { body });
+      return runtimeFetch(installTarget(change), { body });
     }
     case "installOfficial":
-      return runtimeFetch(command("mods.installOfficial", change.id));
+      return runtimeFetch(installTarget(change));
     case "configure":
       return runtimeFetch(
         command("mods.configure", change.id),
@@ -90,11 +138,21 @@ function submit(change: ModChange): Promise<Response> {
   }
 }
 
-export async function changeMod(change: ModChange): Promise<ModFailure | null> {
+export async function changeMod(
+  change: ModChange,
+): Promise<ModFailure | ModReplacement | null> {
   const response = await submit(change);
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    const reason = String(error?.detail || "");
+    const detail = error?.detail;
+    if (
+      response.status === 409 &&
+      detail?.code === "IM_REPLACE" &&
+      (change.action === "install" || change.action === "installOfficial")
+    ) {
+      return replacement(change, detail);
+    }
+    const reason = typeof detail === "string" ? detail : "";
     if (/incompatible platform|incompatible momo api/i.test(reason))
       return "incompatible";
     if (/checksum|signature|digest/i.test(reason)) return "integrity";
