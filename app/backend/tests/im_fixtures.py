@@ -108,6 +108,11 @@ def host(monkeypatch, tmp_path):
     monkeypatch.setattr(qq_names.cache, "resolve", lambda *_: (None, {}))
     monkeypatch.setattr(runtime, "im", IMSession(runtime))
     monkeypatch.setattr(runtime, "qq_inbox", ChannelInbox(runtime._record_channel))
+    # An earlier lifespan test can leave references to its stopped worker
+    # and released instance lock. Do not re-close them on a simulated restart.
+    assert runtime.worker_thread is None or not runtime.worker_thread.is_alive()
+    monkeypatch.setattr(runtime, "worker_thread", None)
+    monkeypatch.setattr(runtime, "lock", None)
     monkeypatch.setattr(runtime, "host", port)
     monkeypatch.setattr(runtime, "started", True)
     monkeypatch.setattr(runtime, "closed", threading.Event())

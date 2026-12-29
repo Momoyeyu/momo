@@ -7,11 +7,10 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 
 from ..contracts import im
-from ..core.credentials import CredentialError
 from ..services import im_accounts
-
 from ..services.social import social, SocialError, QQAccountChanged, QQRuntimeError
 from ..services.coordinator import runtime, CoordinationError
+
 
 class PrivateRoute(APIRoute):
     def get_route_handler(self):
@@ -29,7 +28,7 @@ class PrivateRoute(APIRoute):
             except im_accounts.IMError as error:
                 status = 422 if error.code == "CONFIG" else 409
                 raise HTTPException(status, {"code": error.code}, headers={"Cache-Control": "no-store"}) from None
-            except (ValidationError, CredentialError, OSError):
+            except (ValidationError, SocialError, OSError):
                 raise HTTPException(409, {"code": "CONFIG"}, headers={"Cache-Control": "no-store"}) from None
             response.headers["Cache-Control"] = "no-store"
             return response
