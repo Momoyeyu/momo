@@ -211,11 +211,12 @@ def _ensure_live(c: sqlite3.Connection) -> None:
 CONTINUOUS_SCHEMA_VERSION = "2"
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def _connect(path: Path, *, wal: bool = True) -> sqlite3.Connection:
     c = sqlite3.connect(str(path), check_same_thread=False)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
-    c.execute("PRAGMA journal_mode = WAL")
+    if wal:
+        c.execute("PRAGMA journal_mode = WAL")
     return c
 
 
@@ -326,14 +327,23 @@ def _prepare_pi_cutover(original: sqlite3.Connection, path: Path, existed: bool)
 def _prepare_database() -> None:
     path = _db_path()
     existed = path.exists() and path.stat().st_size > 0
-    original = _connect(path)
+    original = _connect(path, wal=False)
     try:
+        # A rollback must never coerce a newer save back to our schema or
+        # insert a fresh live session into it. v2 had no version marker.
+        version = None
+        if existed and original.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+        ).fetchone():
+            version = original.execute(
+                "SELECT value FROM meta WHERE key='continuous_schema'"
+            ).fetchone()
+            if version and version["value"] not in ("1", CONTINUOUS_SCHEMA_VERSION):
+                raise RuntimeError("Unsupported save version. Open the profile in a compatible version of momo.")
+        original.execute("PRAGMA journal_mode = WAL")
         original.executescript(_SCHEMA)
         _ensure_live(original)
         original.commit()
-        version = original.execute(
-            "SELECT value FROM meta WHERE key='continuous_schema'"
-        ).fetchone()
         if version and version["value"] == CONTINUOUS_SCHEMA_VERSION:
             _prepare_pi_cutover(original, path, existed)
             return

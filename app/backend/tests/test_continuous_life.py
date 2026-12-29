@@ -128,6 +128,26 @@ def test_migration_backup_idempotent_preserves_legacy():
     assert len(list((state.DATA_DIR / "migrations").glob("pre-v3-*.sqlite3"))) == 1
 
 
+def test_newer_save_is_never_downgraded_or_seeded_with_an_empty_session():
+    db.reset()
+    path = state.DATA_DIR / "momo.db"
+    legacy(path)
+    with sqlite3.connect(path) as c:
+        c.execute("DELETE FROM sessions WHERE id='live'")
+        c.execute("INSERT INTO meta VALUES('continuous_schema','999')")
+    c.close()
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match="Unsupported save version"):
+        db.conn()
+    assert path.read_bytes() == before
+    assert not (path.parent / "migrations").exists()
+    with sqlite3.connect(path) as c:
+        assert c.execute("SELECT id FROM sessions").fetchall() == [("old",)]
+        assert c.execute("SELECT value FROM meta WHERE key='continuous_schema'").fetchone() == ("999",)
+        assert c.execute("SELECT count(*) FROM messages").fetchone() == (3,)
+    c.close()
+
+
 def test_failed_migration_keeps_original(monkeypatch):
     db.reset()
     legacy(state.DATA_DIR / "momo.db")
