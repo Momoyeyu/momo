@@ -2,7 +2,7 @@
 
 Four letters are tucked into the paper heart on the title screen. They spell momo. What she calls you is up to you.
 
-[Download v0.3.2](https://github.com/Momoyeyu/momo/releases) · This guide covers the unreleased Rust + Tauri desktop preview (0.4.0). The public release has different artwork and settings. To keep your old avatar attachments, [export a full ZIP](data.md) in the old app before you switch.
+[Download momo v0.4.1](https://github.com/Momoyeyu/momo/releases/tag/v0.4.1) · This Rust + Tauri desktop release runs on Apple silicon Macs and Windows x64. Read [saves and reinstallation](data.md) before upgrading. Open **About** at the bottom of Settings for the version, author and license.
 
 ## Start a conversation
 
@@ -28,7 +28,7 @@ If your provider offers Realtime, enter its full HTTPS URL ending in `/v1/realti
 
 The default portrait, **K1**, has amber eyes. Choose **K2** under **Settings → Customize** for round eyes stitched in gold. Select K1 to switch back, or ask momo to change her look. Your conversation, memories and framing stay the same.
 
-If your build includes voices, **Match portrait** uses the recommended voice for each portrait. To keep the same voice, [choose one by name](tts.md) in **Settings → Sound**.
+**Match portrait** pairs K1 with K1 Soft and K2 with K2 Bright. To keep a voice when you change portraits, [choose it by name](tts.md) in **Settings → Sound**.
 
 Try asking her to hold up a letter or pick up a controller. These are poses. She can only see your game once you share its window. If a portrait fails to load, Settings shows the fallback. Select the original portrait to retry.
 
@@ -44,7 +44,7 @@ To read what you actually said, open **History**. Before upgrading or switching 
 
 ## Give her tools
 
-In local chat, try “Turn on the music and your voice” or “Switch the menus to Japanese and keep chatting in English.” Under **Customize**, connect an MCP server or install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases) from Mods. Enable the mod and use the settings icon on its row. Only connect services you trust.
+In local chat, try “Turn on the music and your voice” or “Switch the menus to Japanese and keep chatting in English.” Under **Customize**, connect an MCP server. On macOS, you can also install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases) from Mods. Enable the mod and use the settings icon on its row. Only connect services you trust.
 
 On macOS, select the gamepad in chat and [share a game window](game-observation.md) to show momo your Minecraft world. You can do this without a mod.
 

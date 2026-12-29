@@ -15,4 +15,4 @@ export const guidePath = (code, path = helpLinks.start) => (code === 'zh' ? '' :
 
 export const releaseUrl = 'https://github.com/Momoyeyu/momo/releases'
 
-export const latestReleaseUrl = releaseUrl + '/tag/v0.3.2'
+export const latestReleaseUrl = releaseUrl + '/tag/v0.4.1'

@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="个人使用许可"></a>
 </p>
 
-主干是尚未发布的 **Rust + Tauri 桌面开发版 0.4.0**。当前公开版为 **v0.3.2**。要保留旧形象附件，换版前请在旧版[导出完整 ZIP](docs/usage/data.md)。
+**momo v0.4.1** 采用 Rust + Tauri，支持 Apple 芯片的 Mac 和 Windows x64。存档与程序分开，更新或重装前请读[备份与迁移](docs/usage/data.md)。
 
 ## 她的名字早就写好了，你们的事还没有。
 
@@ -36,9 +36,9 @@
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/">在官网观看演示（无声）</a></p>
 
-<sub>画面录自开发版，使用 K1 和示例对白。公开版 v0.3.2 的画面有所不同。 [素材来源与说明](site/docs/public/media/asset-notice.txt)。</sub>
+<sub>K1 与示例对白。[素材来源与说明](site/docs/public/media/asset-notice.txt)</sub>
 
-## 在开发版里，可以怎样相处
+## 可以怎样相处
 
 | 体验 | 在哪里找到 |
 | --- | --- |
@@ -47,10 +47,10 @@
 | **有表情的回应** | 她会侧耳听、脸红，还能举起手里的信。连接语音服务后，可以听她说话。 |
 | **记忆由你决定** | 查看、编辑或删除记忆，修正记错的小事。 |
 | **记录与备份** | 在记录里找回原话。导出备份，换台电脑也能接着聊。 |
-| **你的相处方式** | 开发版在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
+| **你的相处方式** | 在「设置 → 定制」点选 K1 或 K2。界面和对话可分别选择中文、英语或日语。 |
 | **一起玩 Minecraft** | 在 macOS 的聊天工具栏点手柄，选中正在玩的 Minecraft Java 窗口，就能问 momo「前面有什么？」。无需装模组，默认只看。还可以单独允许她走几步、跳跃或转头。 |
 
-在开发版的「设置 → 定制 → 模组库」里，可以安装 [QQ 和 Minecraft 的 Fabric 增强模组](https://github.com/Momoyeyu/momo-plugin/releases)，也可以导入音乐、背景和[立绘模组](docs/development/portraits.md)。「设置 → 操作」管理桌面和浏览器权限。
+两端都能在「设置 → 定制 → 模组库」导入音乐、背景和[立绘模组](docs/development/portraits.md)。macOS 还支持桌面与浏览器操作，以及 [QQ 和 Minecraft 的 Fabric 增强模组](https://github.com/Momoyeyu/momo-plugin/releases)。在「设置 → 操作」管理权限。
 
 [在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录十二首完整的原创器乐曲。
 
@@ -58,17 +58,17 @@
 
 ## 开始相遇
 
-**[下载 macOS 版 momo v0.3.2](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
+**[下载 macOS 版 momo v0.4.1](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_macos_arm64.dmg)** · [Windows x64 安装版](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64_setup.exe) · [Windows x64 ZIP](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64.zip) · [Linux x64 (v0.3.2)](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-公开版 v0.3.2 已在 Apple Silicon Mac、Windows 11 x64 和 Linux Mint 22.3 x64 上验证。Mac 需 macOS 14+，本地开发签名未经 Apple 公证。Linux 包在 glibc 2.39 环境验证。安装和校验见版本说明，从源码运行请读[开发指南](docs/development/migration.md)。
+Mac 需 macOS 14+，采用本地开发签名，未经 Apple 公证。Windows 提供当前用户安装包和便携 ZIP，均未作代码签名。Linux 保留上一版下载。请查阅 [v0.4.1 安装与校验说明](https://github.com/Momoyeyu/momo/releases/tag/v0.4.1)，在「设置 → 关于」核对版本。源码构建见[开发指南](docs/development/migration.md)。
 
-在桌面开发版里，第一次见面会经过这几步。
+第一次见面时，可以这样开始。
 
 1. 在「设置 → 模型」填写支持工具调用的对话服务地址、模型名和所需密钥，测试连接。
 2. 回到标题，点「启动」，告诉 momo 怎么称呼你。跟随引导，到「设置 → 数据」核对并置顶这条记忆。
 3. 回到标题，确认提示，再次启动。现在可以打字或用麦克风和她说话。想听她开口时，再连接语音合成服务。
 
-对话会发给你选择的模型服务。语音合成会把台词和所选参考音频发给语音服务，可能产生费用。当前源码未附带声线样本。若安装包带有内置声线，可在本机试听。自行导入时，请选用有权使用的录音。
+对话会发送给你选择的模型服务。**K1 轻柔、K2 轻快**是两段日语参考音，可在本机试听或换成你有权使用的录音。朗读新回复时，语音服务会收到台词和参考音，GPT-SoVITS 还会收到参考音的逐字稿。外部服务可能收费。
 
 | 你想了解 | 入口 |
 | --- | --- |
@@ -89,6 +89,6 @@
 
 ## 致谢与许可
 
-感谢 [AIRI](https://github.com/moeru-ai/airi) 等开源项目为 AI 角色与陪伴体验提供启发。开发版默认使用原创形象 K1，也可切换 K2。字体、语音识别、检索模型与语音服务都建立在各自的上游工作之上。
+感谢 [AIRI](https://github.com/moeru-ai/airi) 等开源项目为 AI 角色与陪伴体验提供启发。游戏默认使用原创形象 K1，也可切换 K2。字体、语音识别、检索模型与语音服务都建立在各自的上游工作之上。
 
 © 2026 Momoyeyu。依照 [momo 个人使用许可](LICENSE.md)，你可以为个人非商业目的游玩、编译和自用修改。未经另行书面授权，不得商用或对外分发原版、修改版及受保护的素材。欢迎分享官方链接。旧版已授予的权利保持不变。第三方内容适用[各自的许可](THIRD_PARTY_NOTICES.md)。

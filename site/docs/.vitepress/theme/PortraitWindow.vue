@@ -4,6 +4,7 @@ import { onMounted, ref } from 'vue'
 import { phase } from './chapter-motion.mjs'
 import NightSky from './NightSky.vue'
 import morning from '../../../../app/frontend/public/stage/room-morning.webp'
+import day from '../../../../app/frontend/public/stage/stage-room.jpg'
 import evening from '../../../../app/frontend/public/stage/room-evening.webp'
 import night from '../../../../app/frontend/public/stage/room-night.webp'
 
@@ -24,8 +25,9 @@ onMounted(() => {
     <div class="room-arch" aria-hidden="true">
       <div class="room-view">
         <img v-if="moving" :src="morning" alt="" loading="lazy" />
-        <img v-if="moving" :src="evening" alt="" loading="lazy" :style="{ opacity: phase(progress, .06, .44) }" />
-        <img :src="night" alt="" loading="lazy" :style="{ opacity: phase(progress, .55, .93) }" />
+        <img v-if="moving" :src="day" alt="" loading="lazy" :style="{ opacity: phase(progress, .04, .26) }" />
+        <img v-if="moving" :src="evening" alt="" loading="lazy" :style="{ opacity: phase(progress, .38, .61) }" />
+        <img :src="night" alt="" loading="lazy" :style="{ opacity: phase(progress, .74, .95) }" />
       </div>
     </div>
     <svg class="room-orbit" aria-hidden="true" viewBox="0 0 560 650" fill="none">

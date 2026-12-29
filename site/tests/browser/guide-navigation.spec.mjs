@@ -201,6 +201,7 @@ test('mobile: the upgrade steps stay in view when switching languages from an ol
     const versions = page.locator('article table').first()
     await expect(versions).toContainText('v0.3.2')
     await expect(versions).toContainText('0.4.0')
+    await expect(versions).toContainText('0.4.1')
     await page.evaluate(() => document.fonts.ready)
     expect(await versions.evaluate(table => table.scrollWidth - table.clientWidth)).toBeLessThanOrEqual(1)
     await noOverflow(page)

@@ -22,9 +22,9 @@ For [momo-tts](https://github.com/Momoyeyu/momo-tts), copy the address from the 
 
 ## Choose a voice
 
-If your build includes voices, open **Settings → Sound** and play the sample beside the voice name. Samples play locally without a service URL. **Match portrait** uses the recommendation for the current portrait. Choose a name to keep the same voice across portraits. Browsing or changing portraits does not synthesize speech. If you switch voices during a reply, the remaining lines appear as text. The new voice starts with the next reply.
+The game includes two Japanese samples, **K1 Soft** and **K2 Bright**. Open **Settings → Sound** and play the sample beside the voice name. Samples play locally without a service URL. **Match portrait** uses the recommendation for the current portrait. Choose a name to keep the same voice across portraits. Browsing or changing portraits does not synthesize speech. If you switch voices during a reply, the remaining lines appear as text. The new voice starts with the next reply.
 
-Your existing recording and transcript stay intact. Select **Custom reference clip** under **Settings → Models → Speech synthesis** to use them again. If a preset is missing, select another source. Builds without presets show the import controls directly.
+Your existing recording and transcript stay intact. Select **Custom reference clip** under **Settings → Models → Speech synthesis** to use them again. If a preset is missing, select another source.
 
 ## Choose a reference recording
 

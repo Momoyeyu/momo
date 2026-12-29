@@ -64,24 +64,27 @@ async function checkInk(page) {
   expect(inks.mark.fraction).toBeGreaterThan(.55)
 }
 
-test('desktop: K1 stays in front of the three room plates and the time of day reverses', async ({ page }) => {
+test('desktop: K1 stays in front of the four room plates and the time of day reverses', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('./')
   await expect(page.locator('.product-chapters')).toHaveClass(/chapters-enhanced/)
   const rooms = page.locator('.room-view img')
-  await expect(rooms).toHaveCount(3)
-  // At 45% the night image has already started fading in. Sample the
-  // full dusk hold (~41.5–44.7%) on both passes, after scroll follow settles.
+  await expect(rooms).toHaveCount(4)
+  // Sample each fully visible period, then scroll back through all four.
   const chapter = page.locator('#together')
-  for (const [progress, dusk, night] of [[.1, 0, 0], [.43, 1, 0], [.96, 1, 1], [.43, 1, 0], [.1, 0, 0]]) {
+  for (const [progress, day, dusk, night] of [
+    [.1, 0, 0, 0], [.38, 1, 0, 0], [.48, 1, 1, 0], [.96, 1, 1, 1],
+    [.48, 1, 1, 0], [.38, 1, 0, 0], [.1, 0, 0, 0],
+  ]) {
     await page.evaluate(progress => {
       const chapter = document.getElementById('together')
       const stage = chapter.querySelector('.chapter-stage')
       scrollTo({ top: scrollY + chapter.getBoundingClientRect().top + (chapter.offsetHeight - stage.offsetHeight) * progress, behavior: 'instant' })
     }, progress)
     await expect.poll(async () => Math.abs(Number(await chapter.getAttribute('data-progress')) - progress)).toBeLessThan(.001)
-    await expect(rooms.nth(1)).toHaveCSS('opacity', String(dusk))
-    await expect(rooms.nth(2)).toHaveCSS('opacity', String(night))
+    await expect(rooms.nth(1)).toHaveCSS('opacity', String(day))
+    await expect(rooms.nth(2)).toHaveCSS('opacity', String(dusk))
+    await expect(rooms.nth(3)).toHaveCSS('opacity', String(night))
     await rooms.evaluateAll(els => Promise.all(els.map(el => el.decode())))
     await checkInk(page)
   }
@@ -116,7 +119,10 @@ for (const [project, width, height, locale] of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.getByRole('button', { name: copy[locale].credits }).click()
     await expect(page.locator('#credits')).toContainText('K1')
-    await expect(page.locator('#credits')).toContainText('v0.3.2')
+    await expect(page.locator('#credits')).toContainText('K2')
+    await expect(page.locator('.copyright')).toContainText('© 2026 Momoyeyu')
+    await expect(page.locator('.copyright a')).toHaveAttribute('href', 'https://github.com/Momoyeyu/momo/blob/master/LICENSE.md')
+    await expect(page.locator('a[href$="/releases/tag/v0.4.1"]').first()).toBeVisible()
   })
 }
 

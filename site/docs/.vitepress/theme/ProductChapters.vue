@@ -21,7 +21,7 @@ const labels = computed(
       zh: {
         index: '在这里，慢慢展开',
         sections: ['熟悉的她', '记忆与记录', '字句与回应', '你的相处方式'],
-        portrait: '开发版里的 momo K1，别着金色发夹，站在窗前。',
+        portrait: 'momo K1，别着金色发夹，站在窗前。',
         sample: '示例手记', pin: '置顶这条手记', pinned: '已置顶',
         note: '约好周六一起坐船去看海。',
         question: '还记得周六的约定吗？', answer: '当然啦，周六一起去看海。',
@@ -30,7 +30,7 @@ const labels = computed(
       en: {
         index: 'A little more to discover',
         sections: ['A familiar presence', 'Memories & history', 'Words & responses', 'Your own way'],
-        portrait: 'momo K1 in the preview build, standing by the window with a golden hairpin.',
+        portrait: 'momo K1, standing by the window with a golden hairpin.',
         sample: 'Sample note', pin: 'Pin this note', pinned: 'Pinned',
         note: 'Saturday, a ferry ride together.',
         question: 'Remember our plans for Saturday?', answer: 'Of course! A day by the sea.',
@@ -39,7 +39,7 @@ const labels = computed(
       ja: {
         index: 'ここから、少しずつ',
         sections: ['いつもの彼女', '記憶と履歴', '言葉と返事', 'あなたらしく'],
-        portrait: '金色の髪留めをつけて窓辺に立つ、開発版の momo K1。',
+        portrait: '金色の髪留めをつけて窓辺に立つ、momo K1。',
         sample: '手記の例', pin: 'このメモを固定', pinned: '固定中',
         note: '土曜日は一緒に船で海へ。',
         question: '土曜日の約束、覚えてる？', answer: 'うん。一緒に海を見に行くんだよね。',

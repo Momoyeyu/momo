@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="Personal use license"></a>
 </p>
 
-The main branch contains the **Rust + Tauri desktop preview (0.4.0)**. The public release is **v0.3.2**. To keep your old avatar attachments, [export a full ZIP](docs/usage/en/data.md) in the old app before upgrading.
+**momo v0.4.1** uses Rust + Tauri on Apple silicon Macs and Windows x64. Saves live outside the app. See [backups and upgrades](docs/usage/en/data.md) before replacing or reinstalling it.
 
 ## Her name was in the code. Your story is still unwritten.
 
@@ -36,9 +36,9 @@ Tell her about your day, leave her a corner of your desktop or tackle a small ta
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch the silent demo and explore a few moments together</a></p>
 
-<sub>The preview uses K1 and scripted dialogue. The public v0.3.2 release has different artwork. [Material sources and notes](site/docs/public/media/asset-notice.txt).</sub>
+<sub>K1 and scripted dialogue. [Material sources and notes](site/docs/public/media/asset-notice.txt)</sub>
 
-## What you can do together in the preview
+## What you can do together
 
 | Experience | How it works |
 | --- | --- |
@@ -47,10 +47,10 @@ Tell her about your day, leave her a corner of your desktop or tackle a small ta
 | **A face that responds** | Watch her lean in, blush, or hold up a letter. Connect a speech service to hear her voice. |
 | **Memories you can shape** | View, edit, or delete memories, including little things she gets wrong. |
 | **History and backups** | Look up the exact words in History. Export a backup to pick up on another computer. |
-| **Your way to spend time** | Pick K1 or K2 under Settings → Customize in the preview build. Choose Chinese, English, or Japanese separately for menus and dialogue. |
+| **Your way to spend time** | Pick K1 or K2 under Settings → Customize. Choose Chinese, English, or Japanese separately for menus and dialogue. |
 | **Play Minecraft together** | On macOS, select your running Minecraft Java window from the gamepad in chat and ask “What’s ahead?” No mod is required. Sharing starts in view-only mode. You can also allow brief steps, jumps and turns. |
 
-In the preview, open **Settings → Customize → Mods** to install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases), or add local music, backgrounds and [portrait mods](docs/development/portraits.md). Manage desktop and browser permissions in **Settings → App access**.
+Import music, backgrounds and [portrait mods](docs/development/portraits.md) under **Settings → Customize → Mods**. On macOS you can also use desktop and browser tools, [QQ and the Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases). Manage permissions under **Settings → App access**.
 
 [Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), twelve original instrumentals in their full album arrangements.
 
@@ -58,17 +58,17 @@ More natural long-term companionship, with shared experiences making a finer dif
 
 ## Your first meeting
 
-**[Download momo v0.3.2 for macOS](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
+**[Download momo v0.4.1 for macOS](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_macos_arm64.dmg)** · [Windows x64 installer](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64_setup.exe) · [Windows x64 ZIP](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64.zip) · [Linux x64 (v0.3.2)](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-The v0.3.2 release was tested on Apple Silicon macOS, Windows 11 x64, and Linux Mint 22.3 x64. macOS requires version 14 or later and uses a local development signature without Apple notarization. The Linux build was tested with glibc 2.39. See the release notes for setup and checksums, or the [development guide](docs/development/migration.md) for source builds.
+Mac requires macOS 14+. The local development signature is not notarized by Apple. The per-user Windows installer and portable ZIP are unsigned. Linux remains on the earlier release. See [installation and checksums](https://github.com/Momoyeyu/momo/releases/tag/v0.4.1), confirm the version in **Settings → About**, or [build from source](docs/development/migration.md).
 
-In the desktop preview, your first meeting goes like this.
+Here’s how to start your first conversation.
 
 1. In **Settings → Models**, enter the URL and model name for a chat service that supports tool calls. Add a key if required, then test the connection.
 2. Go back to the title screen and select **Start**. Tell momo what to call you. Follow the guide to **Settings → Data**, check the new memory and pin it.
 3. Return to the title screen, dismiss the message and select **Start** again. Type or speak into your mic. To hear spoken replies, connect a text-to-speech service.
 
-Your chosen model provider processes your chats. Speech synthesis sends the text and selected reference clip to your voice service. Providers may charge for these requests. The source tree currently includes no voice samples. If your build includes voices, you can preview their samples locally. Only import recordings you have permission to use.
+Your chat goes to the model provider you select. Listen to the Japanese samples **K1 Soft** and **K2 Bright** locally, or import an authorized recording. Speech synthesis sends the dialogue and selected reference to your voice service. GPT-SoVITS also receives the reference transcript. Providers may charge for these requests.
 
 | What you want to know | Where to start |
 | --- | --- |
@@ -91,6 +91,6 @@ Code is one way to help. A specific experience report, a more natural translatio
 
 ## Thanks and licenses
 
-Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The development build opens with the original K1 portrait. K2 is also available. The fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
+Thank you to open-source projects such as [AIRI](https://github.com/moeru-ai/airi) for inspiring work on AI characters and companionship. The game opens with the original K1 portrait. K2 is also available. The fonts, speech recognition, retrieval models, and voice service build on their respective upstream projects.
 
 © 2026 Momoyeyu. The [momo Personal Use License](LICENSE.md) permits personal, noncommercial play, builds and private modifications. Commercial use and distribution of originals, modifications or protected assets require separate written permission. Please share official links. Earlier grants are unaffected. See [third-party terms](THIRD_PARTY_NOTICES.md).

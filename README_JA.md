@@ -21,7 +21,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/license-personal_use-E7BE77?labelColor=28232E" alt="個人利用ライセンス"></a>
 </p>
 
-メインブランチは **Rust + Tauri のデスクトップ開発版（0.4.0）** です。現在の公開版は **v0.3.2** です。以前の立ち絵の添付ファイルを残すには、更新前に旧版で[すべてのデータを ZIP に書き出して](docs/usage/ja/data.md)ください。
+**momo v0.4.1** は Rust + Tauri を採用し、Apple シリコン搭載の Mac と Windows x64 に対応しています。セーブデータはアプリの外に保存されます。更新前に[バックアップと移行](docs/usage/ja/data.md)をご覧ください。
 
 ## 彼女の名前は、もう書いてある。ふたりの物語は、まだ白紙。
 
@@ -36,9 +36,9 @@
 </p>
 <p align="center"><a href="https://momoyeyu.github.io/momo/ja/">公式サイトでデモ映像を見る（音声なし）</a></p>
 
-<sub>開発版の K1 を使ったサンプル会話です。公開版 v0.3.2 とは画面が異なります。 [素材の出典と説明](site/docs/public/media/asset-notice.txt)。</sub>
+<sub>K1 と会話例。[素材の出典と説明](site/docs/public/media/asset-notice.txt)</sub>
 
-## 開発版で一緒にできること
+## 一緒にできること
 
 | 体験 | 楽しみ方 |
 | --- | --- |
@@ -47,10 +47,10 @@
 | **表情のある返事** | 耳を傾けたり、照れたり、手紙を見せたり。音声サービスをつなぐと声も聞けます。 |
 | **自分で選べる記憶** | 記憶を確認・編集・削除し、間違って覚えた小さなことも修正できます。 |
 | **履歴とバックアップ** | 履歴から当時の言葉を読み返せます。バックアップを移せば、別のパソコンでも話の続きを楽しめます。 |
-| **あなたらしい過ごし方** | 開発版では「設定 → カスタム」で K1 と K2 を切り替えられます。画面と会話の言語は個別に選べます。 |
+| **あなたらしい過ごし方** | 「設定 → カスタム」で K1 と K2 を切り替えられます。画面と会話の言語は個別に選べます。 |
 | **Minecraft で一緒に遊ぶ** | macOS ではチャットのゲームパッドから起動中の Minecraft Java のウィンドウを選び、「前に何が見える？」と聞けます。MOD は不要です。初期設定は閲覧のみで、短い移動やジャンプ、視点操作も許可できます。 |
 
-開発版の「設定 → カスタム → MOD 一覧」では [QQ や Minecraft の Fabric 拡張](https://github.com/Momoyeyu/momo-plugin/releases)を導入したり、音楽や背景、[立ち絵の MOD](docs/development/portraits.md) を読み込んだりできます。デスクトップとブラウザーの権限は「設定 → 操作」で管理できます。
+「設定 → カスタム → MOD 一覧」から音楽、背景、[立ち絵 MOD](docs/development/portraits.md) を追加できます。macOS ではデスクトップやブラウザの操作、[QQ と Minecraft の Fabric 拡張](https://github.com/Momoyeyu/momo-plugin/releases)も利用できます。
 
 [『Phase & Presence』を聴く](https://momoyeyu.github.io/momo/ja/#soundtrack)。全12曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
 
@@ -58,17 +58,17 @@
 
 ## はじめて会うには
 
-**[macOS 版 momo v0.3.2 をダウンロード](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_macos_arm64.dmg)** · [Windows x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_windows_x64.zip) · [Linux x64](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
+**[macOS 版 momo v0.4.1 をダウンロード](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_macos_arm64.dmg)** · [Windows x64 インストーラー](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64_setup.exe) · [Windows x64 ZIP](https://github.com/Momoyeyu/momo/releases/download/v0.4.1/momo_0.4.1_windows_x64.zip) · [Linux x64 (v0.3.2)](https://github.com/Momoyeyu/momo/releases/download/v0.3.2/momo_0.3.2_linux_x64.tar.gz)
 
-公開版 v0.3.2 は Apple Silicon 搭載の Mac、Windows 11 x64、Linux Mint 22.3 x64 で動作を確認しました。Mac は macOS 14 以降が必要で、Apple の公証は受けていません。Linux 版は glibc 2.39 で検証しました。手順とチェックサムはリリース説明、ソースからの実行は[開発ガイド](docs/development/migration.md)をご覧ください。
+Mac は macOS 14 以降が必要です。ローカル開発署名を使用し、Apple の公証は受けていません。Windows には未署名のユーザー別インストーラーとポータブル ZIP があります。Linux は旧版を引き続き配布します。[インストール手順とチェックサム](https://github.com/Momoyeyu/momo/releases/tag/v0.4.1)をご確認ください。設定のアプリ情報でバージョンを確認できます。[ソースからのビルド](docs/development/migration.md)
 
-デスクトップ開発版で初めて会うときは、次の手順で進めます。
+初めて会うときは、次の手順で進めます。
 
 1. 「設定 → モデル」で、ツール呼び出しに対応した会話サービスの URL とモデル名を入力します。必要な場合はキーを追加し、接続をテストします。
 2. タイトルに戻って「起動」を押し、呼んでほしい名前を教えます。案内に沿って「設定 → データ」を開き、新しい記憶を確認してピンで固定します。
 3. タイトルに戻り、メッセージを閉じてもう一度「起動」を押します。これで文字でもマイクでも話せます。声で返事を聞きたい場合は、音声合成サービスに接続してください。
 
-会話は選んだモデルサービスに送られます。音声合成時は台詞と参照音声を音声サービスに送ります。外部サービスの利用には料金がかかる場合があります。現在のソースには参照音声は含まれていません。内蔵ボイスのあるバージョンでは端末上で試聴できます。ご自身で読み込む場合は、使用許可のある録音をご用意ください。
+会話は選んだモデルサービスに送られます。日本語の「K1 やわらか」と「K2 はつらつ」は端末で試聴できます。使用許可のある録音も読み込めます。読み上げ時は台詞と参照音声を音声サービスに、GPT-SoVITS では参照音声の書き起こしも送ります。サービス利用料が発生する場合があります。
 
 | 知りたいこと | 案内 |
 | --- | --- |
@@ -91,6 +91,6 @@
 
 ## 謝辞とライセンス
 
-AIキャラクターや一緒に過ごす体験に取り組む[AIRI](https://github.com/moeru-ai/airi)などのオープンソースプロジェクトに感謝します。開発版ではオリジナルの K1 が標準で、K2 にも切り替えられます。フォント、音声認識、検索モデル、音声サービスも、それぞれの上流プロジェクトの成果を利用しています。
+AIキャラクターや一緒に過ごす体験に取り組む[AIRI](https://github.com/moeru-ai/airi)などのオープンソースプロジェクトに感謝します。ゲームではオリジナルの K1 が標準で、K2 にも切り替えられます。フォント、音声認識、検索モデル、音声サービスも、それぞれの上流プロジェクトの成果を利用しています。
 
 © 2026 Momoyeyu。[momo 個人利用ライセンス](LICENSE.md)により、非営利の個人利用に限りプレイ、ビルド、自分用の改変ができます。商用利用や、原版・改変版・保護された素材の第三者への配布には別途書面による許諾が必要です。紹介には公式リンクをご利用ください。旧版で付与された権利は変わりません。[第三者の利用条件](THIRD_PARTY_NOTICES.md)もご覧ください。

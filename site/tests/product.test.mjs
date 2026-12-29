@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { copy, languages, localePath } from '../docs/.vitepress/theme/product-copy.mjs'
-import { guidePath, helpLinks, pageLocale, pagePath, releaseUrl } from '../docs/.vitepress/theme/product-content.mjs'
+import { guidePath, helpLinks, pageLocale, pagePath, releaseUrl, latestReleaseUrl } from '../docs/.vitepress/theme/product-content.mjs'
 import { prepareSoundtrack } from '../scripts/prepare-soundtrack.mjs'
 import { soundtrackTracks } from '../scripts/soundtrack-tracks.mjs'
 import { prepareHelp } from '../scripts/prepare-help.mjs'
@@ -39,7 +39,7 @@ test('help is generated from actual usage documents and shipped with the site', 
         assert.doesNotMatch(text, /make (?:deploy|upgrade)|admin-key/)
       }
       if (path === helpLinks.start) {
-        assert.match(text, /v0\.3\.2/)
+        assert.ok(text.includes(latestReleaseUrl))
         assert.match(text, /Rust \+ Tauri/)
         assert.ok(text.includes({zh: '暂不开启', en: 'Not now', ja: '今は許可しない'}[code]))
         const languageStep = text.split('\n').find(line => line.startsWith('1. '))
@@ -56,11 +56,25 @@ test('help is generated from actual usage documents and shipped with the site', 
         assert.match(upgrade, /ZIP/)
         assert.match(upgrade, /Rust \+ Tauri/)
         assert.ok(text.includes({zh: '不能合并', en: 'can’t be merged', ja: '上書き'}[code]))
+        assert.ok(text.includes('~/Library/Application Support/momo/data'))
+        assert.ok(text.includes('%APPDATA%\\momo\\data'))
+        assert.ok(text.includes('v0.4.1'))
         assert.deepEqual(anchors.slice(1), ['contents', 'upgrade', 'transfer', 'limits'])
       }
     }
   }
   assert.equal(releaseUrl, 'https://github.com/Momoyeyu/momo/releases')
+})
+test('download, personal license and portrait samples match the public desktop release', () => {
+  assert.equal(latestReleaseUrl, releaseUrl + '/tag/v0.4.1')
+  for (const [lang, text] of Object.entries(copy)) {
+    assert.ok(text.startBody[0].includes('v0.4.1'))
+    assert.match(text.releaseNote[0], /Windows x64/)
+    assert.doesNotMatch(text.releaseNote[0], /Linux/)
+    assert.match(text.voice.note, /K1.+K2/)
+    assert.ok(text.copyright.includes({ zh: '许可', en: 'License', ja: 'ライセンス' }[lang]))
+    assert.doesNotMatch(JSON.stringify(text), /v0\.3\.2|未发布|開発版|preview build/)
+  }
 })
 test('showcase media is local and lightweight, with preserved provenance', () => {
   const root = new URL('../docs/public/media/', import.meta.url)

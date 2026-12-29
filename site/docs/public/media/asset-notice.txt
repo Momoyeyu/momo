@@ -13,6 +13,7 @@ autograph baked into the pixels for this site. The app uses unsigned art.
 K1 and K2 are original characters created for momo. Their drawings, the window
 room and the night rooftops were developed with ImageGen. The game and
 site share the print textures and paper heart in app/frontend/src/art.
+The character window shows the four in-game room plates in sequence.
 The first screen retains the project's momo-presence-v2 silhouette.
 
 For the previous v0.3.2 release see its original notices:

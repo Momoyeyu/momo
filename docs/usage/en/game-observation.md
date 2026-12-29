@@ -1,6 +1,6 @@
 # Playing Minecraft with momo
 
-In the macOS desktop preview, open **Minecraft: Java Edition** as usual. To ask momo what’s up ahead, select your game window from the gamepad menu in chat. Keep your usual launcher, character and world.
+On macOS, open **Minecraft: Java Edition** as usual. To ask momo what’s up ahead, select your game window from the gamepad menu in chat. Keep your usual launcher, character and world.
 
 | What you want to do | Choose | What you need |
 | --- | --- | --- |
@@ -45,4 +45,4 @@ If the game is missing from the list, check Screen Recording permission and the 
 
 On macOS, some Java and window library combinations failed to open the main menu when we retested 1.16.5 and 1.18.2. If `GLFW error 65548` mentions `Regular windows do not have icons`, start with the runtime recommended by your launcher for that instance. The message concerns the window icon. It does not establish that a graphics driver is outdated. momo only attaches to an open game.
 
-This guide covers the current source. Older releases may offer only the Fabric connection.
+Window sharing and Fabric integration currently require macOS. Text and voice chat are available on Windows.
