@@ -153,6 +153,7 @@ class StoredMessage(TypedDict):
     senderId: NotRequired[str]
     speakerName: NotRequired[str]
     conversationName: NotRequired[str]
+    conversationKind: NotRequired[Literal["private", "group"]]
 
 
 class CheckpointMeta(TypedDict):

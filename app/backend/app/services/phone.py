@@ -2,7 +2,7 @@
 
 from ..core import db
 from .social import social
-from . import qq_names, phone_events, phone_history
+from . import im_phone, qq_names, phone_events, phone_history
 from . import dialogue_input, message_display, mods
 from .coordinator import runtime
 
@@ -107,41 +107,75 @@ def register_app(app_id, reader):
             phone_events.changed("account")
     return dispose
 
-def snapshot(peer=None, before=None, app='momo-qq', *, before_send=None):
+
+def _activity(hint, registry, apps, *, previous=False):
+    if not hint:
+        return None
+    source = hint.get("toolSource") or hint["source"]
+    if hint["source"] not in {"meeting", "qq", "virtual"}:
+        return im_phone.activity(registry, hint)
+    if previous and not any(a["provider"] == source and a["enabled"] for a in apps):
+        return None
+    activity = dict(hint)
+    rows = db.query("SELECT peer_id FROM inbox WHERE source=? AND run_id=? AND im_event IS NULL",
+                    (hint["source"], hint["runId"]))
+    if rows and not (previous and hint.get("peerId")):
+        activity["peerId"] = rows[0]["peer_id"]
+    return activity
+
+
+def _draft(app, selected, peer, apps, activity):
+    with runtime.condition:
+        current = runtime.phone_draft
+    if not current or not peer:
+        return None
+    if app == "momo-qq" and any(a["provider"] == "qq" and a["enabled"] for a in apps):
+        rows = db.query("SELECT peer_id,self_id,account_id FROM inbox WHERE source='qq' AND run_id=?",
+                        (current["runId"],))
+        if not rows or rows[0]["peer_id"] != peer or rows[0]["self_id"] != selected["accountKey"]:
+            return None
+        binding = social.native_restore_binding()
+        if not binding or rows[0]["account_id"] != binding["accountId"] or rows[0]["self_id"] != binding["expectedSelfId"]:
+            return None
+    elif not (activity and app == "im-" + selected["accountKey"] and activity.get("accountId") == selected["accountKey"]
+              and current["runId"] == activity.get("runId") and activity.get("peerId") == peer):
+        return None
+    with runtime.condition:
+        if runtime.phone_draft is current:
+            return {key: current[key] for key in ("runId", "segmentId", "text", "phase")}
+    return None
+
+
+def snapshot(peer=None, before=None, app="momo-qq", *, before_send=None, policy_revision=None):
     # A change during this read invalidates it, even if only the last SQL query saw it.
     version = phone_events.version()
-    apps=[]; total=0; selected=None
+    apps, total, selected = [], 0, None
     for app_id, reader in list(_providers.items()):
-        if app_id == app == 'momo-qq' and before_send is not None:
+        if app_id == app == "momo-qq" and before_send is not None:
             view = reader(peer, before, before_send)
         else:
             view = reader(peer if app_id == app else None, before if app_id == app else None)
-        apps.extend(view['apps']); total+=view['pending']
-        if app_id==app: selected=view
-    selected=selected or {'accountKey':'','conversations':[],'messages':[],'operations':[],'hasMore':False,'nextBefore':None,'activity':runtime.snapshot()['activity']}
-    activity=selected['activity']
-    if activity:
-        activity=dict(activity)
-        rows=db.query('SELECT peer_id FROM inbox WHERE run_id=?',(activity['runId'],))
-        if rows: activity['peerId']=rows[0]['peer_id']
-        elif runtime.activity and runtime.activity.get('peerId'):activity['peerId']=runtime.activity['peerId']
-    last=runtime.phone_activity()
-    if last:
-        source=last.get('toolSource') or last['source']
-        if not any(a['provider']==source and a['enabled'] for a in apps):
-            last=None
-        else:
-            rows=db.query('SELECT peer_id FROM inbox WHERE run_id=?',(last['runId'],))
-            if rows and not last.get('peerId'):last['peerId']=rows[0]['peer_id']
-    draft=None
-    with runtime.condition:
-        current=runtime.phone_draft
-    if current and before is None and app=='momo-qq' and any(a['provider']=='qq' and a['enabled'] for a in apps):
-        rows=db.query("SELECT peer_id,self_id,account_id FROM inbox WHERE run_id=?",(current['runId'],))
-        if rows and rows[0]['peer_id']==peer and rows[0]['self_id']==selected['accountKey']:
-            binding = social.native_restore_binding()
-            if binding and rows[0]['account_id']==binding['accountId'] and rows[0]['self_id']==binding['expectedSelfId']:
-                with runtime.condition:
-                    if runtime.phone_draft is current:
-                        draft=dict(current)
-    return {**selected, **version, 'apps':apps,'pending':total,'activity':activity,'lastActivity':last,'draft':draft}
+        apps.extend(view["apps"])
+        total += view["pending"]
+        if app_id == app:
+            selected = view
+    registry = im_phone.accounts()
+    tiles, page = im_phone.read(registry, app, peer, before, policy_revision)
+    selected = page or selected or {"accountKey": "", "conversations": [], "messages": [], "operations": [],
+                                    "hasMore": False, "nextBefore": None}
+    hint = selected["activity"] if "activity" in selected else runtime.snapshot()["activity"]
+    activity = _activity(hint, registry, apps)
+    last = _activity(runtime.phone_activity(), registry, apps, previous=True)
+    if page and policy_revision is not None and selected["policyRevision"] != policy_revision:
+        activity = last = None
+    draft = _draft(app, selected, peer, apps, activity) if before is None else None
+    if registry and registry != im_phone.accounts():
+        # A grant may have changed while reading names or an older page. One
+        # invalidated frame is cheaper and safer than returning revoked data.
+        tiles = []
+        if page:
+            selected = {"accountKey": "", "conversations": [], "messages": [], "operations": [],
+                        "hasMore": False, "nextBefore": None}
+        activity = last = draft = None
+    return {**selected, **version, "apps": apps + tiles, "pending": total + sum(t["pending"] for t in tiles),
+            "activity": activity, "lastActivity": last, "draft": draft}

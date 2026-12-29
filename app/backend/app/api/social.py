@@ -1,14 +1,63 @@
-"""Local-user configuration for the reviewed QQ personal-account plugin."""
+"""Local configuration of registered channels. Native QQ operations remain QQ-only."""
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
+
+from ..contracts import im
+from ..core.credentials import CredentialError
+from ..services import im_accounts
 
 from ..services.social import social, SocialError, QQAccountChanged, QQRuntimeError
 from ..services.coordinator import runtime, CoordinationError
 
-router = APIRouter(prefix="/api/social/accounts")
+class PrivateRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def private(request: Request):
+            # FastAPI validation details normally include the original request input.
+            # Do not echo even malformed credentials (including wrong-endpoint writes).
+            try:
+                if request.method != "GET" and request.query_params and request.url.path.endswith("/credentials"):
+                    raise im_accounts.IMError()
+                response = await handle(request)
+            except RequestValidationError:
+                raise HTTPException(422, {"code": "CONFIG"}, headers={"Cache-Control": "no-store"}) from None
+            except im_accounts.IMError as error:
+                status = 422 if error.code == "CONFIG" else 409
+                raise HTTPException(status, {"code": error.code}, headers={"Cache-Control": "no-store"}) from None
+            except (ValidationError, CredentialError, OSError):
+                raise HTTPException(409, {"code": "CONFIG"}, headers={"Cache-Control": "no-store"}) from None
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return private
+
+
+router = APIRouter(prefix="/api/social/accounts", route_class=PrivateRoute)
 Provider = Literal["qq"]
+
+
+class AccountsOut(BaseModel):
+    providers: list[im.IMProvider | dict]
+    accounts: list[im.IMAccount | dict]
+
+
+class RecordsOut(BaseModel):
+    records: list[im.IMRecord | dict]
+
+
+def _bot(provider):
+    return im_accounts.selected(im_accounts.providers(), provider)
+
+
+def _require(body, kind):
+    if not isinstance(body, kind):
+        raise im_accounts.IMError()
+    return body
 
 
 class PermissionIn(BaseModel):
@@ -141,9 +190,16 @@ def call(operation):
         raise HTTPException(409, str(error)) from error
 
 
-@router.get("")
+@router.get("", response_model=AccountsOut, response_model_exclude_unset=True)
 def accounts():
-    return call(social.list_accounts)
+    result = call(social.list_accounts)
+    bots = im_accounts.accounts.listing()
+    return {key: result[key] + bots[key] for key in ("providers", "accounts")}
+
+
+@router.post("/{provider}/credentials", response_model=im.IMAccount, response_model_exclude_none=True)
+def credentials(provider: str, body: im.IMCredentials | im.IMClear):
+    return runtime.im.credentials(_bot(provider), body)
 
 
 @router.get("/retired/records")
@@ -163,19 +219,32 @@ def end_retired_wait(body: RetiredWaitIn):
 
 
 @router.put("/{provider}")
-def save(provider: Provider, body: AccountIn):
+def save(provider: str, body: AccountIn | im.IMConfigure):
+    if provider != "qq":
+        return runtime.im.change(_bot(provider), _require(body, im.IMConfigure))
+    _require(body, AccountIn)
     return call(lambda: social.put(provider, body.model_dump(exclude_none=True)))
 
 
 @router.post("/{provider}/connect")
-def connect(provider: Provider, request: Request, body: ConnectIn | None = None):
+def connect(provider: str, request: Request, body: ConnectIn | im.IMSelection | None = None):
+    if provider != "qq":
+        if request.query_params:
+            raise im_accounts.IMError()
+        return runtime.im.change(_bot(provider), _require(body, im.IMSelection), enable=True)
+    if body is not None:
+        _require(body, ConnectIn)
     if request.query_params:
         raise HTTPException(400, "QQ connection actions do not accept query parameters")
     return call(lambda: social.connect(provider, transport=body.transport if body else None))
 
 
 @router.post("/{provider}/disconnect")
-def disconnect(provider: Provider):
+def disconnect(provider: str, body: im.IMSelection | None = None):
+    if provider != "qq":
+        return runtime.im.change(_bot(provider), _require(body, im.IMSelection), enable=False)
+    if body is not None:
+        raise im_accounts.IMError()
     return call(lambda: social.disconnect(provider))
 
 
@@ -259,13 +328,21 @@ def save_owner(provider: Provider, body: OwnerAccountIn, response: Response):
         raise HTTPException(422, str(error)) from error
 
 
-@router.get("/{provider}/records")
-def records(provider: Provider):
+@router.get("/{provider}/records", response_model=RecordsOut, response_model_exclude_unset=True)
+def records(provider: str, accountId: str | None = None):
+    if provider != "qq":
+        if not accountId:
+            raise im_accounts.IMError()
+        return runtime.im.records(_bot(provider), accountId)
     return call(lambda: social.records(provider))
 
 
 @router.post("/{provider}/reconcile")
-def reconcile(provider: Provider, body: ReconcileIn):
+def reconcile(provider: str, body: ReconcileIn | im.IMReconcile):
+    if provider != "qq":
+        return runtime.im.reconcile(_bot(provider), _require(body, im.IMReconcile))
+    _require(body, ReconcileIn)
+
     def apply():
         record = next((r for r in social.records(provider)["records"] if r["commandId"] == body.commandId), None)
         if not record or record["status"] != "unknown":

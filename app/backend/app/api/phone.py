@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
 
 from ..services import phone, phone_events
@@ -15,9 +15,10 @@ router = APIRouter(prefix="/api/phone")
 
 
 @router.get("")
-def phone_surface(peer: str | None = None, before: int | None = None, app: str = "momo-qq",
-                  beforeSend: str | None = None):
-    return phone.snapshot(peer, before, app, before_send=beforeSend)
+def phone_surface(response: Response, peer: str | None = None, before: int | None = None, app: str = "momo-qq",
+                  beforeSend: str | None = None, policyRevision: int | None = None):
+    response.headers["Cache-Control"] = "no-store"
+    return phone.snapshot(peer, before, app, before_send=beforeSend, policy_revision=policyRevision)
 
 
 async def _event_stream():

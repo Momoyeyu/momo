@@ -115,6 +115,46 @@
         "title": "AccountIn",
         "type": "object"
       },
+      "AccountsOut": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IMAccount"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IMProvider"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "providers",
+          "accounts"
+        ],
+        "title": "AccountsOut",
+        "type": "object"
+      },
       "AckIn": {
         "properties": {
           "clientId": {
@@ -980,6 +1020,647 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IMAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "appIdHint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appidhint"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CONFIG",
+                  "AUTH_FAILED",
+                  "IDENTITY_MISMATCH",
+                  "PERMISSION_DENIED",
+                  "CONNECTION_FAILED",
+                  "RATE_LIMITED",
+                  "UNSUPPORTED",
+                  "NOT_SENT",
+                  "CANCELLED",
+                  "OUTCOME_UNKNOWN",
+                  "INBOX_CAPACITY",
+                  "ACK_TIMEOUT",
+                  "STALE_CONFIG"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "groupAllowlist": {
+            "items": {
+              "$ref": "#/components/schemas/IMGroup"
+            },
+            "title": "Groupallowlist",
+            "type": "array"
+          },
+          "hasCredential": {
+            "title": "Hascredential",
+            "type": "boolean"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "ownerPeerIdHint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerpeeridhint"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/IMGrants"
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          },
+          "provider": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Provider",
+            "type": "string"
+          },
+          "selfIdHint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selfidhint"
+          },
+          "status": {
+            "enum": [
+              "disconnected",
+              "connecting",
+              "connected",
+              "paused",
+              "identity_mismatch",
+              "attention_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tenantIdHint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantidhint"
+          }
+        },
+        "required": [
+          "accountId",
+          "policyRevision",
+          "id",
+          "provider",
+          "name",
+          "enabled",
+          "configured",
+          "hasCredential",
+          "status",
+          "permissions",
+          "groupAllowlist"
+        ],
+        "title": "IMAccount",
+        "type": "object"
+      },
+      "IMClear": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "clear": {
+            "const": true,
+            "title": "Clear",
+            "type": "boolean"
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountId",
+          "policyRevision",
+          "clear"
+        ],
+        "title": "IMClear",
+        "type": "object"
+      },
+      "IMConfigure": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "groupAllowlist": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IMGroup"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groupallowlist"
+          },
+          "ownerPeerId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerpeerid"
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IMPermissions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountId",
+          "policyRevision"
+        ],
+        "title": "IMConfigure",
+        "type": "object"
+      },
+      "IMCredentials": {
+        "additionalProperties": false,
+        "description": "An absent accountId starts a new registration. Replacement requires a matching revision.",
+        "properties": {
+          "accountId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accountid"
+          },
+          "appId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appid"
+          },
+          "appSecret": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appsecret"
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          },
+          "selfId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selfid"
+          },
+          "tenantId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantid"
+          }
+        },
+        "required": [
+          "policyRevision"
+        ],
+        "title": "IMCredentials",
+        "type": "object"
+      },
+      "IMGrants": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "boolean"
+          },
+          "receive": {
+            "title": "Receive",
+            "type": "boolean"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groups",
+          "receive",
+          "reply"
+        ],
+        "title": "IMGrants",
+        "type": "object"
+      },
+      "IMGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "default": "",
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Label",
+            "type": "string"
+          },
+          "memberIds": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Memberids",
+            "type": "array"
+          },
+          "peerId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Peerid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "peerId",
+          "memberIds"
+        ],
+        "title": "IMGroup",
+        "type": "object"
+      },
+      "IMPermissions": {
+        "additionalProperties": false,
+        "properties": {
+          "groups": {
+            "title": "Groups",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "IMPermissions",
+        "type": "object"
+      },
+      "IMProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "enum": [
+              "appSecret",
+              "none"
+            ],
+            "title": "Auth",
+            "type": "string"
+          },
+          "capabilities": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Capabilities",
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "enum": [
+                "appId",
+                "tenantId",
+                "selfId",
+                "ownerPeerId"
+              ],
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "bot",
+            "title": "Kind",
+            "type": "string"
+          },
+          "modId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Modid",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "pluginId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Pluginid",
+            "type": "string"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "id",
+          "name",
+          "modId",
+          "pluginId",
+          "kind",
+          "auth",
+          "fields",
+          "capabilities"
+        ],
+        "title": "IMProvider",
+        "type": "object"
+      },
+      "IMReconcile": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "commandId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "outcome": {
+            "const": "closed_unknown",
+            "title": "Outcome",
+            "type": "string"
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountId",
+          "policyRevision",
+          "commandId",
+          "outcome"
+        ],
+        "title": "IMReconcile",
+        "type": "object"
+      },
+      "IMRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "action": {
+            "const": "reply",
+            "title": "Action",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CONFIG",
+                  "AUTH_FAILED",
+                  "IDENTITY_MISMATCH",
+                  "PERMISSION_DENIED",
+                  "CONNECTION_FAILED",
+                  "RATE_LIMITED",
+                  "UNSUPPORTED",
+                  "NOT_SENT",
+                  "CANCELLED",
+                  "OUTCOME_UNKNOWN",
+                  "INBOX_CAPACITY",
+                  "ACK_TIMEOUT",
+                  "STALE_CONFIG"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "commandId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Commandid",
+            "type": "string"
+          },
+          "executorQuiescent": {
+            "title": "Executorquiescent",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "accepted",
+              "failed",
+              "unknown",
+              "cancelled",
+              "unsupported",
+              "closed_unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commandId",
+          "accountId",
+          "status",
+          "action",
+          "at",
+          "executorQuiescent"
+        ],
+        "title": "IMRecord",
+        "type": "object"
+      },
+      "IMSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Accountid",
+            "type": "string"
+          },
+          "policyRevision": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Policyrevision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accountId",
+          "policyRevision"
+        ],
+        "title": "IMSelection",
         "type": "object"
       },
       "Install": {
@@ -1876,6 +2557,30 @@
         "title": "ReconcileIn",
         "type": "object"
       },
+      "RecordsOut": {
+        "properties": {
+          "records": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/IMRecord"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
+            },
+            "title": "Records",
+            "type": "array"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "title": "RecordsOut",
+        "type": "object"
+      },
       "ReplayIn": {
         "properties": {
           "clientId": {
@@ -2363,6 +3068,14 @@
           },
           "at": {
             "title": "At",
+            "type": "string"
+          },
+          "conversationKind": {
+            "enum": [
+              "private",
+              "group"
+            ],
+            "title": "Conversationkind",
             "type": "string"
           },
           "conversationName": {
@@ -5822,6 +6535,22 @@
               ],
               "title": "Beforesend"
             }
+          },
+          {
+            "in": "query",
+            "name": "policyRevision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Policyrevision"
+            }
           }
         ],
         "responses": {
@@ -5958,7 +6687,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AccountsOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -6115,7 +6846,6 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "const": "qq",
               "title": "Provider",
               "type": "string"
             }
@@ -6125,7 +6855,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AccountIn"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IMConfigure"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -6163,7 +6901,6 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "const": "qq",
               "title": "Provider",
               "type": "string"
             }
@@ -6176,6 +6913,9 @@
                 "anyOf": [
                   {
                     "$ref": "#/components/schemas/ConnectIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IMSelection"
                   },
                   {
                     "type": "null"
@@ -6209,6 +6949,63 @@
         "summary": "Connect"
       }
     },
+    "/api/social/accounts/{provider}/credentials": {
+      "post": {
+        "operationId": "credentials_api_social_accounts__provider__credentials_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/IMCredentials"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IMClear"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IMAccount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Credentials"
+      }
+    },
     "/api/social/accounts/{provider}/disconnect": {
       "post": {
         "operationId": "disconnect_api_social_accounts__provider__disconnect_post",
@@ -6218,12 +7015,28 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "const": "qq",
               "title": "Provider",
               "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/IMSelection"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -6352,7 +7165,6 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "const": "qq",
               "title": "Provider",
               "type": "string"
             }
@@ -6362,7 +7174,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReconcileIn"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReconcileIn"
+                  },
+                  {
+                    "$ref": "#/components/schemas/IMReconcile"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -6400,9 +7220,24 @@
             "name": "provider",
             "required": true,
             "schema": {
-              "const": "qq",
               "title": "Provider",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "accountId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Accountid"
             }
           }
         ],
@@ -6410,7 +7245,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecordsOut"
+                }
               }
             },
             "description": "Successful Response"

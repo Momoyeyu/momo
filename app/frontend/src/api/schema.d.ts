@@ -26,6 +26,17 @@ export interface components {
             permissions?: components["schemas"]["PermissionIn"] | null;
             proactivePolicy?: components["schemas"]["ProactivePolicyIn"] | null;
         };
+        /** AccountsOut */
+        AccountsOut: {
+            /** Accounts */
+            accounts: (components["schemas"]["IMAccount"] | {
+                [key: string]: unknown;
+            })[];
+            /** Providers */
+            providers: (components["schemas"]["IMProvider"] | {
+                [key: string]: unknown;
+            })[];
+        };
         /** AckIn */
         AckIn: {
             /** Clientid */
@@ -337,6 +348,187 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** IMAccount */
+        IMAccount: {
+            /** Accountid */
+            accountId: string;
+            /** Appidhint */
+            appIdHint?: string | null;
+            /** Code */
+            code?: ("CONFIG" | "AUTH_FAILED" | "IDENTITY_MISMATCH" | "PERMISSION_DENIED" | "CONNECTION_FAILED" | "RATE_LIMITED" | "UNSUPPORTED" | "NOT_SENT" | "CANCELLED" | "OUTCOME_UNKNOWN" | "INBOX_CAPACITY" | "ACK_TIMEOUT" | "STALE_CONFIG") | null;
+            /** Configured */
+            configured: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Groupallowlist */
+            groupAllowlist: components["schemas"]["IMGroup"][];
+            /** Hascredential */
+            hasCredential: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Ownerpeeridhint */
+            ownerPeerIdHint?: string | null;
+            permissions: components["schemas"]["IMGrants"];
+            /** Policyrevision */
+            policyRevision: number;
+            /** Provider */
+            provider: string;
+            /** Selfidhint */
+            selfIdHint?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disconnected" | "connecting" | "connected" | "paused" | "identity_mismatch" | "attention_required";
+            /** Tenantidhint */
+            tenantIdHint?: string | null;
+        };
+        /** IMClear */
+        IMClear: {
+            /** Accountid */
+            accountId: string;
+            /**
+             * Clear
+             * @constant
+             */
+            clear: true;
+            /** Policyrevision */
+            policyRevision: number;
+        };
+        /** IMConfigure */
+        IMConfigure: {
+            /** Accountid */
+            accountId: string;
+            /** Groupallowlist */
+            groupAllowlist?: components["schemas"]["IMGroup"][] | null;
+            /** Ownerpeerid */
+            ownerPeerId?: string | null;
+            permissions?: components["schemas"]["IMPermissions"] | null;
+            /** Policyrevision */
+            policyRevision: number;
+        };
+        /**
+         * IMCredentials
+         * @description An absent accountId starts a new registration. Replacement requires a matching revision.
+         */
+        IMCredentials: {
+            /** Accountid */
+            accountId?: string | null;
+            /** Appid */
+            appId?: string | null;
+            /** Appsecret */
+            appSecret?: string | null;
+            /** Policyrevision */
+            policyRevision: number;
+            /** Selfid */
+            selfId?: string | null;
+            /** Tenantid */
+            tenantId?: string | null;
+        };
+        /** IMGrants */
+        IMGrants: {
+            /** Groups */
+            groups: boolean;
+            /** Receive */
+            receive: boolean;
+            /** Reply */
+            reply: boolean;
+        };
+        /** IMGroup */
+        IMGroup: {
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /** Memberids */
+            memberIds: string[];
+            /** Peerid */
+            peerId: string;
+        };
+        /** IMPermissions */
+        IMPermissions: {
+            /** Groups */
+            groups: boolean;
+        };
+        /** IMProvider */
+        IMProvider: {
+            /**
+             * Auth
+             * @enum {string}
+             */
+            auth: "appSecret" | "none";
+            /** Capabilities */
+            capabilities: {
+                [key: string]: boolean;
+            };
+            /** Fields */
+            fields: ("appId" | "tenantId" | "selfId" | "ownerPeerId")[];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "bot";
+            /** Modid */
+            modId: string;
+            /** Name */
+            name: string;
+            /** Pluginid */
+            pluginId: string;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+        };
+        /** IMReconcile */
+        IMReconcile: {
+            /** Accountid */
+            accountId: string;
+            /** Commandid */
+            commandId: string;
+            /**
+             * Outcome
+             * @constant
+             */
+            outcome: "closed_unknown";
+            /** Policyrevision */
+            policyRevision: number;
+        };
+        /** IMRecord */
+        IMRecord: {
+            /** Accountid */
+            accountId: string;
+            /**
+             * Action
+             * @constant
+             */
+            action: "reply";
+            /** At */
+            at: string;
+            /** Code */
+            code?: ("CONFIG" | "AUTH_FAILED" | "IDENTITY_MISMATCH" | "PERMISSION_DENIED" | "CONNECTION_FAILED" | "RATE_LIMITED" | "UNSUPPORTED" | "NOT_SENT" | "CANCELLED" | "OUTCOME_UNKNOWN" | "INBOX_CAPACITY" | "ACK_TIMEOUT" | "STALE_CONFIG") | null;
+            /** Commandid */
+            commandId: string;
+            /** Executorquiescent */
+            executorQuiescent: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "accepted" | "failed" | "unknown" | "cancelled" | "unsupported" | "closed_unknown";
+        };
+        /** IMSelection */
+        IMSelection: {
+            /** Accountid */
+            accountId: string;
+            /** Policyrevision */
+            policyRevision: number;
+        };
         /** Install */
         Install: {
             /** Instancepath */
@@ -645,6 +837,13 @@ export interface components {
              */
             outcome: "completed" | "failed" | "closed_unknown";
         };
+        /** RecordsOut */
+        RecordsOut: {
+            /** Records */
+            records: (components["schemas"]["IMRecord"] | {
+                [key: string]: unknown;
+            })[];
+        };
         /** ReplayIn */
         ReplayIn: {
             /** Clientid */
@@ -800,6 +999,11 @@ export interface components {
             accountId?: string;
             /** At */
             at: string;
+            /**
+             * Conversationkind
+             * @enum {string}
+             */
+            conversationKind?: "private" | "group";
             /** Conversationname */
             conversationName?: string;
             /** Displayparts */

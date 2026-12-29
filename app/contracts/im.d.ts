@@ -135,7 +135,10 @@ export interface IMReply {
 }
 export type IMReceipt =
   | { status: "accepted"; externalMessageId: string }
-  | { status: "failed" | "unknown" | "unsupported" | "cancelled"; code: IMCode };
+  | {
+      status: "failed" | "unknown" | "unsupported" | "cancelled";
+      code: IMCode;
+    };
 /** Merge pages only while app, accountKey, policyRevision and conversation all match. */
 export interface IMPhoneScope {
   accountKey: string;
