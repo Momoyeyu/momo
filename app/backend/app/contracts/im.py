@@ -37,8 +37,8 @@ class IMCredentials(_Closed):
     """An absent accountId starts a new registration. Replacement requires a matching revision."""
     accountId: Identifier | None = None
     policyRevision: Revision
-    appId: Identifier
-    tenantId: Identifier
+    appId: Identifier | None = None
+    tenantId: Identifier | None = None
     selfId: Identifier | None = None
     appSecret: SecretStr | None = Field(default=None, min_length=1, max_length=4096, exclude=True, repr=False)
 

@@ -71,3 +71,8 @@ def test_write_only_and_revoke_are_distinct():
 def test_receipt_requires_matching_evidence(response):
     with pytest.raises(ValidationError):
         im.IMReceipt.model_validate(response)
+
+def test_auth_none_does_not_require_platform_app_or_tenant_fields():
+    data = im.IMCredentials.model_validate({"policyRevision": 0, "selfId": "demo"})
+    assert not data.appId and not data.tenantId
+    assert data.model_dump(exclude_none=True) == {"policyRevision": 0, "selfId": "demo"}

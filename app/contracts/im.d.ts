@@ -66,12 +66,14 @@ export type IMCredentials =
   | {
       accountId?: string;
       policyRevision: number;
-      appId: string;
+      /** Supply only fields declared in IMProvider.fields. appSecret requires both IDs. */
+      appId?: string;
       appSecret?: string;
-      tenantId: string;
+      tenantId?: string;
       selfId?: string;
     }
   | (IMSelection & { clear: true });
+export type IMRegistration = Exclude<IMCredentials, { clear: true }>;
 /** PUT social.configure. Omitted fields stay unchanged. null removes the owner grant. */
 export interface IMConfigure extends IMSelection {
   ownerPeerId?: string | null;

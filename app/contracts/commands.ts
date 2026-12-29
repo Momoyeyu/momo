@@ -61,6 +61,7 @@ export const routes = {
   "social.retired": "GET /api/social/accounts/retired/records",
   "social.endWait": "POST /api/social/accounts/retired/end-wait",
   "social.configure": "PUT /api/social/accounts/:provider",
+  "social.credentials": "POST /api/social/accounts/:provider/credentials",
   "social.connect": "POST /api/social/accounts/:provider/connect",
   "social.disconnect": "POST /api/social/accounts/:provider/disconnect",
   "social.resume": "POST /api/social/accounts/:provider/resume",
