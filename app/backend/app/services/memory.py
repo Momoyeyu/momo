@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, Future
 
 from ..core import embed
 from ..core.text import bigrams, jaccard, normalize
-from ..core import db
+from ..core import db, memory_view
 from ..models import Memory, MemoryRef
 from ..models import memories, vectors
 
@@ -95,9 +95,12 @@ def _audience_rows(pinned=None):
     return memories.all_rows(pinned, audience=_audience.get())
 
 
+_OWNED_MEMORY = f"""SELECT 1 FROM memories m LEFT JOIN memory_audiences a ON a.memory_id=m.id
+    WHERE m.id=? AND coalesce(a.audience,'owner')=? AND {memory_view.BOUND_SQL}"""
+
+
 def _require_audience(mem_id):
-    rows = db.query("SELECT COALESCE(a.audience,'owner') AS audience FROM memories m LEFT JOIN memory_audiences a ON a.memory_id=m.id WHERE m.id=?", (mem_id,))
-    if not rows or rows[0]["audience"] != _audience.get():
+    if not db.query(_OWNED_MEMORY, (mem_id, _audience.get())):
         raise MemoryError("记忆不存在", kind="not_found")
 
 
@@ -144,6 +147,12 @@ def _check_sources(conn, ids):
             "This source was forgotten; provide a new conversation source to relearn it",
             kind="forgotten",
         )
+    for eid in ids:
+        if not conn.execute(f"""
+            SELECT 1 FROM messages e LEFT JOIN run_audiences ra ON ra.run_id=e.run_id
+            WHERE e.event_id=? AND e.session_id='live' AND {memory_view.EVENT_AUDIENCE}=?
+        """, (eid, _audience.get())).fetchone():
+            raise MemoryError("Memory source is not in this conversation", kind="invalid")
 
 
 def _ensure_run_audiences(conn):
@@ -167,11 +176,10 @@ def _suppress_memory_sources(conn, mem_id, protected=()):
     # Legacy/manual memories have no proven origin. Suppress only this
     # audience's existing transcript; another contact's data is independent.
     _ensure_run_audiences(conn)
-    query = """SELECT m.event_id FROM messages m LEFT JOIN run_audiences a ON a.run_id=m.run_id
-        WHERE m.session_id='live'
-        AND COALESCE(a.audience, CASE WHEN m.source IN ('meeting','legacy') THEN 'owner' END)=:audience"""
+    query = f"""SELECT e.event_id FROM messages e LEFT JOIN run_audiences ra ON ra.run_id=e.run_id
+        WHERE e.session_id='live' AND {memory_view.EVENT_AUDIENCE}=:audience"""
     if conn.execute("SELECT 1 FROM memory_sources WHERE memory_id=?", (mem_id,)).fetchone():
-        query += " AND m.event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=:memory)"
+        query += " AND e.event_id IN (SELECT event_id FROM memory_sources WHERE memory_id=:memory)"
     for (eid,) in conn.execute(query, {"audience": _audience.get(), "memory": mem_id}):
         if eid in protected:
             continue
@@ -249,20 +257,19 @@ def _pending_audience(conn, run_id: str) -> str | None:
                 # Preserve the recovered legacy binding for subsequent forgets.
                 conn.execute("INSERT INTO run_audiences VALUES(?,?)", (run_id, bound))
             audience = bound
-    if audience is None and run["source"] in {"meeting", "legacy"}:
-        return "owner"
+    if run["source"] in {"meeting", "legacy"}:
+        return "owner" if audience in {None, "owner"} else None
+    if audience == "owner" and run["source"] not in {"qq", "wechat", "virtual"}:
+        return None
     return audience if isinstance(audience, str) and audience.strip() else None
 
 
 def apply_pending(conn, run_id):
     """Apply confirmed mutations in the same SQLite transaction as the receipt."""
     items = conn.execute("""
-        SELECT p.*, COALESCE(a.audience,'owner') AS audience, m.id AS target,
-               s.generation AS current_generation
+        SELECT p.*, s.generation AS current_generation
         FROM pending_memory_mutations p
         JOIN sessions s ON s.id='live'
-        LEFT JOIN memories m ON m.id=p.memory_id
-        LEFT JOIN memory_audiences a ON a.memory_id=m.id
         WHERE p.run_id=? AND p.status='pending'
     """, (run_id,)).fetchall()
     if not items:
@@ -273,10 +280,10 @@ def apply_pending(conn, run_id):
         mem_id, operation = item["memory_id"], item["operation"]
         status = "cancelled"
         if (
-            item["target"] is not None
+            audience is not None
             and item["generation"] == item["current_generation"]
-            and audience == item["audience"]
             and operation in {"update", "delete", "pin"}
+            and conn.execute(_OWNED_MEMORY, (mem_id, audience)).fetchone()
         ):
             with audience_scope(audience):
                 if operation in {"update", "delete"}:
@@ -468,8 +475,10 @@ def reject_duplicate(content: str, exclude_id: str | None = None) -> None:
     known = {m["id"] for m in candidates}
     for eid in _sources.get():
         for r in db.query(
-            "SELECT m.* FROM memories m JOIN memory_sources ms ON ms.memory_id=m.id WHERE ms.event_id=?",
-            (eid,),
+            f"""SELECT m.* FROM memories m JOIN memory_sources ms ON ms.memory_id=m.id
+               LEFT JOIN memory_audiences a ON a.memory_id=m.id
+               WHERE ms.event_id=? AND coalesce(a.audience,'owner')=? AND {memory_view.BOUND_SQL}""",
+            (eid, _audience.get()),
         ):
             if r["id"] not in known:
                 candidates.append(
