@@ -32,7 +32,10 @@ export function useHelpDisclosure() {
       const content = document.getElementById(id);
       if (!content || content.closest('[hidden],[inert],[aria-hidden="true"]')) return;
       // A modal opened from the guide has first refusal on Escape.
-      const modal = document.querySelector('[aria-modal="true"]:not([inert])');
+      // Nested overlays mark the *backdrop* inert. Ignore descendants of an
+      // inert backdrop too, or Escape skips the guide and closes its dialog.
+      const modal = Array.from(document.querySelectorAll('[aria-modal="true"]'))
+        .find(element => !element.closest('[inert],[aria-hidden="true"],[hidden]'));
       if (modal && !modal.contains(content)) return;
       event.preventDefault();
       if (content.contains(document.activeElement)) {
