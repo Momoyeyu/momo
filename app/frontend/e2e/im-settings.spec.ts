@@ -34,6 +34,10 @@ for (const lang of ['zh','en','ja'] as const) {
     await page.screenshot({path:info.outputPath('setup-'+lang+'.png')});
     await button(sheet,im.guide).click();
     await expect(sheet.getByText('im.message.receive_v1',{exact:true})).toBeVisible();
+    const guide = sheet.locator('.im-guide');
+    await expect(guide.locator('li')).toHaveText([
+      im.prepare, im.scopes, im.local, im.events+' im.message.receive_v1', im.publish,
+    ]);
     await page.keyboard.press('Escape');
     await expect(sheet.getByText('im.message.receive_v1',{exact:true})).toHaveCount(0);
     const key = randomUUID();
@@ -48,6 +52,7 @@ for (const lang of ['zh','en','ja'] as const) {
     await sheet.locator('input[type=password]').fill(key);
     await button(sheet,common.save).click();
     await expect(tab(sheet,social.tabs.permissions)).toHaveAttribute('aria-selected','true');
+    await expect(input(sheet,im.ownerPeerId)).toBeFocused();
     expect(accounts.length).toBe(1);
     expect(accounts[0].enabled).toBe(false);
     expect(calls.some(c => c.action === 'connect')).toBe(false);
@@ -58,6 +63,7 @@ for (const lang of ['zh','en','ja'] as const) {
     await input(sheet,im.ownerPeerId).fill('u1');
     await button(sheet,im.link).click();
     await expect(sheet.locator('.im-bound')).toHaveText('••••');
+    await expect(button(sheet,common.edit)).toBeFocused();
     const toggle = sheet.getByRole('switch',{name:im.directOnly});
     await expect(toggle).toHaveAttribute('aria-checked','false');
     await expect(toggle).toBeDisabled();
@@ -75,6 +81,7 @@ for (const lang of ['zh','en','ja'] as const) {
     await tab(sheet,social.tabs.account).click();
     await button(sheet,im.connect).click();
     await expect(sheet.locator('.im-connection')).toHaveText(social.status.connected);
+    await expect(button(sheet,im.disconnect)).toBeFocused();
     await page.screenshot({path:info.outputPath('connected-'+lang+'.png')});
     await button(sheet,im.disconnect).click();
     await expect(sheet.locator('.im-connection')).toHaveText(social.status.disconnected);
@@ -138,6 +145,11 @@ for (const lang of ['zh','en','ja'] as const) {
     await expect(sheet.locator('.im-connection')).toHaveText(social.status.connected);
     expect(accounts[0].hasCredential).toBe(false);
     expect(accounts[0].provider).toBe('text');
+    await expect(button(sheet,im.replace)).toHaveCount(0);
+    await expect(button(sheet,im.clear)).toHaveCount(0);
+    await button(sheet,im.removeAccount).click();
+    await button(page.locator('.confirm-box'),im.removeAccount).click();
+    await expect(input(sheet,im.selfId)).toHaveValue('');
   });
 }
 

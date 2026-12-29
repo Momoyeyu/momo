@@ -18,9 +18,10 @@ function SetupGuide() {
     <HelpButton {...trigger} aria-label={t('im.guide')}/>
     {open && <ol id={id} className="im-guide">
       <li>{t('im.prepare')}</li>
-      <li>{t('im.events')} <code>im.message.receive_v1</code></li>
       <li>{t('im.scopes')}</li>
       <li>{t('im.local')}</li>
+      <li>{t('im.events')} <code>im.message.receive_v1</code></li>
+      <li>{t('im.publish')}</li>
     </ol>}
   </>;
 }
@@ -60,7 +61,7 @@ function Credentials({provider, replacing, busy, apply, cancel}: {
     {replacing && <p className="im-warning">{t('im.replaceInfo')}</p>}
     {fields.map(field => {
       const optional = field === 'selfId' && secret;
-      const help = optional ? t('im.selfHint') : field === 'tenantId' ? t('im.tenantHint') : undefined;
+      const help = optional ? t('im.selfHint') : field === 'tenantId' && provider.id === 'feishu' ? t('im.tenantHint') : undefined;
       return <FieldRow key={field} label={t('im.'+field)} htmlFor={id+field} hint={help}>
         <input id={id+field} data-field={field} type="text" spellCheck={false} autoComplete="off"
           autoCapitalize="off" required={!optional} maxLength={200} disabled={busy}
@@ -88,34 +89,39 @@ export default function BotAccount({provider, account, apply, busy, cancel, perm
     replacing={!!account?.configured} apply={apply} cancel={editing ? () => setEditing(false) : cancel}/>;
   const ready = !!account.ownerPeerIdHint || (account.permissions.groups && account.groupAllowlist.length > 0);
   const canStop = account.enabled || account.status === 'connecting' || account.status === 'connected';
-  const missing = provider.auth === 'appSecret' && !account.hasCredential;
+  const secret = provider.auth === 'appSecret';
+  const missing = secret && !account.hasCredential;
+  const clearLabel = t(secret ? 'im.clear' : 'im.removeAccount');
+  const paused = account.status === 'paused' && account.enabled;
   return <>
     <div className="im-status">
       <div className="im-section-heading">
         <h3>{t('im.identity')}</h3>
         <Hint label={t('im.identity')} text={t('im.inactive')}/>
         <span role="status" className="im-connection" data-status={account.status}>
-          {t(connectionKey(account.status))}
+          {t(paused ? 'im.paused' : connectionKey(account.status))}
         </span>
       </div>
       {canStop ? <Button variant="ghost" size="sm" disabled={busy}
           onClick={() => void apply({action:'disconnect'})}>{t('im.disconnect')}</Button>
-        : !ready ? <Button size="sm" disabled={busy} onClick={permissions}>{t('im.link')}</Button>
+        : !ready ? <Button size="sm" disabled={busy} onClick={permissions}>
+            {t(provider.fields.includes('ownerPeerId') ? 'im.link' : 'im.groupsSetup')}
+          </Button>
         : <Button size="sm" disabled={busy || missing}
             onClick={() => void apply({action:'connect'})}>{t('im.connect')}</Button>}
     </div>
     {(account.code || missing) && <p className="social-error" role="alert">{t(imErrorKey(account.code ?? 'AUTH_FAILED'))}</p>}
     <dl className="im-hints">
       {identities.filter(key => provider.fields.includes(key)).map(key =>
-        <div key={key}><dt>{t('im.' + key)}</dt><dd dir="ltr">{account[key+'Hint' as 'selfIdHint' | 'appIdHint' | 'tenantIdHint'] || '–'}</dd></div>)}
+        <div key={key}><dt>{t('im.' + key)}</dt><dd dir="ltr">{account[`${key}Hint` as const] || '–'}</dd></div>)}
       {provider.auth === 'appSecret' && <div><dt>{t('im.appSecret')}</dt><dd>{t(missing ? 'im.unconfigured' : 'im.configured')}</dd></div>}
     </dl>
     <div className="im-actions">
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(true)}>{t('im.replace')}</Button>
-      <IconButton icon="trash" danger disabled={busy} label={t('im.clear')} tip={t('im.clear')} onClick={() => setClear(true)}/>
+      {secret && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(true)}>{t('im.replace')}</Button>}
+      <IconButton icon="trash" danger disabled={busy} label={clearLabel} tip={clearLabel} onClick={() => setClear(true)}/>
     </div>
-    {clear && <Confirm title={t('im.clear')} message={t('im.clearConfirm')} danger busy={busy}
-      confirmLabel={t('im.clear')} onCancel={() => setClear(false)}
+    {clear && <Confirm title={clearLabel} message={t(secret ? 'im.clearConfirm' : 'im.removeAccountInfo')} danger busy={busy}
+      confirmLabel={clearLabel} onCancel={() => setClear(false)}
       onConfirm={() => void apply({action:'clear'}).then(() => setClear(false))}/>}
   </>;
 }

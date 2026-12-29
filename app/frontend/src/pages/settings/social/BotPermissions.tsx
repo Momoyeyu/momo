@@ -50,12 +50,14 @@ function Owner({provider, account, apply, busy}: Props) {
   </section>;
 }
 
-function GroupEditor({groups, original, busy, onClose, save}: {
+function GroupEditor({groups, original, busy, onClose, save, provider}: {
+  provider: IMProvider;
   groups:IMGroup[]; original?:IMGroup; busy:boolean; onClose:()=>void; save:(next:IMGroup[])=>Promise<boolean>;
 }) {
   const id = useId();
   const t = useT();
   const [error,setError] = useState('');
+  const feishu = provider.id === 'feishu';
   const title = t(original ? 'im.editGroup' : 'im.addGroup');
   const submit = (event:FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -79,14 +81,14 @@ function GroupEditor({groups, original, busy, onClose, save}: {
   return <Modal onClose={() => { if (!busy) onClose(); }} label={title} className="im-editor">
     <form onSubmit={submit} autoComplete="off" onChange={() => setError('')}>
       <h3>{title}</h3>
-      <FieldRow label={t('im.groupId')} htmlFor={id+'group'}>
+      <FieldRow label={t('im.groupId')} htmlFor={id+'group'} hint={feishu ? t('im.groupHint') : undefined}>
         <input id={id+'group'} name="peerId" data-dialog-focus="" required defaultValue={original?.peerId}
           maxLength={200} spellCheck={false} disabled={busy} autoCapitalize="off"/>
       </FieldRow>
       <FieldRow label={t('im.groupLabel')} htmlFor={id+'label'}>
         <input id={id+'label'} name="label" defaultValue={original?.label} maxLength={80} disabled={busy}/>
       </FieldRow>
-      <FieldRow label={t('im.members')} htmlFor={id+'members'} hint={t('im.membersHint')} top>
+      <FieldRow label={t('im.members')} htmlFor={id+'members'} hint={t(feishu ? 'im.openIds' : 'im.membersHint')} top>
         <textarea id={id+'members'} name="members" required defaultValue={original?.memberIds.join('\n')}
           rows={4} spellCheck={false} autoCapitalize="off" disabled={busy}/>
       </FieldRow>
@@ -100,7 +102,7 @@ function GroupEditor({groups, original, busy, onClose, save}: {
 }
 
 const pageSize = 5;
-function Groups({account, apply, busy}:Props) {
+function Groups({provider, account, apply, busy}:Props) {
   const t = useT();
   const groups = account.groupAllowlist;
   const [dialog,setDialog] = useState<{revision:number; action:'edit'|'remove'; peer?:string}>();
@@ -158,7 +160,7 @@ function Groups({account, apply, busy}:Props) {
       )}
     </ul>
     <ScopePager label={t('im.groupTitle')} page={page} pages={pages} onChange={setIndex}/>
-    {current?.action === 'edit' && <GroupEditor groups={groups} busy={busy} original={selected}
+    {current?.action === 'edit' && <GroupEditor provider={provider} groups={groups} busy={busy} original={selected}
       onClose={close} save={save}/>}
     {current?.action === 'remove' && selected && <Confirm title={t('im.removeGroup')}
       subject={selected.label || selected.peerId} danger message={t('im.removeConfirm')} busy={busy}

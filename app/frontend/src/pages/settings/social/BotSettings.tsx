@@ -79,7 +79,7 @@ export default function BotSettings({provider, accounts, update, refresh, busy}:
   const permissions = supportsGroups(provider) || provider.fields.includes('ownerPeerId');
   const slot = (value:string) => {
     if (lock.current) return;
-    focusNext.current = !value ? '.im-credentials input' : '.im-status button:enabled, .im-credentials input';
+    focusNext.current = !value ? '.im-credentials input' : '.im-status button:not(.hint):enabled, .im-credentials input';
     setSelection(value);
     setError('');
     setTab('account');
