@@ -262,42 +262,53 @@ def test_failed_upgrade_restores_previous_binding(integration, monkeypatch):
     assert host.calls[-1]["binding"]["modRoot"] == str(old)
 
 
-def test_fixed_official_catalog_checks_download_identity(integration, monkeypatch):
+@pytest.mark.parametrize("ident, other", [("momo.minecraft", "momo.qq"), ("momo.qq", "momo.minecraft")])
+def test_fixed_official_catalog_checks_download_identity(integration, monkeypatch, ident, other):
     host, build = integration
+    endpoint = f"/api/mods/official/{ident}"
+    monkeypatch.setattr(mods.httpx, "stream", lambda *a, **kw: pytest.fail("Unexpected download"))
     monkeypatch.setattr(mod_bundle, "current_platform", lambda: "linux-x64")
     catalog = client.get("/api/mods/official").json()["mods"]
-    assert {row["id"] for row in catalog} == {"momo.qq", "momo.minecraft"}
+    assert sorted(row["id"] for row in catalog) == ["momo.minecraft", "momo.qq"]
     assert all(not row["compatible"] for row in catalog)
-    assert client.post("/api/mods/official/momo.minecraft").status_code == 400
+    assert client.post(endpoint).status_code == 400
+    assert client.post("/api/mods/official/arbitrary").status_code == 404
     assert client.get("/api/mods").json() == {"mods": []}
+
     monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
-    assert all(row["compatible"] for row in client.get("/api/mods/official").json()["mods"])
-    payload = build("momo.qq").getvalue()
+    supported = client.get("/api/mods/official").json()["mods"]
+    assert all(row["compatible"] for row in supported)
+    version = next(row["version"] for row in supported if row["id"] == ident)
+    expected_url = f"https://github.com/Momoyeyu/momo-plugin/releases/download/v{version}/{ident}-{version}.momomod"
+
     @contextmanager
     def stream(method, url, **kwargs):
-        assert method == "GET" and url.endswith("/momo.minecraft-1.0.0.momomod")
-        class Response:
-            def raise_for_status(self): pass
-            def iter_bytes(self, size): yield payload
-        yield Response()
-    monkeypatch.setattr(mods.httpx, "stream", stream)
-    assert client.post("/api/mods/official/momo.minecraft").status_code == 400
-    assert client.post("/api/mods/official/arbitrary").status_code == 404
-    payload = build().getvalue()
-    assert client.post("/api/mods/official/momo.minecraft").json()["enabled"] is False
-    assert host.calls == []
-    assert client.patch("/api/mods/momo.minecraft", json={"enabled": True}).json()["enabled"]
-    assert host.calls[-1]["id"] == "momo.minecraft" and host.calls[-1]["binding"]
+        assert method == "GET" and url == expected_url
+        yield mods.httpx.Response(200, content=payload, request=mods.httpx.Request(method, url))
 
+    monkeypatch.setattr(mods.httpx, "stream", stream)
+    # A valid signature alone must not let a different package or version through.
+    for wrong_id, wrong_version in [(other, version), (ident, "0.0.0")]:
+        payload = build(wrong_id, version=wrong_version).getvalue()
+        assert client.post(endpoint).status_code == 400
+        assert client.get("/api/mods").json() == {"mods": []}
+
+    payload = build(ident, version=version).getvalue()
+    installed = client.post(endpoint).json()
+    assert (installed["id"], installed["version"], installed["enabled"]) == (ident, version, False)
+    assert host.calls == []
+    assert client.patch(f"/api/mods/{ident}", json={"enabled": True}).json()["enabled"]
+    assert host.calls[-1]["id"] == ident and host.calls[-1]["binding"]
 
 
 def test_official_refresh_upgrades_only_its_pinned_mod_and_preserves_newer_local_version(integration, monkeypatch):
-    host, build = integration
+    _, build = integration
     monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    original_versions = {row["id"]: row["version"] for row in mods.official_catalog()}
     monkeypatch.setattr(mods, "_OFFICIAL_CATALOG", tuple(
         {**row, "version": "1.10.0"} if row["id"] == "momo.qq" else row for row in mods._OFFICIAL_CATALOG))
     catalog = {row["id"]:row["version"] for row in mods.official_catalog()}
-    assert catalog == {"momo.qq":"1.10.0", "momo.minecraft":"1.0.0"}
+    assert catalog == {**original_versions, "momo.qq": "1.10.0"}
     offered = build("momo.qq", version="1.10.0").getvalue()
 
     @contextmanager
@@ -504,6 +515,7 @@ def test_changed_content_resource_is_not_served_after_install(kind,tmp_path):
 @pytest.mark.parametrize("failure", ["truncated", "gateway", "connect"])
 def test_official_download_restarts_from_zero_and_installs_once(monkeypatch, failure):
     monkeypatch.setattr(mod_bundle, "current_platform", lambda: "darwin-arm64")
+    version = next(row["version"] for row in mods.official_catalog() if row["id"] == "momo.minecraft")
     reads, installs = [], []
 
     @contextmanager
@@ -537,7 +549,7 @@ def test_official_download_restarts_from_zero_and_installs_once(monkeypatch, fai
     monkeypatch.setattr(mods, "install", install)
     assert mods.install_official("momo.minecraft") == "done"
     assert len(reads) == 2 and reads[0] == reads[1]
-    assert installs == [(b"complete", ("momo.minecraft", "1.0.0"))]
+    assert installs == [(b"complete", ("momo.minecraft", version))]
 
 
 @pytest.mark.parametrize("status,headers,attempts", [
