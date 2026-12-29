@@ -216,7 +216,7 @@ export default function ModsPanel(){
       {!selection&&error&&<p role="alert">{code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}</p>}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}
-    {replacement && <Confirm key={replacement.revision} title={t('im.replaceMod')} danger busy={busy}
+    {replacement && <Confirm key={replacement.revision} title={t('im.replaceMod')} danger freshDecision busy={busy}
       subject={displayName(replacement)+' · '+replacement.version}
       message={t(replacement.change.replaceRevision ? 'im.replaceChanged' : 'im.replaceWarning')}
       confirmLabel={t('im.replaceMod')}

@@ -16,6 +16,7 @@ export default function Confirm({
   error,
   confirmLabel,
   danger = false,
+  freshDecision = false,
   busy = false,
   onConfirm,
   onCancel,
@@ -27,6 +28,8 @@ export default function Confirm({
   /** 确认键文案：写清楚会发生什么（「覆盖」「读取」「删除」），不用「确定」。 */
   confirmLabel: string;
   danger?: boolean;
+  /** A new decision can replace the previous one during a double click or key repeat. */
+  freshDecision?: boolean;
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -39,7 +42,19 @@ export default function Confirm({
       {subject && <p id={descriptionId + "-subject"} className="confirm-subject">{subject}</p>}
       <p id={descriptionId} className="confirm-text">{message}</p>
       {error && <p className="probe-err" role="alert">{error}</p>}
-      <div className="modal-foot">
+      <div className="modal-foot"
+        onKeyDownCapture={event => {
+          if (freshDecision && event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+        }}
+        onMouseDownCapture={event => {
+          if (freshDecision && event.detail > 1) event.preventDefault();
+        }}
+        onClickCapture={event => {
+          if (!freshDecision || event.detail < 2) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.querySelector<HTMLButtonElement>("[data-dialog-focus]")?.focus({preventScroll:true});
+        }}>
         <Button variant="ghost" data-dialog-focus="" disabled={busy} onClick={close}>
           {t("common.cancel")}
         </Button>

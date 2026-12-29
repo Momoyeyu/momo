@@ -258,7 +258,9 @@ for (const lang of ['zh','en','ja'] as const) {
       const original = revision;
       revision = path===local ? 'b'.repeat(64) : 'c'.repeat(64);
       if (path===official) version = '1.2.0';
-      await confirm.press('Enter');
+      // The first click approves only the original revision. Even if the
+      // response is fast, its second click must not consent to the next one.
+      await confirm.dblclick({delay:55});
       await expect(dialog).toContainText(im.replaceChanged);
       await expect(button(dialog,common.cancel)).toBeFocused();
       await expect(dialog).toContainText(social.providers.feishu+' · '+version);
@@ -273,18 +275,28 @@ for (const lang of ['zh','en','ja'] as const) {
       ]);
     }
     // A failed, confirmed update must not authorize the next attempt.
-    failDownload = true;
     await button(library,manager.catalog).click();
     await button(library,manager.update).press('Enter');
     await expect(dialog).toContainText(im.replaceWarning);
+    const earlier = revision;
+    revision = 'd'.repeat(64);
+    await confirm.focus();
+    await page.keyboard.down('Enter');
+    await expect(dialog).toContainText(im.replaceChanged);
+    await expect(button(dialog,common.cancel)).toBeFocused();
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(button(dialog,common.cancel)).toBeFocused();
+    failDownload = true;
     await confirm.press('Enter');
     const retry = button(library,manager.downloadAgain);
     await expect(retry).toBeFocused();
     await retry.press('Enter');
     await expect(dialog).toContainText(im.replaceWarning);
     await page.keyboard.press('Escape');
-    expect(requests.slice(-3)).toEqual([
-      {path:official,query:''},{path:official,query:'?replaceRevision='+revision},{path:official,query:''},
+    expect(requests.slice(-4)).toEqual([
+      {path:official,query:''},{path:official,query:'?replaceRevision='+earlier},
+      {path:official,query:'?replaceRevision='+revision},{path:official,query:''},
     ]);
     unchanged = true;
     await choose.setInputFiles(file);
