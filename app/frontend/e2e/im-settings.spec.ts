@@ -172,3 +172,74 @@ for (const lang of ['zh','en','ja'] as const) {
     await expect(sheet.getByText(account.error)).toHaveCount(0);
   });
 }
+
+test('editing the last group, adding and removing keeps pagination in the selected account', async ({page}, info) => {
+  await installImOffline(page,'en');
+  const {accounts} = await installImAccounts(page,{multiple:true});
+  accounts[0].groupAllowlist = Array.from({length:6},(_,i) => ({
+    peerId:'group'+i, label:'Group '+i, memberIds:['user'+i],
+  }));
+  const sheet = await open(page,en);
+  await page.setViewportSize({width:640,height:360});
+  await tab(sheet,en.social.tabs.permissions).click();
+  await button(sheet,en.common.nextPage).click();
+  await button(sheet,en.im.editGroup+' · Group 5').press('Enter');
+  const editor = page.locator('.im-editor');
+  await input(editor,en.im.groupLabel).fill('Revised');
+  await button(editor,en.common.save).press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect(sheet.getByText('Revised',{exact:true})).toBeVisible();
+  await expect(button(sheet,en.im.editGroup+' · Revised')).toBeFocused();
+  await button(sheet,en.im.addGroup).press('Enter');
+  await input(editor,en.im.groupId).fill('later');
+  await input(editor,en.im.groupLabel).fill('Friday');
+  await input(editor,en.im.members).fill('Rin');
+  await button(editor,en.common.save).press('Enter');
+  const saved = button(sheet,en.im.editGroup+' · Friday');
+  await expect(saved).toBeFocused();
+  await expect(saved).toBeInViewport();
+  await page.screenshot({path:info.outputPath('group-return.png')});
+  await button(sheet,en.im.removeGroup+' · Friday').press('Enter');
+  await button(page.locator('.confirm-box'),en.im.removeGroup).press('Enter');
+  await expect(sheet.getByText('Revised',{exact:true})).toBeVisible();
+  await expect(sheet.getByText('Friday',{exact:true})).toHaveCount(0);
+  await tab(sheet,en.social.tabs.account).click();
+  await sheet.locator('.sel-face').click();
+  await sheet.getByRole('option').last().click();
+  await tab(sheet,en.social.tabs.permissions).click();
+  await expect(sheet.getByText(en.im.emptyGroups)).toBeVisible();
+  await expect(sheet.locator('.im-groups li')).toHaveCount(0);
+});
+
+test('after a credential failure the retry field is reachable, scoped and empty', async ({page},info) => {
+  await installImOffline(page,'en');
+  const {accounts} = await installImAccounts(page,{configured:false});
+  const sheet = await open(page,en);
+  await page.setViewportSize({width:640,height:360});
+  await page.route('**/api/social/accounts/feishu/credentials',r => r.fulfill({
+    status:409,json:{detail:{code:'AUTH_FAILED',message:'synthetic unexpected private error'}},
+  }),{times:1});
+  await input(sheet,en.im.appId).fill('test-app');
+  await input(sheet,en.im.tenantId).fill('tenant');
+  const field = sheet.locator('input[type=password]');
+  await field.fill(randomUUID());
+  await button(sheet,en.common.save).press('Enter');
+  await expect(sheet.getByRole('alert')).toHaveText(en.im.errors.AUTH_FAILED);
+  await expect(field).toHaveValue('');
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ratio:0.95});
+  await expect(button(sheet,en.common.save)).toBeInViewport({ratio:0.95});
+  await expect(sheet).not.toContainText('synthetic unexpected private error');
+  await page.screenshot({path:info.outputPath('error-empty.png')});
+  await field.fill(randomUUID());
+  await button(sheet,en.common.save).press('Enter');
+  const owner = input(sheet,en.im.ownerPeerId);
+  await expect(owner).toBeFocused();
+  await owner.fill('user1');
+  await owner.press('Enter');
+  await expect(button(sheet,en.common.edit)).toBeFocused();
+  await tab(sheet,en.social.tabs.account).press('Enter');
+  await button(sheet,en.im.connect).press('Enter');
+  await expect(button(sheet,en.im.disconnect)).toBeFocused();
+  expect(accounts[0].enabled).toBe(true);
+});

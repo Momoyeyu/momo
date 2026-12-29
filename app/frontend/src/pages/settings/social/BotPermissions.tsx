@@ -1,4 +1,4 @@
-import {useId, useState, type FormEvent} from 'react';
+import {useId, useLayoutEffect, useRef, useState, type FormEvent} from 'react';
 import type {IMAccount, IMGroup, IMProvider} from '../../../../../contracts/im';
 import {useT} from '../../../i18n';
 import {clampPage} from '../../../lib/paging';
@@ -30,7 +30,7 @@ function Owner({provider, account, apply, busy}: Props) {
     target.value = '';
     void apply({action:'configure',patch:{ownerPeerId}});
   };
-  return <section>
+  return <section className="im-owner">
     <h3>{t('im.private')}</h3>
     {configured && !editing ? <FieldRow label={label} hint={hint}>
       <span className="im-bound">{account.ownerPeerIdHint}</span>
@@ -103,13 +103,37 @@ const pageSize = 5;
 function Groups({account, apply, busy}:Props) {
   const t = useT();
   const groups = account.groupAllowlist;
-  const [edit,setEdit] = useState<string|null>(null);
-  const [remove,setRemove] = useState<IMGroup>();
+  const [dialog,setDialog] = useState<{revision:number; action:'edit'|'remove'; peer?:string}>();
+  const current = dialog?.revision === account.policyRevision ? dialog : undefined;
+  const selected = groups.find(group => group.peerId === current?.peer);
+  const open = (action:'edit'|'remove', peer?:string) =>
+    setDialog({action,peer,revision:account.policyRevision});
+  const close = () => setDialog(undefined);
+  const list = useRef<HTMLUListElement>(null);
+  const focus = useRef<number | null>(null);
   const [index,setIndex] = useState(0);
   const {page,pages} = clampPage(index,groups.length,pageSize);
-  const save = (groupAllowlist:IMGroup[]) => apply({action:'configure',patch:{
-    groupAllowlist,...(!groupAllowlist.length && {permissions:{groups:false}}),
-  }});
+  useLayoutEffect(() => {
+    if (dialog && !current) close();
+    if (focus.current === null || current || busy) return;
+    const target = list.current?.children[focus.current % pageSize]?.querySelector('button')
+      ?? list.current?.parentElement?.querySelector<HTMLButtonElement>('.im-section-heading button');
+    focus.current = null;
+    target?.focus();
+  },[current,dialog,busy,page,groups]);
+  const save = async (groupAllowlist:IMGroup[]) => {
+    const position = selected ? groups.indexOf(selected) : groupAllowlist.length - 1;
+    const done = await apply({action:'configure',patch:{
+      groupAllowlist,...(!groupAllowlist.length && {permissions:{groups:false}}),
+    }});
+    if (done) {
+      const index = Math.max(0, Math.min(position, groupAllowlist.length - 1));
+      focus.current = index;
+      setIndex(Math.floor(index / pageSize));
+      close();
+    }
+    return done;
+  };
   return <section>
     <FieldRow label={t('im.directOnly')} hint={t('im.directHint')}>
       <Switch title={t('im.directOnly')} on={account.permissions.groups}
@@ -118,40 +142,34 @@ function Groups({account, apply, busy}:Props) {
     </FieldRow>
     <div className="im-section-heading">
       <h3>{t('im.groupTitle')}</h3>
-      <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEdit('')}>{t('im.addGroup')}</Button>
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => open('edit')}>{t('im.addGroup')}</Button>
     </div>
     {!groups.length && <p className="im-empty">{t('im.emptyGroups')}</p>}
-    <ul className="im-groups">
+    <ul ref={list} className="im-groups">
       {groups.slice(page*pageSize,(page+1)*pageSize).map(group =>
         <li key={group.peerId}>
           <bdi>{group.label || group.peerId}</bdi>
           <span>{t('im.membersCount',{n:String(group.memberIds.length)})}</span>
           <IconButton icon="edit" disabled={busy} label={t('im.editGroup')+' · '+(group.label || group.peerId)}
-            tip={t('im.editGroup')} onClick={() => setEdit(group.peerId)}/>
+            tip={t('im.editGroup')} onClick={() => open('edit',group.peerId)}/>
           <IconButton icon="trash" disabled={busy} danger label={t('im.removeGroup')+' · '+(group.label || group.peerId)}
-            tip={t('im.removeGroup')} onClick={() => setRemove(group)}/>
+            tip={t('im.removeGroup')} onClick={() => open('remove',group.peerId)}/>
         </li>
       )}
     </ul>
     <ScopePager label={t('im.groupTitle')} page={page} pages={pages} onChange={setIndex}/>
-    {edit !== null && <GroupEditor groups={groups} busy={busy} original={groups.find(item => item.peerId === edit)}
-      onClose={() => setEdit(null)} save={async next => {
-        const done = await save(next);
-        if (done) {
-          setEdit(null);
-          if (!edit) setIndex(Math.floor((next.length - 1)/pageSize));
-        }
-        return done;
-      }}/>}
-    {remove && <Confirm title={t('im.removeGroup')} subject={remove.label || remove.peerId} danger
-      message={t('im.removeConfirm')} busy={busy} confirmLabel={t('im.removeGroup')} onCancel={() => setRemove(undefined)}
-      onConfirm={() => void save(groups.filter(group => group.peerId !== remove.peerId)).then(() => setRemove(undefined))}/>}
+    {current?.action === 'edit' && <GroupEditor groups={groups} busy={busy} original={selected}
+      onClose={close} save={save}/>}
+    {current?.action === 'remove' && selected && <Confirm title={t('im.removeGroup')}
+      subject={selected.label || selected.peerId} danger message={t('im.removeConfirm')} busy={busy}
+      confirmLabel={t('im.removeGroup')} onCancel={close}
+      onConfirm={() => void save(groups.filter(group => group.peerId !== selected.peerId)).then(close)}/>}
   </section>;
 }
 
 export default function BotPermissions(props:Props) {
   return <div className="im-permissions">
-    {props.provider.fields.includes('ownerPeerId') && <Owner {...props}/>}
+    {props.provider.fields.includes('ownerPeerId') && <Owner key={props.account.policyRevision} {...props}/>}
     {supportsGroups(props.provider) && <Groups {...props}/>}
   </div>;
 }
