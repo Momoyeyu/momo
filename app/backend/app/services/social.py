@@ -6,7 +6,7 @@ permissions and their revision are still checked here before inference or send.
 """
 from __future__ import annotations
 
-from . import mods, qq_context, qq_names, social_actions
+from . import mods, qq_context, qq_names, social_actions, qq_history_index
 from .plugin_session import runtime
 from .social_accounts import (
     BASE_CAPABILITIES, CAPABILITIES, PERMISSIONS, PROVIDERS,
@@ -644,7 +644,15 @@ class SocialAccounts(AccountStore):
             return {"records": []}
         records = []
         bound_records = []
-        for row in db.query("SELECT * FROM outbox ORDER BY at DESC LIMIT 500"):
+        rows = db.query(f"""
+            SELECT * FROM outbox WHERE {qq_history_index.QQ_OUTBOX}
+              AND coalesce(json_extract(payload,'$.params.accountId'),json_extract(payload,'$.accountId'))=?
+              AND coalesce(json_extract(payload,'$.params.pluginId'),json_extract(payload,'$.pluginId'))=?
+              AND coalesce(nullif(coalesce(json_extract(payload,'$.params.selfId'),
+                    json_extract(payload,'$.selfId')),''),?)=?
+            ORDER BY at DESC LIMIT 100""", (
+                account["accountId"], account["id"], account.get("expectedSelfId") or "", account.get("expectedSelfId") or ""))
+        for row in rows:
             try:
                 payload = json.loads(row["payload"])
                 params = payload.get("params", payload)

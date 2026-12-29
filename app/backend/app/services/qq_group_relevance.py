@@ -7,6 +7,7 @@ import unicodedata
 from ..core import db, state
 from . import checkpoint, llm, qq_names
 from .qq_context import candidate
+from .qq_history_index import QQ_COMMAND
 from .social_accounts import accounts
 
 
@@ -35,9 +36,9 @@ def _uses_name(text, name):
 
 # One predicate for the cheap activity check and the full, authorized read.
 # The existing qq_group_sent_scope index covers account, self, peer and time.
-_SENT_SCOPE = """
+_SENT_SCOPE = f"""
     o.status IN ('completed','delivered') AND json_extract(o.receipt,'$.deliveryStatus')='provider_accepted'
-    AND json_extract(o.payload,'$.pluginId')='momo-qq' AND json_extract(o.payload,'$.accountId')=:account
+    AND {QQ_COMMAND} AND json_extract(o.payload,'$.accountId')=:account
     AND json_extract(o.payload,'$.selfId')=:self AND json_extract(o.payload,'$.peerId')=:peer
     AND json_extract(o.payload,'$.policyRevision')=:revision AND o.at<=:now
     AND o.at>=strftime('%Y-%m-%dT%H:%M:%S',:now,'-10 minutes')

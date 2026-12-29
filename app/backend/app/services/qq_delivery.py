@@ -2,12 +2,13 @@
 import json
 
 from ..core import db
+from .qq_history_index import QQ_COMMAND
 
 # Display and delivery reconciliation share the same account and peer boundary.
-_SAME_CHAT_SEND = """
+_SAME_CHAT_SEND = f"""
     json_extract(o.payload,'$.method')='channels.action'
     AND json_extract(o.payload,'$.action') IN ('message.send','media.send','group.send','private.send')
-    AND json_extract(o.payload,'$.pluginId')='momo-qq'
+    AND {QQ_COMMAND}
     AND json_extract(o.payload,'$.selfId')=i.self_id
     AND json_extract(o.payload,'$.accountId')=i.account_id
     AND json_extract(o.payload,'$.peerId')=i.peer_id
@@ -112,21 +113,29 @@ def finish_without_text(inbox_id, run_id, has_text, error):
             code = failure_code(error) if error else None
         else:
             return False
-        conn.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=? AND run_id=?",
-                     (status, code, inbox_id, run_id))
+        changed = conn.execute("UPDATE inbox SET status=?,failure_code=? WHERE source='qq' AND id=? AND run_id=?",
+                               (status, code, inbox_id, run_id))
+        if not changed.rowcount:
+            return False
         if delivered == 'confirmed':
-            conn.execute("UPDATE runs SET status='shown',updated_at=? WHERE id=? AND status='unknown'",
+            conn.execute("UPDATE runs SET status='shown',updated_at=? WHERE source='qq' AND id=? AND status='unknown'",
                          (db.now_iso(), run_id))
         return True
 
 
 def reconcile_late(conn, run_id):
-    row = conn.execute("SELECT id FROM inbox WHERE source='qq' AND run_id=? AND status='unknown' AND failure_code='send_unconfirmed'", (run_id,)).fetchone()
+    # No matching command is not evidence of rejection. A different adapter
+    # can also report a late result while the QQ turn remains unresolved.
+    row = conn.execute(f"""
+        SELECT i.id FROM inbox i JOIN outbox o ON o.run_id=i.run_id
+        WHERE i.source='qq' AND i.run_id=? AND i.status='unknown' AND i.failure_code='send_unconfirmed'
+          AND {_SAME_CHAT_SEND} LIMIT 1
+    """, (run_id,)).fetchone()
     if not row:
         return
     outcome = delivery_outcome(run_id, conn)
     if outcome != 'unknown':
         conn.execute("UPDATE inbox SET status=?,failure_code=? WHERE id=? AND run_id=?",
                      ('completed' if outcome else 'failed', None if outcome else 'send_rejected', row['id'], run_id))
-        conn.execute("UPDATE runs SET status=?,updated_at=? WHERE id=? AND status='unknown'",
+        conn.execute("UPDATE runs SET status=?,updated_at=? WHERE source='qq' AND id=? AND status='unknown'",
                      ('shown' if outcome else 'failed', db.now_iso(), run_id))

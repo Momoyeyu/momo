@@ -6,6 +6,7 @@ import json
 from ..core import db
 from . import message_display, qq_names
 from .delivery_ledger import PENDING_SQL
+from .qq_history_index import QQ_OUTBOX, QQ_SENT
 
 PAGE_SIZE = 30
 MAX_CONVERSATIONS = 100
@@ -39,7 +40,7 @@ def replies_for_runs(account, identity, peers):
     """Read both reply formats in one snapshot, preferring delivered segments per run."""
     if not peers:
         return {}
-    rows = db.query("""
+    rows = db.query(f"""
         WITH requested AS (SELECT key AS run_id, value AS peer FROM json_each(?)),
         segments AS MATERIALIZED (
             SELECT o.run_id, json_extract(o.payload,'$.segment.id') AS id,
@@ -47,6 +48,7 @@ def replies_for_runs(account, identity, peers):
                    json_extract(o.payload,'$.segment.index') AS ordinal
             FROM requested r JOIN outbox o INDEXED BY outbox_run ON o.run_id=r.run_id
             WHERE o.status IN ('completed','delivered')
+              AND {QQ_OUTBOX}
               AND json_extract(o.payload,'$.segment.presented')=1
               AND json_extract(o.payload,'$.accountId')=?
               AND json_extract(o.payload,'$.selfId')=?
@@ -56,7 +58,7 @@ def replies_for_runs(account, identity, peers):
         UNION ALL
         SELECT m.run_id, NULL, COALESCE(NULLIF(m.display_text,''),m.text), m.at, m.seq
         FROM requested r JOIN messages m ON m.run_id=r.run_id
-        WHERE m.role='assistant' AND m.visible=1
+        WHERE m.source='qq' AND m.role='assistant' AND m.visible=1
           AND m.run_id NOT IN (SELECT run_id FROM segments)
         ORDER BY run_id, ordinal
     """, (json.dumps(peers), account, identity))
@@ -110,14 +112,14 @@ def _outgoing_previews(history, conversations, account, identity):
     # A busy group must not evict the last private send or its receipt. Skip
     # between peers in the partial index and read only their most recent text.
     scope = {"account": account, "identity": identity, "limit": MAX_CONVERSATIONS}
-    for row in db.query("""
+    for row in db.query(f"""
         WITH RECURSIVE contacts(peer) AS (
             SELECT min(json_extract(payload,'$.peerId')) FROM outbox
-            WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+            WHERE {QQ_SENT}
               AND json_extract(payload,'$.accountId')=:account AND json_extract(payload,'$.selfId')=:identity
             UNION ALL
             SELECT (SELECT min(json_extract(payload,'$.peerId')) FROM outbox
-                    WHERE status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+                    WHERE {QQ_SENT}
                       AND json_extract(payload,'$.accountId')=:account AND json_extract(payload,'$.selfId')=:identity
                       AND json_extract(payload,'$.peerId')>contacts.peer)
             FROM contacts WHERE peer IS NOT NULL
@@ -125,8 +127,7 @@ def _outgoing_previews(history, conversations, account, identity):
         SELECT peer, substr(json_extract(payload,'$.displayText'),1,120) AS preview,
                json_extract(payload,'$.displayParts') AS parts, at
         FROM contacts JOIN outbox o ON o.rowid=(
-            SELECT rowid FROM outbox WHERE status IN ('completed','delivered')
-              AND json_extract(payload,'$.displayText')!='' AND json_extract(payload,'$.accountId')=:account
+            SELECT rowid FROM outbox WHERE {QQ_SENT} AND json_extract(payload,'$.accountId')=:account
               AND json_extract(payload,'$.selfId')=:identity AND json_extract(payload,'$.peerId')=contacts.peer
             ORDER BY at DESC, rowid DESC LIMIT 1
         )
@@ -144,8 +145,8 @@ def _sent_page(account, identity, peer, before_send):
     # A send has no inbox sequence. Resume at the first unseen command, using
     # its scoped timestamp and insertion order when two sends share a clock tick.
     scope = {"account": account, "identity": identity, "peer": peer, "limit": PAGE_SIZE + 1}
-    matches = """
-        status IN ('completed','delivered') AND json_extract(payload,'$.displayText')!=''
+    matches = f"""
+        {QQ_SENT}
         AND json_extract(payload,'$.accountId')=:account AND json_extract(payload,'$.selfId')=:identity
         AND json_extract(payload,'$.peerId')=:peer
     """
@@ -198,9 +199,9 @@ def _thread_page(history, account, identity, peer, before, before_send):
 
 
 def _operations(account, identity, peer):
-    for row in db.query("""
+    for row in db.query(f"""
         SELECT command_id,run_id,status,payload FROM outbox
-        WHERE json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.selfId')=?
+        WHERE {QQ_OUTBOX} AND json_extract(payload,'$.accountId')=? AND json_extract(payload,'$.selfId')=?
           AND json_extract(payload,'$.peerId')=? AND json_extract(payload,'$.peerId') IS NOT NULL
         ORDER BY at DESC LIMIT 10
     """, (account, identity, peer)):
