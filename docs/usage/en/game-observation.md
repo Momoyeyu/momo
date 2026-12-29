@@ -30,6 +30,8 @@ After choosing a window, turn on **Allow brief actions this session** before sta
 
 The optional [Fabric integration](https://github.com/Momoyeyu/momo-plugin/tree/master/minecraft/minecraft-fabric) reads game state directly. You can keep chatting during a task. Use Minecraft Java Edition 1.21.1, Java 21, Fabric Loader, Fabric API and Baritone API Fabric 1.11.3. Install the bridge only in a matching instance.
 
+For targeted observations, nearby details and the updated movement controls, install the [Minecraft 1.0.4 mod](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.4) from the mod library. Then update the bridge in the same game instance and restart that instance. Replacing the desktop app alone leaves the bridge unchanged.
+
 Under **Settings → Customize → Mods**, install or import the signed package. Enable it and select the settings icon on its row. Install the bridge in the right Minecraft instance, restart that instance and enter a world. In chat, open the gamepad menu, choose **Fabric enhanced** and select the running world. Try “Turn to face the villager,” then “Follow them for five seconds.” Stop the current session before changing connection modes.
 
 ## Compatibility

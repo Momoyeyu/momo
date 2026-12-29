@@ -46,6 +46,8 @@ To read what you actually said, open **History**. Before upgrading or switching 
 
 In local chat, try “Turn on the music and your voice” or “Switch the menus to Japanese and keep chatting in English.” Under **Customize**, connect an MCP server. On macOS, you can also install [QQ or the optional Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases) from Mods. Enable the mod and use the settings icon on its row. Only connect services you trust.
 
+[QQ 1.1.19](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.1.19) supports QQ for Mac 6.9.95 (48517). Ask about a forwarded conversation in the same authorized chat where it was shared. Expired messages, permissions or inaccessible attachments can leave gaps. Respect the privacy of everyone in the chat.
+
 On macOS, select the gamepad in chat and [share a game window](game-observation.md) to show momo your Minecraft world. You can do this without a mod.
 
 Manage desktop and browser permissions under **App access**. On macOS, move momo to your desktop from the chat toolbar. Choose **Keep me company** to chat without sharing the screen. **Allow this time** also requires Screen Recording permission and an image-capable model. momo can take screenshots on demand and send them to your selected model. Controlling an app requires separate permission. Returning to chat ends this visit’s screen access.

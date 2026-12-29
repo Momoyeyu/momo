@@ -30,6 +30,8 @@ macOS 版では、いつものランチャーから **Minecraft Java 版**を起
 
 オプションの [Fabric 拡張](https://github.com/Momoyeyu/momo-plugin/tree/master/minecraft/minecraft-fabric)はゲームの状態を直接読み取ります。作業中も会話できます。Minecraft Java 版 1.21.1、Java 21、Fabric Loader、Fabric API、Baritone API Fabric 1.11.3 が必要です。対応する環境にのみ接続 MOD を導入してください。
 
+特定の対象や周囲の観察、新しい歩き方を使うには、MOD 一覧で [Minecraft 1.0.4](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.4) に更新し、同じゲーム環境の連携 MOD も更新してから再起動してください。momo 本体を入れ替えるだけでは連携 MOD は更新されません。
+
 「設定 → カスタム → MOD 一覧」で署名済みのパッケージをインストールするか、ファイルから読み込みます。有効にしたら同じ行の設定アイコンを押します。プレイする環境に接続 MOD を導入し、その環境を再起動してワールドに入ります。チャットのゲームパッドから「Fabric 拡張」を開き、起動中のワールドを選びます。まず「村人のほうを向いて」、次に「5 秒だけついていって」と頼んでみてください。接続方法を切り替えるときは、先に現在の連携を停止します。
 
 ## 対応環境

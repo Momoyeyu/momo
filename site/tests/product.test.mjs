@@ -40,6 +40,7 @@ test('help is generated from actual usage documents and shipped with the site', 
       }
       if (path === helpLinks.start) {
         assert.ok(text.includes(latestReleaseUrl))
+        assert.ok(text.includes('momo-plugin/releases/tag/v1.1.19'))
         assert.match(text, /Rust \+ Tauri/)
         assert.ok(text.includes({zh: '暂不开启', en: 'Not now', ja: '今は許可しない'}[code]))
         const languageStep = text.split('\n').find(line => line.startsWith('1. '))
@@ -48,6 +49,10 @@ test('help is generated from actual usage documents and shipped with the site', 
         assert.match(text, /\]\(\.\/voice\)/)
         assert.match(text, /\]\(\.\/data\)/)
         assert.match(text, /\]\(\.\/game-observation\)/)
+      }
+      if (path === helpLinks.minecraft) {
+        assert.ok(text.includes('momo-plugin/releases/tag/v1.0.4'))
+        assert.match(text, /1\.21\.1/)
       }
       if (path === helpLinks.data) {
         assert.ok(text.includes({zh: '通用 → 数据备份', en: 'General → Data backup', ja: '一般 → データのバックアップ'}[code]))

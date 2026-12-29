@@ -30,6 +30,8 @@
 
 可选的 [Fabric 增强模组](https://github.com/Momoyeyu/momo-plugin/tree/master/minecraft/minecraft-fabric) 能直接读取游戏状态，执行途中还能和你聊天。它需要 Minecraft Java 1.21.1、Java 21、Fabric Loader、Fabric API 和 Baritone API Fabric 1.11.3。不要把这份连接模组装到其他版本。
 
+需要定向观察、按需查看周围细节或使用新版步态时，请先在「模组库」更新到 [Minecraft 1.0.4](https://github.com/Momoyeyu/momo-plugin/releases/tag/v1.0.4)，再为同一游戏实例更新连接模组。更新后重启该实例。仅替换 momo 主程序不会更新游戏里的连接模组。
+
 从「设置 → 定制 → 模组库」安装或导入签名包，启用后点该行的设置按钮。选择对应实例安装连接模组，重启这个实例并进入世界。回到聊天，点手柄 →「Fabric 增强」，选择运行中的世界，按需开启游玩。可以先试「只转头看看村民」，再说「跟他走五秒」。需要换接入方式时先停止当前陪玩。
 
 ## 兼容范围
