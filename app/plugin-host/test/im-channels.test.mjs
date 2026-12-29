@@ -258,6 +258,49 @@ test('withdrawal while sending never reuses a grant or interrupts another slot',
   assert.equal(x.writes.length,2);
 });
 
+test('a disconnect delivered before the matching connect cannot leave a background session', async t => {
+  const x = await setup(t);
+  assert.deepEqual(await x.request('channels.disconnect', lane(base)), {stopped:true});
+  await assert.rejects(x.connect(), {code:'STALE_CONFIG'});
+  assert.equal(x.histories.length, 0);
+  const active = await x.connect({...base,channelId:'live',policyRevision:2});
+  await x.request('channels.disconnect', lane(base));
+  await x.commit(active);
+  assert.equal(active.signal.aborted,false);
+});
+
+test('withdrawal during a previous generation shutdown also cancels a queued replacement', async t => {
+  const delayed = Promise.withResolvers(), closing = Promise.withResolvers();
+  const x = await setup(t,{close: async c => {
+    if (c.channelId === base.channelId) { closing.resolve(); await delayed.promise; }
+  }});
+  await x.connect();
+  const next = {...base, channelId:'next', policyRevision:2};
+  const opening = x.connect(next);
+  await closing.promise;
+  try { assert.deepEqual(await x.request('channels.disconnect', lane(next)),{stopped:true}); }
+  finally { delayed.resolve(); }
+  await assert.rejects(opening,{code:'STALE_CONFIG'});
+  assert.equal(x.histories.length,1);
+  await x.commit(await x.connect({...next,channelId:'live',policyRevision:3}));
+});
+
+test('concurrent replacements only activate the highest pending policy revision', async t => {
+  const delayed = Promise.withResolvers(), closing = Promise.withResolvers();
+  const x = await setup(t,{close: async c => {
+    if (c.channelId === base.channelId) { closing.resolve(); await delayed.promise; }
+  }});
+  await x.connect();
+  const older = x.connect({...base,channelId:'older',policyRevision:2});
+  await closing.promise;
+  const latest = x.connect({...base,channelId:'latest',policyRevision:3});
+  delayed.resolve();
+  await assert.rejects(older,{code:'STALE_CONFIG'});
+  const connected = await latest;
+  assert.deepEqual(x.histories.map(x => x.channelId),[base.channelId,'latest']);
+  assert.equal((await x.send(await x.commit(connected))).receipt.status,'accepted');
+});
+
 test('after dispatch a revoked command is unknown, not failed, and a late resolution cannot forge success', async t => {
   const gate = Promise.withResolvers(), started = Promise.withResolvers();
   const x = await setup(t,{send: () => { started.resolve(); return gate.promise; }});

@@ -211,6 +211,22 @@ export class IMChannels {
     return provider;
   }
 
+  #generations(key) {
+    let history = this.#history.get(key);
+    if (!history) {
+      if (this.#history.size >= 1024) fail('CAPACITY', 'IM account capacity exceeded');
+      history = { revision: -1, ids: new Set() };
+      this.#history.set(key, history);
+    }
+    return history;
+  }
+
+  #remember(history, channelId) {
+    if (history.ids.has(channelId)) return;
+    if (history.ids.size >= 10000) fail('CAPACITY', 'IM generation capacity exceeded');
+    history.ids.add(channelId);
+  }
+
   async probe({ pluginId, appId, tenantId, credential }) {
     const provider = this.#provider(pluginId);
     if (provider.im.settings.auth !== 'appSecret' || !id(appId) || !id(tenantId)) bad();
@@ -240,21 +256,20 @@ export class IMChannels {
       credentials(provider.im.settings.auth, credential);
     } catch { bad(); }
     const key = slot(binding);
-    const history = this.#history.get(key);
+    const history = this.#generations(key);
     const old = this.#accounts.get(key);
     if (old?.binding.channelId === binding.channelId) {
       if (old.closing || !isDeepStrictEqual(binding, old.binding) || !isDeepStrictEqual(policy, old.policy)) stale();
       return old.health;
     }
-    if (history && (history.revision > binding.policyRevision || history.ids.has(binding.channelId))) stale();
+    if (history.revision > binding.policyRevision || history.ids.has(binding.channelId)) stale();
     if (old && old.binding.policyRevision >= binding.policyRevision && !old.closing) stale();
+    history.revision = binding.policyRevision;
     if (old) await this.#close(key, old);
-    if (this.#providers.get(binding.pluginId) !== provider || this.#accounts.has(key)) stale();
-    if (this.#accounts.size >= 64 || !history && this.#history.size >= 1024 || history?.ids.size >= 10000)
-      fail('CAPACITY', 'IM account capacity exceeded');
-    const generations = history?.ids ?? new Set();
-    generations.add(binding.channelId);
-    this.#history.set(key, { revision: binding.policyRevision, ids: generations });
+    if (this.#providers.get(binding.pluginId) !== provider || this.#accounts.has(key) ||
+        history.revision !== binding.policyRevision || history.ids.has(binding.channelId)) stale();
+    if (this.#accounts.size >= 64) fail('CAPACITY', 'IM account capacity exceeded');
+    this.#remember(history, binding.channelId);
     const conn = new Connection(provider, binding, policy, this.host);
     this.#accounts.set(key, conn);
     try { await conn.create(credential); }
@@ -284,8 +299,12 @@ export class IMChannels {
   }
 
   async disconnect(request) {
+    if (![request.pluginId, request.accountId, request.channelId].every(id)) bad();
     const key = slot(request);
     const conn = this.#accounts.get(key);
+    // The coordinator can withdraw a generation before its connect reaches
+    // the pipe or while connect awaits a previous close. Never start it later.
+    if (conn || this.has(request.pluginId)) this.#remember(this.#generations(key), request.channelId);
     if (conn && conn.binding.channelId === request.channelId) await this.#close(key, conn);
     return { stopped: true };
   }
