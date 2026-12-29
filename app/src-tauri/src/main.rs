@@ -107,13 +107,6 @@ async fn submit(
 
 fn paths(app: &AppHandle) -> Result<Resources, Box<dyn std::error::Error>> {
     let dev = cfg!(debug_assertions);
-    let data = match std::env::var_os("MOMO_DESKTOP_DATA_DIR") {
-        Some(directory) => std::path::absolute(directory)?,
-        None => app
-            .path()
-            .config_dir()?
-            .join(if dev { "momo-development" } else { "momo" }),
-    };
     let root = if dev {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources")
     } else {
@@ -126,7 +119,14 @@ fn paths(app: &AppHandle) -> Result<Resources, Box<dyn std::error::Error>> {
             .join("resources");
         root
     };
-    Ok(Resources::new(root, data.join("data"))?)
+    let data = match std::env::var_os("MOMO_DESKTOP_DATA_DIR") {
+        Some(directory) => std::path::absolute(directory)?.join("data"),
+        None if dev => app.path().config_dir()?.join("momo-development/data"),
+        None => {
+            momo_runtime::prepare_player_data(&app.path().config_dir()?, &app.path().data_dir()?)?
+        }
+    };
+    Ok(Resources::new(root, data)?)
 }
 
 fn supervise(app: AppHandle, resources: Resources, mut runtime: Runtime, tray: locale::TrayLabels) {
@@ -281,12 +281,28 @@ fn main() {
             stage_frame::stage_frame
         ])
         .setup(|app| {
-            let resources = paths(app.handle())?;
+            let language = locale::Locale::new(&sys_locale::get_locale().unwrap_or_default());
+            let resources = match paths(app.handle()) {
+                Ok(resources) => resources,
+                Err(error) => {
+                    // Don't silently create a blank save when a previous profile
+                    // is unreadable. A setup callback runs on the UI thread.
+                    eprintln!("momo could not prepare its resources or profile: {error}");
+                    let text = language.resolve("");
+                    let handle = app.handle().clone();
+                    app.dialog()
+                        .message(text.help)
+                        .title(text.failed)
+                        .kind(MessageDialogKind::Error)
+                        .show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             let runtime =
                 tauri::async_runtime::block_on(async { Runtime::launch(resources.clone()) });
             app.manage(Desktop {
                 runtime: RwLock::new(runtime.clone()),
-                locale: locale::Locale::new(&sys_locale::get_locale().unwrap_or_default()),
+                locale: language,
                 quitting: false.into(),
                 stopped: false.into(),
             });
@@ -307,7 +323,9 @@ fn main() {
     };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, .. }
-            if !app.state::<Desktop>().stopped.load(Ordering::Acquire) =>
+            if app
+                .try_state::<Desktop>()
+                .is_some_and(|d| !d.stopped.load(Ordering::Acquire)) =>
         {
             api.prevent_exit();
             quit(app);

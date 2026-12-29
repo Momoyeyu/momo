@@ -2,6 +2,7 @@
 
 mod memory;
 mod process;
+mod profile;
 mod projection;
 mod runtime;
 mod session;
@@ -9,6 +10,7 @@ mod settings;
 mod workers;
 
 pub use process::Resources;
+pub use profile::prepare_player_data;
 pub use runtime::{Connection, DesktopVisit, Runtime, Status, read_frame};
 
 use momo_sdk::{FrameError, ReadModel, Snapshot};
