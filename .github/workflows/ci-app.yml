@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [master]
-    paths: ['app/**', '.github/workflows/ci-app.yml']
+    paths: ['app/**', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md', '.github/workflows/ci-app.yml']
   pull_request:
-    paths: ['app/**', '.github/workflows/ci-app.yml']
+    paths: ['app/**', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md', '.github/workflows/ci-app.yml']
 permissions:
   contents: read
 jobs:
