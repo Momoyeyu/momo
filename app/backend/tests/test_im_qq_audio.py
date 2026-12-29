@@ -109,7 +109,10 @@ def test_forwarded_audio_requires_an_explicit_child_read_and_recovers_after_asr_
     transcribe.assert_not_called()
     assert not sdk_calls(trace, "downloadRichMedia")
 
-    read = {**outer, "operation": "attachment", "forwardPath": audio["forwardPath"], "elementId": audio["elementId"]}
+    read = {
+        **outer, "operation": "attachment",
+        "forwardPath": audio["forwardPath"], "elementId": audio["elementId"],
+    }
     # An adjacent path cannot borrow an element id from the valid child.
     assert invoke(core, "qq_read", dict(read, forwardPath=[2, 1]))["ok"] is False
     transcribe.assert_not_called()
@@ -138,17 +141,22 @@ def test_forwarded_audio_requires_an_explicit_child_read_and_recovers_after_asr_
     assert [r["elementTypes"] for r in sdk_calls(trace, "sendMsg")] == [[4]]
 
 
-@pytest.mark.parametrize("failure", ["expired", "bad-base64", "odd-pcm", "silent", "decoder-error"])
+@pytest.mark.parametrize("failure", [
+    "legacy-handle", "expired", "empty-result", "missing-bytes", "bad-base64",
+    "odd-pcm", "wrong-kind", "silent", "decoder-error",
+])
 def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
         enabled_qq_mod, monkeypatch, failure):
     account = configured_native_social(social)
     core = Coordinator()
     core.mode = "meeting"
+    # An old cached handle is not permission to download a native element.
+    ref = {"mediaId": "cached-audio"} if failure == "legacy-handle" else {"elementId": "voice"}
     core.event("inbox", {
         "source": "qq", "pluginId": "momo-qq", "accountId": account["accountId"],
         "selfId": "10001", "peerId": "20002", "senderId": "20002", "conversationKind": "private",
         "policyRevision": account["policyRevision"], "externalMessageId": "61001", "text": "まだ待って",
-        "attachments": [{"kind": "audio", "elementId": "voice"}],
+        "attachments": [{"kind": "audio", **ref}],
     })
     row, = db.query("SELECT * FROM inbox WHERE source='qq'")
     pcm = bytes(3200)
@@ -157,6 +165,12 @@ def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
     }})
     if failure == "expired":
         fetch.side_effect = HostError("private-transport-diagnostic")
+    elif failure == "empty-result":
+        fetch.return_value = {"result": None}
+    elif failure == "missing-bytes":
+        fetch.return_value = {"result": {"mime": "audio/wav"}}
+    elif failure == "wrong-kind":
+        fetch.return_value["result"]["kind"] = "video"
     elif failure == "bad-base64":
         fetch.return_value["result"]["dataBase64"] = "not!base64"
     elif failure == "odd-pcm":
@@ -170,7 +184,10 @@ def test_unavailable_private_voice_keeps_caption_and_only_replays_valid_pcm(
     if failure == "decoder-error":
         decoder.transcribe_recording.side_effect = asr.AsrError("private-decoder-diagnostic")
     content = dialogue_input.from_inbox(row, fetch)
-    fetch.assert_called_once_with({"peerId": "20002", "messageId": "61001", "elementId": "voice"})
+    if failure == "legacy-handle":
+        fetch.assert_not_called()
+    else:
+        fetch.assert_called_once_with({"peerId": "20002", "messageId": "61001", "elementId": "voice"})
     assert content.text == "まだ待って" and not content.speech
     note, = content.notes
     assert "could not be transcribed" in note and "diagnostic" not in note
