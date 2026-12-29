@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "momo-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
  "momo-runtime",
@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "momo-runtime"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "getrandom 0.4.4",
  "libc",

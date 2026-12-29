@@ -5,7 +5,7 @@
   "author": "momoyeyu",
   "license": "SEE LICENSE IN ../LICENSE.md",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "packageManager": "pnpm@12.6.0",
   "scripts": {
     "dev": "node scripts/stage-ui.mjs && cargo run --locked -p momo-desktop --features custom-protocol",
