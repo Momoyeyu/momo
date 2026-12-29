@@ -17,6 +17,9 @@ class SessionOwner(Protocol):
     host: PluginHost | None
     mode: str
 
+    @property
+    def im(self): ...
+
     def refresh_social_plugins(self) -> dict: ...
     def _unresolved_commands(self) -> Iterable[Row]: ...
     def social_action(self, action: str, arguments: dict) -> dict: ...
@@ -51,6 +54,9 @@ class PluginSession:
     @property
     def mode(self) -> str:
         return self._owner().mode
+
+    def im_status(self, account):
+        return self._owner().im.status(account) if self._resolve else {}
 
     def refresh_social_plugins(self) -> None:
         if self.started:

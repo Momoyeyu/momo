@@ -55,7 +55,8 @@ class CredentialStore:
             if os.name != 'nt' and root.stat().st_mode & 0o077: raise CredentialError('Credential storage permissions are unsafe')
             if os.name != 'nt' and target.stat().st_mode & 0o077: raise CredentialError('Credential storage permissions are unsafe')
             data = json.loads(target.read_text(encoding='utf-8'))
-            if data.get('ref') != ref or data.get('revoked'): raise CredentialError('Credential reference is unavailable')
+            if not isinstance(data, dict) or data.get('ref') != ref or data.get('revoked') is not False:
+                raise CredentialError('Credential reference is unavailable')
             return data
         except CredentialError:
             raise
@@ -100,21 +101,30 @@ class CredentialStore:
             data = self._read(ref)
             return {key: data[key] for key in ('ref', 'provider', 'accountKey', 'pluginId', 'declared', 'granted', 'expiresAt')}
 
-    def resolve(self, ref, *, plugin_id, required_scopes, activity_scopes):
+    def resolve(self, ref, *, plugin_id, required_scopes, activity_scopes, provider=None, account_key=None):
         """Return a secret only to its bound backend plugin with all gates open."""
         with self.lock:
             data = self._read(ref)
             required = set(required_scopes)
             available = set(data['declared']) & set(data['granted']) & set(activity_scopes)
-            if data['pluginId'] != plugin_id or not required or not required <= available:
+            if (data['pluginId'] != plugin_id or not required or not required <= available
+                    or provider is not None and data['provider'] != provider
+                    or account_key is not None and data['accountKey'] != account_key):
                 raise CredentialError('Credential permission is unavailable')
             if data.get('expiresAt') is not None and data['expiresAt'] <= time.time():
                 raise CredentialError('Credential is expired')
-            return dict(data['secret'])
+            secret = data.get("secret")
+            if not isinstance(secret, dict) or not secret or not all(isinstance(v, str) for v in secret.values()):
+                raise CredentialError("Credential reference is unavailable")
+            return dict(secret)
 
-    def revoke(self, ref):
+    def revoke(self, ref, *, plugin_id=None, provider=None, account_key=None):
         with self.lock:
             data = self._read(ref)
+            if (plugin_id is not None and data['pluginId'] != plugin_id
+                    or provider is not None and data['provider'] != provider
+                    or account_key is not None and data['accountKey'] != account_key):
+                raise CredentialError('Credential permission is unavailable')
             data['revoked'] = True
             data['secret'] = {}
             self._write(data)

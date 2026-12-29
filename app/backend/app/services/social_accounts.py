@@ -88,13 +88,16 @@ def proactive_policy(previous, proposed):
     return policy
 
 
-class AccountStore:
+class PrivateAccounts:
+    """A private, atomic map per channel family, separate from portable state."""
     # Only the currently selected profile is active. All tools, including
     # concurrent directory refreshes, share its read/modify/write boundary.
     lock = threading.RLock()
 
+    filename = "accounts.json"
+
     def _path(self, data_dir=None):
-        return store_directory(data_dir or state.DATA_DIR, "social") / "accounts.json"
+        return store_directory(data_dir or state.DATA_DIR, "social") / self.filename
 
     def _read(self):
         path = self._path()
@@ -106,13 +109,41 @@ class AccountStore:
             content = json.loads(path.read_text())
             if not isinstance(content, dict):
                 raise SocialError("Private account storage is invalid")
-            if "qq" in content:
-                content["qq"] = self._restore_qq(content["qq"])
             return content
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as error:
             raise SocialError("Private account storage is unavailable") from error
+
+    def _write(self, content):
+        path = self._path()
+        if path.is_symlink() or any(p.is_symlink() for p in path.parents):
+            raise SocialError("Private account storage is unavailable")
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(path.parent, 0o700)
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
+            ) as out:
+                temp = Path(out.name)
+                os.chmod(temp, 0o600)
+                json.dump(content, out, ensure_ascii=False)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temp, path)
+            phone_events.changed("account")
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
+class AccountStore(PrivateAccounts):
+    def _read(self):
+        content = super()._read()
+        if "qq" in content:
+            content["qq"] = self._restore_qq(content["qq"])
+        return content
 
     def _restore_qq(self, saved):
         if not isinstance(saved, dict):
@@ -157,28 +188,6 @@ class AccountStore:
         for key in ("endpoint", "token", "credentialRef", "ownerChallenge"):
             account.pop(key, None)
         return account
-
-    def _write(self, content):
-        path = self._path()
-        if path.is_symlink() or any(p.is_symlink() for p in path.parents):
-            raise SocialError("Private account storage is unavailable")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
-        temp = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=path.parent, delete=False
-            ) as out:
-                temp = Path(out.name)
-                os.chmod(temp, 0o600)
-                json.dump(content, out, ensure_ascii=False)
-                out.flush()
-                os.fsync(out.fileno())
-            os.replace(temp, path)
-            phone_events.changed("account")
-        finally:
-            if temp is not None:
-                temp.unlink(missing_ok=True)
 
     def _default(self, provider):
         if provider not in PROVIDERS:
