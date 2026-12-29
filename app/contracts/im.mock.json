@@ -1,0 +1,241 @@
+{
+  "version": 1,
+  "social": {
+    "providers": [
+      {
+        "id": "feishu",
+        "name": "飞书",
+        "modId": "momo.feishu",
+        "pluginId": "momo-feishu",
+        "version": 1,
+        "kind": "bot",
+        "auth": "appSecret",
+        "fields": [
+          "appId",
+          "tenantId",
+          "selfId",
+          "ownerPeerId"
+        ],
+        "capabilities": {
+          "receive": true,
+          "reply": true,
+          "groups": true,
+          "directMention": true,
+          "threads": true
+        }
+      }
+    ],
+    "accounts": [
+      {
+        "id": "feishu",
+        "provider": "feishu",
+        "name": "飞书",
+        "accountId": "app1",
+        "policyRevision": 1,
+        "enabled": true,
+        "configured": true,
+        "hasCredential": true,
+        "status": "connected",
+        "appIdHint": "••••app",
+        "tenantIdHint": "••••",
+        "selfIdHint": "••••",
+        "ownerPeerIdHint": "••••",
+        "permissions": {
+          "receive": true,
+          "reply": true,
+          "groups": true
+        },
+        "groupAllowlist": [
+          {
+            "peerId": "g1",
+            "label": "测试群",
+            "memberIds": [
+              "u1"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "configure": {
+    "accountId": "app1",
+    "policyRevision": 1,
+    "ownerPeerId": "u1",
+    "permissions": {
+      "groups": true
+    },
+    "groupAllowlist": [
+      {
+        "peerId": "g1",
+        "label": "测试群",
+        "memberIds": [
+          "u1"
+        ]
+      }
+    ]
+  },
+  "select": {
+    "accountId": "app1",
+    "policyRevision": 1
+  },
+  "records": {
+    "records": [
+      {
+        "accountId": "app1",
+        "commandId": "d2",
+        "status": "unknown",
+        "code": "OUTCOME_UNKNOWN",
+        "action": "reply",
+        "at": "2026-01-01T00:00:00.000Z",
+        "executorQuiescent": false
+      },
+      {
+        "accountId": "app1",
+        "commandId": "d1",
+        "status": "accepted",
+        "action": "reply",
+        "at": "2026-01-01T00:00:00.000Z",
+        "executorQuiescent": false
+      }
+    ]
+  },
+  "phone": {
+    "apps": [
+      {
+        "id": "im-app1",
+        "accountId": "app1",
+        "provider": "feishu",
+        "name": "飞书",
+        "enabled": true,
+        "status": "connected",
+        "pending": 0
+      }
+    ],
+    "accountKey": "app1",
+    "pending": 0,
+    "conversations": [
+      {
+        "id": "chat_group",
+        "kind": "group",
+        "name": "测试群",
+        "topic": "••••",
+        "preview": "看到一只猫。",
+        "pending": 0
+      },
+      {
+        "id": "chat_dm",
+        "kind": "private",
+        "name": "••••",
+        "preview": "你好",
+        "pending": 0
+      }
+    ],
+    "messages": [
+      {
+        "id": "in1",
+        "text": "今天见到什么了？",
+        "direction": "in",
+        "speaker": "participant_1",
+        "speakerName": "••••",
+        "status": "received",
+        "at": "2026-01-01T00:00:00.000Z"
+      },
+      {
+        "id": "d1",
+        "text": "看到一只猫。",
+        "direction": "out",
+        "speaker": "momo",
+        "status": "accepted",
+        "at": "2026-01-01T00:00:00.000Z"
+      }
+    ],
+    "operations": [
+      {
+        "id": "d1",
+        "action": "reply",
+        "status": "accepted"
+      }
+    ],
+    "hasMore": false,
+    "nextBefore": null,
+    "activity": null,
+    "draft": null,
+    "lastActivity": null,
+    "streamId": "im-v1",
+    "revision": 1,
+    "conversationName": "测试群"
+  },
+  "host": {
+    "binding": {
+      "source": "feishu",
+      "pluginId": "momo-feishu",
+      "accountId": "app1",
+      "appId": "test-app",
+      "tenantId": "t1",
+      "selfId": "bot1",
+      "policyRevision": 1,
+      "channelId": "c1"
+    },
+    "incoming": {
+      "source": "feishu",
+      "pluginId": "momo-feishu",
+      "accountId": "app1",
+      "appId": "test-app",
+      "tenantId": "t1",
+      "selfId": "bot1",
+      "policyRevision": 1,
+      "channelId": "c1",
+      "senderId": "u1",
+      "conversationKind": "group",
+      "peerId": "g1",
+      "threadId": "th1",
+      "externalMessageId": "m1",
+      "directMention": true,
+      "senderType": "user",
+      "contentType": "text",
+      "text": "今天见到什么了？"
+    },
+    "private": {
+      "source": "feishu",
+      "pluginId": "momo-feishu",
+      "accountId": "app1",
+      "appId": "test-app",
+      "tenantId": "t1",
+      "selfId": "bot1",
+      "policyRevision": 1,
+      "channelId": "c1",
+      "senderId": "u1",
+      "conversationKind": "private",
+      "peerId": "dm9",
+      "externalMessageId": "m2",
+      "directMention": false,
+      "senderType": "user",
+      "contentType": "text",
+      "text": "你好"
+    },
+    "reply": {
+      "deliveryId": "d1",
+      "route": {
+        "source": "feishu",
+        "pluginId": "momo-feishu",
+        "accountId": "app1",
+        "appId": "test-app",
+        "tenantId": "t1",
+        "selfId": "bot1",
+        "policyRevision": 1,
+        "channelId": "c1",
+        "senderId": "u1",
+        "conversationKind": "group",
+        "peerId": "g1",
+        "threadId": "th1",
+        "externalMessageId": "m1",
+        "directMention": true
+      },
+      "text": "看到一只猫。"
+    },
+    "receipt": {
+      "status": "accepted",
+      "externalMessageId": "echo1"
+    }
+  }
+}
