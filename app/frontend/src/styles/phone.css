@@ -70,7 +70,7 @@
 .phone-app-icon::after{z-index:-1;background:var(--sky-grain,none),var(--stock);transform:rotate(var(--tilt))}
 .phone-app[data-app="notebook"] .phone-app-icon{--stock:var(--ink-yellow);color:var(--ink-base)}
 .phone-app[data-app="clock"] .phone-app-icon{--stock:var(--ink-mint);--tilt:3deg;color:var(--ink-base)}
-.phone-app[data-app="momo-feishu"] .phone-app-icon{--stock:var(--ink-paper);color:var(--ink-base);--tilt:3deg}
+.phone-app[data-source="feishu"] .phone-app-icon{--stock:var(--ink-paper);color:var(--ink-base);--tilt:3deg}
 .phone-app-icon,.phone-dial-trigger{grid-template:minmax(0,1fr) / minmax(0,1fr)}
 .phone-app-icon svg{width:68%;height:auto;display:block;min-width:0}
 .phone-app:is(:hover,:focus-visible) .phone-app-icon{transform:translateY(-2px) rotate(-3deg)}
@@ -248,9 +248,7 @@
  .phone-top{min-height:40px;padding:5px 9px 3px 13px;gap:4px}
  .phone-app-header{padding:0 6px 3px;min-height:35px;gap:1px}
  .phone-app-title{font-size:12px}
- .phone-channel-heading{min-width:0;display:grid;text-align:center;line-height:1.35}
-.phone-channel-heading small{color:var(--ink-mint);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.phone-app-header h2.phone-app-title{font-size:clamp(11px,8cqi,12px)}
+ .phone-app-header h2.phone-app-title{font-size:clamp(11px,8cqi,12px)}
  .phone-home-bar{margin:10px 0}
  /* Keep the active choice clear of the home bar even when the localized
     date occupies one line. Let the shared picker measure the space above. */
@@ -294,6 +292,18 @@
  .phone-clock.momo-container {padding:3px 7px 6px}
  .phone-dial .momo-clock-face p {margin-top:0; font-size:10px}
  .phone-home {padding-block:10px}
+ /* On a short stage the idle, read-only composer must not displace the reply. */
+ .phone-composer[data-mode="idle"] {display:none}
+ .phone-composer {padding:2px 9px 0}
+ .phone-composer-field {min-height:0;max-height:24px;padding:2px 6px;line-height:18px}
+ .phone-composer[data-mode="error"] .phone-composer-field {display:none}
+ .phone-composer-error {padding:0 4px}
+ .phone-scroll {padding:2px 9px;scroll-padding-block:3px}
+ .phone-message {margin:3px 0;padding:4px 8px}
+ .phone-message.out {margin-left:auto}
+ .phone-message p {margin-top:1px;line-height:1.5}
+ .phone-conversation {padding:7px 3px}
+ .phone-apps.momo-grid {--momo-layout-gap:10px 6px}
 }
 @container (max-width:150px){
  /* The paper may lose a scrollbar's width. Keep the date inside its tab. */

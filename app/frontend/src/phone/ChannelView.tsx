@@ -88,7 +88,7 @@ export default function ChannelView({
         <span className="phone-app-title" title={title}>{title}</span>
       </div>
     </header>
-    <div className="phone-scroll" ref={scroll} onScroll={event => {
+    <div key={identity} className="phone-scroll" ref={scroll} onScroll={event => {
       const el = event.currentTarget;
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
     }}>

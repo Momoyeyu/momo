@@ -65,3 +65,43 @@ for (const lang of ['zh','en','ja'] as const) {
     await expect(phone.locator('.phone-message')).toHaveCount(0);
   });
 }
+
+test('the first unread thread stays visible and compact windows keep both return controls', async ({page}, info) => {
+  await installImOffline(page,'en');
+  await page.setViewportSize({width:960,height:540});
+  await page.route('**/api/phone?**', route => {
+    const selected = new URL(route.request().url()).searchParams.has('peer');
+    return route.fulfill({json:{
+      streamId:'test',revision:0,apps:apps.slice(0,1),accountKey:'test',pending:1,
+      conversations:Array.from({length:14},(_,i) => ({
+        id:'chat-'+i, name:'Conversation '+i, kind:'private', pending:i === 0 ? 1 : 0, preview:'Hello!',
+      })),
+      messages:selected ? [{id:'in',direction:'in',speaker:'Lin',text:'Hello!',at:'0',status:'received'}] : [],
+      operations:[],hasMore:false,nextBefore:null,activity:null,
+    }});
+  });
+  await bootChat(page);
+  await page.evaluate(() => document.documentElement.classList.add('desktop-shell'));
+  await page.locator('.phone-toggle').click();
+  await page.locator('[data-app="momo-qq"]').click();
+  const first = page.locator('.phone-conversation').first();
+  const scroll = page.locator('.phone-scroll');
+  await expect(first).toBeInViewport({ratio:0.9});
+  await expect(first.locator('.phone-dot')).toBeVisible();
+  await first.click();
+  await expect(page.locator('.phone-message')).toHaveCount(1);
+  await page.setViewportSize({width:427,height:240});
+  await page.screenshot({path:info.outputPath('compact.png')});
+  const metrics = await page.evaluate(() => Object.fromEntries(
+    ['.app-stage','.phone-surface','.phone-scroll','.phone-home-bar','.dialog-reopen'].map(selector => {
+      const node = document.querySelector(selector)!;
+      const box = node.getBoundingClientRect();
+      const target = document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+      return [selector,[box.x,box.y,box.width,box.height,target?.getAttribute('class')]];
+    })));
+  expect((await scroll.boundingBox())!.height,JSON.stringify(metrics)).toBeGreaterThanOrEqual(56);
+  await page.locator('.phone-home-bar').click({timeout:2500});
+  await expect(page.locator('.phone-home')).toBeVisible();
+  await page.locator('.dialog-reopen').click({timeout:2500});
+  await expect(page.locator('.phone-toggle')).toHaveAttribute('aria-expanded','false');
+});

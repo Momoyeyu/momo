@@ -268,6 +268,7 @@ export default function PhoneSurface({
                         <UiButton variant="bare"
                           className="phone-app"
                           data-app={a.id}
+                          data-source={a.source}
                           key={a.id}
                           onClick={event => {
                             if (event.detail === 0) focusNext.current = pageControl;
