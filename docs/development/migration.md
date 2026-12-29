@@ -68,6 +68,16 @@ MOMO_E2E_QQ_VERSION=1.1.17 MOMO_E2E_MINECRAFT_VERSION=1.0.3 \
 
 ## 升级与回退
 
+发布验收从 v0.3.2 的固定源码生成一份带对话、置顶记忆、设置和参考音的隔离存档。运行以下命令，分别指定解包目录和安装后的资源目录。验证第二次从另一个位置打开时保留原有内容和第一次启动后的改动，且不会重复生成回退点。全程使用临时目录，不启动游戏窗口。
+
+```sh
+cd app
+cargo build --locked -p momo-runtime --example bridge
+node scripts/python.mjs check-upgrade.py /path/to/unpacked/resources --reinstall /path/to/installed/resources
+```
+
+Mac 应传入 `momo.app/Contents/Resources`。Windows 传入 `momo.exe` 同级的 `resources`。无 Git 历史的构建目录可以从完整仓库根执行 `git archive --format=zip -o /path/to/baseline.zip 52699057f8be64a9726a87298b5f71f639d3bd31 app/backend/app app/backend/resources/soul.md`，向验收脚本追加 `--baseline /path/to/baseline.zip`。只接受与已核定源码一致的归档。
+
 1. 实际迁移或替换安装前，负责本次变更的组按[备份与收尾](../../AGENTS.md#备份与收尾)自行核对恢复点。整套回退需要同一时间点的旧应用和完整资料，含未打入 ZIP 的模组配置。已有备份满足本次恢复目标时直接复用。
    - 若需迁移旧 Chromium IndexedDB 中的形象附件，先在旧版[完整导出](../usage/data.md)，再由新 WebView 导入。仅复制 SQLite 不会带上附件。
    - 若需补存当前资料，完成必要的导出并退出旧进程后再复制。由该组核对备份内容和完整性，确认可恢复后再继续迁移。

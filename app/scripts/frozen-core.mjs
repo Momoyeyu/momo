@@ -155,6 +155,35 @@ async function verifyPlugins(request) {
   }
 }
 
+async function verifyUpgrade(request, reopened) {
+  const state = await request("state");
+  const { settings, avatarId } = await state.json();
+  assert.equal(settings.general.lang, "ja");
+  assert.equal(settings.general.sfxVolume, reopened ? 26 : 19);
+  assert.equal(settings.tts.voice, "fixture.wav");
+  assert.equal(settings.tts.prompt, "テスト");
+  assert.equal(avatarId, "momo-k1");
+  const history = await (await request("life/history")).json();
+  assert.deepEqual(
+    history.messages.map((line) => line.text),
+    ["周六去哪？", "一起去看海。"],
+  );
+  const memories = await (await request("memories")).json();
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0].content, "周六去看海");
+  assert.equal(memories[0].pinned, true);
+  if (!reopened) {
+    await request("state", {
+      method: "PATCH",
+      headers: {
+        "if-match": state.headers.get("x-momo-settings-revision"),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ general: { sfxVolume: 26 } }),
+    });
+  }
+}
+
 async function verify() {
   const transport = attach();
   const request = async (name, init) => {
@@ -169,6 +198,10 @@ async function verify() {
     return response;
   };
   assert.deepEqual(await (await request("health")).json(), { ok: true });
+  if (mode === "--upgrade" || mode === "--reopen") {
+    await verifyUpgrade(request, mode === "--reopen");
+    return;
+  }
   assert.deepEqual(await (await request("memories")).json(), []);
   const state = await request("state");
   const revision = state.headers.get("x-momo-settings-revision");
