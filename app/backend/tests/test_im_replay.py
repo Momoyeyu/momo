@@ -86,3 +86,22 @@ def test_legacy_local_history_keeps_its_replay_after_schema_upgrade(session):
     local = checkpoint.live_messages()[-1]
     assert replay(local["eventId"], local["runId"]).json()["presentation"]["text"] == "reply"
     assert checkpoint.get_checkpoint("old")["messages"][0]["text"] == "old only"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("run_id", "unknown"), ("event_id", "external-event"), ("source", "qq"),
+    ("source", "other-provider"), ("external_message_id", "external-id"),
+])
+def test_migrated_archive_replay_requires_intact_local_provenance(field, value):
+    import sqlite3
+    db.reset()
+    path = state.DATA_DIR / "momo.db"
+    legacy(path)
+    with sqlite3.connect(path) as archive:
+        archive.execute("INSERT INTO messages VALUES('old',1,'assistant','Old reply.','t')")
+    old = checkpoint.get_checkpoint("old")["messages"][-1]
+    assert checkpoint.replay_text(old["runId"], old["eventId"]) == "Old reply."
+    with db.tx() as conn:
+        conn.execute(f"UPDATE messages SET {field}=? WHERE session_id='old' AND seq=1", (value,))
+    event = db.query("SELECT run_id,event_id FROM messages WHERE session_id='old' AND seq=1")[0]
+    assert not checkpoint.replay_text(event["run_id"], event["event_id"])

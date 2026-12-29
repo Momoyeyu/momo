@@ -220,6 +220,11 @@ def _connect(path: Path, *, wal: bool = True) -> sqlite3.Connection:
     return c
 
 
+def legacy_message_id(session: str, sequence: int, *, turn=False) -> str:
+    kind = "legacy" if turn else "event"
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"momo:{kind}:{session}:{sequence}").hex
+
+
 def _migrate_continuous(c: sqlite3.Connection) -> None:
     """Upgrade only a staging copy. Legacy slots remain immutable and separate."""
     c.execute("BEGIN IMMEDIATE")
@@ -268,15 +273,8 @@ def _migrate_continuous(c: sqlite3.Connection) -> None:
                 (session["id"],),
             ).fetchall():
                 if row["role"] == "user" or not run:
-                    run = uuid.uuid5(
-                        uuid.NAMESPACE_URL, f"momo:legacy:{session['id']}:{row['seq']}"
-                    ).hex
-                eid = (
-                    row["event_id"]
-                    or uuid.uuid5(
-                        uuid.NAMESPACE_URL, f"momo:event:{session['id']}:{row['seq']}"
-                    ).hex
-                )
+                    run = legacy_message_id(session["id"], row["seq"], turn=True)
+                eid = row["event_id"] or legacy_message_id(session["id"], row["seq"])
                 rid = row["run_id"] or run
                 c.execute(
                     "UPDATE messages SET event_id=?,run_id=? WHERE session_id=? AND seq=?",

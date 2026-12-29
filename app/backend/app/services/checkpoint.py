@@ -711,13 +711,22 @@ def replay_text(run_id: str, event_id: str) -> str | None:
         ).fetchone():
             return None
         row = conn.execute("""
-            SELECT coalesce(m.display_text,m.text) AS spoken FROM messages m
-            JOIN runs r ON r.id=m.run_id
+            SELECT m.session_id,m.seq,coalesce(m.display_text,m.text) AS spoken FROM messages m
+            LEFT JOIN runs r ON r.id=m.run_id
             LEFT JOIN run_audiences a ON a.run_id=m.run_id
-            WHERE m.session_id=? AND m.event_id=? AND m.run_id=? AND m.role='assistant' AND m.visible=1
-              AND m.source='meeting' AND r.source IN ('meeting','legacy')
+            WHERE m.event_id=? AND m.run_id=? AND m.role='assistant' AND m.visible=1
+              AND m.source='meeting' AND (r.source IN ('meeting','legacy') OR (m.session_id!=? AND r.id IS NULL))
               AND r.external_message_id IS NULL AND coalesce(a.audience,'owner')='owner'
               AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.run_id=m.run_id
                     AND (other.source IS NOT 'meeting' OR other.external_message_id IS NOT NULL))
-        """, (LIVE_ID, event_id, run_id)).fetchone()
+        """, (event_id, run_id, LIVE_ID)).fetchone()
+        if row and row["session_id"] != LIVE_ID:
+            # Migrated read-only slots have no runs table entry. Match the
+            # conversion's event and turn keys, never just a missing source.
+            session = row["session_id"]
+            first = conn.execute("SELECT min(seq) FROM messages WHERE session_id=? AND run_id=?",
+                                 (session, run_id)).fetchone()[0]
+            if (event_id != db.legacy_message_id(session, row["seq"])
+                    or run_id != db.legacy_message_id(session, first, turn=True)):
+                return None
     return row["spoken"] if row else None
