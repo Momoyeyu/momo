@@ -94,6 +94,18 @@ for (const lang of ['zh','en','ja'] as const) {
     expect(accounts[0].hasCredential).toBe(false);
     expect(accounts[0].ownerPeerIdHint).toBeUndefined();
     expect(outside).toBe(false);
+    await page.keyboard.press('Escape');
+    const library = page.locator('.mod-library');
+    const toggleBot = library.getByRole('switch',{name:social.providers.feishu,exact:true});
+    await toggleBot.click();
+    const removal = page.locator('.confirm-box');
+    await expect(removal).toContainText(im.revokeAll);
+    await button(removal,common.cancel).click();
+    await expect(toggleBot).toHaveAttribute('aria-checked','true');
+    await button(library,copy.modManager.removeName.replace('{name}',social.providers.feishu)).click();
+    await expect(removal).toContainText(im.revokeAll);
+    await page.keyboard.press('Escape');
+    await expect(toggleBot).toHaveAttribute('aria-checked','true');
   });
 
   test('offline IM · multiple accounts, isolated records and explicit recovery · '+lang, async ({page},info) => {

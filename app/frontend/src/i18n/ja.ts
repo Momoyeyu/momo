@@ -179,6 +179,7 @@ export const ja: Dict = {
     confirm: "OK",
   },
   im: {
+    "revokeAll": "この MOD の全アカウントが切断され、端末の認証情報とチャットの許可が削除されます。1件だけ止める場合は、アカウント設定で「切断」を選んでください。",
     "automatic": "自動取得",
     "slot": "アカウント {n}",
     "addAccount": "アカウントを追加",

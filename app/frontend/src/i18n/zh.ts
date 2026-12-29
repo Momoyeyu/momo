@@ -179,6 +179,7 @@ export const zh = {
     confirm: "好的",
   },
   im: {
+    "revokeAll": "此模组的所有账号都会断开，本机凭据和聊天授权也会清除。只想暂停一个账号，请在账号设置里点「断开」。",
     "automatic": "自动识别",
     "slot": "账号 {n}",
     "addAccount": "添加账号",

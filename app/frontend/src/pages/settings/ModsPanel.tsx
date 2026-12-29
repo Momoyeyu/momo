@@ -24,7 +24,7 @@ import MinecraftCompanion from '../../features/minecraft/MinecraftCompanion';
 import RetiredSocialRecords from './RetiredSocialRecords';
 
 type LibraryView = 'installed' | 'catalog';
-type Selection = {id:string; mode:'configure'|'details'|'remove'};
+type Selection = {id:string; mode:'configure'|'details'|'remove'|'disable'};
 
 export default function ModsPanel(){
   const t=useT(), {mods,unavailable}=useMods(), file=useRef<HTMLInputElement>(null);
@@ -123,8 +123,11 @@ export default function ModsPanel(){
       </Button>
     </>;
   }
+  const clearsAccounts = (mod?:InstalledMod) => mod?.kind === 'integration' && mod.enabled && mod.capabilities?.includes('im');
   function setEnabled(mod: InstalledMod, enabled: boolean) {
-    void run({action:'configure',id:mod.id,enabled});
+    // Unlike disconnecting one account, disabling a bot revokes every slot.
+    if (!enabled && clearsAccounts(mod)) open({id:mod.id,mode:'disable'});
+    else void run({action:'configure',id:mod.id,enabled});
   }
   const displayName = (mod:InstalledMod | OfficialMod) => mod.id === 'momo.feishu' ? t('social.providers.feishu') : mod.name;
   const name=item ? displayName(item) : '';
@@ -200,10 +203,12 @@ export default function ModsPanel(){
       {!selection&&error&&<p role="alert">{code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}</p>}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}
-    {selection?.mode === 'remove' && <Confirm title={code('remove')} subject={name}
-      message={code('removeHint')} error={error ? code(error) : undefined} danger busy={busy}
-      confirmLabel={code('remove')} onCancel={closeSelection}
-      onConfirm={() => void run({action:'remove',id:selection.id})}/>}
+    {(selection?.mode === 'disable' || selection?.mode === 'remove') &&
+      <Confirm title={code(selection.mode)} subject={name} danger busy={busy}
+        message={clearsAccounts(item) ? t('im.revokeAll') : code('removeHint')}
+        error={error ? code(error) : undefined} confirmLabel={code(selection.mode)}
+        onCancel={closeSelection} onConfirm={() => void run(selection.mode === 'disable'
+          ? {action:'configure',id:selection.id,enabled:false} : {action:'remove',id:selection.id})}/>}
     {selection?.mode==='configure'&&item?.enabled&&(item.id==='momo.minecraft'
       ? <MinecraftCompanion mode="settings" packageVersion={item.version} onDismiss={closeSelection} onGameplayStarted={()=>navigate('chat')}/>
       : <SocialSettings key={item.id} mod={item} onClose={closeSelection}/>)}

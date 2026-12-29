@@ -4,8 +4,8 @@ import type {Lang} from '../../src/lib/types';
 
 const installed = [
   {id:'momo.qq', name:'QQ'},
-  {id:'momo.feishu', name:'飞书'},
-  {id:'test.text', name:'Text'},
+  {id:'momo.feishu', name:'飞书', capabilities:['im']},
+  {id:'test.text', name:'Text', capabilities:['im']},
 ];
 
 /** Use a fresh context with serviceWorkers: 'block'. Install before navigation.

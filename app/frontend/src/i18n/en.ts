@@ -179,6 +179,7 @@ export const en: Dict = {
     confirm: "Got it",
   },
   im: {
+    "revokeAll": "All accounts in this mod will disconnect and lose their saved credentials and chat permissions. To pause just one, choose Disconnect in its settings.",
     "automatic": "Detect automatically",
     "slot": "Account {n}",
     "addAccount": "Add account",

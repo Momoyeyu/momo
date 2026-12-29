@@ -17,6 +17,7 @@ export type InstalledMod = {
   platforms: string[];
   enabled: boolean;
   runtimeError?: string | null;
+  capabilities?: string[];
   resources: ModResource[];
 };
 export type OfficialMod = {
