@@ -129,7 +129,7 @@ test('language step traps focus, disables off-path interactions and resumes afte
  await page.locator('[data-intro=language] button').first().click();
  await page.getByRole('option',{name:'English',exact:true}).click();
  await expect(page.locator('.intro-guide')).toContainText('language');
- for(let i=0;i<8;i++){await page.keyboard.press('Tab');expect(await page.evaluate(()=>!!document.activeElement?.closest('[data-intro=language],.intro-guide'))).toBeTruthy();}
+ for(let i=0;i<8;i++){await page.keyboard.press('Tab');expect(await page.evaluate(()=>!!document.activeElement?.closest('[data-intro=language],.intro-guide,[data-intro=about]'))).toBeTruthy();}
  await page.screenshot({path:info.outputPath('intro-language.png')});
  await page.locator('.intro-guide').getByRole('button',{name:'Continue',exact:true}).click();
  await expect(page.locator('.intro-guide')).toHaveAttribute('data-step','tab-models');

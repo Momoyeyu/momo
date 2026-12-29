@@ -31,6 +31,9 @@ export function useHelpDisclosure() {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       const content = document.getElementById(id);
       if (!content || content.closest('[hidden],[inert],[aria-hidden="true"]')) return;
+      // A modal opened from the guide has first refusal on Escape.
+      const modal = document.querySelector('[aria-modal="true"]:not([inert])');
+      if (modal && !modal.contains(content)) return;
       event.preventDefault();
       if (content.contains(document.activeElement)) {
         document.querySelector<HTMLElement>(`[aria-controls="${id}"]`)?.focus({preventScroll:true});

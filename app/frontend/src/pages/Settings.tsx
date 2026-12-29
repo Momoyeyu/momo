@@ -22,6 +22,7 @@ import ModelsTab from './settings/ModelsTab';
 import ModsPanel from './settings/ModsPanel';
 import VisionSettings from './settings/VisionSettings';
 import SoundSettings from './settings/SoundSettings';
+import About from './settings/About';
 import '../styles/settings.css';
 import '../styles/config-document.css';
 
@@ -130,8 +131,11 @@ export default function Settings() {
       </div>
     </header>
     <div className="config-layout">
-      <nav className="config-index" aria-label={t('settings.title')}>{chapters.map(id => <Button key={id} data-intro={'tab-' + id}
-        aria-controls={'config-' + id} aria-current={active === id ? 'location' : undefined} className={active === id ? 'active' : ''} onClick={() => jump(id)}>{t('config.' + id)}</Button>)}</nav>
+      <div className="config-sidebar">
+        <nav className="config-index" aria-label={t('settings.title')}>{chapters.map(id => <Button key={id} data-intro={'tab-' + id}
+          aria-controls={'config-' + id} aria-current={active === id ? 'location' : undefined} className={active === id ? 'active' : ''} onClick={() => jump(id)}>{t('config.' + id)}</Button>)}</nav>
+        <About/>
+      </div>
       <div className="config-scroll" ref={scroll} onScroll={track}>
         {chapters.map(id => <section key={id} data-chapter={id} data-current={active === id || undefined}
           id={'config-' + id} aria-labelledby={'heading-' + id}>

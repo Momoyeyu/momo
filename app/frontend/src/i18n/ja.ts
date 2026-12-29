@@ -19,6 +19,16 @@ export const ja: Dict = {
     synthesis_failed: "音声合成に失敗しました。サービスの状態を確認してください。",
     unsupported_language: "この音声エンジンは現在の会話言語に対応していません。",
   },
+  about: {
+    title: "ゲーム情報",
+    version: "バージョン {version}",
+    author: "作者",
+    personal: "個人の非営利目的に限り、プレイや自分用の改変ができます。",
+    restrictions: "別途書面での許可がない限り、商用利用や再配布はできません。",
+    thirdParty: "第三者の著作物には、それぞれのライセンスが適用されます。",
+    license: "利用許諾の全文",
+    notices: "第三者の権利表記",
+  },
   config: {
     notSet: "未設定",
     dialogue: "会話",

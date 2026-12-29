@@ -1,0 +1,82 @@
+/* A colophon below the seven bookmarks, independent of the reading line. */
+.config-sidebar {display:flex; flex-direction:column; min-height:0; min-width:0;}
+.config-sidebar .config-index {width:100%; min-height:0; padding-bottom:4px;}
+@container (max-height: 384px) {
+  .config-sidebar .config-index {padding-top:7px;}
+  .config-sidebar .config-index button {min-height:30px; padding-block:4px;}
+}
+button.about-entry {
+  display:flex;
+  flex:none;
+  align-items:center;
+  gap:6px;
+  margin:auto 0 12px;
+  padding:6px 4px;
+  min-height:34px;
+  max-width:100%;
+  width:fit-content;
+  background:transparent;
+  color:var(--text-dim);
+  font-size:13px;
+  line-height:1.4;
+}
+.about-entry img {width:18px; height:18px;}
+button.about-entry:hover, .about-documents button:hover {
+  color:var(--ink-paper);
+  background:var(--accent-soft);
+  box-shadow:none;
+}
+button.about-entry:focus-visible, .about-documents button:focus-visible {
+  outline:2px dashed var(--ink-mint);
+  outline-offset:-2px;
+}
+@container (max-height: 430px) {
+  button.about-entry {margin-bottom:4px;}
+}
+
+.modal-box.config-modal.about-dialog {width:min(484px,92cqw); color:var(--ink-paper); outline:none;}
+.about-dialog .about-body {padding:22px 26px; font-size:14px; line-height:1.7;}
+.about-signature {display:flex; align-items:center; gap:14px;}
+.about-signature img {width:56px; height:56px;}
+.about-signature strong {display:block; font:800 32px/1 var(--font-brand);}
+.about-signature span, .about-body small {display:block; color:var(--text-dim); font-size:13px;}
+.about-signature span {margin-top:4px;}
+.about-body p {margin:18px 0 12px; color:var(--text); text-wrap:pretty;}
+.about-documents {display:flex; gap:4px 14px; flex-wrap:wrap; margin-inline:-6px;}
+.about-documents button {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-height:36px;
+  padding:5px 6px;
+  border-radius:var(--r-sm);
+  background:transparent;
+  color:var(--accent);
+  font:inherit;
+}
+.about-body small {margin-top:14px; font-family:var(--font-brand);}
+@container (max-height: 430px) {
+  .about-dialog .about-body {padding:12px 18px;}
+  .about-signature img {width:46px; height:46px;}
+  .about-signature strong {font-size:27px;}
+  .about-body p {margin:10px 0 5px;}
+  .about-body small {margin-top:6px;}
+}
+
+.modal-box.config-modal.about-reader {width:min(680px,92cqw); height:88cqh;}
+.about-reader .about-text {
+  padding-block:16px 24px;
+  overflow-wrap:anywhere;
+  font:14px/1.75 var(--font-ui);
+  color:var(--text);
+  user-select:text;
+  -webkit-user-select:text;
+}
+.about-text:focus-visible {outline:1px dashed var(--line-strong); outline-offset:-4px;}
+.about-text h3 {font-size:18px; line-height:1.5; color:var(--ink-paper); margin:28px 0 12px;}
+.about-text h4, .about-text dt {color:var(--accent); font-weight:600; margin:18px 0 5px;}
+.about-text p, .about-text dd, .about-text ul {margin:0 0 10px;}
+.about-text ul {padding-inline-start:1.4em;}
+.about-text li + li {margin-top:8px;}
+.about-text code {color:var(--text-dim); font:13px/1.5 ui-monospace,monospace;}
+.about-text > :first-child {margin-top:0;}
