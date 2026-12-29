@@ -548,7 +548,7 @@ async def probe(cfg):
 
 def qq_images(incoming, fetch_media, failures=None):
     """Fetch only the current event. A video strip uses one of the existing image slots."""
-    elements = json.loads(incoming['attachments'])
+    elements = [ref for ref in json.loads(incoming['attachments']) if isinstance(ref, dict)]
     include_video = any(item.get('kind') == 'video' for item in elements) and enabled()
     refs = [item for item in elements if item.get('kind') == 'image' or
             (include_video and item.get('kind') == 'video')]
@@ -598,7 +598,7 @@ def qq_images(incoming, fetch_media, failures=None):
                 bind(incoming['run_id'], [image['id']], incoming['audience'])
                 phone_events.changed("conversation")
                 ids.append(image['id'])
-            except (ValueError, HostError, CoordinationError, KeyError, OSError) as error:
+            except (ValueError, HostError, CoordinationError, KeyError, TypeError, OSError) as error:
                 if failures is not None:
                     reason = {
                         'video.format': 'The QQ video was unavailable or used an unsupported format.',

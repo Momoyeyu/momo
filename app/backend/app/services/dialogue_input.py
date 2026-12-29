@@ -99,12 +99,21 @@ def from_inbox(row, fetch_media):
     content = DialogueInput(row['text'])
     if row['source'] != 'qq':
         return content
-    refs = json.loads(row['attachments'])
+    try:
+        raw_refs = json.loads(row['attachments'])
+    except (TypeError, ValueError):
+        raw_refs = None
+    if not isinstance(raw_refs, list):
+        content.notes.append('Attachment details were unavailable. Do not invent their contents.')
+        return content
+    refs = [ref for ref in raw_refs if isinstance(ref, dict) and isinstance(ref.get('kind'), str)]
+    if len(refs) != len(raw_refs):
+        content.notes.append('Some attachment details were unavailable. Do not invent their contents.')
     videos = sum(ref['kind'] == 'video' for ref in refs)
     if videos:
         content.notes.append('A QQ video attachment was received. Only labelled frame samples are visible. '
                              'Use qq_read attachment if you need a speech transcript. Do not infer audio or unseen events.')
-    errors = (HostError, CoordinationError, ValueError, asr.AsrError)
+    errors = (HostError, CoordinationError, ValueError, asr.AsrError, KeyError, TypeError)
     with run_context.audience_scope(row['audience']):
         if videos or any(ref['kind'] == 'image' for ref in refs):
             try:
@@ -128,9 +137,16 @@ def from_inbox(row, fetch_media):
             if ref['kind'] != 'audio':
                 continue
             try:
+                # A cached mediaId from an old client grants no access to a native element.
+                if not isinstance(ref.get('elementId'), str) or not ref['elementId'].strip():
+                    raise ValueError('Missing audio element')
                 item = fetch_media({
                     'peerId': row['peer_id'], 'elementId': ref['elementId'],
                     'messageId': ref.get('messageId') or row['raw_external_id']})['result']
+                if (not isinstance(item, dict) or not isinstance(item.get('dataBase64'), str)
+                        or not item['dataBase64'] or item.get('kind', 'audio') != 'audio'
+                        or not isinstance(item.get('mime', ''), str)):
+                    raise ValueError('Invalid audio element')
                 pcm = pcm_bytes(base64.b64decode(item['dataBase64'], validate=True), item.get('mime'))
                 store_voice(row, ref['elementId'], pcm)
                 speech = transcribe(pcm, conversation_lang(load()))
