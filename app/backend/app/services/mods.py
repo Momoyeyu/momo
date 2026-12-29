@@ -314,8 +314,8 @@ def restore(host):
 
 # Published assets from the independent momo-plugin repository.
 _OFFICIAL_CATALOG = (
-    {"id": "momo.qq", "name": "QQ", "version": "1.1.11", "platforms": ("darwin-arm64",)},
-    {"id": "momo.minecraft", "name": "Minecraft", "version": "1.0.0", "platforms": ("darwin-arm64",)},
+    {"id": "momo.qq", "name": "QQ", "version": "1.1.19", "platforms": ("darwin-arm64",)},
+    {"id": "momo.minecraft", "name": "Minecraft", "version": "1.0.4", "platforms": ("darwin-arm64",)},
 )
 
 
