@@ -35,6 +35,16 @@
   "bundle": {
     "active": true,
     "category": "Game",
+    "publisher": "Momoyeyu",
+    "copyright": "© 2026 Momoyeyu",
+    "homepage": "https://momoyeyu.github.io/momo/",
+    "windows": {
+      "allowDowngrades": false,
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese", "Japanese"]
+      }
+    },
     "icon": [
       "../desktop/assets/icon.png",
       "../desktop/assets/icon.icns",

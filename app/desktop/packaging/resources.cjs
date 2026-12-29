@@ -43,20 +43,24 @@ async function copyModels(sourceRoot, destinationRoot) {
 }
 exports.copyModels = copyModels;
 
-// Copy the same legal texts to every platform before sealing the executable.
-exports.copyNotices = async function copyNotices(destination) {
-  const repo = path.resolve(__dirname, "../../..");
-  const files = [
-    "LICENSE.md",
-    "THIRD_PARTY_NOTICES.md",
-    "app/desktop/notices/RUST-NOTICES.txt",
-  ];
-  for (const file of files) {
-    await fs.copyFile(
-      path.join(repo, file),
-      path.join(destination, path.basename(file)),
-    );
-  }
+const notices = require("./notices.cjs");
+exports.copyNotices = notices.copyNotices;
+exports.verifyNotices = notices.verifyNotices;
+
+exports.windowsInstallerConfig = function windowsInstallerConfig(name, loader) {
+  if (name !== "momo-win32-x64") throw Error("Expected release Windows x64");
+  // Tauri resolves these from src-tauri. A directory mapping preserves
+  // relative paths inside the frozen backend, unlike a recursive glob.
+  const files = ["resources", "vcruntime140.dll", "vcruntime140_1.dll"];
+  if (loader) files.push("WebView2Loader.dll");
+  return {
+    bundle: {
+      licenseFile: "../../LICENSE.md",
+      resources: Object.fromEntries(
+        files.map((file) => [`../out/${name}/${file}`, file]),
+      ),
+    },
+  };
 };
 
 const resourceNames = [

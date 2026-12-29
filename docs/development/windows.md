@@ -4,7 +4,7 @@
 
 在原生 Windows x64 使用 Rust stable、WebView2、Node 24、pnpm 和带 SQLite 的 Python。优先使用已安装的 MSVC 构建工具与 Windows SDK。项目另测了使用 MinGW 和独立 Rust GNU 工具链的路径。WebView2 的动态加载器随 GNU 构建的可执行文件一起交付。在使用 UCRT GCC 的机器上，GNU Rust 工具链可用 `RUSTFLAGS` 和 `RUSTDOCFLAGS` 同时指定 `-C link-self-contained=yes`，使常规构建与文档用例使用匹配的启动对象。保留旧资料根和独立的 `WebView` 子目录。
 
-按照[开发指南](migration.md)制备后端、离线模型和 Node，执行 `pnpm build` 生成 `out/momo-win32-x64.zip`。打包检查同时核对主程序、随包 DLL 和冻结后端。用 `pnpm build:tests` 制备带 WebDriver 的独立测试包。正式 ZIP 和测试包分开保存。
+按照[开发指南](migration.md)制备后端、离线模型和 Node，跳过仅限 macOS 的 QQ 解码器构建。执行 `pnpm build` 生成 `out/momo-win32-x64.zip` 和 `target/release/bundle/nsis/` 下的当前用户安装包。打包检查同时核对主程序、随包 DLL 和冻结后端。用 `pnpm build:tests` 制备带 WebDriver 的独立测试包。正式版本和测试包分开保存。
 
 ## 初见与窗口
 

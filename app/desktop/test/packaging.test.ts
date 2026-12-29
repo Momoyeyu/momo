@@ -62,16 +62,68 @@ test("all bundles carry the project license and separate third-party terms", asy
   const root = await mkdtemp(path.join(tmpdir(), "momo-notices-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await resources.copyNotices(root);
-  for (const file of ["LICENSE.md", "THIRD_PARTY_NOTICES.md"]) {
+  assert.deepEqual(
+    await readFile(path.join(root, "LICENSE.md")),
+    await readFile(new URL("../../../LICENSE.md", import.meta.url)),
+  );
+  const text = await readFile(
+    path.join(root, "THIRD_PARTY_NOTICES.md"),
+    "utf8",
+  );
+  const fonts = [...text.matchAll(/\]\((licenses\/fonts\/[^)]+)\)/g)];
+  assert.equal(fonts.length, 3);
+  for (const [, file] of fonts) {
     assert.deepEqual(
       await readFile(path.join(root, file)),
-      await readFile(new URL("../../../" + file, import.meta.url)),
+      await readFile(
+        new URL(
+          "../../frontend/public/fonts/" + path.basename(file),
+          import.meta.url,
+        ),
+      ),
     );
   }
+  assert.match(text, /models\/asr\/licenses\/FunASR-MODEL-LICENSE/);
+  assert.doesNotMatch(text, /\]\(app\//);
+  const renderer = await readFile(
+    path.join(root, "licenses/RENDERER-NOTICES.txt"),
+    "utf8",
+  );
+  for (const name of [
+    "@momoyeyu/momo-ui@",
+    "react@",
+    "jszip@",
+    "isarray@",
+    "scheduler@",
+  ])
+    assert.ok(renderer.includes(name));
+  await assert.rejects(resources.verifyNotices(root), { code: "ENOENT" });
   const notices = await readFile(path.join(root, "RUST-NOTICES.txt"), "utf8");
   assert.match(notices, /LICENSE\.md/);
   assert.match(notices, /https:\/\/crates\.io\/crates\/tauri\//);
   assert.doesNotMatch(notices, /^ +momo-(sdk|runtime|desktop) /m);
+});
+
+test("Windows setup contains only staged runtime files and never selects the driver build", async () => {
+  for (const loader of [true, false]) {
+    const { bundle } = resources.windowsInstallerConfig(
+      "momo-win32-x64",
+      loader,
+    );
+    const names = ["resources", "vcruntime140.dll", "vcruntime140_1.dll"];
+    if (loader) names.push("WebView2Loader.dll");
+    assert.deepEqual(Object.values(bundle.resources), names);
+    for (const name of names)
+      assert.equal(bundle.resources["../out/momo-win32-x64/" + name], name);
+  }
+  assert.throws(() =>
+    resources.windowsInstallerConfig("momo-win32-x64-test", true),
+  );
+  const config = JSON.parse(
+    await readFile(new URL("../../src-tauri/tauri.conf.json", import.meta.url)),
+  );
+  assert.equal(config.bundle.windows.nsis.installMode, "currentUser");
+  assert.equal(config.bundle.windows.allowDowngrades, false);
 });
 
 test("macOS microphone permission follows the system language before launch", async () => {

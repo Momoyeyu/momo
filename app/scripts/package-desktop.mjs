@@ -75,6 +75,7 @@ try {
       });
   }
   await resources.normalizeResourceLinks(input, destination);
+  await resources.verifyNotices(destination);
   if (mac) {
     await resources.writeMacPrivacyStrings(destination);
     const args = [
@@ -125,6 +126,8 @@ try {
   }
   if (!testing) {
     if (mac) {
+      // Keep the terms visible on the mounted disk as well as in the signed app.
+      await copyFile(join(app, "../LICENSE.md"), join(artifact, "LICENSE.md"));
       run(
         "/usr/bin/ditto",
         "-c",
@@ -148,6 +151,23 @@ try {
       );
     } else {
       node("scripts/python.mjs", "archive-desktop.py", artifact);
+      if (windows) {
+        // Bundle the exact audited ZIP inputs. Never harvest an old build,
+        // test driver, or user profile from another directory in out/.
+        const config = resources.windowsInstallerConfig(
+          name,
+          existsSync(join(artifact, "WebView2Loader.dll")),
+        );
+        node(
+          "node_modules/@tauri-apps/cli/tauri.js",
+          "bundle",
+          "--ci",
+          "--bundles",
+          "nsis",
+          "--config",
+          JSON.stringify(config),
+        );
+      }
     }
   }
   console.log("Desktop bundle:", artifact);
