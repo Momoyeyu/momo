@@ -38,6 +38,8 @@ jobs:
           uv run --project app/backend --frozen python app/backend/scripts/package_resources.py --output app/dist/momo-resources.zip
           uv run --project app/backend --frozen python app/scripts/prepare-models.py app/dist/momo-resources.zip
       - run: uv pip install --python app/backend/.venv pyinstaller==6.20.0
+      - name: Prepare the decoder from pinned sources
+        run: uv run --no-project --with meson==1.13.1 --with pkgconf==3.0.7.post0 --with ninja==1.13.0 app/backend/.venv/bin/python app/scripts/prepare-qq-media.py
       - run: app/backend/.venv/bin/python app/scripts/freeze-backend.py
       - run: pnpm build:macos
         working-directory: app
@@ -53,4 +55,5 @@ jobs:
           path: |
             app/out/*.zip
             app/out/*.dmg
+            app/target/downloads/ffmpeg-8.1.4.tar.xz
           if-no-files-found: error

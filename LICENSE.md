@@ -21,6 +21,7 @@
 ## 权利边界
 
 - 已按其他许可获得的版本或内容继续适用其原有条款。本许可不追溯变更此前授予的 MIT 权利。第三方组件及素材各自适用其许可，详见 THIRD_PARTY_NOTICES.md 及随附声明。
+- macOS 上的 QQ 媒体解码使用动态链接的 FFmpeg 库（LGPL 2.1 或更高版本）。本许可不限制该库的使用、修改、替换和再分发，也不限制为调试这些修改而进行的逆向工程。对应源码与构建说明见第三方声明。
 - 本许可不限制适用法律保障的权利，也不影响托管平台条款另行授予的权限，例如在 GitHub 站内查看和派生公开仓库。公开可见本身不授予额外的商业使用或对外分发权。
 - 本许可只适用于你合法取得的版本，不承诺后续版本、附加内容或在线服务免费。需要其他授权时，请事先联系 Momoyeyu。
 
@@ -47,5 +48,6 @@ To use built-in features, you may have the game send necessary material, such as
 ## Other rights
 
 - Existing grants, including earlier MIT grants, remain subject to their original terms. Third-party components and assets retain their own licenses. See THIRD_PARTY_NOTICES.md and the accompanying notices.
+- The macOS QQ decoder dynamically links FFmpeg libraries under LGPL 2.1 or later. These terms do not restrict using, modifying, replacing or redistributing those libraries or reverse engineering to debug such modifications. The third-party notices identify the corresponding source and build instructions.
 - Rights protected by applicable law and permissions separately granted by hosting platforms, such as viewing and forking public repositories within GitHub, are unaffected. Public visibility alone grants no additional commercial or distribution rights.
 - These terms cover the version you lawfully obtained. They do not promise free future versions, additional content or online services. Contact Momoyeyu before any use that requires separate permission.

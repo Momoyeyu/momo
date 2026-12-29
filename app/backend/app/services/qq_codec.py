@@ -13,7 +13,7 @@ from ..core.qq_media import MAX_BYTES, MAX_PCM, RATE, read_frame, write_frame
 
 MAX_PIXELS = 16_777_216
 SAMPLE_PIXEL_BUDGET = 96_000_000
-CODECS = {"h264", "hevc", "mpeg4", "av1", "vp9", "mjpeg"}
+CODECS = {"h264", "hevc", "mpeg4", "av1", "libdav1d", "vp9", "mjpeg"}
 
 
 def _open(data: bytes):

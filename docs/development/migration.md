@@ -15,6 +15,7 @@ pnpm install --frozen-lockfile
 (cd frontend && pnpm install --frozen-lockfile --ignore-workspace)
 node scripts/python.mjs prepare-models.py /path/to/momo-resources.zip
 pnpm prepare:runtime
+uv run --no-project --with meson==1.13.1 --with pkgconf==3.0.7.post0 --with ninja==1.13.0 backend/.venv/bin/python scripts/prepare-qq-media.py
 pnpm build:backend
 pnpm check:architecture
 pnpm test:shell
@@ -25,6 +26,14 @@ pnpm build:macos
 `prepare:runtime` 从项目锁文件构建 Pi 和 MCP 宿主，按目标平台校验 Node 24.24.0 压缩包并只收录可执行文件和许可。离线准备时可传 `pnpm prepare:runtime --node-archive /absolute/path/to/archive`。QQ 和 Minecraft 由独立的签名模组提供。
 
 `pnpm build` 调用 Tauri CLI，并在临时目录里组装已冻结的后端、模型、辅助程序和运行时。构建步骤逐采样校验音效，排除试听页和 OST，验证包内软链接，macOS 最后使用稳定的本地签名。产物位于 `out/momo-darwin-arm64/momo.app`，同时提供 ZIP 和 DMG。Windows 使用 [Windows 验收流程](windows.md)，Linux 使用 [Linux 验收说明](linux.md)。
+
+### macOS 的 QQ 媒体解码器
+
+开发环境的 PyAV 用于制作测试片段和压缩游戏音效。macOS 随包的媒体子进程使用[独立构建](../../app/scripts/prepare-qq-media.py)，从上游源代码编译 PyAV 17.1.0 和 FFmpeg 8.1.4，并使用 dav1d 1.5.3。FFmpeg 使用 LGPL 2.1 或更高版本的动态库，不包含 x264、x265 或网络协议。Windows 没有原生 QQ 集成，发行包不带这个解码器。
+
+脚本会核对三个源码包的 SHA-256，也可以事先把它们放在 `app/target/downloads/`。发布 macOS 版时，应同时提供未经修改的 FFmpeg 源码压缩包与构建脚本。构建参数、LGPL 全文和 dav1d 声明位于安装包的 `Contents/Resources/backend/licenses/FFmpeg/`。
+
+要测试修改版 FFmpeg，可在自己的开发副本中替换对应的源码和校验值，保持动态库主版本及 ABI 一致，再运行上面的解码器制备、后端冻结和桌面构建步骤。可使用自己的开发签名，也可设置 `CSC_NAME=-` 生成临时签名的开发包。用 `MOMO_DESKTOP_DATA_DIR` 指向全新的测试目录，避免覆盖原来的程序或玩家存档。
 
 ## 日常改动与增量编译
 

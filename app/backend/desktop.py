@@ -32,6 +32,8 @@ def main():
         raise SystemExit(encode())
 
     if sys.argv[1:] == ["--qq-media-stdio"]:
+        if getattr(sys, "frozen", False) and sys.platform != "darwin":
+            raise SystemExit("The native QQ integration is not available on this platform.")
         # No profile or native QQ session is opened by the codec.
         from app.services.qq_codec import serve
         raise SystemExit(serve())
