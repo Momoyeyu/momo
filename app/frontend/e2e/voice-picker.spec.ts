@@ -204,3 +204,38 @@ test('an in-flight import cannot switch back from a saved preset or overwrite it
   await expect.poll(()=>saved(request)).toMatchObject({...own,voiceChoice:'custom'});
   expect(io.remote).toEqual([]);
 });
+
+test('the two shipped recordings play locally and follow the selected portrait', async ({page,request}) => {
+  await setProfile(request, {});
+  const calls: string[] = [];
+  page.on('request', r => {
+    const {pathname} = new URL(r.url());
+    if (pathname.startsWith('/api/tts/')) calls.push(pathname);
+  });
+  await settings(page);
+  const row = sound(page);
+  for (const [portrait, id, name] of [
+    ['momo-k1', 'k1-s08', 'K1 轻柔'],
+    ['momo-k2', 'k2-u02', 'K2 轻快'],
+  ]) {
+    if (portrait === 'momo-k2') {
+      await tab(page,'customize');
+      await page.locator('.portrait-choice[data-appearance="momo-k2"]').click();
+      await tab(page,'sound');
+    }
+    await expect(row.locator('.sel-face')).toHaveText('跟随立绘 · '+name);
+    const play = row.getByRole('button',{name:'播放声线样本'});
+    const sample = page.waitForResponse(r => new URL(r.url()).pathname === '/api/tts/voices/'+id);
+    await play.click();
+    const response = await sample;
+    expect(response.ok()).toBe(true);
+    expect(await response.headerValue('x-sample-rate')).toBe('48000');
+    expect((await response.body()).length).toBeGreaterThan(3 * 48000 * 2);
+    await expect(row.getByRole('button',{name:'停止播放样本'})).toBeVisible();
+    await expect(play).toBeVisible({timeout:12000});
+    await expect(play).not.toHaveClass(/audio-preview-failed/);
+  }
+  expect(calls.filter(path => path !== '/api/tts/voices')).toEqual([
+    '/api/tts/voices/k1-s08', '/api/tts/voices/k2-u02',
+  ]);
+});

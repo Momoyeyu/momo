@@ -1,0 +1,37 @@
+momo  /  K1-S08  /  Japanese voice reference
+
+Source
+The momo project designed this fictional voice from an original Japanese
+script, voice description and performance direction. The recording was
+synthesized locally with no reference recording, speaker embedding or
+third-party performance as input. It is the original Voice Design output.
+No model weights, game dialogue from other titles or player audio are included.
+
+Generation
+Irodori-TTS-v5-Small by Aratako, MLX 8-bit conversion by mlx-community
+https://huggingface.co/mlx-community/Irodori-TTS-v5-Small-8bit/tree/c8e0136652c970e9426f37dc6444bbfce0372f5e
+Seed 600983  /  48 kHz mono PCM16  /  4.64 seconds
+SHA-256 95c1d8ca70351e2358c266e0d6bcb12bab9f584d6f7e903c10b7e2e7db7c1815
+
+Scope
+Momoyeyu selected this original take for momo. The project may include
+the WAV in official source and game releases, including paid editions.
+Players may play the sample and use it as a speech reference within
+momo for personal use under the accompanying game license. This includes
+transmitting it to a configured speech provider solely to synthesize the
+player's dialogue. This permission does not grant rights to republish the
+clip or train models.
+The sample button plays locally. Synthesis sends the selected reference
+and dialogue to the chosen provider. GPT-SoVITS also receives the Japanese
+transcript. Provider charges, retention policies and terms may apply.
+
+Upstream evidence
+The v5-Small model card identifies the model as MIT. The upstream author
+addressed including original generated audio in a paid application in
+issue 75. The official inference guide describes reusing a designed voice
+as a reference. No third-party speaker rights are conveyed. The model terms
+do not license this game asset separately. Do not impersonate individuals
+without consent or mislead others with synthetic speech.
+https://huggingface.co/Aratako/Irodori-TTS-v5-Small
+https://github.com/Aratako/Irodori-TTS/issues/75#issuecomment-7883805558
+https://github.com/Aratako/Irodori-TTS/blob/9e0141e005de46ca8142876872a5cf7fa39fab81/docs/inference.md#L97-L101

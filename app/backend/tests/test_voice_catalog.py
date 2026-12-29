@@ -319,3 +319,41 @@ def test_silent_caption_never_selects_or_registers_a_reference(library, selectio
     response = TestClient(app).post("/api/tts/speech", json={"input": "……✨", "lang": "zh"})
     assert response.status_code == 204 and response.content == b""
     assert "x-sample-rate" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "portrait,voice_id,words",
+    [
+        ("momo-k1", "k1-s08", "別に、待ってないけど。…ほんとだよ？おかえり。"),
+        ("momo-k2", "k2-u02", "やった！ね、もう一回だけ。ねっ、いいでしょ？"),
+    ],
+)
+def test_shipped_voices_match_the_local_preview_and_both_engines(portrait, voice_id, words, monkeypatch):
+    """Use the reviewed release files, with no real service or personal recording."""
+    library = voice_catalog.catalog(strict=True)
+    preset = library.resolve("follow", portrait)
+    assert preset and preset.id == voice_id
+    assert preset.language == "ja" and preset.transcript == words
+    assert {preset.path, preset.notice} <= set(voice_catalog.release_files())
+    assert len({p.digest for p in library.voices.values()}) == len(library.voices)
+    monkeypatch.setattr(tts, "discover", lambda *a: pytest.fail("local sample contacted a provider"))
+    client = TestClient(app)
+    assert client.get("/api/tts/voices").json()["portraits"][portrait] == voice_id
+    sample = client.get("/api/tts/voices/" + voice_id)
+    assert sample.status_code == 200
+    assert sample.headers["x-sample-rate"] == "48000"
+    assert sample.headers["cache-control"] == "no-store"
+    for engine in ("gpt-sovits", "index-tts"):
+        cfg = tts._resolve({"engine": engine}, portrait)
+        ref = tts.reference(cfg)
+        assert ref and ref.language == "ja"
+        assert ref.transcript == (words if engine == "gpt-sovits" else "")
+        data = base64.b64decode(asyncio.run(ref.encoded()), validate=True)
+        assert hashlib.sha256(data).hexdigest() == preset.digest
+        with wave.open(io.BytesIO(data)) as wav:
+            assert wav.getframerate() == 48000
+            assert sample.content == wav.readframes(wav.getnframes())
+        fixed = {"engine": engine, "voiceChoice": voice_id, "voice": "private.wav", "prompt": CUSTOM}
+        other = "momo-k2" if portrait == "momo-k1" else "momo-k1"
+        assert tts.reference(tts._resolve(fixed, other)) == ref
+        assert tts._resolve({"engine": engine, "voice": "private.wav"}, portrait).get("voiceChoice") is None
