@@ -342,7 +342,7 @@ def _hide_unconfirmed_input(c: sqlite3.Connection, run_id: str, status: str) -> 
     )
 
 
-def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) -> bool:
+def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True, platform=False) -> bool:
     rows = c.execute(
         "SELECT * FROM messages WHERE session_id=? AND run_id=? AND role='assistant' ORDER BY seq",
         (LIVE_ID, run_id),
@@ -356,17 +356,18 @@ def _ack(c, run_id: str, seen: str, *, allow_shrink=False, apply_memory=True) ->
     if not full.startswith(seen) or (not allow_shrink and len(seen) < len(prior)):
         return False
     remaining = len(seen)
+    confirmed = "accepted" if platform else "shown"
     for r in rows:
         shown = r["text"][:remaining]
         remaining = max(0, remaining - len(r["text"]))
         c.execute(
             "UPDATE messages SET visible=?,display_text=?,status=? WHERE event_id=?",
-            (int(bool(shown)), shown, "shown" if shown else "generated", r["event_id"]),
+            (int(bool(shown)), shown, confirmed if shown else "generated", r["event_id"]),
         )
     if seen:
         c.execute(
-            "UPDATE messages SET visible=1,status='delivered' WHERE run_id=? AND role='user'",
-            (run_id,),
+            "UPDATE messages SET visible=1,status=? WHERE run_id=? AND role='user'",
+            ("received" if platform else "delivered", run_id),
         )
     else:
         _hide_unconfirmed_input(c, run_id, "accepted")
@@ -678,10 +679,12 @@ def record_external_reply(c, row, payload) -> bool:
         if start != prior:
             return False
     complete = end == len(full)
-    if not _ack(c, run_id, full[:end], apply_memory=complete):
+    platform = "deliveryId" in payload
+    if not _ack(c, run_id, full[:end], apply_memory=complete, platform=platform):
         return False
     if complete:
-        c.execute("UPDATE runs SET status='shown',updated_at=? WHERE id=?", (now_iso(), run_id))
+        c.execute("UPDATE runs SET status=?,updated_at=? WHERE id=?",
+                  ("accepted" if platform else "shown", now_iso(), run_id))
     return True
 
 

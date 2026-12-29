@@ -324,7 +324,7 @@ class Coordinator:
         if applied is not None:
             if applied.payload.get("deliveryId"):
                 phone_events.changed("delivery")
-                self.im.settled(applied.payload, receipt["status"])
+                self.im.settled(applied.payload, receipt["status"], previous=applied.previous_status)
             else:
                 self.qq.accept_receipt(applied, receipt)
         return applied
@@ -1032,10 +1032,12 @@ class Coordinator:
                 self.restoring = True
                 self.qq.withdraw()
                 self.qq_inbox.withdraw()
-                self.im.reset()
                 self.mode = "stopping"
+            suspended = False
             try:
                 self._revoke("data_maintenance")
+                self.im.close_for_restore()
+                suspended = True
                 yield
             finally:
                 self.schema()
@@ -1047,6 +1049,10 @@ class Coordinator:
                     self.paused_presentations.clear()
                     self.condition.notify_all()
                     phone_events.changed("reset")
+                if suspended and self.started and not self.closed.is_set():
+                    # The host is paused. Only the next explicit Boot can open
+                    # the new routes. Imported work was retired above.
+                    self.im.restore()
 
     def _next_channel_turn(self):
         """Read durable ingress only on changes. Producers notify under the same lock."""
@@ -1108,8 +1114,7 @@ plugin_session.bind(lambda: runtime)
 def _register_channel_retirement():
     from . import mods
 
-    if hasattr(mods, "bind_im_stop"):
-        mods.bind_im_stop(lambda mod_id: runtime.im.forget_mod(mod_id))
+    mods.bind_im_stop(lambda mod_id: runtime.im.forget_mod(mod_id))
 
 
 _register_channel_retirement()

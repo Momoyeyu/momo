@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import threading
 import uuid
 
 from pydantic import ValidationError
@@ -14,6 +13,15 @@ from ..core import db
 from . import delivery_ledger, im_accounts, im_identity, phone_events
 from .im_accounts import accounts, IMError
 from .run_context import CoordinationError
+
+
+# One namespace for blocking, listing and closing an unresolved write. Never
+# let a restored row from another tenant block a slot that cannot inspect it.
+_OPERATIONS = """json_extract(payload,'$.deliveryId') IS NOT NULL
+    AND json_extract(payload,'$.method')='channels.send'
+    AND json_extract(payload,'$.source')=:provider AND json_extract(payload,'$.accountId')=:accountId
+    AND json_extract(payload,'$.pluginId')=:pluginId AND json_extract(payload,'$.selfId')=:selfId
+    AND json_extract(payload,'$.appId')=:appId AND json_extract(payload,'$.tenantId')=:tenantId"""
 
 
 def _channel(binding):
@@ -39,9 +47,11 @@ class Connection:
     host: object
     health: dict
     activation: int = 0
+    authorized_run: str | None = None
+    unresolved: bool = False
 
     def current(self, event):
-        return (event.binding() == self.binding and self.health["status"] == "connected"
+        return (event.binding() == self.binding and self.health["status"] == "connected" and not self.unresolved
                 and im_identity.permits(self.account, self.descriptor["capabilities"], event))
 
 
@@ -87,6 +97,8 @@ class IMSession:
             connection = self._live.get(slot)
             if (connection and self._current(connection) and connection.account["provider"] == account["provider"]
                     and connection.account["policyRevision"] == account["policyRevision"]):
+                if connection.unresolved and connection.health["status"] == "connected":
+                    return {"status": "attention_required", "code": "OUTCOME_UNKNOWN"}
                 return dict(connection.health)
             return self._failed.get(slot, {})
 
@@ -109,9 +121,10 @@ class IMSession:
                 return
             if connection.health["status"] == "connected" and health["status"] != "connected":
                 connection.activation += 1
+                connection.authorized_run = None
                 delivery_ledger.suspend_im(connection.binding)
             connection.health = health
-            if health["status"] == "connected":
+            if health["status"] == "connected" and not connection.unresolved:
                 self._release(connection)
             self.owner.condition.notify_all()
         phone_events.changed("account")
@@ -154,6 +167,15 @@ class IMSession:
                 self._detach(slot)
             self._failed.clear()
             self._stopping.clear()
+
+    def close_for_restore(self):
+        """Release the old host routes before replacing SQLite; keep the private registration."""
+        with self.owner.condition:
+            for slot in list(self._live):
+                self._detach(slot)
+            retired = tuple(self._stopping.values())
+        for connection in retired:
+            self._close(connection)
 
     def forget_mod(self, mod_id):
         """The mod host owns transport teardown. Drop only this mod's grants."""
@@ -261,9 +283,10 @@ class IMSession:
 
     def restore(self):
         """Reconnect enabled accounts independently. No login, owner grant or replay by inference."""
-        for slot in list(self._live):
-            if not self._current(self._live[slot]):
-                self._detach(slot)
+        with self.owner.condition:
+            for slot, current in list(self._live.items()):
+                if not self._current(current):
+                    self._detach(slot)
         catalog = im_accounts.providers()
         for row in accounts.rows(catalog):
             delivery_ledger.retire_im_work(row["provider"], row["accountId"], before=row["policyRevision"])
@@ -304,10 +327,12 @@ class IMSession:
             raise CoordinationError("Missing IM route")
         event = self.for_run(run_id, route.get("source"))
         keys = ("pluginId", "accountId", "peerId", "selfId", "policyRevision")
-        if (not event or type(segment["index"]) is not int or segment["index"] < 0
+        if (not event or self._live[event.accountId].authorized_run != run_id
+                or type(segment["index"]) is not int or segment["index"] < 0
                 or any(type(segment[key]) is not int for key in ("generation", "start", "end"))
-                or not isinstance(segment["text"], str) or not segment["text"].strip() or route != event.route() or not im_identity.matches_route(route, event)
-                or any(params.get(k) != route[k] for k in keys)
+                or not isinstance(segment["text"], str) or not segment["text"].strip()
+                or route != event.route() or not im_identity.matches_route(route, event)
+                or any(type(params.get(k)) is not type(route[k]) or params[k] != route[k] for k in keys)
                 or params.get("audience") != im_identity.audience(event)
                 or params.get("deliveryId") != segment.get("id")
                 or segment.get("id") != f"out:{run_id}:{segment.get('index')}"
@@ -342,10 +367,13 @@ class IMSession:
             if (not isinstance(restored, dict) or type(restored.get("restored")) is not int
                     or restored["restored"] != 1 or not scope.authorization()):
                 return None
-            return scope if self.for_run(row["run_id"], event.source) == event else None
+            if self.for_run(row["run_id"], event.source) != event:
+                return None
+            connection.authorized_run = row["run_id"]
+            return scope
 
     def for_run(self, run_id, source):
-        if source in im_identity.RESERVED:
+        if not isinstance(source, str) or source in im_identity.RESERVED:
             return None
         row = delivery_ledger.incoming_for_run(run_id)
         event = im_identity.stored_event(row)
@@ -369,8 +397,7 @@ class IMSession:
                 return "ignored"
             if not im_identity.permits(connection.account, connection.descriptor["capabilities"], event):
                 return "ignored"
-            if (connection.health["status"] != "connected"
-                    and connection.health.get("code") != "OUTCOME_UNKNOWN"):
+            if connection.health["status"] != "connected":
                 raise InboxFull("IM connection is unavailable")
             status = self.owner._pending_status(event.source)
             if event.contentType != "text":
@@ -401,25 +428,18 @@ class IMSession:
             self.settled(json.loads(row["payload"]), "unknown")
         return {"receipt": {"commandId": command_id, "status": row["status"]}}
 
-    def settled(self, payload, status):
+    def settled(self, payload, status, *, previous=None):
         with self.owner.condition:
             connection = self._live.get(payload["accountId"])
             if not connection or connection.binding["channelId"] != payload["channelId"]:
                 return
-            if status == "unknown":
-                if self._unsettled(connection.account):
-                    connection.health = {"status": "attention_required", "code": "OUTCOME_UNKNOWN"}
-            elif (connection.health.get("code") == "OUTCOME_UNKNOWN"
-                    and not self._unsettled(connection.account)):
-                connection.health = {"status": "connected"}
-            else:
+            # A delivery receipt can settle an outstanding write but can never
+            # certify a new socket, undo a pause, or approve a different bot.
+            if status != "unknown" and not connection.unresolved and previous != "unknown":
                 return
-            if connection.health["status"] == "connected":
-                with db.tx() as conn:
-                    conn.execute("""UPDATE inbox SET status=? WHERE status='held_unknown'
-                        AND source=? AND account_id=? AND policy_revision=? AND json_extract(im_event,'$.channelId')=?""",
-                        (self.owner._pending_status(payload["source"]), payload["source"], payload["accountId"],
-                         str(payload["policyRevision"]), payload["channelId"]))
+            connection.unresolved = self._unsettled(connection.account)
+            if not connection.unresolved and connection.health["status"] == "connected":
+                self._release(connection)
             self.owner.condition.notify_all()
         phone_events.changed("account")
 
@@ -429,7 +449,7 @@ class IMSession:
         with db.tx() as conn:
             conn.execute("""UPDATE inbox SET im_event=json_set(im_event,'$.channelId',?),status=?
                 WHERE source=? AND account_id=? AND self_id=? AND policy_revision=?
-                AND status='held_restart' AND im_event IS NOT NULL AND json_valid(im_event)
+                AND status IN ('held_restart','held_unknown') AND im_event IS NOT NULL AND json_valid(im_event)
                 AND NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.run_id=inbox.run_id)
                 AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id=inbox.run_id)""", (
                     connection.binding["channelId"], self.owner._pending_status(row["provider"]),
@@ -439,10 +459,7 @@ class IMSession:
     @staticmethod
     def _unsettled(row):
         delivery_ledger.ensure_schema()
-        return bool(db.query("""SELECT 1 FROM outbox WHERE status='unknown'
-                 AND json_extract(payload,'$.deliveryId') IS NOT NULL
-                 AND json_extract(payload,'$.source')=? AND json_extract(payload,'$.accountId')=? LIMIT 1""",
-                             (row["provider"], row["accountId"])))
+        return bool(db.query(f"SELECT 1 FROM outbox WHERE status='unknown' AND {_OPERATIONS} LIMIT 1", row))
 
     def records(self, descriptor, slot):
         with self.owner.condition:
@@ -453,15 +470,10 @@ class IMSession:
             delivery_ledger.ensure_schema()
             stopped = slot not in self._live and slot not in self._stopping
         records = []
-        for row in db.query("""
+        for row in db.query(f"""
              SELECT command_id, at, status, json_extract(receipt, '$.code') AS code
-             FROM outbox WHERE json_extract(payload,'$.deliveryId') IS NOT NULL
-                 AND json_extract(payload,'$.method')='channels.send'
-                 AND json_extract(payload,'$.source')=? AND json_extract(payload,'$.accountId')=?
-                 AND json_extract(payload,'$.pluginId')=? AND json_extract(payload,'$.selfId')=?
-                 AND json_extract(payload,'$.appId')=? AND json_extract(payload,'$.tenantId')=?
-             ORDER BY status='unknown' DESC, at DESC, rowid DESC LIMIT 100""",
-             tuple(current[k] for k in ("provider", "accountId", "pluginId", "selfId", "appId", "tenantId"))):
+             FROM outbox WHERE {_OPERATIONS}
+             ORDER BY status='unknown' DESC, at DESC, rowid DESC LIMIT 100""", current):
             status = row["status"]
             if status in {"executing", "started"}:
                 status = "pending"
@@ -480,14 +492,10 @@ class IMSession:
                 raise IMError("OUTCOME_UNKNOWN")
             delivery_ledger.ensure_schema()
             with db.tx() as conn:
-                command = conn.execute("SELECT * FROM outbox WHERE command_id=? AND status='unknown'",
-                                       (form.commandId,)).fetchone()
+                command = conn.execute(f"""SELECT run_id FROM outbox
+                    WHERE command_id=:command AND status='unknown' AND {_OPERATIONS}""",
+                    row | {"command": form.commandId}).fetchone()
                 if not command:
-                    raise IMError("STALE_CONFIG")
-                payload = json.loads(command["payload"])
-                if (payload.get("method") != "channels.send" or not payload.get("deliveryId")
-                        or payload.get("source") != row["provider"] or any(
-                            payload.get(k) != row[k] for k in ("accountId", "pluginId", "selfId", "tenantId", "appId"))):
                     raise IMError("STALE_CONFIG")
                 conn.execute("UPDATE outbox SET status='closed_unknown' WHERE command_id=?", (form.commandId,))
                 conn.execute("""UPDATE inbox SET status='closed_unknown' WHERE run_id=? AND im_event IS NOT NULL

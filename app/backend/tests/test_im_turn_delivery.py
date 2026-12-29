@@ -404,3 +404,102 @@ def test_late_receipt_unblocks_an_already_waiting_turn_without_changing_its_rout
     assert second["status"] == "completed"
     assert [s["route"]["peerId"] for s in transport.sent] == ["dm9", "g1"]
     assert len(db.query("SELECT * FROM runs")) == 2
+
+
+@pytest.mark.parametrize("mutation", ["sender", "tenant", "thread", "peer", "application", "account", "revision",
+                                     "source", "suffix", "ordinal", "extra", "generation", "stale"])
+def test_proof_is_checked_before_dispatch_not_after_a_write(transport, monkeypatch, mutation):
+    assert transport.incoming(group=True) == "committed"
+    original = runtime.command
+    intercepted = []
+
+    def tamper(method, params, *args, **kwargs):
+        fake = copy.deepcopy(params)
+        route = fake["route"]
+        change = {
+            "sender": "senderId", "tenant": "tenantId", "thread": "threadId", "peer": "peerId",
+            "application": "appId", "account": "accountId", "source": "source", "revision": "policyRevision",
+        }
+        if mutation in change:
+            route[change[mutation]] = "elsewhere"
+        elif mutation == "ordinal":
+            fake["_segment"]["index"] += 1
+            fake["_segment"]["id"] = fake["deliveryId"] = params["deliveryId"].removesuffix("0") + "1"
+        elif mutation == "suffix":
+            fake["text"] = fake["_segment"]["text"] = "changed"
+            fake["_segment"]["end"] = len(fake["text"])
+        elif mutation == "generation":
+            fake["_segment"]["generation"] += 1
+        elif mutation == "extra":
+            fake["_segment"]["start"] += 1
+        elif mutation == "stale":
+            runtime.event("channel.status", route | {"status": "connecting"})
+            runtime.event("channel.status", route | {"status": "connected"})
+        with pytest.raises(CoordinationError):
+            original(method, fake, *args, **kwargs)
+        assert not transport.sent and not db.query("SELECT * FROM outbox")
+        intercepted.append(True)
+        if mutation == "stale":
+            raise CoordinationError("Interrupted")
+        return original(method, params, *args, **kwargs)
+
+    monkeypatch.setattr(runtime, "command", tamper)
+    if mutation == "stale":
+        with pytest.raises(CoordinationError, match="Interrupted"):
+            transport.process()
+        assert not transport.sent
+    else:
+        assert transport.process()["status"] == "completed"
+        assert [s["text"] for s in transport.sent] == ["你好呀。"]
+    assert intercepted == [True]
+
+
+def test_platform_acceptance_is_not_remote_visibility(transport):
+    assert transport.incoming() == "committed"
+    row = transport.process()
+    assert row["status"] == "completed"
+    status = db.query("SELECT status FROM runs WHERE id=?", (row["run_id"],))[0][0]
+    assert status == "accepted"
+    assert [(r["role"], r["status"]) for r in db.query(
+        "SELECT * FROM messages WHERE run_id=? ORDER BY seq", (row["run_id"],))] == [
+            ("user", "received"), ("assistant", "accepted")]
+
+
+@pytest.mark.parametrize("signal", ["paused", "identity_mismatch", "connecting"])
+def test_late_delivery_never_reactivates_an_invalidated_transport(transport, client, signal):
+    from im_fixtures import by_id, channel
+    transport.outcome = lambda _: {}
+    assert transport.incoming() == "committed"
+    assert transport.incoming(group=True, externalMessageId="waiting") == "committed"
+    assert transport.process()["status"] == "unknown"
+    slot = transport.account["accountId"]
+    assert by_id(client)[slot]["code"] == "OUTCOME_UNKNOWN"
+    frame = channel(transport.host.connects[-1])
+    runtime.event("channel.status", frame | {"status": signal})
+    runtime.record_receipt(transport.replies[0])
+    assert by_id(client)[slot]["status"] == signal
+    assert not delivery_ledger.next_queued()
+    runtime.event("channel.status", frame | {"status": "connected"})
+    if signal == "identity_mismatch":
+        assert not delivery_ledger.next_queued()
+    else:
+        transport.outcome = lambda r: r
+        assert transport.process()["status"] == "completed"
+
+
+@pytest.mark.parametrize("field", ["pluginId", "appId", "selfId", "tenantId", "source"])
+def test_foreign_unresolved_operation_cannot_suspend_or_be_closed_by_current_slot(transport, client, field):
+    row = transport.account
+    event = transport.host.connects[0]["binding"] | {"method": "channels.send", "deliveryId": "foreign-op"}
+    event[field] = "other"
+    with db.tx() as conn:
+        conn.execute("INSERT INTO outbox VALUES(?,?,?, 'unknown', ?,NULL,?)",
+                     ("foreign-op", "foreign-run", 0, json.dumps(event), db.now_iso()))
+    assert not ok(client.get(BOT + "/records", params={"accountId": row["accountId"]}))["records"]
+    assert transport.incoming() == "committed"
+    assert transport.process()["status"] == "completed"
+    stopped = ok(client.post(BOT + "/disconnect", json=select(row)))
+    attempt = select(stopped) | {"commandId": "foreign-op", "outcome": "closed_unknown"}
+    assert client.post(BOT + "/reconcile", json=attempt).status_code == 409
+    assert connect(client, stopped)["status"] == "connected"
+    assert delivery_ledger.find_command("foreign-op")["status"] == "unknown"

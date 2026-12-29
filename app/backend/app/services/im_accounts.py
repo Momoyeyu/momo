@@ -30,11 +30,8 @@ class IMError(SocialError):
 
 def providers():
     """A descriptor comes from the active trusted package registry only."""
-    registrations = getattr(mods, "im_providers", None)
-    if registrations is None:
-        return {}
     found = {}
-    for descriptor in registrations():
+    for descriptor in mods.im_providers():
         if descriptor["kind"] != "bot":
             continue
         key = descriptor["provider"]

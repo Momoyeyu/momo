@@ -332,6 +332,8 @@ def register_command(run_id: str, command_id: str, epoch: int, method: str, para
     if segment is not None:
         payload["segment"] = segment
     with db.tx() as conn:
+        if "deliveryId" in payload and not im_delivery.ready_to_send(conn, run_id, payload):
+            return False
         # This lookup precedes checkpoint.begin_turn. The same operation invoked
         # by the model later in the turn must still block automatic replay.
         if (method == "channels.action" and params.get("pluginId") == "momo-qq"

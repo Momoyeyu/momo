@@ -82,7 +82,10 @@ def inbound(kind, **change):
 class Bridge:
     def __init__(self, core, client, root):
         self.core, self.client, self.root = core, client, root
-        self.log = root / "adapter.jsonl"
+        # Model the external endpoint outside the disposable user profile.
+        self.endpoint = root / "mod-data" / "fixture"
+        self.endpoint.mkdir(parents=True)
+        self.log = self.endpoint / "adapter.jsonl"
         self.log.touch()
         self.prompts = []
 
@@ -94,7 +97,7 @@ class Bridge:
     def install(self, signer, *batches):
         registration = mod_bundle.INTEGRATIONS[IDENT]
         descriptor = registration["im"] | {"modId": IDENT}
-        config = self.root / "adapter.json"
+        config = self.endpoint / "adapter.json"
         config.write_text(json.dumps({
             "log": str(self.log), "descriptor": descriptor, "credential": SECRET, "self": SELF, "batches": batches,
         }), encoding="utf-8")
@@ -398,3 +401,41 @@ def test_storage_backpressure_does_not_strand_the_next_native_attempt(bridge, mo
     received, = inbox()
     assert received["raw_external_id"] == "after-pressure"
     assert not transport.prompts and not transport.records("send")
+
+
+def test_maintenance_retires_restored_work_and_accepts_only_fresh_events(bridge):
+    """Rotating the profile must not leave a ghost socket or enable an old send."""
+    from app.services import archive
+
+    transport, signer = bridge
+    core = transport.core
+    original = inbound("private", senderId=OWNER)
+    transport.install(signer, [original], [original, original | {"externalMessageId": "after", "text": "hi again"}])
+    slot = transport.configure()
+    transport.wait(lambda: transport.records("ack") == ["committed"])
+    before, = inbox()
+    prior = im_identity.stored_event(before)
+    portable = archive.export_data()
+    exported = archive.validate(portable)
+    for name, payload in exported.items():
+        assert not any(marker in name for marker in ("credential", "im-v1", "adapter.json"))
+        assert SECRET.encode() not in payload and b"credentialRef" not in payload
+    assert not transport.records("send")
+    with core.maintenance():
+        archive.import_data(portable)
+    assert not core.owner and core.mode == "paused"
+    assert not transport.records("send") and not transport.prompts
+    assert core.host.request("status")["paused"]
+    assert transport.records("close") == [prior.channelId]
+    lease = core.enter("fresh-local")
+    transport.wait(lambda: len(inbox()) == 2 and inbox()[-1]["status"] == "completed")
+    first, second = inbox()
+    assert first["status"] == "interrupted" and second["raw_external_id"] == "after"
+    assert first["run_id"] == before["run_id"]
+    current = im_identity.stored_event(second)
+    assert current.channelId != prior.channelId
+    assert current.accountId == slot["accountId"] == prior.accountId
+    assert transport.records("ack") == ["committed", "duplicate", "committed"]
+    assert len(transport.prompts) == 1
+    assert [item["route"] for item in transport.records("send")] == [current.route()] * 2
+    core.leave("fresh-local", lease["leaseId"])

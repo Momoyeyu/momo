@@ -29,6 +29,8 @@ def validated(command, payload, receipt):
                 return None
     status = receipt["status"]
     if status == "accepted":
+        if receipt.get("code") is not None:
+            return None
         try:
             evidence = IMReceipt(status=status, externalMessageId=receipt.get("externalMessageId"))
         except ValidationError:
@@ -41,6 +43,37 @@ def validated(command, payload, receipt):
     else:
         return None
     return {**required, **evidence.model_dump(exclude_none=True)}
+
+
+def ready_to_send(conn, run_id, payload):
+    """Verify the next visible range in the same transaction that reserves it."""
+    segment = payload.get("segment")
+    if not isinstance(segment, dict):
+        return False
+    incoming = conn.execute("SELECT * FROM inbox WHERE run_id=? AND status='processing'", (run_id,)).fetchall()
+    if len(incoming) != 1:
+        return False
+    event = im_identity.stored_event(incoming[0])
+    if not event or not im_identity.matches_route(payload, event):
+        return False
+    run = conn.execute("""SELECT 1 FROM runs r JOIN run_audiences a ON a.run_id=r.id
+        JOIN sessions s ON s.id='live' AND s.generation=r.generation
+        WHERE r.status='generated' AND r.id=? AND r.source=? AND r.generation=?
+          AND a.audience=? AND r.external_message_id=?""",
+        (run_id, event.source, segment["generation"], incoming[0]["audience"], incoming[0]["external_id"])).fetchone()
+    if not run:
+        return False
+    prior = conn.execute("""SELECT status,json_extract(payload,'$.segment.end') AS finish,
+            json_extract(payload,'$.segment.presented') AS presented
+        FROM outbox WHERE run_id=? ORDER BY rowid""", (run_id,)).fetchall()
+    if (len(prior) != segment["index"] or any(p["status"] != "accepted" or not p["presented"] for p in prior)
+            or segment["start"] != (prior[-1]["finish"] if prior else 0)):
+        return False
+    full = "".join(r[0] for r in conn.execute("""SELECT text FROM messages
+        WHERE session_id='live' AND run_id=? AND source=? AND role='assistant' ORDER BY seq""",
+        (run_id, event.source)))
+    start, end = segment["start"], segment["end"]
+    return 0 <= start < end <= len(full) and full[start:end].strip() == segment["text"]
 
 
 def hold_following(conn, payload):
@@ -64,7 +97,7 @@ def final_status(conn, run_id, status):
         return status
     if row["status"] == "accepted":
         # Preserve the published prefix without regenerating a skipped suffix.
-        return "completed" if row["turn"] == "shown" else "interrupted"
+        return "completed" if row["turn"] in {"accepted", "shown"} else "interrupted"
     if row["status"] in {"failed", "unsupported", "cancelled", "closed_unknown"}:
         return row["status"]
     return status
