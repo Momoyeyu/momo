@@ -3,7 +3,12 @@
 import json
 import logging
 import threading
+import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from itertools import groupby
+from types import MethodType
 
 from ..core.plugin_host import HostError
 from .run_context import CoordinationError
@@ -31,111 +36,249 @@ class InboxFull(CoordinationError):
     """The host retains this message until a durable slot is available."""
 
 
-class QQInbox:
-    """Bounded serial persistence off the pipe that carries heartbeat replies.
+@dataclass(eq=False)
+class _Channel:
+    request: Callable
+    channel_id: str | None
+    source: str
+    pending: dict[str, dict] = field(default_factory=dict)
+    gap: str | None = None
+    worker: threading.Thread | None = None
 
-    The channel retains the originals and retries missing ACKs in order. At
-    capacity remember the first missing ID, so a later frame cannot take its
-    slot. Never retain an overflow copy or wait for space on the reader.
+    def owns(self, request):
+        # A fresh host.request lookup creates a new method object each time.
+        return self.request is request or (
+            isinstance(request, MethodType)
+            and isinstance(self.request, MethodType)
+            and request.__self__ is self.request.__self__
+            and request.__func__ is self.request.__func__
+        )
+
+
+class _Workers:
+    """Shutdown joins all writers against the original single timeout."""
+
+    def __init__(self, workers):
+        self.workers = workers
+
+    def join(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        for worker in self.workers:
+            if worker is not threading.current_thread():
+                worker.join(None if deadline is None else max(0, deadline - time.monotonic()))
+
+
+def _opaque(value):
+    if type(value) is not str or not 0 < len(value) <= 200 or value.strip() != value:
+        return False
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return False
+    try:
+        return len(value.encode("utf-16-le")) <= 400
+    except UnicodeEncodeError:
+        return False
+
+
+class ChannelInbox:
+    """One bounded FIFO per trusted plugin and local account.
+
+    Only the legacy QQ adapter can announce a new generation in a data frame.
+    Every other source must bind to the original host port before admission.
+    The recorder rechecks current() at its transaction boundary. No persistence
+    or IPC runs under the inbox lock, including during a reconnect.
     """
 
     LIMIT = 128
+    ACK_STATUSES = frozenset(("committed", "ignored", "duplicate"))
 
     def __init__(self, record):
         self._record = record
         self._condition = threading.Condition()
-        self._pending = {}
-        self._worker = None
-        self._channel = None
-        self._gap = None
+        self._channels: dict[tuple[str, str], _Channel] = {}
+        self._running: dict[threading.Thread, _Channel] = {}
+        self._legacy_retired: dict[str, set[str]] = {}
+        self._explicit_qq: set[str] = set()
+
+    @property
+    def _pending(self):
+        """Combined IDs for legacy backpressure diagnostics only."""
+        with self._condition:
+            return {i for channel in self._channels.values() for i in channel.pending}
+
+    def bind(self, plugin_id, account_id, channel_id, request, *, source=None):
+        """Install one authenticated connection, preserving retries on a no-op bind."""
+        if not callable(request) or not all(map(_opaque, (plugin_id, account_id, channel_id))):
+            raise ValueError("Invalid inbox binding")
+        if source is None:
+            source = plugin_id.removeprefix("momo-")
+        if not _opaque(source) or source in {"meeting", "virtual"} or (source == "qq") != (plugin_id == "momo-qq"):
+            raise ValueError("Invalid inbox source")
+        with self._condition:
+            if source == "qq":
+                self._explicit_qq.add(account_id)
+                self._legacy_retired.pop(account_id, None)
+            self._replace((plugin_id, account_id), channel_id, request, source)
+
+    def _replace(self, key, channel_id, request, source):
+        prior = self._channels.get(key)
+        if prior is not None:
+            if prior.channel_id == channel_id and prior.owns(request) and prior.source == source:
+                return prior
+            self._retire(key)
+        channel = self._channels[key] = _Channel(request, channel_id, source)
+        return channel
+
+    def _retire(self, key):
+        channel = self._channels.pop(key)
+        if channel.source == "qq" and channel.channel_id is not None and key[1] not in self._explicit_qq:
+            self._legacy_retired.setdefault(key[1], set()).add(channel.channel_id)
+        channel.pending.clear()
+        channel.worker = None
+        self._condition.notify_all()
+
+    def withdraw(self, plugin_id=None, account_id=None, channel_id=None):
+        """Revoke one generation, or all on teardown. Join outside the coordinator lock."""
+        with self._condition:
+            if plugin_id is None and account_id is None and channel_id is None:
+                for key in list(self._channels):
+                    self._retire(key)
+                workers = list(self._running)
+            else:
+                key = (plugin_id, account_id)
+                channel = self._channels.get(key)
+                if not channel or (channel_id is not None and channel.channel_id != channel_id):
+                    return None
+                self._retire(key)
+                workers = [w for w, owner in self._running.items() if owner is channel]
+        return _Workers(workers) if workers else None
+
+    def _resolve(self, key, request, channel_id, source):
+        plugin, account = key
+        channel = self._channels.get(key)
+        if channel and (not channel.owns(request) or channel.source != source):
+            return None
+        if channel and channel.channel_id == channel_id:
+            return channel
+        if plugin != "momo-qq" or source != "qq" or account in self._explicit_qq:
+            return None
+        # Host generations are random, not sortable. A retired ID must never
+        # steal the next queue, and an unversioned frame cannot downgrade it.
+        retired = self._legacy_retired.get(account, ())
+        if channel_id in retired or (channel_id is None and (channel or retired)):
+            return None
+        return self._replace(key, channel_id, request, source)
 
     def submit(self, data, request):
+        """Queue without waiting for a write. The host retains originals until ACK."""
+        if not isinstance(data, dict) or not callable(request):
+            return False
         plugin, account, inbox_id = (data.get(key) for key in ("pluginId", "accountId", "inboxId"))
-        if not all(isinstance(value, str) and 0 < len(value) <= 200 for value in (plugin, account, inbox_id)):
-            return
-        channel = (request, plugin, account, data.get("channelId"))
+        channel_id = data.get("channelId")
+        if not all(map(_opaque, (plugin, account, inbox_id))) or (channel_id is not None and not _opaque(channel_id)):
+            return False
+        key = (plugin, account)
+        source = data.get("source", "qq" if plugin == "momo-qq" and channel_id is None else None)
         with self._condition:
-            if channel != self._channel:
-                self.withdraw()
-                self._channel = channel
-            if inbox_id in self._pending or self._gap and self._gap != inbox_id:
-                return
-            if len(self._pending) >= self.LIMIT:
-                self._gap = inbox_id
-                return
-            self._gap = None
-            self._pending[inbox_id] = data
-            if self._worker is None:
-                worker = threading.Thread(target=lambda: self._drain(worker, channel),
-                                          name="momo-qq-ingress", daemon=True)
-                self._worker = worker
-                worker.start()
-            self._condition.notify()
-
-    def withdraw(self):
-        with self._condition:
-            worker, self._worker = self._worker, None
-            self._pending.clear()
-            self._gap = self._channel = None
+            channel = self._resolve(key, request, channel_id, source)
+            if not channel or inbox_id in channel.pending or (channel.gap and channel.gap != inbox_id):
+                return False
+            if len(channel.pending) >= self.LIMIT:
+                channel.gap = inbox_id
+                return False
+            channel.gap = None
+            channel.pending[inbox_id] = dict(data)
+            if channel.worker is None:
+                worker = threading.Thread(target=lambda: self._drain(worker, channel, key),
+                                          name="momo-channel-ingress", daemon=True)
+                self._running[worker] = channel
+                channel.worker = worker
+                try:
+                    worker.start()
+                except RuntimeError:
+                    self._running.pop(worker)
+                    channel.worker = None
+                    channel.pending.clear()
+                    channel.gap = inbox_id
+                    return False
             self._condition.notify_all()
-            return worker
+            return True
 
-    def _drain(self, worker, channel):
-        request, plugin, account, channel_id = channel
+    def _record_prefix(self, batch, legacy, current):
+        committed = []
+        for inbox_id, data in batch:
+            if not current():
+                break
+            try:
+                status = self._record(data, current)
+            except InboxFull:
+                break
+            except Exception:
+                # Exceptions can include a private message or credentials.
+                logging.getLogger(__name__).warning("Channel inbox write deferred")
+                break
+            if not legacy and (type(status) is not str or status not in self.ACK_STATUSES):
+                break
+            committed.append((inbox_id, None if legacy else status))
+        return committed
 
+    def _drain(self, worker, channel, key):
         def current():
             with self._condition:
-                return self._worker is worker
+                return channel.worker is worker
 
         try:
             while current():
                 with self._condition:
-                    if not self._pending:
-                        self._condition.wait_for(lambda: not current() or self._pending, timeout=.1)
-                    if not current() or not self._pending:
+                    self._condition.wait_for(lambda: not current() or channel.pending, timeout=.1)
+                    if not current() or not channel.pending:
                         if current():
-                            self._worker = None
+                            channel.worker = None
                         return
-                    self._condition.wait_for(lambda: not current() or len(self._pending) >= self.LIMIT, timeout=.005)
-                    batch = list(self._pending.items())
-                committed = []
-                for inbox_id, data in batch:
-                    if not current():
-                        return
-                    try:
-                        self._record(data, current)
-                    except InboxFull:
-                        break
-                    except Exception as error:
-                        # Do not publish private payloads or ACK a failed write.
-                        logging.getLogger(__name__).warning("QQ ingress deferred (%s)", type(error).__name__)
-                        break
-                    committed.append(inbox_id)
+                    self._condition.wait_for(lambda: not current() or len(channel.pending) >= self.LIMIT,
+                                             timeout=.005)
+                    batch = list(channel.pending.items())
+                committed = self._record_prefix(batch, channel.source == "qq", current)
                 with self._condition:
                     if not current():
                         return
                     if len(committed) < len(batch):
-                        self._gap = batch[len(committed)][0]
-                        self._pending.clear()
+                        # The earliest declined ID blocks newer frames on this
+                        # channel only. Its sender owns all redelivery buffers.
+                        channel.gap = batch[len(committed)][0]
+                        channel.pending.clear()
                     else:
-                        for inbox_id in committed:
-                            del self._pending[inbox_id]
-                if committed:
-                    args = {"pluginId": plugin, "accountId": account}
-                    if channel_id is not None:
-                        args["channelId"] = channel_id
-                    if len(committed) == 1:
-                        args["inboxId"] = committed[0]
-                    else:
-                        args["inboxIds"] = committed
-                    try:
-                        request("channels.ack", args)
-                    except HostError:
-                        pass  # A retry resolves against the same durable ID.
+                        for inbox_id, _ in committed:
+                            del channel.pending[inbox_id]
+                self._ack(channel, key, committed, current)
         finally:
             with self._condition:
                 if current():
-                    self._worker = None
+                    channel.worker = None
+                self._running.pop(worker, None)
+
+    @staticmethod
+    def _ack(channel, key, committed, current):
+        for status, group in groupby(committed, key=lambda item: item[1]):
+            ids = [item[0] for item in group]
+            args = {"pluginId": key[0], "accountId": key[1]}
+            if channel.channel_id is not None:
+                args["channelId"] = channel.channel_id
+            if status is not None:
+                args["status"] = status
+            if len(ids) == 1:
+                args["inboxId"] = ids[0]
+            else:
+                args["inboxIds"] = ids
+            if not current():
+                return
+            try:
+                channel.request("channels.ack", args)
+            except Exception:
+                # A lost ACK is not a lost commit. Let the host retry in order.
+                return
+
+
+QQInbox = ChannelInbox
 
 
 def record_virtual(data, enqueue):
