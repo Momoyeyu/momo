@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { allowsMessage, bindEvent, messageKey, replyRoute } from './im-sdk.mjs';
 import { fail, opaque } from './host-protocol.mjs';
@@ -22,6 +22,7 @@ function ackIds({ inboxId, inboxIds, status }) {
  * Retransmit ingress after a missing ACK, never a provider write. */
 export class IMInbox {
   #pending = new Map();
+  #attempt = new Map();
   #routes = new Map();
   #timer;
 
@@ -38,40 +39,45 @@ export class IMInbox {
     const event = bindEvent(this.binding, raw);
     if (!allowsMessage(this.descriptor, this.policy, event)) return { status: 'ignored' };
     const key = messageKey(event);
-    const inboxId = createHash('sha256').update(this.binding.channelId).update('\0').update(key).digest('hex');
-    const prior = this.#pending.get(inboxId);
-    if (prior && this.#expired(inboxId, prior)) return this.receive(raw);
-    if (prior) {
+    const prior = this.#attempt.get(key);
+    if (prior && !this.#expired(prior)) {
       const result = await prior.promise;
       return result.status === 'committed' ? { status: 'duplicate' } : result;
     }
     if (this.#pending.size >= LIMIT) fail('INBOX_CAPACITY', 'IM inbox full');
-    const entry = { ...Promise.withResolvers(), event: { ...event, inboxId }, deadline: performance.now() + ACK_MS };
+    // messageKey is stable across redeliveries. inboxId acknowledges only
+    // this attempt, never a later retry of the same external message.
+    const inboxId = randomUUID();
+    const entry = { ...Promise.withResolvers(), key, event: Object.freeze({ ...event, inboxId }),
+      deadline: performance.now() + ACK_MS };
     this.#pending.set(inboxId, entry);
+    this.#attempt.set(key, entry);
     this.#timer ??= setInterval(() => this.#retry(), RETRY_MS);
     this.emit(entry.event);
     return entry.promise;
   }
 
-  #expired(id, item) {
+  #remove(item) {
+    this.#pending.delete(item.event.inboxId);
+    this.#attempt.delete(item.key);
+    if (!this.#pending.size) {
+      clearInterval(this.#timer);
+      this.#timer = undefined;
+    }
+  }
+
+  #expired(item) {
     if (performance.now() < item.deadline) return false;
-    this.#pending.delete(id);
+    this.#remove(item);
     item.reject(Object.assign(new Error('ACK_TIMEOUT'), { code: 'ACK_TIMEOUT' }));
-    this.#idle();
     return true;
   }
 
   #retry() {
     if (!this.active()) return this.clear();
-    for (const [id, item] of this.#pending) {
-      if (!this.#expired(id, item)) this.emit(item.event);
+    for (const item of this.#pending.values()) {
+      if (!this.#expired(item)) this.emit(item.event);
     }
-  }
-
-  #idle() {
-    if (this.#pending.size) return;
-    clearInterval(this.#timer);
-    this.#timer = undefined;
   }
 
   ack(data) {
@@ -79,23 +85,24 @@ export class IMInbox {
     let acknowledged = 0;
     for (const id of ids) {
       const item = this.#pending.get(id);
-      if (!item || this.#expired(id, item) || !this.active()) continue;
-      this.#pending.delete(id);
+      if (!item || this.#expired(item) || !this.active()) continue;
+      this.#remove(item);
       // Only the original committed row can mint a route. A duplicate may
       // carry different sender fields and cannot replace an existing grant.
       if (data.status === 'committed' && item.event.contentType === 'text') this.#admit(item.event);
       item.resolve({ status: data.status });
       acknowledged++;
     }
-    this.#idle();
     return { acknowledged: data.inboxIds ? acknowledged : acknowledged === 1 };
   }
 
-  #admit(event) {
+  #admit(event, durable = false) {
     const key = messageKey(event);
-    if (this.#routes.has(key)) return;
-    if (this.#routes.size >= 1024) this.#routes.delete(this.#routes.keys().next().value);
-    this.#routes.set(key, replyRoute(event));
+    const previous = this.#routes.get(key);
+    const route = replyRoute(event);
+    if (previous && (!durable || isDeepStrictEqual(previous, route))) return;
+    if (!previous && this.#routes.size >= 1024) this.#routes.delete(this.#routes.keys().next().value);
+    this.#routes.set(key, route);
   }
 
   // The private coordinator can rebind an unstarted, already committed row
@@ -110,7 +117,9 @@ export class IMInbox {
         fail('PERMISSION_DENIED', 'Invalid IM restore scope');
       return event;
     });
-    for (const event of verified) this.#admit(event);
+    // A retry can reuse the original message ID with a different sender.
+    // Only the coordinator's verified durable original can correct a route.
+    for (const event of verified) this.#admit(event, true);
     return { restored: verified.length };
   }
 
@@ -120,7 +129,7 @@ export class IMInbox {
     // SQL commit can wake the consumer a few milliseconds before the ACK
     // arrives on this pipe. Wait only for the same bounded pending item.
     if (!this.#routes.has(key)) {
-      const pending = [...this.#pending.values()].find(row => messageKey(row.event) === key);
+      const pending = this.#attempt.get(key);
       if (pending) await pending.promise;
     }
     const granted = this.#routes.get(key);
@@ -134,9 +143,9 @@ export class IMInbox {
 
   clear() {
     this.#routes.clear();
-    for (const item of this.#pending.values())
+    for (const item of this.#pending.values()) {
+      this.#remove(item);
       item.reject(Object.assign(new Error('CANCELLED'), { code: 'CANCELLED' }));
-    this.#pending.clear();
-    this.#idle();
+    }
   }
 }
