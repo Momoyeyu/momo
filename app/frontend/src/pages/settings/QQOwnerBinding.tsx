@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useT} from '../../i18n';
 import {qqDisplayName} from '../../lib/qqDisplayName';
 import {qqNames,saveQQOwner,type SocialAccount} from '../../services/socialClient';
@@ -16,6 +16,13 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
 }) {
   const t = useT();
   const [editing,setEditing] = useState(false);
+  const ownerRow = useRef<HTMLElement>(null);
+  const restoreEdit = useRef(false);
+  useLayoutEffect(() => {
+    if (editing || !restoreEdit.current) return;
+    restoreEdit.current = false;
+    ownerRow.current?.querySelector<HTMLButtonElement>('.icon-btn')?.focus();
+  },[editing]);
   const [number,setNumber] = useState('');
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
@@ -68,7 +75,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
 
   const label = t('social.myQQ');
   if (account.ownerPeerId && !editing) {
-    return <section className="qq-owner" aria-label={label}>
+    return <section ref={ownerRow} className="qq-owner" aria-label={label}>
       <FieldRow label={label} hint={t('social.ownerHint')}>
         <p className="qq-account-value qq-owner-name" role="status">{qqDisplayName(account.ownerPeerId,resolvedOwner) || t('social.ownerConfigured')}</p>
         <IconButton icon="edit" label={t('common.edit')} tip={t('common.edit')} onClick={()=>{
@@ -99,7 +106,7 @@ export default function QQOwnerBinding({account,ownerName,onAccountChanged,refre
         {editing && account.ownerPeerId && <>
           <IconButton icon="trash" label={t('social.clearOwner')} tip={t('social.clearOwner')} danger disabled={saving} onClick={()=>void save(null)}/>
           <IconButton icon="close" label={t('common.cancel')} tip={t('common.cancel')} disabled={saving}
-            onClick={()=>{setEditing(false);setError('');}}/>
+            onClick={event=>{restoreEdit.current=event.detail===0;setEditing(false);setError('');}}/>
         </>}
         <Button className="config-action" variant="ghost" size="sm" type="submit"
           disabled={saving || !valid || peer === account.ownerPeerId}>{t('common.save')}</Button>

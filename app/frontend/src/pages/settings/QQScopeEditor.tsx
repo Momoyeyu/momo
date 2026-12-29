@@ -5,7 +5,7 @@ import {useQQNames} from './useQQNames';
 import {addQQContacts} from '../../services/qqAllowlist';
 import Hint from '../../ui/Hint';
 import IconButton from '../../ui/IconButton';
-import Pager from '../../ui/Pager';
+import ScopePager from './social/ScopePager';
 import {clampPage} from '../../lib/paging';
 
 const PAGE_SIZE = 6;
@@ -45,7 +45,7 @@ export default function QQScopeEditor({id,label,hint,placeholder,listLabel,remov
     <div className="social-contact-add"><input ref={ref} id={id} disabled={disabled} type="text" inputMode="numeric" autoComplete="off" value={input} placeholder={placeholder} aria-invalid={!!error} aria-describedby={error?`${id}-error`:undefined} onChange={event=>{setInput(event.target.value);setError(null);}} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent.isComposing){event.preventDefault();add();}}} spellCheck={false}/>
       <IconButton size="sm" icon="plus" label={t('social.addContact')} tip={t('social.addContact')} disabled={disabled || !input.trim()} onClick={add}/>
     </div>
-    {pages>1 && <nav className="qq-scope-pager" aria-label={listLabel}><Pager page={page} pages={pages} onChange={setPage}/></nav>}
+    <ScopePager label={listLabel} page={page} pages={pages} onChange={setPage}/>
     {error?<p id={`${id}-error`} role="alert" className="social-error">{t(`social.contactErrors.${error}`)}</p>:null}
     {rows.length>0&&<ul className={pages>1 ? 'social-contact-list is-paginated' : 'social-contact-list'} aria-label={listLabel}>
       {rows.map(({peerId,name})=>{

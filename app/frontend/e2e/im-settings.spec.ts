@@ -140,3 +140,35 @@ for (const lang of ['zh','en','ja'] as const) {
     expect(accounts[0].provider).toBe('text');
   });
 }
+
+for (const lang of ['zh','en','ja'] as const) {
+  test('legacy QQ · keyboard retains its place and errors never masquerade as an empty ledger · '+lang, async ({page}) => {
+    await installImOffline(page,lang);
+    const copy = {zh,en,ja}[lang];
+    const account = {provider:'qq', id:'momo-qq', accountId:'main', ownerPeerId:'60001', enabled:false,
+      expectedSelfId:'', status:'disconnected',policyRevision:1, permissions:{groups:false},allowlistEnabled:true,
+      allowlist:Array.from({length:13},(_,i) => ({peerId:String(i+60001)})),groupAllowlist:[],
+      error:'Channel connection is unavailable'};
+    await page.route('**/api/social/accounts',route => route.fulfill({json:{providers:[],accounts:[account]}}));
+    await page.route('**/api/social/accounts/qq/runtime',route=>route.fulfill({json:{
+      provider:'qq',status:'idle',running:false,connected:false,executorQuiescent:true,
+      actualSelfId:null,attemptId:null,error:null,qr:null,
+    }}));
+    await page.route('**/api/social/accounts/qq/records',route=>route.fulfill({status:503}));
+    const sheet = await open(page,copy,'QQ');
+    await expect(sheet.getByRole('alert')).toHaveText(copy.social.login.errors.RUNTIME_UNAVAILABLE);
+    const edit = button(sheet,copy.common.edit);
+    await edit.press('Enter');
+    await button(sheet,copy.common.cancel).press('Enter');
+    await expect(edit).toBeFocused();
+    await tab(sheet,copy.social.tabs.permissions).click();
+    const pager = sheet.locator('.social-allowlist .qq-scope-pager');
+    await button(pager,copy.common.nextPage).press('Enter');
+    await button(pager,copy.common.nextPage).press('Enter');
+    await expect(button(pager,copy.common.prevPage)).toBeFocused();
+    await tab(sheet,copy.social.tabs.records).click();
+    await expect(sheet.getByRole('alert')).toHaveText(copy.social.recordsError);
+    await expect(sheet.getByText(copy.social.noRecords)).toHaveCount(0);
+    await expect(sheet.getByText(account.error)).toHaveCount(0);
+  });
+}

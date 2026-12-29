@@ -8,7 +8,7 @@ import Confirm from '../../../ui/Confirm';
 import FieldRow from '../../../ui/FieldRow';
 import IconButton from '../../../ui/IconButton';
 import Modal from '../../../ui/Modal';
-import Pager from '../../../ui/Pager';
+import ScopePager from './ScopePager';
 import Switch from '../../../ui/Switch';
 import type {ApplyChange} from './BotAccount';
 
@@ -133,7 +133,7 @@ function Groups({account, apply, busy}:Props) {
         </li>
       )}
     </ul>
-    {pages>1 && <Pager page={page} pages={pages} onChange={setIndex}/>}
+    <ScopePager label={t('im.groupTitle')} page={page} pages={pages} onChange={setIndex}/>
     {edit !== null && <GroupEditor groups={groups} busy={busy} original={groups.find(item => item.peerId === edit)}
       onClose={() => setEdit(null)} save={async next => {
         const done = await save(next);
