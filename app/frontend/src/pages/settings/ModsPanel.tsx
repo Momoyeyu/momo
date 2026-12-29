@@ -26,6 +26,12 @@ import RetiredSocialRecords from './RetiredSocialRecords';
 type LibraryView = 'installed' | 'catalog';
 type Selection = {id:string; mode:'configure'|'details'|'remove'|'disable'};
 
+// The dialog restores focus without scrolling. Reveal the entire retry row
+// after the warning wraps, or the message next to the file picker.
+function revealIssue(message:HTMLElement|null) {
+  if (message) (message.closest('.opt-row') ?? message).scrollIntoView({block:'nearest'});
+}
+
 export default function ModsPanel(){
   const t=useT(), {mods,unavailable}=useMods(), file=useRef<HTMLInputElement>(null);
   const [manager,setManager]=useState(false);
@@ -125,7 +131,7 @@ export default function ModsPanel(){
     const issue=failed?'mod-download-issue':undefined;
     return <>
       {!mod.compatible && <span className="config-value">{code('platformUnavailable')}</span>}
-      {failed && <span id={issue} className="mod-download-issue" role="alert">
+      {failed && <span ref={revealIssue} id={issue} className="mod-download-issue" role="alert">
         <span className="mod-name-for-reader">{mod.name} </span>{code('downloadError')}
       </span>}
       <Button className="config-action" size="sm" variant="ghost" aria-describedby={issue}
@@ -152,6 +158,9 @@ export default function ModsPanel(){
   const filterable=entries.length>5;
   const matches=filterable ? entries.filter(mod=>(mod.id+' '+mod.name+' '+displayName(mod)).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : entries;
   const paging=clampPage(page,matches.length,5);
+  const feedback = !selection && error && <p role="alert" ref={view==='catalog' ? revealIssue : undefined}>
+    {code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}
+  </p>;
   return <>
     <SettingsEntry label={code('library')} icon="extensions" action={code('manageLibrary')}
       value={mods.length ? t('modManager.activeCount',{count:String(mods.filter(m=>m.enabled).length),total:String(mods.length)}) : undefined}
@@ -179,6 +188,7 @@ export default function ModsPanel(){
           }}/>
         </>}
       </div>
+      {view==='catalog' && feedback}
       {filterable&&<input type="search" className="list-search" value={query} aria-label={code('search')} placeholder={code('search')} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
       {missing && <p role="status" className="config-value" title={unavailable.join(', ')}>
         {t('modManager.unavailable',{name:unavailable.length===1 ? unavailable[0] : `${unavailable[0]} (+${unavailable.length-1})`})}
@@ -213,7 +223,7 @@ export default function ModsPanel(){
         </FieldRow>)}
       </div>
       {paging.pages>1&&<Pager page={paging.page} pages={paging.pages} onChange={setPage}/>}
-      {!selection&&error&&<p role="alert">{code(error)} {error==='listError'&&button('retry',()=>{setError('');void load();})}</p>}
+      {view==='installed' && feedback}
     </Modal>}
     {history && <RetiredSocialRecords records={retired} onClose={() => setHistory(false)} onChanged={setRetired}/>}
     {replacement && <Confirm key={replacement.revision} title={t('im.replaceMod')} danger freshDecision busy={busy}

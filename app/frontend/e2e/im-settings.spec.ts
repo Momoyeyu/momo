@@ -208,7 +208,7 @@ for (const lang of ['zh','en','ja'] as const) {
       };
     },{name:file.name,body:file.buffer.toString()});
     let revision = 'a'.repeat(64), version = bot.version;
-    let unchanged = false, failDownload = false;
+    let unchanged = false, failDownload = false, changedFile = false;
     await page.route('**/api/mods**',async route => {
       const request = route.request(), {pathname,search} = new URL(request.url());
       if (pathname === '/api/mods/official') return route.fulfill({json:{mods:[bot]}});
@@ -216,6 +216,9 @@ for (const lang of ['zh','en','ja'] as const) {
       requests.push({path:pathname,query:search});
       if (failDownload && pathname === official && search) {
         return route.fulfill({status:409,json:{detail:'Official release download failed.'}});
+      }
+      if (changedFile && pathname === local && search) {
+        return route.fulfill({status:409,json:{detail:'The selected integration changed'}});
       }
       if (pathname === local) {
         expect(request.headers()['content-type']).toContain('multipart/form-data');
@@ -291,6 +294,11 @@ for (const lang of ['zh','en','ja'] as const) {
     await confirm.press('Enter');
     const retry = button(library,manager.downloadAgain);
     await expect(retry).toBeFocused();
+    await page.screenshot({path:info.outputPath('retry-'+lang+'.png')});
+    expect(await hitsCenter(retry)).toBe(true);
+    await expect(retry).toBeInViewport({ratio:0.99});
+    await expect(library.getByRole('alert')).toBeInViewport({ratio:0.99});
+    await expect(library.locator('.mod-dialog-heading .settings-back')).toBeInViewport({ratio:0.99});
     await retry.press('Enter');
     await expect(dialog).toContainText(im.replaceWarning);
     await page.keyboard.press('Escape');
@@ -298,12 +306,24 @@ for (const lang of ['zh','en','ja'] as const) {
       {path:official,query:''},{path:official,query:'?replaceRevision='+earlier},
       {path:official,query:'?replaceRevision='+revision},{path:official,query:''},
     ]);
+    changedFile = true;
+    const loadFile = button(library,manager.import);
+    await loadFile.focus();
+    await choose.setInputFiles(file);
+    await confirm.press('Enter');
+    const error = library.getByRole('alert');
+    await expect(error).toContainText(manager.actionError);
+    await page.screenshot({path:info.outputPath('import-error-'+lang+'.png')});
+    await expect(error).toBeInViewport({ratio:0.99});
+    await expect(loadFile).toBeInViewport({ratio:0.99});
+    await expect(loadFile).toBeFocused();
+    expect(requests.slice(-2)).toEqual([{path:local,query:''},{path:local,query:'?replaceRevision='+revision}]);
     unchanged = true;
     await choose.setInputFiles(file);
     await expect(button(library,manager.installed)).toHaveAttribute('aria-pressed','true');
     await expect(dialog).toHaveCount(0);
     expect(requests.at(-1)).toEqual({path:local,query:''});
-    expect(uploads).toEqual([true,true,true,true,true]);
+    expect(uploads).toEqual(Array(7).fill(true));
   });
 
   test('offline IM · direct-only provider requests just its own identifiers · '+lang, async ({page}) => {

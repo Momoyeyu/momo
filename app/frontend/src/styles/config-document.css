@@ -351,6 +351,16 @@ body:has(.config-document) .extension-modal .extension-detail > .modal-foot {
 }
 .mod-library > [role=alert] {display: flex; align-items: center; justify-content: space-between; gap: 12px;}
 .mod-library > .list-pager {align-self: center;}
+@container (max-height: 275px) {
+  .modal-box.mod-library {width: min(570px, calc(100cqw - 16px)); max-height: calc(100cqh - 16px); padding: 8px 10px; gap: 5px;}
+  .mod-library .mod-dialog-heading {margin: 0; padding: 0 0 4px;}
+  .mod-library .mod-dialog-heading .settings-back {width: 32px; height: 32px;}
+  .mod-library-header {gap: 6px;}
+  .mod-library .mod-library-views {gap: 12px;}
+  .mod-library .mod-library-views button {min-height: 32px; padding: 3px 0; font-size: 13px; letter-spacing: normal;}
+  .mod-library-header .config-action {padding-inline: 6px; font-size: 13px;}
+  .mod-library :is(.opt-row, p[role=alert]) {scroll-margin-block: 6px;}
+}
 .settings-dialog-heading, .extension-detail-header.settings-dialog-heading {display: flex; justify-content: flex-start; align-items: center; gap: 12px;}
 .mod-dialog-heading h3 {min-width: 0; margin: 0; overflow-wrap: anywhere;}
 
