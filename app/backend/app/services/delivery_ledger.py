@@ -9,9 +9,10 @@ import sqlite3
 import uuid
 
 from ..core import db
-from . import message_display, phone_events, qq_history_index
+from . import im_delivery, im_identity, message_display, phone_events, qq_history_index
 
-PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt")
+PENDING_STATUSES = ("queued", "processing", "held_inactive", "held_focus", "held_paused", "held_interrupt",
+                    "held_restart", "held_unknown")
 # The predicate must match the partial index, including the order of its constants.
 PENDING_SQL = f"status IN {PENDING_STATUSES}"
 
@@ -44,6 +45,7 @@ def ensure_schema() -> None:
             "qq_metadata": "TEXT NOT NULL DEFAULT '{}'",
             "group_relevant": "INTEGER NOT NULL DEFAULT 0",
             "failure_code": "TEXT",
+            "im_event": "TEXT",
         }
         columns = {r["name"] for r in c.execute("PRAGMA table_info(inbox)")}
         for name, declaration in additions.items():
@@ -57,6 +59,14 @@ def ensure_schema() -> None:
             ON inbox(account_id,self_id,peer_id,seq) WHERE source='qq'""")
         c.execute("CREATE INDEX IF NOT EXISTS qq_inbox_retry ON inbox(source,retry_of) WHERE source='qq' AND retry_of!=''")
         qq_history_index.install(c)
+        c.execute("""CREATE INDEX IF NOT EXISTS im_conversations
+            ON inbox(source,account_id,self_id,audience,seq) WHERE im_event IS NOT NULL""")
+        c.execute("""CREATE INDEX IF NOT EXISTS im_operations ON outbox(
+            json_extract(payload,'$.source'),json_extract(payload,'$.accountId'),at DESC)
+            WHERE json_extract(payload,'$.deliveryId') IS NOT NULL""")
+        old = c.execute("SELECT sql FROM sqlite_master WHERE name='pending_inbox'").fetchone()
+        if old and PENDING_SQL not in old[0]:
+            c.execute("DROP INDEX pending_inbox")
         c.execute(f"CREATE INDEX IF NOT EXISTS pending_inbox ON inbox(account_id,self_id,peer_id,seq) WHERE {PENDING_SQL}")
         c.execute("CREATE INDEX IF NOT EXISTS queued_inbox ON inbox(seq) WHERE status='queued'")
         c.execute("CREATE INDEX IF NOT EXISTS recent_outbox ON outbox(at DESC)")
@@ -79,48 +89,77 @@ def recover_after_restart() -> None:
         # Unclaimed accepted work survives a process restart. In-flight
         # inference does not replay its potentially dispatched side effect.
         c.execute("UPDATE inbox SET status='interrupted' WHERE status='processing'")
+        c.execute(f"UPDATE inbox SET status='held_restart' WHERE im_event IS NOT NULL AND {PENDING_SQL}")
         c.execute("UPDATE inbox SET status='held_inactive' WHERE status IN ('queued','held_focus','held_interrupt','held_paused') AND source!='meeting'")
         c.execute("UPDATE inbox SET status='interrupted' WHERE source='meeting' AND status='queued'")
-        c.execute("UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')")
+        c.execute("""UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')
+                     OR status='started' AND json_extract(payload,'$.deliveryId') IS NOT NULL""")
 
 
 def retire_after_restore() -> None:
     """Retire work from the replaced profile without resubmitting an external command."""
     with db.tx() as c:
-        c.execute("UPDATE inbox SET status='interrupted' WHERE status IN ('processing','queued','held_inactive','held_focus','held_paused','held_interrupt')")
+        c.execute(f"UPDATE inbox SET status='interrupted' WHERE {PENDING_SQL}")
         c.execute("UPDATE outbox SET status='unknown' WHERE status IN ('pending','executing')")
 
 
-def _inbox_has_room(conn: sqlite3.Connection, text: str) -> bool:
+def suspend_im(binding):
+    """A stopped adapter drops its reply handles. Keep only unstarted work restorable."""
+    ensure_schema()
+    with db.tx() as conn:
+        conn.execute(f"""UPDATE inbox SET status='held_restart'
+                       WHERE im_event IS NOT NULL AND source=? AND account_id=? AND policy_revision=?
+                         AND json_extract(im_event,'$.channelId')=? AND {PENDING_SQL}
+                         AND status NOT IN ('processing','held_unknown')""",
+                     (binding["source"], binding["accountId"], str(binding["policyRevision"]), binding["channelId"]))
+
+
+def retire_im_work(source, slot, *, before=None):
+    """A superseded grant cannot consume a new grant's inbox or resume its old inference."""
+    ensure_schema()
+    with db.tx() as c:
+        result = c.execute(f"""UPDATE inbox SET status='held_scope'
+            WHERE source=? AND account_id=? AND im_event IS NOT NULL AND {PENDING_SQL}
+              AND (? IS NULL OR policy_revision!=?)""", (source, slot, before, str(before)))
+    if result.rowcount:
+        phone_events.changed("conversation")
+
+
+def _inbox_has_room(conn: sqlite3.Connection, text: str, lane=None) -> bool:
+    # No external app may consume the slots required to accept QQ or local input.
+    predicate = "source=? AND account_id=?" if lane else "im_event IS NULL"
     count, size = conn.execute(f"""
         SELECT COUNT(*), COALESCE(SUM(length(CAST(text AS BLOB))),0) FROM inbox
-        WHERE {PENDING_SQL}
-    """).fetchone()
+        WHERE {PENDING_SQL} AND {predicate}
+    """, lane or ()).fetchone()
     return count < 128 and size + len(text.encode("utf-8")) <= 2097152
 
 
 def record_incoming(source, account, external_id, text, *, status, peer_id, sender_id, self_id,
-                    audience, policy_revision, attachments, display_text, qq_metadata) -> dict | None:
+                    audience, policy_revision, attachments, display_text, qq_metadata, event=None) -> dict | None:
     """Return the original row on redelivery, or None when a new queued message cannot fit."""
     # Native message IDs are scoped to an account and peer. Keep the original ID for the adapter.
     canonical = json.dumps([self_id, peer_id, external_id], ensure_ascii=False, separators=(",", ":")) if peer_id else str(external_id)
+    if event is not None:
+        canonical = im_identity.message_key(event)
     key = (source, account, canonical)
     observed = status == "observed"
     with db.tx() as conn:
         duplicate = conn.execute("SELECT * FROM inbox WHERE source=? AND account_id=? AND external_id=?", key).fetchone()
         if duplicate:
             return dict(duplicate) | {"acceptedNew": False}
-        if not observed and not _inbox_has_room(conn, str(text)):
+        if status in PENDING_STATUSES and not _inbox_has_room(conn, str(text), key[:2] if event else None):
             return None
         if source == "qq" and isinstance(display_text, dict):
             display_text, qq_metadata = message_display.unpack(display_text, qq_metadata)
         row = conn.execute("""
             INSERT INTO inbox(id,source,account_id,external_id,text,status,run_id,at,peer_id,
-                sender_id,self_id,audience,policy_revision,raw_external_id,attachments,display_text,qq_metadata)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *
+                sender_id,self_id,audience,policy_revision,raw_external_id,attachments,display_text,qq_metadata,im_event)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *
         """, (uuid.uuid4().hex, *key, text, status, uuid.uuid4().hex, db.now_iso(),
               peer_id, sender_id, self_id, audience, str(policy_revision), str(external_id),
-              json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False))).fetchone()
+              json.dumps(attachments or []), display_text, json.dumps(qq_metadata or {}, ensure_ascii=False),
+              event.model_dump_json(exclude={"text"}, exclude_none=True) if event else None)).fetchone()
         if observed:
             scope = (account, self_id, peer_id)
             conn.execute("""
@@ -130,7 +169,7 @@ def record_incoming(source, account, external_id, text, *, status, peer_id, send
                     AND account_id=? AND self_id=? AND peer_id=? ORDER BY seq DESC LIMIT 100
                 )
             """, (*scope, *scope))
-    if source == "qq":
+    if source == "qq" or event:
         phone_events.changed("message")
     return dict(row) | {"acceptedNew": True}
 
@@ -160,7 +199,7 @@ def set_inbox_status(inbox_id: str, status: str, failure_code: str | None) -> No
         row = conn.execute("""UPDATE inbox SET status=?,failure_code=? WHERE id=?
                               AND (status IS NOT ? OR failure_code IS NOT ?) RETURNING source""",
                            (status, failure_code, inbox_id, status, failure_code)).fetchone()
-    if row and row["source"] == "qq":
+    if row and row["source"] not in {"meeting", "virtual"}:
         phone_events.changed("conversation")
 
 
@@ -183,7 +222,7 @@ def incoming_for_run(run_id: str) -> sqlite3.Row | None:
 def update_waiting_remote(conn: sqlite3.Connection, status: str) -> bool:
     changed = conn.execute("""UPDATE inbox SET status=?
         WHERE status IN ('queued','held_inactive','held_focus','held_paused','held_interrupt')
-          AND source IN ('qq','virtual') AND status!=?""", (status, status))
+          AND (source IN ('qq','virtual') OR im_event IS NOT NULL) AND status!=?""", (status, status))
     return changed.rowcount > 0
 
 
@@ -236,6 +275,8 @@ def _attachment_label(media):
 def _command_payload(method: str, params: dict) -> dict:
     fields = ("pluginId", "accountId", "peerId", "policyRevision", "action", "selfId")
     payload = {"method": method, **{key: params[key] for key in fields if key in params}}
+    if method == "channels.send" and "route" in params:
+        payload.update(params["route"], deliveryId=params["deliveryId"])
     action = None
     if method == "channels.action":
         action = params["action"]
@@ -326,15 +367,22 @@ def segment_presented(run_id: str, command_id: str | None, segment_id: str) -> b
 
 
 def apply_receipt(receipt: dict) -> AppliedReceipt | None:
+    if not isinstance(receipt, dict):
+        return None
     command_id = receipt.get("commandId")
     status = receipt.get("status")
-    if not command_id or status not in {"unknown", "started", "stopped", "completed", "delivered", "failed", "closed_unknown"}:
+    legacy = {"unknown", "started", "stopped", "completed", "delivered", "failed", "closed_unknown"}
+    if (not isinstance(command_id, str) or not command_id or not isinstance(status, str)
+            or status not in legacy | {"accepted", "cancelled", "unsupported"}):
         return None
 
     ensure_schema()
     with db.tx() as conn:
         command = conn.execute("SELECT * FROM outbox WHERE command_id=?", (command_id,)).fetchone()
         if command is None:
+            if ("deliveryId" in receipt or status not in legacy
+                    or any(key in receipt for key in ("appId", "tenantId", "credential"))):
+                return None
             # The current backup may predate a real dispatch. Keep the authenticated
             # host's original fact without creating a new execution permit.
             conn.execute(
@@ -346,6 +394,15 @@ def apply_receipt(receipt: dict) -> AppliedReceipt | None:
         if receipt.get("runId") and receipt["runId"] != command["run_id"]:
             return None
         payload = json.loads(command["payload"])
+        if "deliveryId" in payload:
+            if im_delivery.apply(conn, command, payload, receipt):
+                return AppliedReceipt(command["status"], payload)
+            return None
+        if status not in legacy or "deliveryId" in receipt:
+            return None
+        if (payload.get("method") == "channels.send" and "pluginId" not in payload
+                and receipt.get("pluginId") not in (None, "momo-qq", "momo-wechat")):
+            return None
         for key in ("accountId", "peerId", "pluginId"):
             if receipt.get(key) is not None and payload.get(key) is not None and str(receipt[key]) != str(payload[key]):
                 return None

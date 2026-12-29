@@ -11,7 +11,7 @@ import json
 from typing import Any
 from ..core import db
 from ..models import StoredMessage, CheckpointDetail, CheckpointMeta, first_meeting
-from . import message_display
+from . import im_identity, message_display
 from .run_context import audience, audience_scope as audience_scope, _excluded_run
 
 LIVE_ID = db.LIVE_ID
@@ -111,13 +111,26 @@ def context_rows(
     rows = db.query(
         """SELECT m.* FROM messages m WHERE m.session_id=? AND m.visible=1 AND m.seq>? AND m.run_id!=?
         AND (? OR NOT EXISTS (SELECT 1 FROM intro_runs i WHERE i.run_id=m.run_id))
-        AND COALESCE((SELECT a.audience FROM run_audiences a WHERE a.run_id=m.run_id),'owner')=?
+        AND COALESCE((SELECT a.audience FROM run_audiences a WHERE a.run_id=m.run_id),
+                     CASE WHEN m.source IN ('meeting','legacy') THEN 'owner' END)=?
         AND NOT EXISTS (SELECT 1 FROM messages excluded JOIN suppressed_sources s ON s.event_id=excluded.event_id
                         WHERE excluded.run_id=m.run_id AND excluded.session_id=?) ORDER BY m.seq """
         + ("ASC" if oldest else "DESC")
         + " LIMIT ?",
         (LIVE_ID, cursor, _excluded_run.get(), int(include_intro), audience(), LIVE_ID, -1 if limit is None else max(1, min(limit, 200))),
     )
+    # Revalidate both sides of a restored remote binding. A damaged index
+    # must not give the owner or another group a foreign compacted summary.
+    scoped_im = audience().startswith("im:")
+    remote = {r["run_id"] for r in rows if scoped_im or r["source"] not in im_identity.RESERVED}
+    if remote:
+        verified = {}
+        if db.query("SELECT 1 FROM pragma_table_info('inbox') WHERE name='im_event'"):
+            for item in db.query("""SELECT * FROM inbox WHERE audience=?
+                        AND run_id IN (SELECT value FROM json_each(?))""", (audience(), json.dumps(list(remote)))):
+                if (event := im_identity.stored_event(item)) is not None:
+                    verified[item["run_id"]] = event.source
+        rows = [r for r in rows if r["run_id"] not in remote or verified.get(r["run_id"]) == r["source"]]
     if not oldest:
         rows = list(reversed(rows))
     return [
@@ -254,7 +267,7 @@ def begin_turn(
             c.execute("CREATE TABLE IF NOT EXISTS run_observations(run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,source TEXT NOT NULL,observed_at TEXT NOT NULL)")
             c.execute("INSERT INTO run_observations VALUES(?,?,?)", (rid, str(observation['source'])[:200], str(observation['observedAt'])[:100]))
         else:
-            _insert(c, "user", text, at, rid, source, external_message_id, visible=source in {"qq", "wechat"})
+            _insert(c, "user", text, at, rid, source, external_message_id, visible=source in {"qq", "wechat"} or audience().startswith("im:"))
         return True
 
 
@@ -457,7 +470,7 @@ def discard_unanswered_turn(gen: int, at: str) -> None:
         if not c.execute(
             "SELECT 1 FROM messages WHERE run_id=? AND role='assistant'", (run["id"],)
         ).fetchone():
-            if run["source"] in {"qq", "wechat"}:
+            if run["source"] in {"qq", "wechat"} or audience().startswith("im:"):
                 c.execute(
                     "UPDATE messages SET visible=1,status='received' WHERE run_id=? AND role='user'",
                     (run["id"],),
@@ -617,8 +630,25 @@ def record_external_reply(c, row, payload) -> bool:
     """Project a receipt in the same transaction as its outbox transition."""
     run_id = row["run_id"]
     run = c.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
-    if run is None or run["source"] not in {"qq", "wechat"} or payload.get("method") != "channels.send":
+    if run is None or payload.get("method") != "channels.send":
         return False
+    if run["source"] in {"qq", "wechat"}:
+        if (payload.get("pluginId", "momo-" + run["source"]) != "momo-" + run["source"]
+                or payload.get("source", run["source"]) != run["source"] or "deliveryId" in payload):
+            return False
+    else:
+        if run["source"] in im_identity.RESERVED or not payload.get("deliveryId"):
+            return False
+        incoming = c.execute("SELECT * FROM inbox WHERE run_id=?", (run_id,)).fetchone()
+        event = im_identity.stored_event(incoming)
+        if not event or event.source != run["source"] or not im_identity.matches_route(payload, event):
+            return False
+        if not c.execute("SELECT 1 FROM run_audiences WHERE run_id=? AND audience=?",
+                         (run_id, incoming["audience"])).fetchone():
+            return False
+        if (payload.get("segment", {}).get("id") != payload["deliveryId"]
+                or payload["segment"].get("generation") != run["generation"]):
+            return False
     messages = c.execute(
         "SELECT text,display_text,visible FROM messages WHERE run_id=? AND role='assistant' ORDER BY seq",
         (run_id,),
@@ -668,9 +698,26 @@ def acknowledge_external(run_id: str, text: str, command_id: str) -> bool:
 
 
 def replay_text(run_id: str, event_id: str) -> str | None:
-    rows = db.query(
-        """SELECT COALESCE(display_text, text) AS spoken FROM messages
-           WHERE event_id=? AND run_id=? AND role='assistant' AND visible=1""",
-        (event_id, run_id),
-    )
-    return rows[0]["spoken"] if rows else None
+    """Only a visible local assistant turn may acquire the speech player.
+
+    A pre-continuous-life import synthesizes a 'legacy' run for its original
+    local messages. A conflicting origin anywhere in the turn fails closed.
+    """
+    _ensure_scope()
+    with db._lock:
+        conn = db.conn()
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='inbox'").fetchone() and conn.execute(
+            "SELECT 1 FROM inbox WHERE run_id=? AND source IS NOT 'meeting' LIMIT 1", (run_id,),
+        ).fetchone():
+            return None
+        row = conn.execute("""
+            SELECT coalesce(m.display_text,m.text) AS spoken FROM messages m
+            JOIN runs r ON r.id=m.run_id
+            LEFT JOIN run_audiences a ON a.run_id=m.run_id
+            WHERE m.session_id=? AND m.event_id=? AND m.run_id=? AND m.role='assistant' AND m.visible=1
+              AND m.source='meeting' AND r.source IN ('meeting','legacy')
+              AND r.external_message_id IS NULL AND coalesce(a.audience,'owner')='owner'
+              AND NOT EXISTS (SELECT 1 FROM messages other WHERE other.run_id=m.run_id
+                    AND (other.source IS NOT 'meeting' OR other.external_message_id IS NOT NULL))
+        """, (LIVE_ID, event_id, run_id)).fetchone()
+    return row["spoken"] if row else None

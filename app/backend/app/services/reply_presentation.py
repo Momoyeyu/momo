@@ -22,14 +22,14 @@ class ReplyPresenter:
     ) -> None:
         self.generation = generation
         self.at = at
-        self.source = source
+        self.instant_message = source in {"qq", "im"}
         self.presentation = presentation
         self.cancelled = cancelled
-        self.splitter = SentenceStream(model_boundaries=source in {"meeting", "qq"})
+        self.splitter = SentenceStream(model_boundaries=source == "meeting" or self.instant_message)
         self.sequence = 0
         self.interrupted = False
-        self.qq_sentences: list[str] = []
-        self.qq_starts: set[int] = set()
+        self.phone_sentences: list[str] = []
+        self.segment_starts: set[int] = set()
 
     def push(self, text: str) -> Iterator[TurnEvent]:
         return self._publish(self.splitter.push(text))
@@ -42,7 +42,7 @@ class ReplyPresenter:
 
     def _publish(self, sentences: Iterable[Sentence]) -> Iterator[TurnEvent]:
         for sentence in sentences:
-            text = (sentence.raw or sentence.text) if self.source == "qq" else sentence.text
+            text = (sentence.raw or sentence.text) if self.instant_message else sentence.text
             if self.cancelled() or (text and not checkpoint.append_sentence(text, self.generation, self.at)):
                 self.interrupted = True
                 return
@@ -62,17 +62,17 @@ class ReplyPresenter:
             self.sequence += 1
             if sentence.starts_segment:
                 event["startsSegment"] = True
-            if self.source == "qq" and text:
+            if self.instant_message and text:
                 if sentence.starts_segment:
-                    self.qq_starts.add(len(self.qq_sentences))
-                self.qq_sentences.append(text)
+                    self.segment_starts.add(len(self.phone_sentences))
+                self.phone_sentences.append(text)
             yield event
 
-    def qq_draft(self, publish_draft: Callable[[str], None]) -> Iterator[TurnEvent]:
-        if not self.qq_sentences:
+    def phone_draft(self, publish_draft: Callable[[str], None]) -> Iterator[TurnEvent]:
+        if not self.phone_sentences:
             return
         invalid_boundaries = self.splitter.invalid_boundaries
-        segments = group_reply(self.qq_sentences, segment_starts=None if invalid_boundaries else self.qq_starts)
+        segments = group_reply(self.phone_sentences, segment_starts=None if invalid_boundaries else self.segment_starts)
         if segments:
             publish_draft(segments[0].text)
         if invalid_boundaries:

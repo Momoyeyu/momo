@@ -147,10 +147,33 @@ def transcript(rows, *, wait_for_names=False) -> list[StoredMessage]:
 
     inbox = _inbox_for_runs([row["run_id"] for row in rows if row["source"] == "qq"])
     messages = project(rows, inbox=inbox)
+    _label_im_history(messages)
     if inbox:
         messages = with_sent_messages(messages, inbox)
         label_history(messages, inbox, wait=wait_for_names)
     return messages
+
+
+def _label_im_history(messages):
+    """Add names to local history without exposing a private route or granting replay."""
+    from . import im_identity
+
+    external = [m for m in messages if m["source"] not in im_identity.RESERVED]
+    if not external or not db.query("SELECT 1 FROM pragma_table_info('inbox') WHERE name='im_event'"):
+        return
+    runs = list({m["runId"] for m in external})
+    events = {row["run_id"]: im_identity.stored_event(row) for row in db.query(
+        "SELECT * FROM inbox WHERE im_event IS NOT NULL AND run_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(runs),))}
+    for message in external:
+        event = events.get(message["runId"])
+        if not event or event.source != message["source"]:
+            continue
+        message["conversationKind"] = event.conversationKind
+        if event.conversationKind == "group":
+            message["conversationName"] = event.peerName or im_identity.hint(event.peerId)
+        if message["role"] == "user":
+            message["speakerName"] = event.senderName or im_identity.hint(event.senderId)
 
 
 def _channel(row):
@@ -170,7 +193,7 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
     from .dialogue_input import media_for_runs
 
     users = [row for row in rows if row["role"] == "user"]
-    media = media_for_runs([row["run_id"] for row in users])
+    media = media_for_runs([row["run_id"] for row in users if row["source"] in {"meeting", "legacy", "qq"}])
     qq_ids = [row["run_id"] for row in users if row["source"] == "qq"]
     if not for_model and inbox is None:
         inbox = _inbox_for_runs(qq_ids)
@@ -206,6 +229,7 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
         messages.append({
             **attachments, **_channel(row), "role": row["role"], "text": text, **original,
             "at": row["at"], "seq": int(row["seq"]), "eventId": row["event_id"],
-            "runId": run_id, "source": row["source"], "externalMessageId": row["external_message_id"],
+            "runId": run_id, "source": row["source"],
+            "externalMessageId": row["external_message_id"] if row["source"] in {"qq", "wechat", "virtual"} else None,
         })
     return messages

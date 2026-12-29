@@ -192,6 +192,7 @@ _TOOLS: tuple[Tool, ...] = (
 TOOLS: list[dict[str, Any]] = [t.decl() for t in _TOOLS]
 
 _BY_NAME: dict[str, Tool] = {t.name: t for t in _TOOLS}
+IM_TOOLS = frozenset({"history_read", "common_time", "memory_search", "memory_add", "memory_update", "memory_delete"})
 GAME_EVENT_TOOLS=frozenset({'minecraft_action','minecraft_goal','memory_search','memory_add','common_time'})
 
 
@@ -237,6 +238,8 @@ def declarations(ext, *, source, base, restricted=False, game_event=False, obser
 
     if observation_only or restricted:
         return []
+    if source == "im":
+        return [tool for tool in base if tool["function"]["name"] in IM_TOOLS]
     local = base if source == 'meeting' else [tool for tool in base if tool['function']['name'] != 'attention_control']
     additional = [item for item in ext.decls if not item["function"]["name"].startswith("mod_settings_")]
     for provider in _providers():
@@ -316,6 +319,9 @@ def run_call(call: dict[str, Any], ext: ExtTools | None = None, *, origin='direc
     function = call.get('function') or {}
     name = str(function.get('name') or '')
     provider = _provider(name)
+    if origin == "im" and name not in IM_TOOLS:
+        return {"role": "tool", "tool_call_id": call.get("id") or "",
+                "content": json.dumps({"ok": False, "code": "TOOL_UNAVAILABLE"})}
     if origin == 'minecraft_event' and name not in GAME_EVENT_TOOLS:
         content = json.dumps({
             "ok": False, "code": "GAME_ORIGIN_DENIED",

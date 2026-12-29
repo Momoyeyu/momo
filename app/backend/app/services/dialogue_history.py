@@ -3,7 +3,7 @@ import json
 from contextlib import contextmanager
 
 from ..core import db
-from . import checkpoint, dialogue_input, intro, qq_forwards, vision
+from . import checkpoint, dialogue_input, im_identity, intro, qq_forwards, vision
 from .run_context import current_run
 from .social import social, SocialError
 
@@ -43,7 +43,7 @@ def _scope():
         JOIN sessions session ON session.id=? AND session.generation=r.generation
         WHERE r.id=? AND a.audience=? AND r.status='processing'""",
         (db.LIVE_ID, run_id, checkpoint.audience()))
-    if not live or live[0]["source"] not in ("meeting", "qq"):
+    if not live:
         raise ValueError("No current dialogue")
 
     params = {"session": db.LIVE_ID, "audience": checkpoint.audience(), "run": run_id,
@@ -54,6 +54,19 @@ def _scope():
         yield params
         return
 
+    if params["source"] != "qq":
+        event = runtime.im.for_run(run_id, params["source"])
+        if not event or im_identity.audience(event) != params["audience"]:
+            raise ValueError("No current IM conversation")
+        members = runtime.im.history_senders(event)
+        params.update(account=event.accountId, self=event.selfId, peer=event.peerId,
+                      plugin=event.pluginId, tenant=event.tenantId, app=event.appId,
+                      kind=event.conversationKind, thread=event.threadId,
+                      restrict_senders=True, senders=json.dumps(members), instant=True)
+        yield params
+        if not runtime.im.authorizes(event):
+            raise ValueError("IM permission was withdrawn")
+        return
     current = db.query("SELECT * FROM inbox WHERE run_id=? AND source='qq' AND audience=?",
                        (run_id, params["audience"]))
     if len(current) != 1:
@@ -73,10 +86,20 @@ def _scope():
 
 
 def _from_history(params):
-    qq = params["source"] == "qq"
-    join = """JOIN inbox q ON q.run_id=m.run_id AND q.source='qq' AND q.account_id=:account
+    scoped = params["source"] != "meeting"
+    join = """JOIN inbox q ON q.run_id=m.run_id AND q.source=:source AND q.account_id=:account
         AND q.self_id=:self AND q.peer_id=:peer AND q.audience=:audience
-        AND (:restrict_senders=0 OR q.sender_id IN (SELECT value FROM json_each(:senders)))""" if qq else ""
+        AND (:restrict_senders=0 OR q.sender_id IN (SELECT value FROM json_each(:senders)))""" if scoped else ""
+    if params.get("instant"):
+        join += """ AND json_valid(q.im_event)
+            AND json_extract(q.im_event,'$.conversationKind')=:kind
+            AND json_extract(q.im_event,'$.pluginId')=:plugin
+            AND json_extract(q.im_event,'$.tenantId')=:tenant
+            AND json_extract(q.im_event,'$.appId')=:app
+            AND json_extract(q.im_event,'$.threadId') IS :thread
+            AND json_extract(q.im_event,'$.senderId')=q.sender_id
+            AND json_extract(q.im_event,'$.senderType')='user'
+            AND json_extract(q.im_event,'$.contentType')='text'"""
     return f"""FROM messages m JOIN runs r ON r.id=m.run_id
         LEFT JOIN run_audiences a ON a.run_id=m.run_id {join}
         WHERE m.session_id=:session AND m.visible=1 AND m.role IN ('user','assistant') AND m.source=:source
@@ -133,6 +156,8 @@ def _page(params):
             THEN trim(coalesce(q.display_text,{visible_text}) || coalesce(({speech}),''),char(10))
             ELSE {visible_text} END"""
     identity = ", q.sender_id, q.qq_metadata" if qq else ""
+    if params.get("instant"):
+        identity = ", q.sender_id, json_extract(q.im_event,'$.senderName') AS sender_name"
     rows = db.query(f"""WITH eligible AS (
           SELECT m.seq,m.role,m.at,m.run_id,{visible_text} AS body{identity}
           {_from_history(params)} AND m.seq<:before
@@ -141,12 +166,13 @@ def _page(params):
     more = len(rows) == params["limit"]
     selected = rows[:-1] if more else rows
     # Fetch references, never image bytes, and omit deleted or foreign media.
-    vision.schema()
-    run_ids = [row["run_id"] for row in selected if row["role"] == "user"]
+    run_ids = [] if params.get("instant") else [row["run_id"] for row in selected if row["role"] == "user"]
+    if run_ids:
+        vision.schema()
     refs = db.query(f"""SELECT ri.run_id,v.id FROM run_images ri JOIN vision_images v ON v.id=ri.image_id
         WHERE ri.run_id IN (SELECT value FROM json_each(:ids)) AND v.audience=:audience
           AND length(v.id)=32 AND v.id NOT GLOB '*[^0-9a-f]*' AND {media_scope}
-        ORDER BY ri.rowid""", {**params, "ids":json.dumps(run_ids)})
+        ORDER BY ri.rowid""", {**params, "ids":json.dumps(run_ids)}) if run_ids else []
     images = {}
     for ref in refs:
         images.setdefault(ref["run_id"], []).append(ref["id"])
@@ -168,6 +194,10 @@ def _page(params):
         if row["role"] == "user":
             if row["run_id"] in images:
                 item["imageIds"] = images[row["run_id"]][:vision.MAX_COUNT]
+            if params.get("instant"):
+                item["sender"] = {"senderId": row["sender_id"]}
+                if isinstance(row["sender_name"], str):
+                    item["sender"]["name"] = row["sender_name"][:160]
             if qq:
                 info = json.loads(row["qq_metadata"])
                 if info.get("providerMessageId") and qq_forwards.reference(info):
@@ -198,6 +228,8 @@ def check_image(image_id, media_scope):
         return
     try:
         with _scope() as params:
+            if params.get("instant"):
+                raise ValueError("This IM adapter only receives text")
             if params["source"] == "qq":
                 if (media_scope.get("source"), media_scope.get("accountId"),
                     media_scope.get("selfId"), media_scope.get("peerId")) != (

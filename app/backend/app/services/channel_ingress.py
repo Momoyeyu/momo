@@ -46,13 +46,15 @@ class _Channel:
     worker: threading.Thread | None = None
 
     def owns(self, request):
-        # A fresh host.request lookup creates a new method object each time.
-        return self.request is request or (
-            isinstance(request, MethodType)
-            and isinstance(self.request, MethodType)
-            and request.__self__ is self.request.__self__
-            and request.__func__ is self.request.__func__
-        )
+        return same_port(self.request, request)
+
+
+def same_port(original, request):
+    # A fresh host.request lookup creates a new method object each time.
+    return original is request or (
+        isinstance(request, MethodType) and isinstance(original, MethodType)
+        and request.__self__ is original.__self__ and request.__func__ is original.__func__
+    )
 
 
 class _Workers:

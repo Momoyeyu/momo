@@ -58,6 +58,7 @@ class CommandScope:
     focus: bool
     phone_paused: bool
     interrupt_hold: bool
+    im_session: object | None = None
 
     def phone_blocked(self, *, local_owner: bool) -> bool:
         return self.phone_paused or (self.interrupt_hold and not local_owner)
@@ -133,6 +134,10 @@ class PreparedCommand:
 def _authorize_reply(scope: CommandScope, params: dict, segment: dict | None):
     if scope.phone_blocked(local_owner=False):
         raise CoordinationError("Phone activity is paused")
+    if "route" in params or "deliveryId" in params:
+        if scope.im_session is None or segment is None or segment.get("generation") != checkpoint.generation():
+            raise CoordinationError("IM reply authority changed")
+        return scope.im_session.authorize_reply(scope.run_id, params, segment)
     account = social.authorize_send(
         params["accountId"],
         params["peerId"],
@@ -175,6 +180,12 @@ def prepare(
     if scope.host is None:
         raise HostError("Plugin host is unavailable")
 
+    if scope.im_session is not None:
+        row = delivery_ledger.incoming_for_run(scope.run_id)
+        if row and row["im_event"] is not None and (method != "channels.send" or "route" not in params):
+            raise CoordinationError("Only an original-route IM reply is available")
+        if method == "virtual.deliver" and (not row or row["source"] != "virtual"):
+            raise CoordinationError("Missing virtual authority")
     segment = None
     if method == "channels.send":
         params = dict(params)
@@ -202,6 +213,9 @@ def unresolved_commands():
         payload = json.loads(row["payload"])
         method = payload.get("method")
         params = payload.get("params", payload)
+        if method == "channels.send" and params.get("deliveryId"):
+            # A bot's pending record is reconciled in that account only.
+            continue
         if (
             method in {"plugins.callTool", "channels.send"}
             or method == "channels.action"

@@ -15,7 +15,8 @@ from ..core.instance_lock import InstanceLock
 from ..core.plugin_host import PluginHost, HostError
 from .turn_queue import WebQueue, open_queue
 from . import activity_lifecycle, channel_ingress, delivery_ledger, phone_events
-from . import plugin_commands, qq_commands
+from . import im_identity, plugin_commands, qq_commands
+from .im_session import IMSession
 from .run_context import CoordinationError, PresentationBusy, current_run
 from .plugin_session import runtime as plugin_session
 from .presentation_receipts import PresentationReceipts
@@ -68,7 +69,8 @@ class Coordinator:
         self.worker_thread = None
         self.controls = {}
         self._plugin_configuration = plugin_commands.PluginConfiguration()
-        self.qq_inbox = channel_ingress.QQInbox(self._record_qq)
+        self.qq_inbox = channel_ingress.ChannelInbox(self._record_channel)
+        self.im = IMSession(self)
         self.qq = QQSession(SessionPorts(
             condition=self.condition, transition=self.transition, stop_timeout=STOP_SECONDS,
             host_lifetime=self._qq_host_lifetime, group_authority=self._qq_group_authority,
@@ -135,6 +137,7 @@ class Coordinator:
             )
             self.worker_thread.start()
             self.qq.schedule_recovery()
+            self.im.restore()
         except Exception:
             if self.host:
                 self.host.close()
@@ -151,6 +154,7 @@ class Coordinator:
         self.stop_inbox()
         with self.condition:
             workers = (*self.qq.withdraw(), self.qq_inbox.withdraw(), self.worker_thread)
+            self.im.reset()
             self.mode = "paused"
             self.owner = None
             self.presentation = None
@@ -208,17 +212,26 @@ class Coordinator:
         if name == "receipt":
             self.record_receipt(data)
         elif name == "channel.status":
-            phone_events.changed("account")
+            if origin_request is not None and not channel_ingress.same_port(getattr(self.host, "request", None), origin_request):
+                return
+            if isinstance(data, dict) and data.get("pluginId") not in (None, "momo-qq"):
+                self.im.report(data)
+            else:
+                phone_events.changed("account")
         elif name == "inbox":
-            if data.get("source") == "qq":
-                request = origin_request or getattr(self.host, "request", None)
-                if data.get("inboxId") and request:
-                    if not self.closed.is_set() and not self.restoring:
-                        self.qq_inbox.submit(data, request)
-                else:
-                    self._record_qq(data, lambda: True)
-            elif self.virtual_enabled and data.get("source") == "virtual":
-                channel_ingress.record_virtual(data, self.enqueue)
+            if not isinstance(data, dict) or self.closed.is_set() or self.restoring:
+                return
+            source = data.get("source")
+            request = origin_request or getattr(self.host, "request", None)
+            if source == "virtual":
+                if self.virtual_enabled and data.keys() <= {
+                    "source", "accountId", "messageId", "externalMessageId", "text", "receivedAt"
+                }:
+                    channel_ingress.record_virtual(data, self.enqueue)
+            elif data.get("inboxId") and request:
+                self.qq_inbox.submit(data, request)
+            elif source == "qq" and data.get("pluginId", "momo-qq") == "momo-qq":
+                self._record_qq(data, lambda: True)
         elif name == "host.paused":
             with self.condition:
                 if not self.started or self.closed.is_set():
@@ -242,6 +255,11 @@ class Coordinator:
                 self._cancel_generation()
                 self.condition.notify_all()
                 phone_events.changed("reset")
+
+    def _record_channel(self, data, current):
+        if data.get("source") == "qq":
+            return self._record_qq(data, current)
+        return self.im.record(data, current)
 
     def _record_qq(self, data, current):
         def enqueue(*args, **kwargs):
@@ -304,7 +322,12 @@ class Coordinator:
     def record_receipt(self, receipt):
         applied = delivery_ledger.apply_receipt(receipt)
         if applied is not None:
-            self.qq.accept_receipt(applied, receipt)
+            if applied.payload.get("deliveryId"):
+                phone_events.changed("delivery")
+                self.im.settled(applied.payload, receipt["status"])
+            else:
+                self.qq.accept_receipt(applied, receipt)
+        return applied
 
     def _unresolved_commands(self):
         return plugin_commands.unresolved_commands()
@@ -476,7 +499,7 @@ class Coordinator:
 
     def set_phone_draft(self, run_id, index, text, phase):
         with self.condition:
-            if self.active != run_id or not self.activity or self.activity["source"] != "qq":
+            if self.active != run_id or not self.activity or self.activity["source"] in {"meeting", "virtual"}:
                 return
             draft = {"runId": run_id, "segmentId": f"out:{run_id}:{index}", "text": text, "phase": phase}
             if draft != self.phone_draft:
@@ -485,7 +508,8 @@ class Coordinator:
 
     def _note_phone_activity(self):
         """Retain a presentation hint for short work between snapshots, per Boot."""
-        if self.owner and self.activity and (self.activity['source']=='qq' or self.activity.get('toolSource')=='qq'):
+        if self.owner and self.activity and (self.activity["source"] not in {"meeting", "virtual"}
+                                             or self.activity.get("toolSource") == "qq"):
             self.last_phone_activity = {'lease':self.owner['leaseId'], 'activity':{**self.activity,'eventId':uuid.uuid4().hex}}
             phone_events.changed("activity")
         else:
@@ -640,7 +664,8 @@ class Coordinator:
         """Reserve the next turn without cancelling work already admitted to QQ."""
         self.require_meeting(client, lease)
         with self.condition:
-            if self.activity and (self.activity["source"] == "qq" or self.activity.get("toolSource") == "qq"):
+            if self.activity and (self.activity["source"] not in {"meeting", "virtual"}
+                                  or self.activity.get("toolSource") == "qq"):
                 # The incoming local request holds a FIFO ticket while QQ settles.
                 # interrupt_hold would silently revoke the online turn's remaining sends.
                 return
@@ -732,12 +757,16 @@ class Coordinator:
             cancelled: Callable[[], bool] | None = None):
         from . import checkpoint
 
+        category = source
         if source not in {"meeting", "qq", "virtual"}:
-            raise CoordinationError("Unsupported message source")
+            event = self.im.for_run(run_id, source)
+            if not event or event.accountId != account_id:
+                raise CoordinationError("Unsupported message source")
+            category = "im"
         with self.condition:
             self._admit_turn(source, client, lease)
             agenda = self.agenda
-            ticket = agenda.enqueue(run_id, source)
+            ticket = agenda.enqueue(run_id, category)
             self.queue.append(run_id)
             try:
                 while self.active or self.presentation or agenda.head != ticket:
@@ -768,7 +797,7 @@ class Coordinator:
                     if self.active == run_id and self.agenda is agenda:
                         self.active = self._active_lease = self._active_generation = None
                         self.activity = self.phone_draft = None
-                        phone_events.changed("activity" if source == "qq" else "attention")
+                        phone_events.changed("activity" if category in {"im", "qq"} else "attention")
                         if source == "meeting" and not self.presentation:
                             self.interrupt_hold = False
                             self._release_held()
@@ -902,11 +931,11 @@ class Coordinator:
 
     def replay(self, client, lease, run_id, event_id):
         from . import checkpoint
-        self.require_meeting(client, lease)
-        text = checkpoint.replay_text(run_id, event_id)
-        if not text:
-            raise CoordinationError("Only a visible assistant reply may be replayed")
         with self.condition:
+            self.require_meeting(client, lease)
+            text = checkpoint.replay_text(run_id, event_id)
+            if not text:
+                raise CoordinationError("Only a visible local assistant reply may be replayed")
             if self.active or self.presentation:
                 raise CoordinationError("Another activity owns attention")
             self.presentation = {"runId": run_id, "token": uuid.uuid4().hex, "generation": checkpoint.generation(), "clientId": client, "leaseId": lease, "kind": "replay", "text": text, "expiresAt": time.monotonic() + 120}
@@ -920,8 +949,14 @@ class Coordinator:
         # one, may be replayed when the player releases the attention hold.
         with self.condition:
             held = (self.mode == "meeting" or self.rebinding and self.mode == "stopping") and (self.interrupt_hold or self.focus or self.phone_paused)
-            if not held or item["source"] not in {"qq"}:
+            if not held:
                 return False
+            if item["source"] != "qq":
+                # An IM turn may wait before inference, never after a model request.
+                if not self.im.for_run(item["run_id"], item["source"]):
+                    return False
+                if db.query("SELECT 1 FROM runs WHERE id=?", (item["run_id"],)):
+                    return False
             with db.tx() as c:
                 if not delivery_ledger.can_requeue_qq(c, item["run_id"], require_prefetch=require_prefetch):
                     return False
@@ -941,6 +976,7 @@ class Coordinator:
         return plugin_commands.CommandScope(
             run_id=run_id, valid=valid, host=self.host, epoch=self.epoch, started=self.started,
             focus=self.focus, phone_paused=self.phone_paused, interrupt_hold=self.interrupt_hold,
+            im_session=self.im,
         )
 
     def social_action(self, action, arguments):
@@ -955,11 +991,15 @@ class Coordinator:
                 if method == "channels.action":
                     self.activity["toolSource"] = "qq"
                 if method in {"channels.send", "channels.action"}:
-                    self.activity["peerId"] = params.get("peerId")
+                    self.activity["peerId"] = ("chat_" + params["audience"][3:] if params.get("route")
+                                               else params.get("peerId"))
                     self._note_phone_activity()
+        im_reply = "deliveryId" in prepared.params and method == "channels.send"
         try:
             result = prepared.execute()
             receipt = result.get("receipt", result) if isinstance(result, dict) else {}
+            if im_reply:
+                return self.im.result(prepared, receipt)
             if receipt.get("commandId"):
                 self.record_receipt(receipt)
             if receipt.get("status") == "unknown" and self.started:
@@ -968,6 +1008,8 @@ class Coordinator:
                     self.condition.notify_all()
             return result
         except HostError:
+            if im_reply:
+                return self.im.result(prepared, None)
             if self.started and self._unresolved_commands():
                 with self.condition:
                     self.mode = "paused"
@@ -990,6 +1032,7 @@ class Coordinator:
                 self.restoring = True
                 self.qq.withdraw()
                 self.qq_inbox.withdraw()
+                self.im.reset()
                 self.mode = "stopping"
             try:
                 self._revoke("data_maintenance")
@@ -1028,7 +1071,8 @@ class Coordinator:
         while (first := self._next_channel_turn()) is not None:
             # Historical and restored inbox rows keep their text, but only
             # reviewed current transports can acquire inference or delivery.
-            if first["source"] != "qq" and not (first["source"] == "virtual" and self.virtual_enabled):
+            if (first["source"] != "qq" and not (first["source"] == "virtual" and self.virtual_enabled)
+                    and not self.im.for_run(first["run_id"], first["source"])):
                 self.inbox_status(first["id"], "held_scope")
                 continue
             try:
@@ -1059,3 +1103,13 @@ class Coordinator:
 
 runtime = Coordinator()
 plugin_session.bind(lambda: runtime)
+
+
+def _register_channel_retirement():
+    from . import mods
+
+    if hasattr(mods, "bind_im_stop"):
+        mods.bind_im_stop(lambda mod_id: runtime.im.forget_mod(mod_id))
+
+
+_register_channel_retirement()

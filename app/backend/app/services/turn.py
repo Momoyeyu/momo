@@ -105,6 +105,16 @@ def _run_turn(
         presentation = None
     image_ids = image_ids or []
     model_text = "\n".join([text, *(speech or [])])
+    remote = source not in {"qq", "meeting", "virtual"}
+    if remote:
+        from . import im_identity
+        from ..contracts.im import IMIncoming
+        if (not isinstance(plugin_context, IMIncoming) or plugin_context.source != source
+                or im_identity.audience(plugin_context) != checkpoint.audience()
+                or not validate_event or not run_id or plugin_context.text != text
+                or image_ids or forwarded or observation or speech):
+            raise ValueError("Unsupported current interaction channel")
+        model_text = im_identity.external_text(plugin_context, text)
     if source == "qq":
         from .qq_context import model_input
         model_text = model_input(run_id, model_text, forwarded=forwarded)
@@ -148,7 +158,7 @@ def _run_turn(
         restricted = intro.restricted()
         local_chat = source == "meeting" and checkpoint.audience() == "owner" and not restricted
         extensions = state["settings"]["extensions"] if local_chat else []
-        tool_scope = (nullcontext(mcp.ExtTools()) if game_event
+        tool_scope = (nullcontext(mcp.ExtTools()) if game_event or remote
                       else mcp.open_tools(extensions, [] if restricted else builtin_names()))
         with tool_scope as ext_tools:
             for event in react(
@@ -226,6 +236,8 @@ def react(
     cfg = state["settings"]["llm"]
     audience = checkpoint.audience()
     rid = checkpoint.current_run(gen, at)
+    remote = source not in {"meeting", "virtual", "qq"}
+    instant_message = remote or source == "qq"
     direct_owner = source == "meeting" and audience == "owner" and not (observation_only or game_event)
     local_preferences = direct_owner and bool(player_text)
 
@@ -243,7 +255,7 @@ def react(
 
     def declarations():
         base_tools = [t for t in TOOLS if t['function']['name'] not in memory_writes] if naming or reading_forward else TOOLS
-        rows=capability.declarations(ext_tools, source=source, base=base_tools, restricted=intro.restricted(),
+        rows=capability.declarations(ext_tools, source="im" if remote else source, base=base_tools, restricted=intro.restricted(),
                                      game_event=game_event, observation_only=observation_only,
                                      local_settings=local_preferences and runtime.owns_local_run(rid))
         if window_scope_changed() or (game_generation is not None and not (direct_owner and player_text)):
@@ -255,8 +267,9 @@ def react(
                if any(t["function"]["name"] == "minecraft_action" for t in tools) else None)
     scope = {"runId": rid or uuid.uuid4().hex, "generation": gen, "audience": audience,
              "configId": fingerprint({"llm": cfg, "tools": tools})}
-    if source == "qq" and rid and db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
-        rows = db.query("SELECT account_id,peer_id FROM inbox WHERE run_id=? AND source='qq' LIMIT 1", (rid,))
+    if instant_message and rid and db.query("SELECT 1 FROM sqlite_master WHERE name='inbox'"):
+        rows = db.query("SELECT account_id,peer_id FROM inbox WHERE run_id=? AND source=? AND audience=? LIMIT 1",
+                        (rid, source, audience))
         if rows:
             scope.update(accountId=rows[0]["account_id"], peerId=rows[0]["peer_id"])
 
@@ -271,9 +284,9 @@ def react(
             read_withdrawn = owner_read != qq_forwards.owner_binding()
         return read_withdrawn or checkpoint.generation() != gen or checkpoint.pi_revoked(rid) or _event_revoked(validate_event, refresh=refresh)
 
-    model_boundaries = source in {"meeting", "qq"}
-    presenter = ReplyPresenter(gen, at, source, presentation, cancelled)
-    qq_final_text: str | None = None
+    model_boundaries = source == "meeting" or instant_message
+    presenter = ReplyPresenter(gen, at, "im" if remote else source, presentation, cancelled)
+    final_message: str | None = None
 
     round_limit = MAX_ROUNDS
     qq_progress = qq_output.ReplyProgress() if source == 'qq' else None
@@ -307,7 +320,7 @@ def react(
 
     def delta(text):
         nonlocal round_text
-        if source == "qq":
+        if instant_message:
             # A provider can emit commentary before the first tool-call delta.
             # Only the completed assistant message identifies the public text.
             return
@@ -332,7 +345,7 @@ def react(
     def prepare(params):
         nonlocal held_lock, first_round, prepared_count, live_tools, ack_only, round_text, stream_local, round_limit
         nonlocal read_game_this_step, staged_window_read, projected_window_read
-        if source == "qq" and qq_final_text == "":
+        if source == "qq" and final_message == "":
             from .qq_delivery import delivery_outcome
             if delivery_outcome(rid) is not None:
                 return {"stop":True}
@@ -417,7 +430,7 @@ def react(
         domain_names = {d["function"]["name"] for d in domain_tools}
         native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] in native_names - domain_names]
         admitted_session_reads.clear()
-        if not ack_only and not finish_qq and not desktop.finish and not observation_only and not intro.restricted():
+        if not remote and not ack_only and not finish_qq and not desktop.finish and not observation_only and not intro.restricted():
             admitted_session_reads.update(d["function"]["name"] for d in native_reads)
         live_tools = [] if ack_only else domain_tools + [d for d in native_reads if d["function"]["name"] in admitted_session_reads]
         while not runtime.reasoning_lock.acquire(timeout=.1):
@@ -559,7 +572,10 @@ def react(
               minecraft_targets.projected_targets(targets),
               preferences_tools.invocation(rid if local_preferences else None, gen, name, settings_events.append,
                                            session=runtime, notify=settings.notify)):
-            result = run_call(call, ext_tools, origin="minecraft_event") if game_event else run_call(call, ext_tools)
+            if remote or game_event:
+                result = run_call(call, ext_tools, origin="im" if remote else "minecraft_event")
+            else:
+                result = run_call(call, ext_tools)
         try:
             content = json.loads(result["content"])
         except (TypeError, ValueError):
@@ -611,7 +627,7 @@ def react(
 
     model_config = {key:cfg[key] for key in ("url","key","model","thinking") if key in cfg}
     model_config.update(maxTokens=budget.limits.output, contextWindow=budget.limits.window)
-    start = {"requestBudgetGuard":True, "compactionCatalog":True, "retryEmpty":not (observation_only or game_event), "source":source, "runId":scope["runId"], "scope":scope,
+    start = {"requestBudgetGuard":True, "compactionCatalog":True, "retryEmpty":not (observation_only or game_event), "source":"im" if remote else source, "runId":scope["runId"], "scope":scope,
              "dbPath":str(state_store.DATA_DIR / "momo.db") if rid else ":memory:", "config":model_config,
              "messages":list(messages), "tools":tools, "bindings":capability.extension_bindings(tools, ext_tools),
              "readOnlyTools":capability.parallel_reads(tools, ext_tools),
@@ -675,8 +691,8 @@ def react(
                         raise llm.LlmError("Unexpected Pi harness callback")
                     continue
                 if frame["type"] == "done":
-                    if source == "qq" and frame.get("stopReason") != "stop":
-                        raise llm.LlmError("QQ response did not finish")
+                    if instant_message and frame.get("stopReason") != "stop":
+                        raise llm.LlmError("IM response did not finish")
                     break
                 if frame["type"] != "event":
                     continue
@@ -709,11 +725,11 @@ def react(
                         # Only a page-only continuation earns another opportunity to finish.
                         prepared_count -= 1
                         page_rounds += 1
-                    if source == "qq":
-                        qq_final_text = None
+                    if instant_message:
+                        final_message = None
                         if not has_calls and msg.get("stopReason") == "stop":
                             from .qq_output import recipient_text
-                            qq_final_text = recipient_text("".join(
+                            final_message = recipient_text("".join(
                                 part["text"] for part in msg.get("content", ())
                                 if part.get("type") == "text" and isinstance(part.get("text"), str)
                             ))
@@ -728,13 +744,13 @@ def react(
                     budget.record_usage(live_tools, msg.get("usage") or {})
         if cancelled() or released or presenter.interrupted:
             return
-        if source == "qq" and qq_final_text:
-            round_text = qq_final_text
-            yield from presenter.push(qq_final_text)
+        if instant_message and final_message:
+            round_text = final_message
+            yield from presenter.push(final_message)
         yield from presenter.flush()
-        if source == "qq" and not cancelled(refresh=True):
-            yield from presenter.qq_draft(lambda text: runtime.set_phone_draft(current_run.get(), 0, text, "typing"))
-        if source != "qq" and not presenter.sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
+        if instant_message and not cancelled(refresh=True):
+            yield from presenter.phone_draft(lambda text: runtime.set_phone_draft(current_run.get(), 0, text, "typing"))
+        if not instant_message and not presenter.sequence and not round_text.strip() and not (observation_only or game_event or game_yielded):
             yield _error("llm returned invalid tool markup" if filtered else
                          f"llm produced no response within {prepared_count} rounds")
         budget.record_request(live_tools)
