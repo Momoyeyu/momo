@@ -5,6 +5,7 @@ import type {ChatMessage} from "../lib/types";
 import {acknowledgePresentation, acquireReplay, meetingIdentity} from "../services/meetingClient";
 import {streamSpeech} from "../services/ttsClient";
 import {SpokenLines} from "./spokenLines";
+import {isLocalMessage} from "./transcript";
 import type {AudioOutput} from "./audioOutput";
 
 interface Replay {
@@ -32,7 +33,7 @@ export class HistoryReplay {
   drained() { this.current?.drained?.(); }
 
   async play(message: ChatMessage) {
-    if (this.current || message.role !== "assistant" || !message.text.trim() ||
+    if (this.current || message.role !== "assistant" || !isLocalMessage(message) || !message.text.trim() ||
         !message.runId || !message.eventId) return;
     const owner = meetingIdentity();
     const settings = getSettings();
