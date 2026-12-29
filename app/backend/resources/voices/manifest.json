@@ -1,4 +1,34 @@
 {
-  "voices": [],
-  "portraits": {}
+  "voices": [
+    {
+      "id": "k1-s08",
+      "names": {
+        "zh": "K1 轻柔",
+        "en": "K1 Soft",
+        "ja": "K1 やわらか"
+      },
+      "language": "ja",
+      "transcript": "別に、待ってないけど。…ほんとだよ？おかえり。",
+      "sha256": "95c1d8ca70351e2358c266e0d6bcb12bab9f584d6f7e903c10b7e2e7db7c1815",
+      "allowRedistribution": true,
+      "allowReferenceSynthesis": true
+    },
+    {
+      "id": "k2-u02",
+      "names": {
+        "zh": "K2 轻快",
+        "en": "K2 Bright",
+        "ja": "K2 はつらつ"
+      },
+      "language": "ja",
+      "transcript": "やった！ね、もう一回だけ。ねっ、いいでしょ？",
+      "sha256": "e61ac89624b6d285c79c8e73fda920f24bc7d61daa9ca58c7faf57e00805d793",
+      "allowRedistribution": true,
+      "allowReferenceSynthesis": true
+    }
+  ],
+  "portraits": {
+    "momo-k1": "k1-s08",
+    "momo-k2": "k2-u02"
+  }
 }
