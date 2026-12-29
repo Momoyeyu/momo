@@ -109,6 +109,18 @@ class PublicText {
   }
 }
 
+function callMarkers(names: ReadonlySet<string>) {
+  return [...new Set([...localTools, ...names])].map(name => "call:" + name + "{");
+}
+
+// An IM waits for the whole reply. Use the same grammar as local streaming
+// without enabling desktop hooks, retries or game decisions.
+export function withoutToolMarkup(text: string, names: ReadonlySet<string>) {
+  if (!text.includes("<") && !text.includes("call:")) return text;
+  const check = new PublicText(callMarkers(names));
+  return check.push(text) + check.finish();
+}
+
 function safeRead(call) {
   // Only a fresh facts read can support another request without replaying
   // pixels or side effects. No retry after submit, error or unknown outcome.
@@ -132,8 +144,7 @@ export class LocalOutput {
   // inputs are never treated as new provider output.
   prepared(names: Set<string>, guard: boolean) {
     if (guard || this.stream || [...names].some(name => localTools.has(name))) {
-      const tools = new Set([...localTools, ...names]);
-      this.stream = new PublicText([...tools].map(name => "call:" + name + "{"));
+      this.stream = new PublicText(callMarkers(names));
     }
     this.game = names.has("minecraft_action");
     this.correction = false;

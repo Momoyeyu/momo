@@ -40,7 +40,11 @@ impl Session {
         match method {
             "session.enqueue" => {
                 let run = identifier(&args["run"])?;
-                if !matches!(args["source"].as_str(), Some("meeting" | "qq" | "virtual")) {
+                // The core maps trusted providers to `im`; the FIFO never takes provider IDs.
+                if !matches!(
+                    args["source"].as_str(),
+                    Some("meeting" | "qq" | "im" | "virtual")
+                ) {
                     return Err(Error::Contract);
                 }
                 if self.tickets.len() >= 32 {
@@ -141,13 +145,47 @@ mod tests {
     }
 
     #[test]
+    fn queue_accepts_im_category_but_not_provider_names() {
+        let mut queue = Session::default();
+        queue
+            .handle("session.open", &json!({"session":"s"}))
+            .unwrap();
+        for source in [
+            json!("feishu"),
+            json!("momo-qq"),
+            json!("im:tenant"),
+            json!("IM"),
+            json!(""),
+            json!(null),
+        ] {
+            assert!(matches!(
+                queue.handle(
+                    "session.enqueue",
+                    &json!({"session":"s","source":source,"run":"r"})
+                ),
+                Err(Error::Contract)
+            ));
+        }
+        let turn = json!({"session":"s","source":"im","run":"r"});
+        assert_eq!(
+            queue.handle("session.enqueue", &turn).unwrap(),
+            json!({"head":1,"ticket":1,"size":1})
+        );
+        assert_eq!(
+            queue.handle("session.enqueue", &turn).unwrap(),
+            json!({"rejected":"duplicate"})
+        );
+    }
+
+    #[test]
     fn all_sources_share_one_bounded_line() {
         let mut queue = Session::default();
         queue
             .handle("session.open", &json!({"session":"s"}))
             .unwrap();
+        let sources = ["meeting", "qq", "im", "virtual"];
         for index in 0..32 {
-            let source = ["meeting", "qq", "virtual"][index % 3];
+            let source = sources[index % sources.len()];
             assert_eq!(
                 queue
                     .handle(

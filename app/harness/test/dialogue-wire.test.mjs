@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AgentSession } from "../dist/cli.mjs";
 
 const tool = {
@@ -22,8 +26,12 @@ function start(source = "meeting") {
   };
 }
 
-test("QQ tool calls stay ordered and only settled public text reaches the presenter", async () => {
-  const params = start("qq");
+async function checkInstantMessage(t, source) {
+  const directory = mkdtempSync(join(tmpdir(), "im-reply-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const params = { ...start(source), dbPath: join(directory, "journal.db") };
+  params.scope = { ...params.scope, audience: "external", accountId: "app", peerId: "chat" };
+  const answer = "Hi!\n<momo-break/>\n再见。";
   params.messages.splice(1, 0,
     { role: "user", content: "old input" },
     { role: "assistant", content: "private historical reply" },
@@ -55,7 +63,9 @@ test("QQ tool calls stay ordered and only settled public text reaches the presen
       }] });
     } else {
       push({ type: "text", delta: "<think>private" });
-      push({ type: "text", delta: " thought</think>Hi!" });
+      push({ type: "text", delta: " thought</think>Hi!<ANALY" });
+      push({ type: "text", delta: "SIS>private again</analysis>\n<momo-" });
+      push({ type: "text", delta: "break/>\n再见。" });
     }
     return { reasoning: { reasoning_content: "internal" }, usage: { prompt_tokens: 12 } };
   };
@@ -65,14 +75,109 @@ test("QQ tool calls stay ordered and only settled public text reaches the presen
   assert.equal(requests[0].initialMessages, true);
   assert.equal("messages" in requests[0], false);
   assert.equal(requests[1].messages.at(-1).content, "read result");
+  assert.equal(requests[1].messages.at(-2).content, "private commentary");
   assert.equal(requests[2].messages.at(-1).tool_call_id, "call-1");
   assert.doesNotMatch(JSON.stringify(events), /private|secret argument|internal/);
   assert.equal(events.some(event => event.type === "message_update"), false);
   const summaries = events.filter(event => event.type === "message_end").map(event => event.message);
   assert.equal(summaries.length, 3);
   assert.deepEqual(summaries[0].content, [{ type: "toolCall", name: "observe" }]);
-  assert.deepEqual(summaries.at(-1).content, [{ type: "text", text: "Hi!" }]);
+  assert.deepEqual(summaries.at(-1).content, [{ type: "text", text: answer }]);
   assert.equal(summaries.at(-1).usage.input, 12);
+
+  const db = new DatabaseSync(params.dbPath, {readOnly: true});
+  try {
+    const journal = db.prepare("SELECT body FROM pi_harness_entries ORDER BY ordinal").all()
+      .map(row => JSON.parse(row.body).message);
+    assert.doesNotMatch(JSON.stringify(journal), /private commentary|private thought|private again|internal/);
+    assert.deepEqual(journal.at(-1).content, [{type: "text", text: answer}]);
+    assert.deepEqual(journal.filter(row => row.role === "toolResult").map(row => row.toolCallId),
+      ["call-0", "call-1"]);
+  } finally {
+    db.close();
+  }
+}
+
+for (const source of ["qq", "im"]) {
+  test(source + " keeps ordered tools, scoped permissions and only settled public replies",
+    t => checkInstantMessage(t, source));
+}
+
+test("provider IDs cannot select a Pi runtime mode", () => {
+  for (const source of ["feishu", "random", "IM", "im:tenant", null]) {
+    assert.throws(() => new AgentSession(start(source), assert.fail, assert.fail, new AbortController().signal),
+      /source/i);
+  }
+});
+
+test("IM legacy wire and custom hooks cannot forward private provider events", async () => {
+  const cases = [
+    ["OK <THINKING>hidden<analysis>nested</analysis></thinking>done", "OK done"],
+    ["hello<reasoning >hidden", "hello"],
+    ["<analysis>hidden</think>wrong", ""],
+    ["missing opener</analysis>unsafe", ""],
+    ["Show `<think>` or 「<analysis>」", "Show `<think>` or 「<analysis>」"],
+    ["<reasoning>hidden</reasoning>first\n<momo-break/>\nsecond", "first\n<momo-break/>\nsecond"],
+    ["<think>hidden</think>OK<tool_code>private-args</tool_code>", "OK"],
+    ["`<tool_code>` is literal", "`<tool_code>` is literal"],
+    ["unfinished", "", "length"],
+  ];
+  for (const source of ["qq", "im"]) {
+    for (const [raw, expected, reason = "stop"] of cases) {
+      const params = { ...start(source), dialogueWire: 1 };
+      params.messages.unshift({ role: "assistant", content: "old response" });
+      const events = [], seen = [];
+      const hooks = source === "qq" ? [] : [{ id: "reviewed", factory(pi) {
+        pi.on("message_update", e => seen.push(e.assistantMessageEvent.type));
+      }}];
+      const rpc = async (method, packet, push) => {
+        if (method === "prepare") return { ...packet, callbackModel: true, streamLocalOutput: true };
+        assert.equal(method, "model");
+        for (const delta of raw) push({type: "text", delta});
+        return {stopReason: reason, reasoning: {reasoning_content: "hidden"}};
+      };
+      const session = new AgentSession(params, rpc, event => events.push(event), new AbortController().signal, hooks);
+      assert.equal(await session.run(), reason);
+      if (hooks.length) assert.ok(seen.includes("text_delta"));
+      assert.deepEqual(events.filter(e => e.type !== "compaction_metric").map(e => e.type), ["message_end"]);
+      const answer = events.find(e => e.type === "message_end").message;
+      assert.deepEqual(answer.content, expected ? [{type: "text", text: expected}] : [], raw);
+      assert.doesNotMatch(JSON.stringify(events), /hidden|private-args|old response/);
+    }
+  }
+});
+
+test("IM SSE drops intermediate narration and ungranted tool attempts without losing reply boundaries", async t => {
+  const params = { ...start("im"), callbackModel: false, tools: [], bindings: {}, readOnlyTools: [] };
+  const requests = [], events = [];
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    const first = requests.length === 1;
+    const parts = first ? [
+      {role:"assistant", content:"intermediate commentary"},
+      {tool_calls:[{index:0, id:"forbidden", type:"function", function:{name:"qq_send", arguments:"{}"}}]},
+    ] : [{role:"assistant", content:"<thi"}, {content:"nk>hidden</think>好！\n<momo-"}, {content:"break/>\n见。"}];
+    const sse = parts.map((delta, index) => "data: " + JSON.stringify({
+      id:"fixture", model:"test", object:"chat.completion.chunk", created:1,
+      choices:[{index:0, delta, finish_reason:index === parts.length - 1 ? (first ? "tool_calls" : "stop") : null}],
+    }) + "\n\n").join("");
+    return new Response(sse + "data: [DONE]\n\n", {headers: {"content-type": "text/event-stream"}});
+  });
+  const rpc = async (method, packet) => {
+    assert.equal(method, "prepare");
+    return {messages:packet.messages ?? params.messages, tools:[], callbackModel:false};
+  };
+  const session = new AgentSession(params, rpc, event => events.push(event), new AbortController().signal);
+  assert.equal(await session.run(), "stop");
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(request => !request.tools));
+  assert.equal(requests[1].messages.at(-1).tool_call_id, "forbidden");
+  assert.match(requests[1].messages.at(-1).content, /not found/);
+  assert.doesNotMatch(JSON.stringify(events), /intermediate|hidden|message_update/);
+  assert.deepEqual(events.filter(e => e.type === "message_end").map(e => e.message.content), [
+    [{type:"toolCall", name:"qq_send"}], [{type:"text", text:"好！\n<momo-break/>\n见。"}],
+  ]);
 });
 
 test("ordinary provider deltas remain live and a changed preflight replaces initial rows", async t => {

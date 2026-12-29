@@ -9,7 +9,7 @@ import { ExtensionRunner } from "./extensions.ts";
 import { factoryFor, offerSessionReads, modelProjection } from "./extensions/registry.ts";
 import { fromWire, toWire } from "./wire.ts";
 import { hasForwardReference, isForwardRead, qqPageContext } from "./extensions/qq.ts";
-import { LocalOutput, oneUseObservation } from "./extensions/local-output.ts";
+import { LocalOutput, oneUseObservation, withoutToolMarkup } from "./extensions/local-output.ts";
 import { RealtimeTurn } from "./realtime.ts";
 import { modelFor, providerStream, callbackStream } from "./provider.ts";
 import { ToolCallIds } from "./tool-call-ids.ts";
@@ -19,48 +19,51 @@ function durable(message) {
   return { ...message, content: message.content.filter((p) => p.type !== "thinking") };
 }
 
-// Match the QQ recipient projection for providers that encode a leading private
-// block in ordinary text. Tags quoted in the public answer remain literal.
-function qqPublicText(text: string): string {
-  const prefix = /\s*<(think|analysis)>/iy;
-  const tags = /<(\/?)(think|analysis)>/gi;
-  let offset = 0;
-  while (true) {
-    prefix.lastIndex = offset;
-    const first = prefix.exec(text);
-    if (!first) return offset ? text.slice(offset).trimStart() : text;
-    const stack = [first[1].toLowerCase()];
-    tags.lastIndex = prefix.lastIndex;
-    while (stack.length) {
-      const tag = tags.exec(text);
-      if (!tag) return "";
-      const name = tag[2].toLowerCase();
-      if (!tag[1]) stack.push(name);
-      else if (stack.pop() !== name) return "";
+// Match the backend recipient projection before either the journal or presenter
+// sees a reply. A quoted tag on its own is a literal example.
+const quotes = new Map([["`", "`"], ["「", "」"], ["『", "』"], ["“", "”"], ['"', '"'], ["'", "'"]]);
+
+function recipientText(text: string): string {
+  const parts: string[] = [];
+  const stack: string[] = [];
+  let start = 0;
+  for (const tag of text.matchAll(/<(\/?)(think|analysis|thinking|reasoning)\s*>/gi)) {
+    const left = tag.index, right = left + tag[0].length;
+    if (left && quotes.get(text[left - 1]) === text.charAt(right)) continue;
+    const name = tag[2].toLowerCase();
+    if (tag[1]) {
+      if (stack.pop() !== name) return "";
+      if (!stack.length) start = right;
+    } else {
+      if (!stack.length) parts.push(text.slice(start, left));
+      stack.push(name);
     }
-    offset = tags.lastIndex;
   }
+  if (!parts.length) return text;
+  if (!stack.length) parts.push(text.slice(start));
+  return parts.join("").trim();
 }
 
-function qqJournalMessage(message) {
+function imJournalMessage(message, names: ReadonlySet<string>) {
   if (message.role !== "assistant") return message;
   const calls = message.content.filter(part => part.type === "toolCall");
   if (calls.length || message.stopReason !== "stop") return {...message, content: calls};
   // The model can use several text parts for one tag or one sentence.
-  const text = qqPublicText(message.content.filter(part => part.type === "text").map(part => part.text).join(""));
+  const raw = message.content.filter(part => part.type === "text").map(part => part.text).join("");
+  const text = withoutToolMarkup(recipientText(raw), names);
   return {...message, content: text ? [{type:"text", text}] : []};
 }
 
 // The domain presenter already consumed local text deltas. It only needs
-// tool names for scheduling and a settled, public QQ reply at the end.
-function dialogueSummary(message, qq: boolean) {
+// tool names for scheduling and a settled, public IM reply at the end.
+function dialogueSummary(message, instantMessage: boolean) {
   const calls = message.content
     .filter((part) => part.type === "toolCall")
     .map(({ name }) => ({ type: "toolCall", name }));
   return {
     role: "assistant", stopReason: message.stopReason, usage: message.usage,
     ...(message.errorMessage && { errorMessage: message.errorMessage }),
-    content: qq && !calls.length && message.stopReason === "stop" ? message.content : calls,
+    content: instantMessage && !calls.length && message.stopReason === "stop" ? message.content : calls,
   };
 }
 
@@ -73,7 +76,7 @@ export class AgentSession extends SessionHooks {
   readonly compact;
   _extensionRunner;
   schemas;
-  private allowed = new Set();
+  private allowed = new Set<string>();
   private prepared;
   private round = 0;
   private stopped = false;
@@ -94,6 +97,7 @@ export class AgentSession extends SessionHooks {
   private _turnIndex = 0;
   private _boundaryDispatchedMessages = new WeakSet();
   private compactionEvents = [];
+  private readonly instantMessage: boolean;
   private readonly dialogueOnly: boolean;
   private readonly dialogueWire: boolean;
   private readonly output: LocalOutput | null;
@@ -106,6 +110,11 @@ export class AgentSession extends SessionHooks {
     readonly factories = [],
   ) {
     super();
+    // Unscoped standalone callers predate channel categories. A named source
+    // must be selected by the core, never taken directly from a provider ID.
+    if (params.source !== undefined && !["meeting", "qq", "im", "virtual"].includes(params.source))
+      throw new Error("Invalid Pi turn source");
+    this.instantMessage = params.source === "qq" || params.source === "im";
     this.dialogueOnly = params.eventMode === "dialogue" && !factories.length;
     this.dialogueWire = this.dialogueOnly && params.dialogueWire === 2;
     const output = this.output = this.dialogueWire && params.source === "meeting"
@@ -316,7 +325,8 @@ export class AgentSession extends SessionHooks {
     return this.agent.state.tools;
   }
   _emit(event) {
-    this.emit(event);
+    // Nested tool events also carry arguments and raw results.
+    if (!this.instantMessage) this.emit(event);
   }
   _dispatchTurnEndBoundary(message, toolResults) {
     return this._extensionRunner.emit({ type: "turn_end", turnIndex: this._turnIndex, message, toolResults });
@@ -394,7 +404,7 @@ export class AgentSession extends SessionHooks {
     if (event.type === "message_end") {
       const msg = event.message;
       if (msg.role === "assistant") this.last = msg;
-      let journal = this.params.source === "qq" ? qqJournalMessage(msg) : msg;
+      let journal = this.instantMessage ? imJournalMessage(msg, this.allowed) : msg;
       if (msg.role === "toolResult") {
         const context = this.resultContexts.get(msg.toolCallId);
         if (context?.tool === msg.toolName) {
@@ -420,8 +430,12 @@ export class AgentSession extends SessionHooks {
         // They are not new model outputs or foreground usage observations.
         if (this.dialogueWire) return;
       } else this.manager.appendMessage(journal);
+      // The IM privacy boundary also applies to legacy clients and custom
+      // hooks. Only the original model turn may see pending tool narration.
+      if (this.instantMessage && (!this.round || msg.role !== "assistant")) return;
       if (this.dialogueOnly && msg.role !== "assistant") return;
-      const summary = this.dialogueWire ? dialogueSummary(journal, this.params.source === "qq") : durable(msg);
+      const summary = this.dialogueWire || this.instantMessage
+        ? dialogueSummary(journal, this.instantMessage) : durable(msg);
       if (this.output) {
         const tail = this.output.finishText();
         if (tail && (!this.prepared?.callbackModel || this.prepared?.streamLocalOutput)) {
@@ -431,15 +445,15 @@ export class AgentSession extends SessionHooks {
       }
       this.emit({ type: "message_end", message: summary });
     } else if (event.type === "message_update") {
-      if (this.dialogueWire && (this.params.source === "qq" ||
-          (this.prepared?.callbackModel && !this.prepared?.streamLocalOutput))) return;
+      if (this.instantMessage || (this.dialogueWire && this.prepared?.callbackModel && !this.prepared?.streamLocalOutput))
+        return;
       const { type, contentIndex } = event.assistantMessageEvent;
       if (type === "text_delta") {
         const raw = event.assistantMessageEvent.delta;
         const delta = this.output?.delta(raw) ?? raw;
         if (delta) this.emit({ type: event.type, assistantMessageEvent: { type, delta, contentIndex } });
       }
-    } else if (this.dialogueOnly) {
+    } else if (this.dialogueOnly || this.instantMessage) {
       // Pi extensions have already seen the full event. The Python broker
       // consumes assistant events, compaction metrics and callbacks only.
       return;
