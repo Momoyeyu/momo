@@ -333,7 +333,14 @@
 .phone-conversation .phone-topic {display:block; font:inherit; font-size:10px; color:var(--ink-mint); overflow-wrap:anywhere}
 .phone-connection-warning {position:absolute; inset:auto -2px -2px auto; width:15px; height:15px;
   background:var(--ink-yellow); color:var(--ink-base); border-radius:50%; font:700 11px/15px var(--font-ui)}
-.phone-app>span:last-child {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+.phone-app>span:last-child:not(.phone-slot) {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden}
+.phone-slot {display:grid; min-width:0; justify-items:center; row-gap:1px}
+.phone-slot>span:first-child {max-width:100%; overflow-wrap:anywhere}
+.phone-slot-separator {display:none}
+.phone-slot bdi {
+  font:500 10px/14px ui-monospace,monospace; letter-spacing:-.04em;
+  color:var(--ink-paper); white-space:nowrap; text-shadow:0 1px 2px var(--ink-base);
+}
 @container (max-width:218px) {
  .phone-app-header:has(.phone-channel-heading){padding-inline:7px 12px}
  .phone-channel-heading {padding-inline-end:0}

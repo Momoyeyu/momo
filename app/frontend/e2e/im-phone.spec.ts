@@ -201,6 +201,35 @@ for (const lang of ['zh','en','ja'] as const) {
     const channels = phone.locator('[data-source=feishu]');
     await expect(channels).toHaveText([label,copy.social.providers.feishu+' 3 · ••••bot']);
     await expect(channels.first()).toHaveAccessibleName(label);
+    await page.evaluate(() => document.documentElement.classList.add('desktop-shell'));
+    for (const width of [1280,1152,960,768,640,512,480,427]) {
+      await page.setViewportSize({width,height:Math.round(width*9/16)});
+      await page.evaluate(() => document.fonts.ready.then(() => null));
+      for (const tile of await channels.all()) {
+        await tile.focus();
+        await tile.scrollIntoViewIfNeeded();
+        const visible = await tile.evaluate(button => {
+          const label = button.lastElementChild!;
+          const words = document.createTreeWalker(label,NodeFilter.SHOW_TEXT);
+          let suffix: Node | null = null;
+          for (let node = words.nextNode(); node; node = words.nextNode()) {
+            if (node.textContent?.endsWith('bot')) suffix = node;
+          }
+          if (!suffix) return false;
+          const range = document.createRange();
+          range.setStart(suffix,suffix.textContent!.length-3);
+          range.setEnd(suffix,suffix.textContent!.length);
+          const tail = range.getBoundingClientRect();
+          const box = label.getBoundingClientRect();
+          const clip = button.closest('.phone-home')!.getBoundingClientRect();
+          return tail.top>=clip.top-1 && tail.bottom<=clip.bottom+1 && tail.width>0 && tail.height>0 && tail.top>=box.top-1 && tail.bottom<=box.bottom+1
+            && tail.left>=box.left-1 && tail.right<=box.right+1 && label.scrollHeight <= label.clientHeight+1;
+        });
+        expect(visible,lang+' at '+width+'px · clipped account hint').toBe(true);
+      }
+      if ([960,640,427].includes(width)) await page.screenshot({path:info.outputPath('labels-'+lang+'-'+width+'.png')});
+    }
+    await page.setViewportSize({width:960,height:540});
     await channels.first().click();
     const conversations = phone.locator('.phone-conversation');
     await expect(conversations.locator('span')).toHaveText(['Hi','Hi','[image]',copy.messageKind.image,

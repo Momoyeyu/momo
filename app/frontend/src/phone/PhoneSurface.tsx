@@ -7,7 +7,7 @@ import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from
 import type {PhoneSnapshot} from '../services/phoneClient';
 import {phoneApps, phoneRevision, subscribePhoneApps} from './registry';
 import {visibleApps} from './channelApps';
-import {channelName, connectionKey} from '../lib/socialDisplay';
+import {channelName, connectionKey, registrationHint} from '../lib/socialDisplay';
 import PhoneField from './PhoneField';
 import BlurPresence from '../effects/BlurPresence';
 import {usePhoneChannel} from './usePhoneChannel';
@@ -269,6 +269,8 @@ export default function PhoneSurface({
                     {apps.map((a) => {
                       const channel = channelApps.find(p => p.enabled && p.id === a.id && p.provider === a.source);
                       const label = a.labelKey ? t(a.labelKey) : channel && channelName(channel,channelApps,t);
+                      const hint = channel?.slotNumber && registrationHint(channel.accountLabel);
+                      const split = label && hint && label.endsWith(' · ' + hint);
                       const attention = channel?.status && channel.status !== 'connected'
                         ? t(connectionKey(channel.status)) : undefined;
                       return (
@@ -276,6 +278,7 @@ export default function PhoneSurface({
                           className="phone-app"
                           data-app={a.id}
                           data-source={a.source}
+                          aria-label={label}
                           aria-description={attention}
                           title={attention ? label + ' · ' + attention : label}
                           key={a.id}
@@ -289,7 +292,11 @@ export default function PhoneSurface({
                             {(channel?.pending ?? 0) > 0 && <i className="phone-dot" />}
                             {attention && <i className="phone-connection-warning" aria-hidden="true">!</i>}
                           </span>
-                          <span>{label}</span>
+                          {split ? <span className="phone-slot">
+                            <span>{label.slice(0,-hint.length-3)}</span>
+                            <span className="phone-slot-separator"> · </span>
+                            <bdi dir="ltr">{hint}</bdi>
+                          </span> : <span>{label}</span>}
                         </UiButton>
                       );
                     })}
