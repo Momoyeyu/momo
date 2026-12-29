@@ -3,7 +3,7 @@ import type {IMAccount, IMCode, IMConfigure, IMCredentials, IMGroup, IMProvider,
   IMReconcile, IMRegistration, IMSelection} from '../../../contracts/im';
 import {jsonBody} from './http';
 import {runtimeFetch} from './runtime';
-import type {Dict} from '../i18n';
+import {zh} from '../i18n/zh';
 
 type ObjectValue = Record<string,unknown>;
 const object = (value: unknown): value is ObjectValue =>
@@ -15,6 +15,10 @@ const slot = (account: IMSelection): IMSelection => ({
   accountId:account.accountId, policyRevision:account.policyRevision,
 });
 
+const knownFields:Record<IMProvider['fields'][number],true> = {
+  appId:true, tenantId:true, selfId:true, ownerPeerId:true,
+};
+
 /** No endpoint, script, translated HTML or arbitrary form controls come from a mod. */
 export function botProvider(providers: unknown[], modId: string): IMProvider | undefined {
   const matches = providers.filter(value => object(value) && value.modId === modId);
@@ -22,7 +26,9 @@ export function botProvider(providers: unknown[], modId: string): IMProvider | u
   if (matches.length !== 1 || !object(provider) || provider.kind !== 'bot' || provider.version !== 1
       || !validId(provider.id) || !/^[\w.-]+$/.test(provider.id) || ['.', '..', 'retired', 'qq'].includes(provider.id)
       || !validId(provider.name) || !validId(provider.pluginId)
-      || !Array.isArray(provider.fields) || (provider.auth !== 'appSecret' && provider.auth !== 'none')
+      || !Array.isArray(provider.fields) || provider.fields.some(key => typeof key !== 'string' || !Object.hasOwn(knownFields,key))
+      || new Set(provider.fields).size !== provider.fields.length
+      || (provider.auth !== 'appSecret' && provider.auth !== 'none')
       || (provider.auth === 'appSecret' && (!provider.fields.includes('appId') || !provider.fields.includes('tenantId')))
       || !object(provider.capabilities) || provider.capabilities.receive !== true || provider.capabilities.reply !== true
       || providers.some(p => p !== provider && object(p) && p.id === provider.id)) return undefined;
@@ -33,7 +39,7 @@ export function supportsGroups(provider: IMProvider) {
   return provider.capabilities.groups === true && provider.capabilities.directMention === true;
 }
 
-export function checkedGroups(groups: IMGroup[]): IMGroup[] {
+function checkedGroups(groups: IMGroup[]): IMGroup[] {
   return groups.map(({peerId,label,memberIds}) => ({peerId,label,memberIds:[...memberIds]}));
 }
 
@@ -70,11 +76,8 @@ export function imErrorKey(code?: string): string {
     ? 'im.errors.' + code : 'social.actionError';
 }
 
-const errors = {
-  CONFIG:1, AUTH_FAILED:1, IDENTITY_MISMATCH:1, PERMISSION_DENIED:1, CONNECTION_FAILED:1,
-  RATE_LIMITED:1, UNSUPPORTED:1, NOT_SENT:1, CANCELLED:1, OUTCOME_UNKNOWN:1, INBOX_CAPACITY:1,
-  ACK_TIMEOUT:1, STALE_CONFIG:1,
-} satisfies Record<IMCode | keyof Dict['im']['errors'], number>;
+// The dictionary is also the closed list of safe status codes.
+const errors = zh.im.errors satisfies Record<IMCode, string>;
 
 async function request(target: Address, init: RequestInit): Promise<unknown> {
   const response = await runtimeFetch(target, {...init,cache:'no-store'});
@@ -120,6 +123,7 @@ export async function changeBot(provider: IMProvider, account: IMAccount | undef
     const {ownerPeerId,permissions,groupAllowlist} = change.patch;
     if ((permissions || groupAllowlist) && !supportsGroups(provider)) throw new IMError('UNSUPPORTED');
     if (ownerPeerId !== undefined && !provider.fields.includes('ownerPeerId')) throw new IMError('UNSUPPORTED');
+    if (ownerPeerId != null && !validId(ownerPeerId)) throw new IMError('CONFIG');
     const values:IMConfigure = {...selection, ownerPeerId,
       permissions:permissions && {groups:permissions.groups},
       groupAllowlist:groupAllowlist && checkedGroups(groupAllowlist)};
