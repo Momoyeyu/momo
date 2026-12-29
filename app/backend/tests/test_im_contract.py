@@ -32,6 +32,7 @@ def test_consumer_and_host_agree_on_the_sample():
     assert reply.route.model_dump() == incoming.route()
     assert im.IMReceipt.model_validate(host["receipt"]).status == "accepted"
     assert fixture["phone"]["apps"][0]["accountId"] == account.accountId
+    assert fixture["phone"]["apps"][0]["policyRevision"] == fixture["phone"]["policyRevision"] == account.policyRevision
     assert fixture["phone"]["messages"][-1]["status"] == "accepted"
     public = json.dumps([fixture[k] for k in ("phone", "social", "records")])
     for field in ("channelId", "credentialRef", "appSecret", "senderId", "tenantId", "selfId", "appId", "ownerPeerId"):

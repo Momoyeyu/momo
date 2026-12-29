@@ -108,7 +108,8 @@
         "name": "飞书",
         "enabled": true,
         "status": "connected",
-        "pending": 0
+        "pending": 0,
+        "policyRevision": 1
       }
     ],
     "accountKey": "app1",
@@ -163,7 +164,8 @@
     "lastActivity": null,
     "streamId": "im-v1",
     "revision": 1,
-    "conversationName": "测试群"
+    "conversationName": "测试群",
+    "policyRevision": 1
   },
   "host": {
     "binding": {

@@ -24,7 +24,7 @@
 
 ## 手机
 
-原 GET /api/phone 返回 apps，点选后原样回传 app=apps[i].id、peer=conversations[j].id、before=nextBefore。应用 ID 和会话 ID 均不解析，切换账号、名单变化或会话不再可见时清空旧页。accountKey 对机器人是 accountId。话题独立会话，topic 是脱敏标签。群成员发言用 speakerName，缺失时使用本机脱敏名。unsupported + contentType 表示该类内容不可用，不显示为一条空回复。accepted 仅表示平台返回消息 ID，unknown 是待核对，均不能写为已读。
+原 GET /api/phone 返回 apps，点选后原样回传 app=apps[i].id、peer=conversations[j].id、before=nextBefore。应用 ID 和会话 ID 均不解析，切换账号、名单变化或会话不再可见时清空旧页。accountKey 对机器人是 accountId。机器人快照与 apps 项均返回 policyRevision。分页必须带上原页的 policyRevision；范围变化时服务端返回空页，收到新版本后丢弃所有旧页、草稿及迟到响应。只合并相同 app、accountKey、policyRevision、会话 ID 且 streamId 未变的结果。不同于每次消息变化都会递增的 revision，policyRevision 只表示本机授权代次。话题独立会话，topic 是脱敏标签。群成员发言用 speakerName，缺失时使用本机脱敏名。unsupported + contentType 表示该类内容不可用，不显示为一条空回复。accepted 仅表示平台返回消息 ID，unknown 是待核对，均不能写为已读。
 
 ## 宿主
 
