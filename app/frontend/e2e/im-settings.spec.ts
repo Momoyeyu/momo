@@ -12,6 +12,18 @@ test.use({reducedMotion:'reduce',serviceWorkers:'block',trace:'off',screenshot:'
 const button = (root:Page|Locator,name:string) => root.getByRole('button',{name,exact:true});
 const tab = (root:Locator,name:string) => root.getByRole('tab',{name,exact:true});
 const input = (root:Locator,name:string) => root.getByLabel(name,{exact:true});
+async function shortWindow(page:Page) {
+  await page.setViewportSize({width:427,height:240});
+  await page.evaluate(() => document.documentElement.classList.add('desktop-shell'));
+}
+
+async function hitsCenter(control: Locator) {
+  return control.evaluate(element => {
+    const {left,top,width,height} = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left+width/2,top+height/2));
+  });
+}
+
 async function open(page:Page,copy:Dict, name=copy.social.providers.feishu) {
   await gotoRoute(page,'settings');
   await page.locator('[aria-controls=config-customize]').click();
@@ -71,7 +83,25 @@ for (const lang of ['zh','en','ja'] as const) {
     const editor = page.locator('.im-editor');
     await input(editor,im.groupId).fill('g1');
     await input(editor,im.groupLabel).fill('Friday Club');
-    await input(editor,im.members).fill('u1\nu2');
+    const members = input(editor,im.members);
+    const hint = editor.locator('button.hint').last();
+    const original = page.viewportSize()!;
+    await shortWindow(page);
+    await hint.evaluate(el => el.scrollIntoView({block:'center'}));
+    for (const trigger of ['hover','keyboard']) {
+      if (trigger === 'hover') await hint.hover();
+      else await hint.press('Enter');
+      const tip = page.getByRole('tooltip',{name:im.openIds});
+      await expect(tip).toBeVisible();
+      await page.screenshot({path:info.outputPath('hint-'+lang+'-'+trigger+'.png')});
+      expect.soft(await hitsCenter(members)).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(tip).toHaveCount(0);
+      await expect(editor).toBeVisible();
+    }
+    await page.setViewportSize(original);
+    await page.evaluate(() => document.documentElement.classList.remove('desktop-shell'));
+    await members.fill('u1\nu2');
     await button(editor,common.save).click();
     await expect(sheet.getByText('Friday Club',{exact:true})).toBeVisible();
     await toggle.click();
@@ -97,15 +127,21 @@ for (const lang of ['zh','en','ja'] as const) {
     await page.keyboard.press('Escape');
     const library = page.locator('.mod-library');
     const toggleBot = library.getByRole('switch',{name:social.providers.feishu,exact:true});
-    await toggleBot.click();
+    await shortWindow(page);
     const removal = page.locator('.confirm-box');
-    await expect(removal).toContainText(im.revokeAll);
-    await button(removal,common.cancel).click();
-    await expect(toggleBot).toHaveAttribute('aria-checked','true');
-    await button(library,copy.modManager.removeName.replace('{name}',social.providers.feishu)).click();
-    await expect(removal).toContainText(im.revokeAll);
-    await page.keyboard.press('Escape');
-    await expect(toggleBot).toHaveAttribute('aria-checked','true');
+    const remove = button(library,copy.modManager.removeName.replace('{name}',social.providers.feishu));
+    for (const action of [toggleBot,remove]) {
+      await action.click();
+      await expect(removal).toContainText(im.revokeAll);
+      await expect(button(removal,common.cancel)).toBeFocused();
+      await page.screenshot({path:info.outputPath((action===toggleBot ? 'disable-' : 'uninstall-')+lang+'.png')});
+      for (const control of await removal.getByRole('button').all()) {
+        expect.soft(await hitsCenter(control)).toBe(true);
+      }
+      if (action===toggleBot) await button(removal,common.cancel).click();
+      else await page.keyboard.press('Escape');
+      await expect(toggleBot).toHaveAttribute('aria-checked','true');
+    }
   });
 
   test('offline IM · multiple accounts, isolated records and explicit recovery · '+lang, async ({page},info) => {
@@ -124,7 +160,16 @@ for (const lang of ['zh','en','ja'] as const) {
     await sheet.locator('.sel-face').click();
     await sheet.getByRole('option').nth(1).click();
     await expect(sheet.locator('.im-connection')).toHaveText(social.status.disconnected);
-    await tab(sheet,social.tabs.records).click();
+    const label = sheet.locator('.social-modal-heading .im-current-account');
+    const selected = im.slot.replace('{n}','2')+' · ••••2';
+    await shortWindow(page);
+    for (const pane of ['permissions','records'] as const) {
+      await tab(sheet,social.tabs[pane]).click();
+      await expect(label).toHaveText(selected);
+      await expect(label).toBeInViewport({ratio:0.99});
+      expect(await label.evaluate(el => el.scrollWidth<=el.clientWidth)).toBe(true);
+      await page.screenshot({path:info.outputPath(pane+'-slot-'+lang+'.png')});
+    }
     await expect(sheet.getByText(social.noRecords)).toBeVisible();
     await expect(sheet.locator('.social-record')).toHaveCount(0);
     expect(calls.filter(item => item.action === 'records').at(-1)?.accountId).toBe('app2');
@@ -133,6 +178,7 @@ for (const lang of ['zh','en','ja'] as const) {
     await sheet.locator('.sel-face').click();
     await sheet.getByRole('option').first().click();
     await tab(sheet,social.tabs.records).click();
+    await expect(label).toContainText(im.slot.replace('{n}','1'));
     await button(sheet,im.endWait).click();
     await button(page.locator('.confirm-box'),im.endWait).click();
     await expect(sheet.locator('.social-record-top span').first()).toHaveText(social.delivery.closed_unknown);

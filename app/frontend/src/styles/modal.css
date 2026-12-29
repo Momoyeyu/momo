@@ -121,6 +121,22 @@
   word-break: break-word;
 }
 
+/* Short desktop stages: put the action and subject on one line. Keep the
+   warning readable and both buttons in view before any scrolling or Tab. */
+@container (max-height: 275px) {
+  .confirm-box:has(> .confirm-subject) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 10px;
+    max-height: calc(100cqh - 16px);
+    padding: 10px 14px;
+  }
+  .confirm-box > .confirm-subject {max-height: 3em}
+  .confirm-box > :is(.confirm-text, [role="alert"], .modal-foot) {grid-column: 1 / -1}
+  .confirm-box > .confirm-text {line-height: 1.45; overflow: auto; min-height: 1.5em}
+  .confirm-box > .modal-foot {padding-top: 6px}
+}
+
 /* 危险操作主按钮：删除类确认用它，红色系取语义 token。 */
 .btn-danger {
   background: var(--danger-bg);

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import type {IMAccount, IMProvider, IMRecord} from '../../../../../contracts/im';
 import {slotName} from '../../../lib/socialDisplay';
 import {useT} from '../../../i18n';
@@ -16,6 +16,7 @@ import '../../../styles/im.css';
 interface Props {
   provider:IMProvider;
   accounts:IMAccount[];
+  heading:(slot?:string)=>ReactNode;
   update:(accounts:IMAccount[])=>void;
   refresh:()=>Promise<void>;
   busy:(value:boolean)=>void;
@@ -47,7 +48,7 @@ function BotHistory({account, pending, finish}:{
   </>;
 }
 
-export default function BotSettings({provider, accounts, update, refresh, busy}: Props) {
+export default function BotSettings({provider, accounts, heading, update, refresh, busy}: Props) {
   const t = useT();
   const [selection, setSelection] = useState(accounts[0]?.accountId ?? '');
   const [tab,setTab] = useState<SocialTab>('account');
@@ -146,6 +147,7 @@ export default function BotSettings({provider, accounts, update, refresh, busy}:
   const key = JSON.stringify([selection,account?.policyRevision]);
   const unavailable = !!selection && !account;
   return <>
+    {heading(tab !== 'account' && account ? slotLabel(account,accounts.indexOf(account)) : undefined)}
     <SocialTabs tab={tab} select={selectTab} accountClass="im-account" panes={{
       account: <>
         {!!accounts.length && <div className="im-slots">

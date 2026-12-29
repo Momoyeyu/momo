@@ -71,7 +71,10 @@ export function positionTooltip(el: HTMLElement, anchor: HTMLElement, interactiv
   const gap = panel && row && preferred.top < height + margin * 2
     ? row : hasSpace ? preferred : a;
   const above = gap.top - height - margin, below = gap.bottom + margin;
-  const preferBelow = anchor.classList.contains("tip-b");
+  // If a tall row needs the label as its anchor, its multiline editor is
+  // directly below the label. Use the free space above the question mark.
+  const overEditor = !hasSpace && field && anchor.closest(".opt-row")?.querySelector("textarea");
+  const preferBelow = anchor.classList.contains("tip-b") && !overEditor;
   const top = preferBelow
     ? (below + height <= bounds.bottom - margin ? below : above)
     : (above >= bounds.top + margin ? above : below);

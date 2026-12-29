@@ -56,21 +56,25 @@ export default function SocialSettings({mod, onClose}: {mod:InstalledMod; onClos
   };
   const name = model?.kind === 'bot' ? platformName(model.provider.id,t,model.provider.name) : mod.name;
   const loading = <p role="status">{t('social.loading')}</p>;
-  return <Modal className={'social-modal ' + (mod.id === 'momo.qq' ? 'qq-settings' : 'im-settings')}
-      label={t('social.modalTitle',{provider:name})} onClose={onClose}>
+  const heading = (slot?:string) => <>
     <header className="settings-dialog-heading social-modal-heading">
       <DialogBackButton onClick={onClose}/>
       <h2 title={name}>{name}</h2>
-      {!error && <span className="muted">{t('social.accountSettings')}</span>}
-      {error && <p role="alert" className="social-error qq-load-error">{t('social.loadError')}</p>}
+      {slot ? <span className="muted im-current-account">{slot}</span>
+        : !error && <span className="muted">{t('social.accountSettings')}</span>}
+      {error && !slot && <p role="alert" className="social-error qq-load-error">{t('social.loadError')}</p>}
     </header>
-    <Suspense fallback={loading}>
-      {model?.kind === 'native'
-        ? <QQSettings account={model.account} refresh={refresh} busy={busy} update={account => update({kind:'native',account})}/>
-        : model?.kind === 'bot'
-        ? <BotSettings key={model.provider.id} provider={model.provider} accounts={model.accounts}
+    {error && slot && <p role="alert" className="social-error im-failure">{t('social.loadError')}</p>}
+  </>;
+  return <Modal className={'social-modal ' + (mod.id === 'momo.qq' ? 'qq-settings' : 'im-settings')}
+      label={t('social.modalTitle',{provider:name})} onClose={onClose}>
+    <Suspense fallback={<>{heading()}{loading}</>}>
+      {model?.kind === 'bot'
+        ? <BotSettings key={model.provider.id} provider={model.provider} accounts={model.accounts} heading={heading}
             update={accounts => update({...model,accounts})} refresh={refresh} busy={busy}/>
-        : !error && (model === null ? <p role="status">{t('im.disabled')}</p> : loading)}
+        : <>{heading()}{model?.kind === 'native'
+          ? <QQSettings account={model.account} refresh={refresh} busy={busy} update={account => update({kind:'native',account})}/>
+          : !error && (model === null ? <p role="status">{t('im.disabled')}</p> : loading)}</>}
     </Suspense>
   </Modal>;
 }

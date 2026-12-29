@@ -1,6 +1,7 @@
 /* Same dialog, tab rail and typography as the existing mod settings. */
 .im-settings .social-modal-heading h2 {min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .im-settings .social-modal-heading > span {flex:none}
+.im-settings .social-modal-heading .im-current-account {max-width:72%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .im-settings .social-pane {padding:12px 12px 12px 6px; container-type:inline-size}
 .im-settings :is(h3,p), .im-editor h3 {margin:0; overflow-wrap:anywhere}
 .im-settings h3,.im-editor h3 {font-size:15px; font-weight:600; color:var(--ink-paper)}
@@ -55,7 +56,7 @@
   .im-permissions .opt-row:has(.switch) {flex-wrap:nowrap}
   .im-slots,.im-status {margin-bottom:10px}
   .im-settings .im-bound {margin-inline-end:auto}
-  .im-settings .social-modal-heading > span {display:none}
+  .im-settings .social-modal-heading > span:not(.im-current-account) {display:none}
   .im-settings .social-tabs {gap:4px}
   .im-settings .social-tabs button {font-size:13px}
 }
