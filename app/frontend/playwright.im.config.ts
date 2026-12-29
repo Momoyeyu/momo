@@ -7,7 +7,7 @@ const baseURL = 'http://127.0.0.1:' + port;
 process.env.MOMO_E2E_BASE_URL = baseURL;
 const offline = 'http://127.0.0.1:1';
 export default defineConfig({
-  testDir: './e2e', testMatch: /im-.*\.spec\.ts$/, workers: 1,
+  testDir: './e2e', testMatch: '**/im-*.spec.ts', workers: 1,
   timeout: 45000, expect: {timeout:8000}, reporter: [['list']],
   use: {baseURL, trace:'off', video:'off', screenshot:'off', serviceWorkers:'block'},
   webServer: {
