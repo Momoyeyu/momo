@@ -143,7 +143,7 @@ def from_inbox(row, fetch_media):
                 item = fetch_media({
                     'peerId': row['peer_id'], 'elementId': ref['elementId'],
                     'messageId': ref.get('messageId') or row['raw_external_id']})['result']
-                if (not isinstance(item, dict) or not isinstance(item.get('dataBase64'), str)
+                if (not isinstance(item, dict) or not isinstance(item.get('dataBase64'), (str, bytes))
                         or not item['dataBase64'] or item.get('kind', 'audio') != 'audio'
                         or not isinstance(item.get('mime', ''), str)):
                     raise ValueError('Invalid audio element')
