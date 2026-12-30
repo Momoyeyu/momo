@@ -12,6 +12,37 @@ const target = {windowId: 2, ownerPid: 3, bundleId: 'dev.test', path: '/syntheti
 const permit = () => ({expiresAt:Date.now()+4000});
 const proof = {ready:true,activity:'LOCAL-COUNTERS',context:'LOCAL-TITLE',focus:'LOCAL-FOCUS',moves:0};
 
+test('reverse focus traversal uses one guarded key, never arbitrary chords or persistent modifiers', async t => {
+  const calls=[];
+  const host = new NativeControl(()=>{}, async input => {
+    if(input.action==='targets') return {targets:[target],observationProtocol:1,inputProtocol:1};
+    if(input.action==='observe') return {bounds:target.bounds,geometry:'monitor',inputProof:proof};
+    calls.push(input);
+    return {executed:true};
+  });
+  t.after(()=>host.stop());
+  const {bindingId}=await host.start({...target,permissions:['observe','interact'],permit:permit()});
+  const read=()=>host.observe(permit(),bindingId,{view:'status'});
+  const seen=await read();
+  const act=(key,extra={})=>host.action({action:'key',key,...extra},permit(),seen.version,bindingId);
+  for(const name of ['shift','shift+tab','ShiftTab','cmd+enter','space','tab ','__proto__',48,['tab']])
+    await assert.rejects(act(name),/ACTION_DENIED/);
+  for(const field of ['modifiers','flags','hold','keyDown','durationMs','approval'])
+    await assert.rejects(act('shiftTab',{[field]:true}),/ACTION_DENIED/);
+  assert.equal(calls.length,0);
+  await act('shiftTab');
+  await assert.rejects(act('shiftTab'),/STALE_OBSERVATION/);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].key,'shiftTab');
+  assert.equal(calls[0].inputLease,true);
+  assert.deepEqual(calls[0].inputProof,proof);
+  for(const name of ['enter','tab','escape','backspace','delete','left','right','up','down','home',
+                     'end','pageUp','pageDown','address','back','forward','reload']) {
+    await host.action({action:'key',key:name},permit(),(await read()).version,bindingId);
+    assert.equal(calls.at(-1).key,name);
+  }
+});
+
 test('private proof is scoped to the latest read, even for key input after an uncertain result', async () => {
   const calls = [];
   let next = proof;
@@ -170,6 +201,19 @@ precondition(changed.failure(wire,keyboard:false)==nil)
 precondition(DesktopProof(activity:before,context:"replaced",focus:"focused").failure(wire,keyboard:false)=="STALE_OBSERVATION")
 let hidden=DesktopProof(activity:before,context:"input",focus:nil)
 precondition(hidden.failure(hidden.evidence(until:before),keyboard:true)=="FOCUS_CHANGED")
+// Pure event plans only. Never create a HID source or send a keyboard event.
+let keyMap: [String:CGKeyCode] = ["enter":36,"tab":48,"shiftTab":48,"escape":53,"backspace":51,
+    "delete":117,"left":123,"right":124,"up":126,"down":125,"home":115,"end":119,
+    "pageUp":116,"pageDown":121,"address":37,"back":33,"forward":30,"reload":15]
+for (key, code) in keyMap {
+    let stroke = desktopKey(key)!
+    let flags: CGEventFlags = key == "shiftTab" ? .maskShift :
+        ["address","back","forward","reload"].contains(key) ? .maskCommand : []
+    precondition(stroke.code == code && stroke.flags == flags)
+}
+for key in ["shift","shift+tab","ShiftTab","cmd+enter","space","keyDown","tab ","48"] {
+    precondition(desktopKey(key) == nil)
+}
 let units="a中日🌒e\u{0301}きゃ👩‍💻"
 let text=String(repeating:units,count:22)
 let chunks=textChunks(text)!

@@ -12,6 +12,13 @@ const fields = {
   key: ['key'], focus: [], press: [], point: [], set_checked: ['checked'],
 };
 
+// Every chord is a single named stroke. No model-selected modifier flags,
+// independent down/up events or arbitrary key codes cross the helper boundary.
+const desktopKeys = new Set([
+  'enter', 'tab', 'shiftTab', 'escape', 'backspace', 'delete', 'left', 'right', 'up', 'down',
+  'home', 'end', 'pageUp', 'pageDown', 'address', 'back', 'forward', 'reload',
+]);
+
 // A single open polyline. Copy the strict wire fields before any asynchronous
 // check so the caller cannot change a later vertex or insert a drawing opcode.
 function guidePath(command) {
@@ -69,6 +76,11 @@ export function desktopCommand(command, reference, canPoint, canGuide, canPointe
     return {...command, query: reference.query, controlToken: reference.token};
   }
   if (reference) throw Error('STALE_OBSERVATION');
+  if (action === 'key') {
+    const {key} = command;
+    if (!desktopKeys.has(key)) throw Error('ACTION_DENIED');
+    return {action,key};
+  }
   if (action === 'select_text') {
     if (!canSelect) throw Error('ACTION_DENIED');
     validateSelection(command);

@@ -1479,15 +1479,15 @@ else if action=="type" {
  if !complete {fail("EVENT_FAILED")}
 }
 else if action=="key" {
- guard let key=input["key"] as? String else {fail("INVALID_TEXT")}
- let keys:[String:CGKeyCode]=["enter":36,"tab":48,"escape":53,"backspace":51,"delete":117,"left":123,"right":124,"up":126,"down":125,"home":115,"end":119,"pageUp":116,"pageDown":121,"address":37,"back":33,"forward":30,"reload":15]
- guard let code=keys[key] else {fail("INVALID_TEXT")}
+ guard let key=input["key"] as? String, let stroke=desktopKey(key) else {fail("INVALID_TEXT")}
+ guard let down=CGEvent(keyboardEventSource:nil,virtualKey:stroke.code,keyDown:true),
+       let up=CGEvent(keyboardEventSource:nil,virtualKey:stroke.code,keyDown:false)
+ else {fail("EVENT_FAILED")}
+ down.flags=stroke.flags
+ up.flags=stroke.flags
  checkKeyboard(key:key)
- for pressed in [true,false] {
-  guard let event=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:pressed) else {fail("EVENT_FAILED")}
-  if ["address","back","forward","reload"].contains(key) {event.flags = .maskCommand}
-  event.postToPid(pid_t(pid))
- }
+ down.postToPid(pid_t(pid))
+ up.postToPid(pid_t(pid))
 }
 else {fail("UNSUPPORTED_ACTION")}
 output(["executed":true])

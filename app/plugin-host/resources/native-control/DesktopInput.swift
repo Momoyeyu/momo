@@ -76,6 +76,21 @@ struct DesktopProof {
     }
 }
 
+// A modifier belongs to this pair of events, never to a separate held key.
+func desktopKey(_ name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
+    let keys: [String: CGKeyCode] = [
+        "enter": 36, "tab": 48, "shiftTab": 48, "escape": 53, "backspace": 51, "delete": 117,
+        "left": 123, "right": 124, "up": 126, "down": 125, "home": 115, "end": 119,
+        "pageUp": 116, "pageDown": 121, "address": 37, "back": 33, "forward": 30, "reload": 15,
+    ]
+    guard let code = keys[name] else { return nil }
+    switch name {
+    case "shiftTab": return (code, .maskShift)
+    case "address", "back", "forward", "reload": return (code, .maskCommand)
+    default: return (code, [])
+    }
+}
+
 // Quartz accepts UTF-16 units. Keep grapheme boundaries and bounded payloads,
 // including mixed Japanese, Chinese, combining marks and emoji sequences.
 func textChunks(_ text: String, limit: Int = 16) -> [[UniChar]]? {
