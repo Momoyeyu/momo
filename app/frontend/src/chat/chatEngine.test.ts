@@ -1919,3 +1919,43 @@ describe("confirmed speech ownership", () => {
     } finally {release();eng.dispose();}
   });
 });
+
+it.each([0,50,100])("reports render evidence independently of text speed %i",async speed=>{
+  const saved=getSettings(), owner={clientId:"local",leaseId:"session"};
+  vi.useFakeTimers();
+  vi.mocked(meetingIdentity).mockReturnValue(owner);
+  update({settings:{...saved,tts:{...saved.tts,voice:"test"},
+    general:{...saved.general,textSpeed:speed,voiceMuted:false,voiceVolume:50}}});
+  const push=vi.spyOn(TtsPlayer.prototype,"push");
+  chatMock.mockImplementationOnce(async function*(_text,signal){
+    yield {t:"sentence",no:0,text:"🌙 The first visible sentence.",runId:"local",eventId:"first",generation:8,at:"now",cues:[]};
+    yield {t:"sentence",no:1,text:"Next.",runId:"local",eventId:"second",generation:8,at:"now",cues:[]};
+    await untilAborted(signal);
+  });
+  vi.mocked(streamSpeech).mockImplementation(async (_text,callbacks)=>{
+    callbacks.onSampleRate?.(32000);
+    callbacks.onChunk(new Uint8Array(64000));
+  });
+  const {eng}=makeEngine();
+  try {
+    eng.sendText("hello");
+    await vi.advanceTimersByTimeAsync(80);
+    const visible=eng.history.at(-1)!.text;
+    expect(visible).toContain("🌙");
+    expect(push).toHaveBeenCalledOnce();
+    const player=push.mock.instances[0] as unknown as TtsPlayer;
+    player.onRendered?.();
+    eng.interrupt();
+    player.onDrain?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(interruptMock).toHaveBeenCalledExactlyOnceWith("hello",visible,8,"local",owner,undefined,
+      [{eventId:"first",state:"rendered"}]);
+    expect(eng.history.map(m=>m.text)).toEqual(["hello",visible]);
+  } finally {
+    eng.dispose();
+    push.mockRestore();
+    vi.mocked(streamSpeech).mockReset().mockResolvedValue(undefined);
+    update({settings:saved});
+    vi.useRealTimers();
+  }
+});

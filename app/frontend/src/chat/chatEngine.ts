@@ -800,6 +800,12 @@ export class ChatEngine {
       // The terminal receipt carries the exact prefix and retires presentation
       // together. Suspending first would admit phone work between these steps.
       turn.receipts.retire();
+      const visible = new Set(turn.sentences.filter(item => item.message?.text)
+        .map(item => item.message?.eventId));
+      const playback = turn.speech.playback().filter(line => visible.has(line.eventId));
+      if (playback.length) {
+        return sendInterrupt(turn.userText, seen, turn.generation, turn.runId, turn.owner, undefined, playback);
+      }
       return sendInterrupt(turn.userText, seen, turn.generation, turn.runId, turn.owner);
     }
     await turn.receipts.record(turn, true);

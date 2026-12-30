@@ -217,3 +217,16 @@ it("accepts only bounded activity, independent of transcript content", async () 
     frame({...event, kind:"unknown"}),frame({...event, phase:"private"}),frame(reply),frame({t:"done"}),
   ]))).toEqual([event,reply,{t:"done"}]);
 });
+
+it("sends audio evidence on the stop receipt without rewriting or extending the displayed prefix", async()=>{
+  const fetch=vi.fn(async(_url:unknown,_init?:RequestInit)=>new Response(null,{status:204}));
+  vi.stubGlobal("fetch",fetch);
+  const {interrupt}=await import("./chatClient");
+  const owner={clientId:"test",leaseId:"owner"};
+  const playback=[{eventId:"first",state:"rendered" as const}];
+  await interrupt("hi", "He", 1, "r1", owner, undefined, playback);
+  const body=(index:number)=>JSON.parse(String(fetch.mock.calls[index][1]?.body));
+  expect(body(0)).toEqual({...owner,user:"hi",assistant:"He",generation:1,runId:"r1",playback});
+  await interrupt("hi", "", 1, undefined, owner, "pending", playback);
+  expect(body(1)).not.toHaveProperty("playback");
+});

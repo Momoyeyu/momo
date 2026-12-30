@@ -1,3 +1,4 @@
+import type {components} from "../api/schema";
 import { command } from "../../../contracts/commands";
 import {readActivity, type Activity} from "./stageActivity";
 import { deliverReceipt, meetingIdentity } from "./meetingClient";
@@ -16,7 +17,7 @@ import {
 } from "./onboardingClient";
 import { ServiceError } from "../lib/errors";
 
-/** The stop receipt contains only the visible prefix. Never resend the actual turn. */
+/** Playback describes worklet output. The existing assistant field remains the exact visible prefix. */
 export async function interrupt(
   user: string,
   assistant: string,
@@ -24,12 +25,14 @@ export async function interrupt(
   runId?: string,
   owner = meetingIdentity(),
   messageId?: string,
+  playback?: components["schemas"]["PlaybackLine"][],
 ): Promise<void> {
   const body = JSON.stringify({
     ...owner, user, assistant,
     ...(generation == null ? {} : { generation }),
     ...(runId ? { runId } : {}),
     ...(messageId ? { messageId } : {}),
+    ...(runId && owner && generation != null && playback?.length ? {playback} : {}),
   });
   const deliver = async () => {
     const response = await runtimeFetch(command("conversation.interrupt"), {
