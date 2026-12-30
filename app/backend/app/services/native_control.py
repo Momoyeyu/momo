@@ -312,6 +312,26 @@ class NativeControl:
             return bool(self.recent_steps and self.recent_steps.run_id == current_run.get()
                         and self.recent_steps.last.awaiting_delivery)
 
+    def check_readback_delivery(self, receipt):
+        """A page reference or a displaced receipt cannot settle a dispatched input."""
+        with self.lock:
+            if not self.pending_readback():
+                return True
+            step = self.recent_steps.last
+            item = self.observation
+            delivered = (item and item.get("readbackStep") is step
+                         and receipt is not None and receipt.get("view") == step.readback
+                         and type(receipt.get("version")) is int and receipt["version"] == item["version"]
+                         and receipt.get("executed") is step.executed and not receipt.get("superseded")
+                         and receipt.get("pixelsFollow") is (item["view"] != "status" and not item["unchanged"]))
+            if not delivered:
+                if item and item.get("readbackStep") is step:
+                    item.pop("readbackStep")
+                step.observe(window_input.unconfirmed())
+                step.awaiting_delivery = False
+                return False
+            return True
+
     def interrupted_input(self):
         previous = self.recent_input()
         if previous and previous[0] == self.handoff_run and (receipt := previous[1].get("lastDesktopInput")):

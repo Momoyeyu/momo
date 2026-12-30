@@ -64,6 +64,21 @@ def _explain_label_miss(messages, latest_id):
                          " Reply in the player's language now. Do not call another tool or request another image based on this result."})
 
 
+def window_receipt(messages, call_id):
+    """Read the actual latest tool row, never quoted history or a result page."""
+    for row in reversed(messages):
+        if row.get("role") != "tool" or row.get("tool_call_id") != call_id:
+            continue
+        try:
+            value = json.loads(row["content"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if isinstance(value, dict) and not value.get("superseded") and not value.get("error"):
+            return value
+        return None
+    return None
+
+
 def retire_window_reads(messages, latest_id):
     """Retire prior images and report whether the surviving receipt promises pixels."""
     expected = False

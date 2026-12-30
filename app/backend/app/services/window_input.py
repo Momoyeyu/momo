@@ -398,12 +398,12 @@ class TurnGuard:
     def allows(self, name):
         if self.finish:
             return False
-        if self.review_only and name in ('computer_action', 'browser_action', 'browser_open'):
+        if (self.review_only or self.uncertain) and name in ('computer_action', 'browser_action', 'browser_open'):
+            return False
+        if self.uncertain and name == 'computer_request':
             return False
         if self.editing:
             return name in ('computer_action', 'computer_release')
-        if self.uncertain:
-            return name not in {'computer_action', 'computer_request', 'browser_action', 'browser_open'}
         return True
 
     def record(self, name, args, receipt):

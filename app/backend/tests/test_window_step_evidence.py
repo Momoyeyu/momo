@@ -158,3 +158,56 @@ def test_page_reference_cannot_authorize_input_or_replace_a_missing_frame(window
         page, = [row['content'] for row in requests[2] if row.get('tool_call_id') == 'page']
         assert 'version' in page
         assert window.native.observation is None
+
+
+@pytest.mark.parametrize("after", ["overview", "status", "changes"])
+def test_paged_readback_cannot_reenable_input_after_another_observation(window, monkeypatch, after):
+    """Force Pi to offload the action result before the next request, still showing any image."""
+    import json
+    from app.services import llm, turn
+    from app.services.run_context import current_run
+
+    prepare = turn.RequestBudget.prepare
+    compacted, requests = [], []
+
+    def budget(self, tools, **kwargs):
+        if not compacted and window.native.pending_readback():
+            compacted.append(True)
+            return 290, False
+        return prepare(self, tools, **kwargs)
+
+    def provider(_cfg, messages, tools, **kwargs):
+        names = {tool["function"]["name"] for tool in tools}
+        rows = {row["tool_call_id"]:row["content"] for row in messages if row["role"] == "tool"}
+        requests.append((names, rows, messages))
+        if not rows:
+            call = _window_call("read", view="overview")
+        elif "submit" not in rows:
+            call = _window_call("submit", "computer_action", action="key", key="enter", version=1, after=after)
+        elif "inspect" not in rows and "computer_observe" in names:
+            # The model can ignore the cue and try another action from the
+            # preflight catalog. Even the correct guessed version must fail.
+            calls = [_window_call("blind", "computer_action", action="key", key="enter", version=3),
+                     _window_call("inspect", view="status")]
+            yield {"type":"tool_calls", "calls":calls}
+            return
+        elif "inspect" in rows and "repeat" not in rows and "computer_action" in names:
+            version = json.loads(rows["inspect"])["version"]
+            call = _window_call("repeat", "computer_action", action="key", key="enter", version=version)
+        else:
+            yield {"type":"text","delta":"Please check."}
+            return
+        yield {"type":"tool_calls", "calls":[call]}
+
+    monkeypatch.setattr(turn.RequestBudget, "prepare", budget)
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    events = list(turn.run_turn("Inspect the synthetic window.", run_id=current_run.get()))
+    assert not [event for event in events if event["t"] == "error"], events
+    assert compacted and requests[2][1]["submit"].startswith("entryId=")
+    assert [c for c in window.calls if c["action"] == "key"] == [{"action":"key", "key":"enter"}]
+    assert any(row["role"] == "system" and "readback is missing" in row["content"] for row in requests[2][2])
+    assert json.loads(requests[3][1]["blind"])["code"] == "TOOL_UNAVAILABLE"
+    assert json.loads(requests[3][1]["inspect"])["view"] == "status"
+    assert all("computer_action" not in names for names, _, _ in requests[3:])
+    assert window.native.last_input.evidence()["readback"] == "unavailable"
+    assert window.native.last_input.outcome == "unconfirmed"

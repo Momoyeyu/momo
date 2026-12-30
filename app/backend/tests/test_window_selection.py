@@ -211,3 +211,41 @@ def test_selection_receipt_is_closed_and_never_accepts_an_uncertain_write():
         else:
             with pytest.raises(ValueError):
                 window_input.control_receipt(command,row)
+
+
+def test_offloaded_selection_receipt_cannot_authorize_a_guessed_replacement(editor, monkeypatch):
+    from app.services import llm, turn
+
+    prepare = turn.RequestBudget.prepare
+    paged = []
+    seen = []
+
+    def budget(self, tools, **kwargs):
+        if not paged and editor.native.pending_readback():
+            paged.append(True)
+            return 180, False
+        return prepare(self, tools, **kwargs)
+
+    def provider(_cfg, messages, tools, **kwargs):
+        rows = {row["tool_call_id"]:row["content"] for row in messages if row["role"] == "tool"}
+        seen.append(rows)
+        if not rows:
+            call = _window_call("read", view="status")
+        elif "choose" not in rows:
+            call = _window_call("choose", "computer_action", action="select_text", mode="all", version=1)
+        elif "guess" not in rows and "computer_action" in {t["function"]["name"] for t in tools}:
+            call = _window_call("guess", "computer_action", action="type", text="unsafe", version=3)
+        else:
+            yield {"type":"text", "delta":"Please check."}
+            return
+        yield {"type":"tool_calls", "calls":[call]}
+
+    monkeypatch.setattr(turn.RequestBudget, "prepare", budget)
+    monkeypatch.setattr(llm, "chat_stream", provider)
+    events = list(turn.run_turn("Use the selected field.", run_id=current_run.get()))
+    assert not [e for e in events if e["t"] == "error"], events
+    assert paged and seen[2]["choose"].startswith("entryId=")
+    assert "TOOL_UNAVAILABLE" in seen[-1]["guess"]
+    assert not any(cmd.get("action") == "type" for cmd in editor.calls if isinstance(cmd, dict))
+    assert editor.native.last_input.outcome == "unconfirmed"
+    assert editor.native.target is None

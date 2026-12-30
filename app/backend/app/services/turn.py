@@ -417,6 +417,14 @@ def react(
             if not any(m.get("role") == "system" and m.get("content") == qq_forwards.NOTICE for m in messages):
                 messages.insert(0, {"role": "system", "content": qq_forwards.NOTICE})
         domain_tools = current_catalog()
+        checking = direct_owner and latest_window_read is not None and native_control.pending_readback()
+        projected_receipt = computer_tools.window_receipt(messages, latest_window_read) if checking else None
+        if checking and not projected_receipt:
+            # Keep the tool catalog matching Pi's compaction preflight. Tell
+            # the model the result is incomplete and reserve this cue now.
+            messages.append({"role":"system", "content":
+                "A desktop action's readback is missing. Never repeat the action. "
+                "Only check the current state once if allowed, or ask the player."})
         # Pi applies one grammar to the journal and spoken deltas. The
         # synthetic provider must use that path too, including after release.
         stream_local |= source == "meeting" and any(
@@ -455,6 +463,10 @@ def react(
             return {"compactBy": excess}
         if cancelled(refresh=True):
             return {"stop":True}
+        if checking and not native_control.check_readback_delivery(projected_receipt):
+            # Enforce this at dispatch even if the model ignores the cue.
+            # Future catalog previews use the same, narrower guard.
+            desktop.uncertain = True
         first_round = False
         prepared_count += 1
         read_game_this_step = False
@@ -481,19 +493,10 @@ def react(
             targets.publish(projection, None if event_live else latest_game_read,
                             computer_tools.GAME_EVENT_PREFIX if event_live else None)
         if latest_window_source == "computer_observe":
-            # Only an actual tool receipt in the provider projection can unlock
-            # text-only focus/key handling. Never trust a guessed next version.
-            for row in reversed(projection):
-                if row.get("role") != "tool" or row.get("tool_call_id") != latest_window_read:
-                    continue
-                try:
-                    receipt = json.loads(row["content"])
-                except (KeyError, ValueError, TypeError):
-                    break
-                if (isinstance(receipt, dict) and receipt.get("pixelsFollow") is False
-                        and not receipt.get("superseded") and not receipt.get("error")):
-                    native_control.publish_status(receipt.get("version"))
-                break
+            # Only the original tool receipt, on this provider step, can unlock input.
+            receipt = computer_tools.window_receipt(projection, latest_window_read)
+            if receipt and receipt.get("pixelsFollow") is False:
+                native_control.publish_status(receipt.get("version"))
         handoff.delivered(projection)
         if clock and cancelled():
             return {"stop":True}
