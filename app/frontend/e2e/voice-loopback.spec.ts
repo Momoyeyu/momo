@@ -5,16 +5,20 @@ import { defaults } from "../src/lib/settingsSchema";
 
 const wav = process.env.MOMO_BARGE_IN_WAV!;
 const fixture = process.env.MOMO_ECHO_PCM!;
+const cue = process.env.MOMO_LISTENING_CUE_WAV;
 const sourceRate = Number(process.env.MOMO_ECHO_RATE ?? 48000);
 const openAfter = Number(process.env.MOMO_MIC_AFTER_PLAY_MS ?? 0);
 const lag = Number(process.env.MOMO_TEST_ECHO_DELAY ?? 128);
 const gain = Number(process.env.MOMO_TEST_ECHO_GAIN ?? 0.58);
 const level = Number(process.env.MOMO_TEST_PLAYER_GAIN ?? 0.18);
 // Each test keeps the actual audio clocks, player, microphone, VAD and ASR.
-for (const mode of ["echo", "correction", "cancel"]) {
+for (const mode of ["echo", "correction", "cancel", "listening", "revision"]) {
   test("local microphone during TTS playback: " + mode, async ({ page }) => {
     test.skip(!wav || !fixture, "Requires two synthetic spoken recordings");
     const pure = mode === "echo";
+    const listening = mode === "listening";
+    const rendered = listening || mode === "revision";
+    test.skip(listening && !cue, "Requires a synthetic listening cue");
     test.setTimeout(115000);
     const state = defaults();
     Object.assign(state.settings.general, {
@@ -54,6 +58,9 @@ for (const mode of ["echo", "correction", "cancel"]) {
     expect(pcm.byteLength).toBeLessThan(15 * sourceRate * 2);
     const turns: string[] = [];
     const stops: string[] = [];
+    const playback: unknown[] = [];
+    if (rendered)
+      await page.route("**/api/life/ack", (route) => route.fulfill({ status: 204 }));
     await page.route("**/api/tts/speech", (route) => {
       return route.fulfill({
         contentType: "audio/pcm",
@@ -67,6 +74,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
         t: "sentence",
         no: 0,
         text: "我来检查一下现在这个页面。蓝色的窗口还开着，等我看一眼。",
+        ...(rendered ? { generation: 1, runId: "local", eventId: "line-1" } : {}),
         at: "",
         cues: [],
       };
@@ -78,7 +86,9 @@ for (const mode of ["echo", "correction", "cancel"]) {
       });
     });
     await page.route("**/api/chat/interrupt", (route) => {
-      stops.push(route.request().postDataJSON().user);
+      const body = route.request().postDataJSON();
+      stops.push(body.user);
+      playback.push(body.playback);
       return route.fulfill({ status: 204 });
     });
     await page.addInitScript(
@@ -94,9 +104,11 @@ for (const mode of ["echo", "correction", "cancel"]) {
           constructor(url: string | URL, protocols?: string | string[]) {
             super(url, protocols);
             if (String(url).includes("/api/asr/stream"))
-              this.addEventListener("message", (e) =>
-                mark(JSON.parse(e.data).type),
-              );
+              this.addEventListener("message", (e) => {
+                const msg = JSON.parse(e.data);
+                mark(msg.type);
+                if (msg.type === "transcript" && /^(?:嗯+|哦+|唔)[。.!]?$/u.test(msg.text)) mark("cue");
+              });
           }
           send(v: Parameters<WebSocket["send"]>[0]) {
             if (v instanceof Uint8Array && this.url.includes("/api/asr/stream"))
@@ -141,15 +153,20 @@ for (const mode of ["echo", "correction", "cancel"]) {
             marks.renderRate = tts.sampleRate;
             const send = this.port.postMessage.bind(this.port);
             this.port.postMessage = ((
-              data: { type: string },
+              data: { type: string; paused?: boolean },
               transfer?: Transferable[],
             ) => {
               if (data.type === "clear" && marks.output) mark("clear");
+              if (data.type === "pause" && marks.output)
+                mark(data.paused ? "pause" : "resume");
               if (transfer) send(data, transfer);
               else send(data);
             }) as MessagePort["postMessage"];
             this.port.addEventListener("message", (e) => {
-              if (e.data.type === "rms" && e.data.rms > 0.005) mark("audible");
+              if (e.data.type === "rms" && e.data.rms > 0.005) {
+                mark("audible");
+                if (marks.resume) mark("afterResume");
+              }
               if (e.data.type === "drain") mark("drain");
               if (e.data.type !== "reference") return;
               mark("reference");
@@ -180,7 +197,7 @@ for (const mode of ["echo", "correction", "cancel"]) {
           }
         };
       },
-      { encoded: readFileSync(wav).toString("base64"), gain, level, lag, pure },
+      { encoded: readFileSync(listening ? cue! : wav).toString("base64"), gain, level, lag, pure },
     );
     const status = () => page.evaluate(() => (window as any).loopback);
     try {
@@ -228,6 +245,19 @@ for (const mode of ["echo", "correction", "cancel"]) {
         expect(stops).toEqual([]);
         expect((await status()).speech_started).toBeUndefined();
         expect(turns).toHaveLength(1);
+      } else if (listening) {
+        await expect.poll(async () => !!(await status()).afterResume, { timeout: 26_000 }).toBe(true);
+        const s = await status();
+        expect(s.pauseCount).toBe(1);
+        expect(s.pause).toBeGreaterThanOrEqual(s.speech_started);
+        expect(s.pause).toBeLessThan(s.transcript);
+        expect(s.cueCount).toBe(1);
+        expect(s.resumeCount).toBe(1);
+        expect(s.resume).toBeGreaterThanOrEqual(s.transcript);
+        expect(s.afterResume).toBeGreaterThan(s.resume);
+        expect(s.clear).toBeUndefined();
+        expect(turns).toEqual(["检查这个页面"]);
+        expect(stops).toEqual([]);
       } else if (mode === "cancel") {
         await expect.poll(() => stops.length, { timeout: 16000 }).toBe(1);
         expect((await status()).speech_started).toBeGreaterThan(
@@ -254,7 +284,14 @@ for (const mode of ["echo", "correction", "cancel"]) {
         expect(s.speech_started).toBeGreaterThan(s.player);
         expect(s.speech_startedCount).toBe(1);
         expect(s.clear).toBeGreaterThanOrEqual(s.speech_started);
-        expect(s.clear).toBeLessThan(s.transcript);
+        if (rendered) {
+          expect(s.pauseCount).toBe(1);
+          expect(s.pause).toBeGreaterThanOrEqual(s.speech_started);
+          expect(s.pause).toBeLessThan(s.transcript);
+          expect(s.clear).toBeGreaterThanOrEqual(s.transcript);
+          expect(s.afterResume).toBeUndefined();
+          expect(playback).toEqual([[{ eventId: "line-1", state: "rendered" }]]);
+        } else expect(s.clear).toBeLessThan(s.transcript);
         expect(s.clearCount).toBe(1);
         expect(stops).toEqual(["检查这个页面"]);
         expect(turns[1]).toContain("不要点击");
