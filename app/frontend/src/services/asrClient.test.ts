@@ -184,3 +184,25 @@ it("binds drafts, final text and non-desktop retractions to a live onset", async
   expect(onTranscript).toHaveBeenCalledExactlyOnceWith("next");
   asr.close();
 });
+
+it("forwards only monotone, valid, live sample progress, independent of transcript sequence",async () => {
+  vi.stubGlobal("WebSocket",FakeSocket);
+  vi.stubGlobal("location",{protocol:"https:",host:"test.invalid"});
+  const onProgress=vi.fn(), onTranscript=vi.fn(), onSpeechStarted=vi.fn();
+  const asr=createAsr({onProgress,onTranscript,onSpeechStarted});
+  const connected=asr.connect();
+  const channel=FakeSocket.current;
+  channel.emit({type:"speech_progress",samples:1});
+  channel.emit({type:"ready"});
+  await connected;
+  for(const samples of [undefined,-1,0,1.25,"32",4096,4096,128,8192]) channel.emit({type:"speech_progress",samples});
+  expect(onProgress.mock.calls).toEqual([[4096],[8192]]);
+  expect(onTranscript).not.toHaveBeenCalled();
+  expect(onSpeechStarted).not.toHaveBeenCalled();
+  channel.emit({type:"speech_started"});
+  channel.emit({type:"transcript",text:"done",utterance:1,sequence:1});
+  asr.close();
+  channel.emit({type:"speech_progress",samples:9999});
+  expect(onProgress).toHaveBeenCalledTimes(2);
+  expect(onTranscript).toHaveBeenCalledExactlyOnceWith("done");
+});

@@ -11,7 +11,7 @@ vi.mock("../audio/capture", () => ({
 }));
 vi.mock("../services/asrClient", () => ({ createAsr: vi.fn() }));
 
-function setup() {
+function setup(visit?: () => object | undefined) {
   let resolve!: () => void;
   let reject!: (error: Error) => void;
   let send!: (frame: Uint8Array) => void;
@@ -37,7 +37,7 @@ function setup() {
     transcript: vi.fn(),
     error: vi.fn(),
   };
-  const mic = new Microphone(observer);
+  const mic = new Microphone({...observer, visit});
   const opening = mic.start();
   return {
     opening,
@@ -135,4 +135,64 @@ it("rejects even one extra sample instead of executing only the end of a longer 
   expect(f.transport.send).not.toHaveBeenCalled();
   expect(f.observer.error).toHaveBeenCalledOnce();
   expect(f.mic.active).toBe(false);
+});
+
+it.each(["opening", "flushed", "early", "quiet", "roundoff", "impulse", "stalled", "unarmed", "expired", "renewed", "late", "closed"])(
+  "guards only fresh, meaningful startup PCM in this desktop visit (%s)", async situation => {
+    vi.useFakeTimers();
+    const scope = {};
+    const readVisit = () => situation === "unarmed" ? undefined : scope;
+    const f = setup(readVisit);
+    const sound = new Uint8Array(1024).fill(27);
+    try {
+      expect(f.mic.conflictsWithTyping(scope)).toBe(false);
+      if (situation !== "early" && situation !== "late") {
+        const pcm = situation === "quiet" ? new Uint8Array(1024) : situation === "roundoff"
+          ? new Uint8Array(new Int16Array(512).fill(1).buffer)
+          : situation === "impulse" ? new Uint8Array(1024).fill(48, 0, 4) : sound;
+        f.write(...pcm);
+      }
+      if (situation === "stalled") vi.advanceTimersByTime(9000);
+      if (situation !== "opening" && situation !== "stalled") {
+        f.resolve();
+        await f.opening;
+      }
+      if (situation === "early") f.write(...sound);
+      if (situation === "late") {
+        for (let i=0;i<18;i++) f.write(...new Uint8Array(1024));
+        f.write(...sound);
+      }
+      if (situation === "expired") vi.advanceTimersByTime(1_500);
+      if (situation === "closed") f.mic.stop();
+      const visit = situation === "renewed" ? {} : scope;
+      expect(f.mic.conflictsWithTyping(visit)).toBe(["opening", "flushed", "early"].includes(situation));
+      expect(f.observer.speechStarted).not.toHaveBeenCalled();
+      expect(f.observer.transcript).not.toHaveBeenCalled();
+    } finally {
+      f.mic.stop();
+      f.resolve();
+      await f.opening;
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("uses only ordered, in-range VAD progress, never sends held input from a receipt", async () => {
+  const visit = {};
+  const f = setup(()=>visit);
+  try {
+    f.write(...new Uint8Array(1024).fill(42));
+    f.resolve(); await f.opening;
+    const cb = f.callbacks();
+    cb.onProgress?.(1_000_000);
+    cb.onProgress?.(512);
+    expect(f.mic.conflictsWithTyping(visit)).toBe(true);
+    for (let i=0;i<20;i++) f.write(...new Uint8Array(1024));
+    cb.onProgress?.(640);
+    expect(f.mic.conflictsWithTyping(visit)).toBe(true);
+    cb.onProgress?.(10240);
+    expect(f.mic.conflictsWithTyping(visit)).toBe(false);
+    expect(f.observer.speechStarted).not.toHaveBeenCalled();
+    expect(f.observer.transcript).not.toHaveBeenCalled();
+  } finally { f.mic.stop(); }
 });

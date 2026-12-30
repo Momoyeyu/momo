@@ -5,6 +5,8 @@ import { ServiceError } from "../lib/errors";
 export interface AsrEvents {
   /** 检测到说话开始（barge-in 触发点）。 */
   onSpeechStarted?: () => void;
+  /** Optional count of samples already examined for onset. Never text or authority. */
+  onProgress?: (samples: number) => void;
   /** 一段话的最终文本。 */
   onTranscript?: (text: string) => void;
   /** A prior confirmed segment superseded before dispatch. Never a command. */
@@ -35,6 +37,7 @@ export interface BuiltinEvent {
   sequence?: number;
   revision?: number;
   utterance?: number;
+  samples?: number;
 }
 
 /** 解析内置端点下行的 JSON；非法/未知给 null（上游协议演进时静默忽略）。 */
@@ -49,7 +52,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
   const msg = obj as Record<string, unknown>;
   const type = typeof msg.type === "string" ? msg.type : "";
   if (!type) return null;
-  for (const key of ["sequence", "revision", "utterance"] as const) {
+  for (const key of ["sequence", "revision", "utterance", "samples"] as const) {
     const value = msg[key];
     if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1))
       return null;
@@ -59,6 +62,7 @@ export function parseBuiltinEvent(raw: string): BuiltinEvent | null {
     ...(typeof msg.sequence === "number" ? { sequence: msg.sequence } : {}),
     ...(typeof msg.revision === "number" ? { revision: msg.revision } : {}),
     ...(typeof msg.utterance === "number" ? { utterance: msg.utterance } : {}),
+    ...(typeof msg.samples === "number" ? { samples: msg.samples } : {}),
     text: typeof msg.text === "string" ? msg.text : undefined,
     message: typeof msg.message === "string" ? msg.message : undefined,
   };
@@ -89,6 +93,7 @@ class BuiltinAsr implements AsrEngine {
     return new Promise<void>((resolve, reject) => {
       let ready = false;
       let lastTranscript = 0;
+      let progress = 0;
       let onset = 0;
       let open = false;
       signal.addEventListener("abort", () => reject(signal.reason), {
@@ -104,6 +109,12 @@ class BuiltinAsr implements AsrEngine {
           case "ready":
             ready = true;
             resolve();
+            break;
+          case "speech_progress":
+            if (ready && msg.samples && msg.samples > progress) {
+              progress = msg.samples;
+              this.events.onProgress?.(progress);
+            }
             break;
           case "speech_started":
             if (!ready) break;

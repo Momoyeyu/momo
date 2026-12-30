@@ -144,6 +144,7 @@ export class ChatEngine {
   private drafts?: {owner: Owner; texts: string[]};
   private utterance?: SpokenTurn;
   private readonly microphone = new Microphone({
+    visit: () => this.localDesktop(),
     speechStarted: () => {
       const owner = meetingIdentity(), scope = desktopScope();
       if (!sameOwner(this.spellingOwner, owner)) this.forgetSpellings();
@@ -487,8 +488,9 @@ export class ChatEngine {
       imageResult?.(false);
       return;
     }
-    if (scope && this.localDesktop() && speechRevision === undefined && this.utterance?.scope === scope &&
-        !this.utterance.ended && this.utterance.revision === this.speechRevision) {
+    if (scope && this.localDesktop() && speechRevision === undefined &&
+        (this.microphone.conflictsWithTyping(scope) || (this.utterance?.scope === scope &&
+          !this.utterance.ended && this.utterance.revision === this.speechRevision))) {
       if (imageResult) imageResult(false);
       else this.holdDraft(text, owner);
       return;

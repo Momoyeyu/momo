@@ -570,3 +570,52 @@ def test_mic_confirms_audio_before_onset_preview_and_final(stub_models, monkeypa
         assert not session.flush()
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("mode", ["desktop", "started", "none", "phone", "renewed", "retired", "no-owner", "foreign"])
+def test_startup_vad_progress_is_bounded_ordered_and_optional(mode, monkeypatch):
+    from app.api import asr as endpoint
+
+    class Stream(_StubSession):
+        def feed(self, pcm):
+            self.frames = getattr(self, "frames", 0) + 1
+            if mode == "started" and self.frames == 2:
+                return [{"type":"speech_started"}]
+            return []
+
+        def flush(self):
+            return [{"type":"speech_discarded"}] if mode == "started" else []
+
+    owner = ("local","lease",2)
+    visit = endpoint._SpeechVisit("other" if mode == "foreign" else "lease", 2, 8)
+    monkeypatch.setattr(endpoint, "_meeting_owner", lambda:None if mode=="no-owner" else owner)
+    monkeypatch.setattr(endpoint, "_desktop_visit", lambda:None if mode=="none" else visit)
+    monkeypatch.setattr(endpoint, "_phone_busy", lambda:mode=="phone")
+    monkeypatch.setattr(asr, "AsrSession", Stream)
+    with TestClient(app).websocket_connect("/api/asr/stream") as ws:
+        assert ws.receive_json()["type"] == "ready"
+        if mode=="renewed":
+            visit = endpoint._SpeechVisit("lease",2,9)
+        if mode=="retired":
+            visit = None
+        for _ in range(40):
+            ws.send_bytes(bytes(8192))
+        ws.send_json({"type":"finalize"})
+        events = []
+        while True:
+            msg = ws.receive_json()
+            if msg["type"] == "finalized":
+                break
+            events.append(msg)
+        progress = [msg for msg in events if msg["type"]=="speech_progress"]
+        if mode=="started":
+            assert [e["type"] for e in events] == ["speech_progress", "speech_started", "speech_discarded"]
+            assert progress == [{"type":"speech_progress","samples":4096}]
+        elif mode=="desktop":
+            assert 1 <= len(progress) <= 34
+            assert progress[0] == {"type":"speech_progress","samples":4096}
+            assert [msg["samples"] for msg in progress] == sorted({msg["samples"] for msg in progress})
+            assert 128000 <= progress[-1]["samples"] < 144000
+            assert all(set(msg)=={"type","samples"} for msg in progress)
+        else:
+            assert not progress

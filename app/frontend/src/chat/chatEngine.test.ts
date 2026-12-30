@@ -2316,3 +2316,106 @@ describe("microphone spelling isolated to the meeting", () => {
       } finally {eng.dispose();}
     });
 });
+
+describe("desktop keyboard input while the microphone is still opening", () => {
+  const owner = {clientId:"p",leaseId:"room"};
+  const grant = {leaseId:"room",revision:11};
+  beforeEach(() => {
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+    chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+  });
+  it.each(["pending permission", "cold buffered voice", "flushed voice", "handshake silence", "stop", "normal chat"])(
+    "respects stop and preserves text before the first confirmed onset (%s)", async mode => {
+      const {eng}=makeEngine();
+      let unblock!:()=>void, write!:(frame:Uint8Array)=>void;
+      const ready = new Promise<void>(resolve=>{unblock=resolve;});
+      const capture = vi.spyOn(MicStreamer.prototype,"start").mockImplementation(async send => {write=send;});
+      vi.mocked(createAsr).mockImplementationOnce(()=>({send: vi.fn(),close:vi.fn(),connect:()=>ready}));
+      if (mode === "normal chat") vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+      try {
+        const open=eng.startListening();
+        if (mode!=="pending permission") {
+          for(let i=0;i<3;i++) write(new Uint8Array(1024).fill(mode==="handshake silence"?0:27));
+        }
+        if (mode==="flushed voice"||mode==="handshake silence") {unblock();await open;}
+        const words = mode==="stop"?"先别点":"send the form";
+        eng.sendText(words);
+        await tick(5);
+        const send = mode==="normal chat" || mode==="handshake silence" || mode==="pending permission";
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual(send?[words]:[]);
+        expect(eng.heldDrafts).toBe(send||mode==="stop"?0:1);
+        expect(takeBackDesktop).toHaveBeenCalledTimes(mode==="stop"?1:0);
+        unblock();await open;
+        if (!send && mode!=="stop") {
+          const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+          input.onSpeechStarted?.();
+          input.onTranscript?.("read only");
+          await tick(5);
+          expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["read only"]);
+          expect(eng.restoreDraft("")).toBe(words);
+        }
+      } finally {
+        unblock(); capture.mockRestore(); eng.dispose();
+      }
+    });
+});
+
+it.each(["ready", "timeout", "cancel", "replace", "disabled", "phone", "attachment"])(
+  "a startup guard parks one keypress, cannot send it later and never takes over the phone (%s)", async mode => {
+    const owner = {clientId:"p",leaseId:"room"};
+    const grant = {leaseId:"room",revision:50};
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+    let activePhone = false;
+    let notify:(()=>void)|undefined;
+    vi.mocked(meetingSnapshot).mockImplementation(()=>({attention:{
+      activity:activePhone?{source:"feishu",phase:"thinking",runId:"external"}:null,
+    }}) as ReturnType<typeof meetingSnapshot>);
+    vi.mocked(subscribeMeeting).mockImplementation(fn=>{notify=fn;return ()=>{notify=undefined;};});
+    chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+    let write!:(chunk:Uint8Array)=>void;
+    const capture=vi.spyOn(MicStreamer.prototype,"start").mockImplementation(async cb=>{write=cb;});
+    const {eng}=makeEngine();
+    const image=vi.fn();
+    vi.useFakeTimers();
+    try {
+      await eng.startListening();
+      const asr=vi.mocked(createAsr).mock.calls.at(-1)![0];
+      write(new Uint8Array(1024).fill(45));
+      if (mode === "phone") activePhone = true;
+      eng.sendText("pending command", [], mode==="attachment" ? image : undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(eng.heldDrafts).toBe(mode==="phone"||mode==="attachment" ? 0 : 1);
+      if (mode==="attachment") expect(image).toHaveBeenCalledExactlyOnceWith(false);
+      if (mode==="replace") vi.mocked(meetingIdentity).mockReturnValue({...owner, leaseId:"new"});
+      if (mode==="disabled") vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+      if (mode==="cancel") eng.stopListening();
+      if (mode!=="timeout") {
+        for(let i=0;i<8;i++)write(new Uint8Array(1024));
+        asr.onProgress?.(4096);
+      }
+      await vi.advanceTimersByTimeAsync(1800);
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(takeBackDesktop).not.toHaveBeenCalled();
+      if (mode === "phone") {
+        activePhone=false; notify?.();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["pending command"]);
+        return;
+      }
+      if(mode==="replace")expect(eng.heldDrafts).toBe(0);
+      else {
+        eng.sendText("fresh");
+        await vi.advanceTimersByTimeAsync(10);
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["fresh"]);
+      }
+    } finally {
+      eng.dispose();
+      vi.mocked(meetingSnapshot).mockReset();
+      vi.mocked(subscribeMeeting).mockReset();
+      capture.mockRestore();
+      vi.useRealTimers();
+    }
+  });

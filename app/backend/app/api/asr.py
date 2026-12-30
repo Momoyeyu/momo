@@ -1,7 +1,8 @@
 """Microphone only. Native IPC and WebSocket share the same final transcript.
 
 Input is mono s16le at 16 kHz, followed by finalize or close. Output is ready,
-speech_started, transcript, speech_draft, speech_discarded, finalized, or error.
+speech_started, optional speech_progress, transcript, speech_draft,
+speech_discarded, finalized, or error.
 """
 
 from __future__ import annotations
@@ -69,6 +70,10 @@ async def asr_stream(ws: WebSocket) -> None:
     correction = dictation.enabled()
     lang = "auto" if correction else conversation_lang()
     owner = _meeting_owner()
+    startup = _desktop_visit() if owner and not _phone_busy() else None
+    if startup and (startup.lease, startup.epoch) != owner[1:]:
+        startup = None
+    progress = 0
     opening = asyncio.create_task(asyncio.to_thread(asr.AsrSession, lang, microphone=True))
     try:
         session = await asyncio.shield(opening)
@@ -104,6 +109,22 @@ async def asr_stream(ws: WebSocket) -> None:
                 frames = await asyncio.to_thread(session.feed, chunk)
                 samples += len(chunk) // 2
                 await delivery.events(frames)
+                # Progress covers up to 8 s of buffered input plus the
+                # first live frames. An onset always ends this shortcut.
+                if not startup:
+                    continue
+                if any(isinstance(frame, dict) and frame.get("type") == "speech_started" for frame in frames):
+                    startup = None
+                    continue
+                if samples - progress < 4096:
+                    continue
+                if startup != _desktop_visit() or _meeting_owner() != owner or _phone_busy():
+                    startup = None
+                    continue
+                progress = samples
+                await ws.send_json({"type": "speech_progress", "samples": samples})
+                if samples >= 8 * asr.SAMPLE_RATE + 4096:
+                    startup = None
                 continue
             text = msg.get("text")
             if not text:
