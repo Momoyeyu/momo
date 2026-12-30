@@ -11,7 +11,7 @@ import json
 from typing import Any
 from ..core import db
 from ..models import StoredMessage, CheckpointDetail, CheckpointMeta, first_meeting
-from . import im_identity, message_display
+from . import im_identity, message_display, reply_playback
 from .run_context import audience, audience_scope as audience_scope, _excluded_run
 
 LIVE_ID = db.LIVE_ID
@@ -446,7 +446,7 @@ def latest_local_run(run_id: str) -> bool:
                 and rows[0]["status"] != "interrupted")
 
 
-def settle_disconnected_reply(run_id: str, client_id: str, seen: str) -> bool:
+def settle_disconnected_reply(run_id: str, client_id: str, seen: str, *, playback=None) -> bool:
     """Record the last disconnected local turn without advancing a live phone generation."""
     with db.tx() as c:
         # The phone can acquire its ticket between local ticket retirement
@@ -459,6 +459,7 @@ def settle_disconnected_reply(run_id: str, client_id: str, seen: str) -> bool:
         # The stream has ended. Only accept a prefix of the stored response.
         if not _ack(c, run_id, seen):
             return False
+        reply_playback.record(c, run_id, playback)
         c.execute("UPDATE runs SET status='interrupted',updated_at=? WHERE id=?", (now_iso(), run_id))
         return True
 
@@ -494,7 +495,7 @@ def run_event_ids(gen: int, at: str) -> list[str]:
     return [str(r["event_id"]) for r in db.query("SELECT event_id FROM messages WHERE run_id=? OR (run_id=? AND role='user')", (rid, origin))]
 
 
-def interrupt_turn(user: str, assistant: str, *, run_id: str | None = None) -> None:
+def interrupt_turn(user: str, assistant: str, *, run_id: str | None = None, playback=None) -> None:
     user, assistant = str(user or ""), str(assistant or "")
     with db.tx() as c:
         gen = int(
@@ -529,7 +530,8 @@ def interrupt_turn(user: str, assistant: str, *, run_id: str | None = None) -> N
                     _insert(
                         c, "assistant", assistant, run["at"], run["id"], run["source"]
                     )
-            _ack(c, run["id"], assistant, allow_shrink=True)
+            if _ack(c, run["id"], assistant, allow_shrink=True) and run_id and run["generation"] == gen:
+                reply_playback.record(c, run_id, playback)
             c.execute(
                 "UPDATE runs SET status='interrupted',updated_at=? WHERE id=?",
                 (now_iso(), run["id"]),

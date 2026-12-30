@@ -130,6 +130,12 @@ def build_messages(
         current += "\n" + REPLY_BOUNDARY_INSTRUCTION
     if on_stage(presentation) and not (observation or playing or compact_performance):
         current += "\n" + SINGLE_SENTENCE
+    if local_owner and observation is None and not intro.restricted():
+        from . import reply_playback
+        from .run_context import current_run
+        if reply_playback.previous_interruption(current_run.get()):
+            current += ("\nThe previous local reply was interrupted. Do not assume the player heard it "
+                        "or resume an action. Use history_read if the displayed words are needed.")
     if observation is None and not intro.restricted():
         current += ("\nThis turn starts with new input. For references to an earlier exchange, a follow-up "
                     "without enough detail, or a question about what was said, first call history_read. Omit query for the last exchange. If a phrase search misses, try recent messages before concluding you cannot recall it. "

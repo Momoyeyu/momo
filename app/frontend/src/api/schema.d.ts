@@ -556,6 +556,8 @@ export interface components {
             leaseId?: string | null;
             /** Messageid */
             messageId?: string | null;
+            /** Playback */
+            playback?: components["schemas"]["PlaybackLine"][] | null;
             /** Runid */
             runId?: string | null;
             /**
@@ -726,6 +728,16 @@ export interface components {
         PermissionPrecheckResult: {
             /** Missing */
             missing: ("screen" | "input")[];
+        };
+        /** PlaybackLine */
+        PlaybackLine: {
+            /** Eventid */
+            eventId: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "rendered" | "drained";
         };
         /** PresentationAckIn */
         PresentationAckIn: {

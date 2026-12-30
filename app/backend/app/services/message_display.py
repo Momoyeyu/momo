@@ -213,11 +213,18 @@ def project(rows, *, for_model=False, inbox=None) -> list[StoredMessage]:
                 WHERE id IN (SELECT value FROM json_each(?)) AND transcript != ''
             """, (json.dumps(clips),)))
 
+    playback = {}
+    if for_model:
+        from . import reply_playback
+        playback = reply_playback.observations({r["run_id"] for r in rows
+                                                if r["role"] == "assistant" and r["source"] == "meeting"})
     messages = []
     for row in rows:
         run_id = row["run_id"]
         attachments = media.get(run_id, {}) if row["role"] == "user" else {}
         text = row["display_text"] if row["display_text"] is not None else row["text"]
+        if playback.get(row["event_id"], {}).get("interrupted"):
+            text += "\n[Reply interrupted. Do not assume the player heard it.]"
         original = {}
         if row["role"] == "user" and row["source"] == "qq":
             if for_model:

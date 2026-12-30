@@ -1755,6 +1755,21 @@
             ],
             "title": "Messageid"
           },
+          "playback": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PlaybackLine"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playback"
+          },
           "runId": {
             "anyOf": [
               {
@@ -2278,6 +2293,31 @@
           "missing"
         ],
         "title": "PermissionPrecheckResult",
+        "type": "object"
+      },
+      "PlaybackLine": {
+        "additionalProperties": false,
+        "properties": {
+          "eventId": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Eventid",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "rendered",
+              "drained"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eventId",
+          "state"
+        ],
+        "title": "PlaybackLine",
         "type": "object"
       },
       "PresentationAckIn": {

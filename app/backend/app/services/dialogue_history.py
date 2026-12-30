@@ -223,7 +223,7 @@ def _page(params):
     if params.get("instant"):
         identity = ", q.sender_id, json_extract(q.im_event,'$.senderName') AS sender_name"
     rows = db.query(f"""WITH eligible AS (
-          SELECT m.seq,m.role,m.at,m.run_id,{visible_text} AS body{identity}
+          SELECT m.seq,m.role,m.at,m.run_id,m.event_id,{visible_text} AS body{identity}
           {_from_history(params)} AND m.seq<:before
         ) SELECT *, instr(lower(body),lower(:query))-1 AS match_at FROM eligible
         WHERE :query='' OR match_at>=0 ORDER BY seq DESC LIMIT :limit""", params)
@@ -240,6 +240,10 @@ def _page(params):
     images = {}
     for ref in refs:
         images.setdefault(ref["run_id"], []).append(ref["id"])
+    playback = {}
+    if params["source"] == "meeting":
+        from . import reply_playback
+        playback = reply_playback.observations({r["run_id"] for r in selected if r["role"] == "assistant"})
     messages = []
     # Account for the serialized envelope and largest cursor before adding rows.
     handoff = _handoff(params)
@@ -253,6 +257,8 @@ def _page(params):
         text = row["body"]
         start = max(0, min(row["match_at"] - EXCERPT // 3, len(text) - EXCERPT))
         item = {"seq": row["seq"], "at": row["at"][:80], "role": row["role"], "text": text[start:start + EXCERPT]}
+        if row["role"] == "assistant":
+            item.update(playback.get(row["event_id"], {}))
         if len(text) > EXCERPT:
             item["truncated"] = True
         if row["role"] == "user":

@@ -361,7 +361,7 @@ def resolve(text, gen, at=None, allow_new=False, *, reasoning_lock=None):
                 progress.save(c, value)
 
 
-def interrupt_player(user, seen, run_id=None):
+def interrupt_player(user, seen, run_id=None, *, playback=None):
     # Hold the shared DB lock across generation change + binding update so a
     # polling tab cannot mistake an interrupt for a session change in between.
     with db._lock:
@@ -373,7 +373,7 @@ def interrupt_player(user, seen, run_id=None):
                 and previous.get("generation") != gen
             ):
                 return
-        checkpoint.interrupt_turn(user, seen, run_id=run_id)
+        checkpoint.interrupt_turn(user, seen, run_id=run_id, playback=playback)
         rebind_after_interrupt()
 
 
@@ -399,14 +399,14 @@ def settle_reply(at):
             progress.save(c, value)
 
 
-def interrupt(user, seen, generation=None, run_id=None):
+def interrupt(user, seen, generation=None, run_id=None, *, playback=None):
     with db._lock:
         if generation is not None and generation != checkpoint.generation():
             return checkpoint.generation()
         # A player can submit only an image, or interrupt a screen reaction.
         # Scripted greetings have their own identity and legacy empty request.
         if user or (run_id and not run_id.startswith("opening:")):
-            interrupt_player(user, seen, run_id=run_id)
+            interrupt_player(user, seen, run_id=run_id, playback=playback)
         else:
             interrupt_opening(seen)
         return checkpoint.generation()

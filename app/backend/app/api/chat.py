@@ -10,7 +10,7 @@ from contextlib import nullcontext
 import json
 from threading import Event
 import uuid
-from typing import Iterator
+from typing import Iterator, Literal
 
 from ..services.dialogue_input import DialogueInput
 from fastapi import APIRouter, HTTPException, Response
@@ -18,9 +18,9 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.requests import ClientDisconnect
 from anyio import CancelScope, create_task_group
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator, ValidationError
 
-from ..services import checkpoint, memory, turn, onboarding, vision, stage_activity
+from ..services import checkpoint, memory, turn, onboarding, reply_playback, vision, stage_activity
 from ..models import SseEvent
 from ..contracts.portraits import Face, PortraitId
 from ..services.coordinator import runtime, CoordinationError, current_run
@@ -146,6 +146,12 @@ class ChatIn(BaseModel):
     messageId: str | None = Field(default=None, max_length=128)
 
 
+class PlaybackLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    eventId: str = Field(min_length=1, max_length=128)
+    state: Literal["rendered", "drained"]
+
+
 class InterruptIn(BaseModel):
     """打断回传：本回合的用户输入 + 用户实际看到的 assistant 文本（可空）。"""
 
@@ -156,6 +162,18 @@ class InterruptIn(BaseModel):
     messageId: str | None = Field(default=None, min_length=1, max_length=128)
     clientId: str | None = None
     leaseId: str | None = None
+    playback: list[PlaybackLine] | None = Field(default=None, max_length=reply_playback.MAX_LINES)
+
+    @field_validator("playback", mode="wrap")
+    @classmethod
+    def optional_playback(cls, value, validate):
+        # A malformed supplement must never reject the stop itself.
+        if not isinstance(value, list) or len(value) > reply_playback.MAX_LINES:
+            return None
+        try:
+            return validate(value)
+        except ValidationError:
+            return None
 
 
 def _sse(ev: SseEvent) -> str:
@@ -400,6 +418,12 @@ def interrupt(req: InterruptIn) -> Response:
                 return acknowledged(checkpoint.generation())
         _stop_desktop(run_id)
     with runtime.condition:
+        playback = None
+        if (req.playback and req.generation is not None and req.runId and req.clientId and req.leaseId
+                and runtime.active_meeting_id() == req.leaseId and runtime.owner["clientId"] == req.clientId):
+            ticket = delivery_ledger.incoming_for_run(run_id)
+            if ticket and ticket["source"] == "meeting" and ticket["account_id"] == req.clientId:
+                playback = [(entry.eventId, entry.state) for entry in req.playback]
         # A disconnect can release the phone before the stop ACK arrives.
         # Reconcile the old prefix without touching the new ticket or generation.
         if (run_id and runtime.started and runtime.activity
@@ -407,13 +431,13 @@ def interrupt(req: InterruptIn) -> Response:
                 and runtime.active_meeting_id() == req.leaseId):
             generation = checkpoint.generation()
             if req.generation not in (None, generation) or not checkpoint.settle_disconnected_reply(
-                    run_id, req.clientId, req.assistant):
+                    run_id, req.clientId, req.assistant, playback=playback):
                 return acknowledged(generation)
         else:
             if stale():
                 return acknowledged(checkpoint.generation())
             # Settle history before another run can enter under the old generation.
-            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id)
+            generation = onboarding.interrupt(req.user, req.assistant, req.generation, run_id=run_id, playback=playback)
             runtime.retire_interrupted_reply(run_id)
     if req.assistant:
         memory.schedule_index()
