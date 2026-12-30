@@ -8,7 +8,11 @@ In **Settings → Sound**, select the question mark beside **Voice corrections**
 
 When enabled, momo listens for Chinese, Japanese and English in the same utterance. If a name, game title or term sounds ambiguous, she sends that segment’s transcript and candidate spellings to your chat model. This can cost extra. A matching name can come from your first meeting if the confirmed name is still visible. The correction request excludes recordings, screen contents and chat history.
 
+When voice corrections are on, momo can restore the capitalization of English names you typed in the last three completed exchanges of this meeting. This happens on your device, only when the letters match and there is a single spelling. Turning corrections off or leaving the meeting clears these hints.
+
 The model can only pick from the proposed spellings. You keep the original transcript if the result is uncertain, the request fails, 850 ms pass, or you start speaking again. Turning off the microphone drops any pending segment. Type important numbers and names if you need an exact match.
+
+You can pause briefly mid-sentence. During desktop assistance, momo stops the previous action as soon as she detects your voice. If the mic has already picked up sound while starting, a keyboard command you enter at the same time may be held as a draft. Use the draft button beside the input field to review and send it yourself. Restoring a previously sent message does not undo earlier actions.
 
 While the microphone is open, momo compares incoming speech with a short local buffer of her own playback to reduce false interruptions. Closing the microphone discards the input. Only the end of recent playback can remain in local memory for up to 450 ms to suppress echoes if you reopen the microphone immediately. Headphones can help in a noisy room or with loud speakers.
 
