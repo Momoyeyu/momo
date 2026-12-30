@@ -16,6 +16,7 @@ import AppPermissions from './components/AppPermissions';
 import {useMeetingSession} from './shell/useMeetingSession';
 import {MeetingGate} from './features/meeting/MeetingGate';
 import {getChatEngine} from "./chat/engineInstance";
+import {MeetingDraft} from "./chat/MeetingDraft";
 import {useT} from "./i18n";
 import TooltipLayer from "./ui/TooltipLayer";
 import IntroGuide from "./components/IntroGuide";
@@ -289,7 +290,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
           onReady={scenePrepared} />
       </div>
 
-      {stack.map((p, i) => {
+      <MeetingDraft>{stack.map((p, i) => {
         const top = i === stack.length - 1;
         // On a return the previous sheet folds away above the new page.
         const moving = front && i === stack.length - (rev ? 2 : 1);
@@ -317,7 +318,7 @@ export default function App({ready, onPrepared}: {ready: boolean; onPrepared: ()
             {renderRoute(p.route, top && p.route === route && !front && !booting && (!exitFrame||route==='chat') && ready && meetingReady,meeting,()=>void home())}
           </div>
         );
-      })}
+      })}</MeetingDraft>
 
       {entry !== null && <ChatEntryTransition key={entry} onComplete={() => {
         if(curRef.current !== "chat")return;
