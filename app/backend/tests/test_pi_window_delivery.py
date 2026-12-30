@@ -235,7 +235,8 @@ def test_interrupt_before_first_sentence(pi_window, boundary, order):
 
 @pytest.mark.parametrize("released", [False, True])
 @pytest.mark.parametrize("paused", [False, True])
-def test_interrupt_after_generation_during_presentation(pi_window, local, monkeypatch, released, paused):
+@pytest.mark.parametrize("playback", [None, "rendered", "drained"])
+def test_interrupt_after_generation_during_presentation(pi_window, local, monkeypatch, released, paused, playback):
     """Once the stream ends, the remaining interruption belongs to the displayed reply."""
     from app.api import meeting
 
@@ -263,8 +264,10 @@ def test_interrupt_after_generation_during_presentation(pi_window, local, monkey
     if paused:
         meeting.presentation(meeting.PresentationAckIn(**OWNER, runId=final["runId"], token=final["presentationToken"],
                                                       generation=final["generation"], outcome="stopped", text=visible))
+    event_id = next(event["eventId"] for event in events if event["t"] == "sentence")
+    lines = [{"eventId": event_id, "state": playback}] if playback else None
     response = chat.interrupt(chat.InterruptIn(**OWNER, runId=final["runId"], generation=final["generation"],
-                                               user=REQUEST, assistant=visible))
+                                               user=REQUEST, assistant=visible, playback=lines))
     assert int(response.headers["x-momo-generation"]) == final["generation"] + 1
     assert runtime.presentation is None and not runtime.paused_presentations
     assert not runtime.interrupt_hold
@@ -276,7 +279,12 @@ def test_interrupt_after_generation_during_presentation(pi_window, local, monkey
     assert pi_window.stopped() == 1 and not pi_window.control.target
     assert pi_window.actions == ["set_checked"]
     assert lookup[1]["lastDesktopInput"]["outcome"] == "verified"
-    assert lookup[1]["messages"][-1]["text"] == visible
+    step, = lookup[1]["recentDesktopSteps"]
+    assert step == {"seq":1, "action":"set_checked", "state":"verified", "executed":True, "checked":True}
+    last = lookup[1]["messages"][-1]
+    assert last["text"] == visible and last["interrupted"] is True
+    assert last.get("playback") == playback
+    assert not db.query("SELECT 1 FROM pi_harness_entries WHERE body LIKE '%recentDesktopSteps%'")
 
 
 @pytest.mark.parametrize("text", [REQUEST, ""])
