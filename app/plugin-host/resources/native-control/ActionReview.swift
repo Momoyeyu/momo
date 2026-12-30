@@ -15,7 +15,8 @@ struct CommitControl {
     let returnShortcut: Bool
     let modifiedShortcut: Bool
 
-    static let roles = [kAXButtonRole, kAXMenuItemRole, "AXLink"]
+    static let roles = [kAXButtonRole, kAXMenuItemRole, kAXCheckBoxRole, "AXLink"]
+    private static let deleteVerbs: Set<String> = ["delete", "删除", "刪除", "削除", "削除する"]
     private static let sends: Set<String> = [
         "send", "send now", "send message", "send email", "send mail", "send reply", "send invitation",
         "post", "post now", "post comment", "publish", "publish now", "share now",
@@ -26,10 +27,12 @@ struct CommitControl {
     ]
     private static let erases: Set<String> = [
         "permanently delete", "delete permanently", "delete forever", "delete now", "confirm deletion",
+        "delete account permanently", "delete file", "delete message", "delete conversation",
         "empty trash", "empty bin", "erase all content and settings", "delete account", "delete project",
         "永久删除", "永久刪除", "彻底删除", "徹底刪除", "确认删除", "確認刪除", "立即删除",
-        "清空废纸篓", "清空回收站", "清倒垃圾桶", "删除账号", "删除账户", "删除项目",
+        "清空废纸篓", "清空回收站", "清倒垃圾桶", "删除账号", "删除账户", "删除项目", "删除文件", "删除消息", "删除会话",
         "完全に削除", "完全に削除する", "永久に削除", "今すぐ削除", "ゴミ箱を空にする", "アカウントを削除",
+        "メッセージを削除", "ファイルを削除", "会話を削除",
     ]
     private static let payments: Set<String> = [
         "pay", "pay now", "confirm payment", "submit payment", "complete payment", "pay invoice",
@@ -42,20 +45,22 @@ struct CommitControl {
     ]
     private static let shortcuts = [
         "(enter)", "(return)", "↵", "↩", "⏎", "(ctrl+enter)", "(cmd+enter)", "(⌘enter)",
-        "(⌘return)", "⌘↩", "⌘↵", "⌘⏎", "(s)", "(d)",
+        "(⌘return)", "⌘↩", "⌘↵", "⌘⏎", "(s)", "(d)", "(del)", "(delete)", "⌘⌫",
     ].sorted { $0.count > $1.count }
 
-    init?(role: String, caption: String?, enabled: Bool) {
+    init?(role: String, caption: String?, enabled: Bool, editingText: @autoclosure () -> Bool = false) {
         guard enabled, Self.roles.contains(role), let caption, caption.unicodeScalars.count <= 96,
               var label = locateQuery(caption.precomposedStringWithCompatibilityMapping) else { return nil }
         let shortcut = Self.shortcuts.first { label.hasSuffix($0) }
         returnShortcut = ["(enter)", "(return)", "↵", "↩", "⏎"].contains(shortcut ?? "")
         modifiedShortcut = shortcut != nil && !returnShortcut
         if let shortcut { label = label.dropLast(shortcut.count).trimmingCharacters(in:.whitespaces) }
-        // Generic link/menu titles can be navigation or text editing. An
-        // explicit final commitment is stronger evidence than a bare verb.
-        if Self.erases.contains(label) ||
-            (role == kAXButtonRole && ["delete", "删除", "刪除", "削除", "削除する"].contains(label)) {
+        // A plain Delete in Edit may be a text command. A stronger label,
+        // e.g. Delete message, still belongs to the player in an editor.
+        if Self.erases.contains(label) {
+            kind = .delete
+        } else if Self.deleteVerbs.contains(label), role != "AXLink" {
+            guard role != kAXMenuItemRole || !editingText() else { return nil }
             kind = .delete
         } else if Self.payments.contains(label) || Self.isPaymentWithAmount(label) {
             guard role != "AXLink" || !["pay","付款","支付","buy now","立即购买"].contains(label) else { return nil }
@@ -97,6 +102,12 @@ func keyReview(_ key: String, role: String, subrole: String = "", identifier: St
     return (send.returnShortcut || composer) ? .send : nil
 }
 
+// Called only for the object re-read at its original AX path. The action
+// supplies neither the label nor a way to waive this final local check.
+func namedReview(_ current: ControlState) -> PlayerReview? {
+    CommitControl(role: current.role, caption: current.caption, enabled: current.enabled)?.kind
+}
+
 // The adapter is strictly local. It only inspects the matched control, its
 // short ancestor chain, or the focused field and a bounded local button group.
 struct ActionReview {
@@ -112,11 +123,29 @@ struct ActionReview {
         return CFEqual(root,window)
     }
 
+    private func focusedItem() -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        _ = AXUIElementSetMessagingTimeout(app,0.045)
+        guard let item = axElement(axAttribute(app,kAXFocusedUIElementAttribute)), owned(item) else { return nil }
+        return item
+    }
+
+    private func editingText(_ item: AXUIElement) -> Bool {
+        guard let menu = axElement(axAttribute(item,kAXParentAttribute)), owned(menu),
+              axAttribute(menu,kAXRoleAttribute) as? String == kAXMenuRole,
+              let name = locateQuery(axAttribute(menu,kAXTitleAttribute)),
+              ["edit","编辑","編輯","編集"].contains(name),
+              let field = focusedItem(), let role = axAttribute(field,kAXRoleAttribute) as? String
+        else { return false }
+        return role == kAXTextFieldRole || role == kAXTextAreaRole
+    }
+
     private func control(_ item: AXUIElement, role: String) -> CommitControl? {
         guard CommitControl.roles.contains(role), axAttribute(item,kAXEnabledAttribute) as? Bool == true else { return nil }
         let title = axAttribute(item,kAXTitleAttribute) as? String
-        let caption = title?.isEmpty == false ? title : axAttribute(item,kAXDescriptionAttribute) as? String
-        return CommitControl(role:role, caption:caption, enabled:true)
+        let caption = title?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
+            ? title : axAttribute(item,kAXDescriptionAttribute) as? String
+        return CommitControl(role:role, caption:caption, enabled:true, editingText:editingText(item))
     }
 
     private func target(_ node: AXUIElement) -> CommitControl? {
@@ -125,7 +154,7 @@ struct ActionReview {
             guard owned(item), !CFEqual(item,window), let role = axAttribute(item,kAXRoleAttribute) as? String
             else { return nil }
             if CommitControl.roles.contains(role) { return control(item,role:role) }
-            if [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole,kAXCheckBoxRole].contains(role) { return nil }
+            if [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole,kAXMenuRole].contains(role) { return nil }
             guard let parent = axElement(axAttribute(item,kAXParentAttribute)) else { return nil }
             item = parent
         }
@@ -133,6 +162,18 @@ struct ActionReview {
     }
 
     func activation(_ item: AXUIElement) -> PlayerReview? { target(item)?.kind }
+
+    // Some menus keep keyboard focus on the container. Inspect only its one
+    // selected child, never all menu labels or an unrelated window default.
+    private func selectedCommand(_ menu: AXUIElement) -> CommitControl? {
+        var raw: CFArray?
+        guard AXUIElementCopyAttributeValues(menu,kAXSelectedChildrenAttribute as CFString,0,2,&raw) == .success,
+              let rows = raw as? [AXUIElement], rows.count == 1, let item = rows.first, owned(item),
+              axAttribute(item,kAXRoleAttribute) as? String == kAXMenuItemRole,
+              let parent = axElement(axAttribute(item,kAXParentAttribute)), CFEqual(parent,menu)
+        else { return nil }
+        return control(item,role:kAXMenuItemRole)
+    }
 
     private func sibling(_ field: AXUIElement) -> CommitControl? {
         guard let group = axElement(axAttribute(field,kAXParentAttribute)), owned(group),
@@ -157,12 +198,15 @@ struct ActionReview {
 
     func key(_ name: String) -> PlayerReview? {
         guard ["enter","delete","backspace"].contains(name) else { return nil }
-        let app = AXUIElementCreateApplication(pid)
-        _ = AXUIElementSetMessagingTimeout(app,0.045)
-        guard let item = axElement(axAttribute(app,kAXFocusedUIElementAttribute)), owned(item),
-              let role = axAttribute(item,kAXRoleAttribute) as? String else { return nil }
+        guard let item = focusedItem(), let role = axAttribute(item,kAXRoleAttribute) as? String else { return nil }
         let editor = role == kAXTextFieldRole || role == kAXTextAreaRole
         if name != "enter" && editor { return nil }
+        // Only the selected command can activate. A menu must not inherit
+        // an unrelated dialog default when navigating its items.
+        if role == kAXMenuRole || role == kAXMenuItemRole {
+            let command = role == kAXMenuRole ? selectedCommand(item) : control(item,role:role)
+            return keyReview(name, role:role, focused:command)
+        }
         let focused = target(item)
         let primary = axElement(axAttribute(window,kAXDefaultButtonAttribute)).flatMap { target($0) }
         return keyReview(name, role:role, subrole:axAttribute(item,kAXSubroleAttribute) as? String ?? "",

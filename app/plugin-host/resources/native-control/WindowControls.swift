@@ -12,6 +12,8 @@ struct ControlState {
     // Internal traversal path for checking the same element after AXPress.
     // Never expose it in a receipt or accept it from the model.
     var path: [Int] = []
+    // Matched AX label, retained only for local review. Never copy it into evidence.
+    var caption: String?
 
     var evidence: [String: Any] {
         var result: [String: Any] = [
@@ -103,6 +105,18 @@ func findControl<Node>(
 enum ControlOperation {
     case press
     case setChecked(Bool)
+
+    // Re-check the actual object after the tree walk. A checkbox whose
+    // value changed meanwhile must not be toggled back to the old state.
+    func needsPress(_ state: ControlState) -> Bool {
+        guard state.enabled else { return false }
+        switch self {
+        case .press: return state.role == kAXButtonRole
+        case .setChecked(let desired):
+            guard state.role == kAXCheckBoxRole, let current = state.checked else { return false }
+            return current != desired
+        }
+    }
 }
 
 // Only an observed postcondition can be verified. A successful AXPress on a
@@ -230,7 +244,7 @@ struct WindowControls {
             guard let description = label(kAXDescriptionAttribute) else { return .unavailable }
             caption = locateQuery(description)
         }
-        guard caption == query else { return .otherControl }
+        guard let caption, caption == query else { return .otherControl }
         guard belongs(node), let frame = axBounds(node), bounds.contains(frame),
               hit(node, at: frame), let enabled = axAttribute(node, kAXEnabledAttribute) as? Bool
         else { return .unavailable }
@@ -245,7 +259,8 @@ struct WindowControls {
         let token = ControlState.identity([
             role, query, identifier, heading, String(describing: frame), String(describing: path),
         ])
-        return .match(ControlState(role: role, token: token, enabled: enabled, checked: checked, path: path))
+        return .match(ControlState(role: role, token: token, enabled: enabled, checked: checked,
+                                   path: path, caption: caption))
     }
 
     /// Read back only the exact object we just pressed, at its original

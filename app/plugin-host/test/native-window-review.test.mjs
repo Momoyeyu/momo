@@ -11,34 +11,48 @@ const reasons=['REVIEW_SEND','REVIEW_DELETE','REVIEW_PAYMENT'];
 const target={windowId:12,ownerPid:45,bundleId:'test.app',path:'/Applications/Fixture.app',
   bounds:{x:-380,y:24,width:310,height:200}};
 
-test('a rejected commit consumes its reference, exposing only a fixed reason',async t=>{
-  for(const code of reasons) {
+test('all commit paths consume their reference and return only the fixed local handoff reason',async t=>{
+  for (const command of [
+    {action:'click',x:20,y:30}, {action:'right_click',x:20,y:30},
+    {action:'double_click',x:20,y:30}, {action:'drag',x:20,y:30,toX:32,toY:52},
+    {action:'press'}, {action:'set_checked',checked:true}, {action:'set_checked',checked:false},
+    {action:'key',key:'enter'}, {action:'key',key:'delete'}, {action:'key',key:'backspace'},
+  ]) for(const code of reasons) {
     assert.equal(nativeErrorCode(Error(code)),code);
     assert.equal(nativeErrorCode(Error(code+' PRIVATE')),'NATIVE_UNAVAILABLE');
     let attempted=0;
     const host=new NativeControl(()=>{},async input=>{
-      if(input.action==='targets')return {targets:[target],observationProtocol:1,inputProtocol:1};
+      if(input.action==='targets')return {targets:[target],observationProtocol:1,inputProtocol:1,
+        controlProtocol:1,pointerProtocol:1};
       if(input.action==='observe') {
+        if(input.view==='control') return {
+          view:input.view,match:'unique',controlToken:'a'.repeat(64),enabled:true,
+          bounds:target.bounds,geometry:'one',inputProof:{ready:true},
+          ...(command.action==='press'?{role:'AXButton'}:{role:'AXCheckBox',checked:!command.checked}),
+        };
         writeFileSync(input.output,'synthetic');
-        return {bounds:target.bounds,geometry:'one',signature:{tiles:['LOCAL']},inputProof:{ready:true}};
+        return {bounds:target.bounds,geometry:'one',signature:{w:620,h:400,tiles:['LOCAL']},inputProof:{ready:true}};
       }
+      assert.equal(input.action,command.action);
+      assert.equal(input.inputLease,true);
       attempted++;
       throw Error(code);
     });
     t.after(()=>host.stop());
     const permit={expiresAt:Date.now()+4000};
     const {bindingId}=await host.start({...target,permissions:['observe','interact'],permit});
-    const seen=await host.observe(permit,bindingId,{view:'overview'});
-    const click={action:'click',x:20,y:30};
+    const named=command.action==='press'||command.action==='set_checked';
+    const seen=await host.observe(permit,bindingId,named?{view:'control',query:'Synthetic'}:{view:'overview'});
     const act=command=>host.action(command,permit,seen.version,bindingId);
     for(const key of ['approval','review','confirmation','approved','playerConfirmed']) {
-      await assert.rejects(act({...click,[key]:true}),/ACTION_DENIED/);
+      await assert.rejects(act({...command,[key]:true}),/ACTION_DENIED/);
     }
     assert.equal(attempted,0);
-    await assert.rejects(act(click),e=>e.message===code);
+    await assert.rejects(act(command),e=>e.message===code);
     await assert.rejects(act({action:'key',key:'enter'}),/STALE_OBSERVATION/);
     assert.equal(attempted,1);
     assert.equal(host.inputProof,null);
+    assert.equal(host.controlRef,null);
   }
 });
 
@@ -70,12 +84,16 @@ for (kind,labels) in groups {
     for label in labels {
         guard let item=button(label),item.kind==kind else { fatalError("missing known label "+label) }
         precondition(button(label,enabled:false) == nil)
-        for role in [kAXTextFieldRole,kAXStaticTextRole,kAXImageRole,kAXGroupRole,kAXCheckBoxRole,kAXWindowRole] {
+        for role in [kAXMenuItemRole,kAXCheckBoxRole] {
+            precondition(button(label,role:role)?.kind == kind)
+            precondition(button(label,role:role,enabled:false) == nil)
+        }
+        for role in [kAXTextFieldRole,kAXStaticTextRole,kAXImageRole,kAXGroupRole,kAXWindowRole] {
             precondition(button(label,role:role)==nil)
         }
         precondition(keyReview("enter",role:kAXButtonRole,focused:item)==kind)
         precondition(keyReview("enter",role:kAXWindowRole,primary:item)==(item.modifiedShortcut ? nil : kind))
-        for key in ["tab","escape","back","home","address","left","up","reload"] {
+        for key in ["tab","shiftTab","escape","back","home","address","left","up","reload"] {
             precondition(keyReview(key,role:kAXButtonRole,focused:item,primary:item)==nil)
         }
     }
@@ -87,7 +105,7 @@ for label in ["Save draft","Send settings","Sending…","Delete line","Do not de
               "付款说明","查看订单","支付方式","转账记录","検索","下書きを保存","支払い方法"] {
     if button(label) != nil { fatalError("unexpected action "+label) }
 }
-precondition(button("Delete",role:kAXMenuItemRole)==nil)
+precondition(button("Delete",role:kAXMenuItemRole)?.kind == .delete)
 precondition(button("Delete permanently",role:kAXMenuItemRole)?.kind == .delete)
 precondition(button("Send",role:"AXLink")==nil)
 let send=button("Send")!, pay=button("Pay now")!, erase=button("Delete permanently")!

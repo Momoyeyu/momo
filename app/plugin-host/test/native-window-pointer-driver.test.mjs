@@ -139,7 +139,7 @@ import AppKit
         // origin. A guarded origin must never even receive the down.
         for speed: ActionSpeed in [.deliberate, .balanced, .fast] {
             for reason in ["REVIEW_SEND", "REVIEW_DELETE", "REVIEW_PAYMENT"] {
-                for gesture in [drag, twice] {
+                for gesture in [drag, twice, gesture("right_click")!] {
                     let d = Synthetic()
                     d.guarded = gesture.start
                     d.reason = reason

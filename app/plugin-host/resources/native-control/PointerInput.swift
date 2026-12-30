@@ -140,7 +140,9 @@ func runPointer(_ gesture: PointerGesture, _ driver: PointerDriver, speed: Actio
     guard path.allSatisfy({ driver.visible(at:$0) }) else { return "TARGET_WINDOW_NOT_FOCUSED" }
     // A drag cancelled before the first move releases at its origin. Every
     // later point can likewise become the final drop after an interruption.
-    let activates = gesture.kind == .doubleClick || gesture.kind == .drag
+    // Right-click may execute a selected menu command. Only hovering
+    // is movement without a button-down.
+    let activates = gesture.kind != .hover
     if let error = driver.failure(at:start, activating:activates) { return error }
     switch gesture.kind {
     case .hover:
