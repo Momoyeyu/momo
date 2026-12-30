@@ -1026,11 +1026,29 @@ def test_input_readback_is_bounded_reserved_before_input_and_preserves_effect_re
                                                          key='enter', version=1, after=view))
     assert not budget('status')
     assert budget('changes')[0]['content'][1]['vision_tokens'] == 3072
+    assert budget('overview') == budget('changes')
     for after in ('region', 'window', '', None, [], 'screen'):
         assert window.act(1, action='key', key='enter', after=after)['code'] == 'INVALID_OBSERVATION'
     window.native.window_views = False
     assert window.act(1, action='key', key='enter', after='status')['code'] == 'INVALID_OBSERVATION'
     assert not window.calls
+
+
+@pytest.mark.parametrize('invalid', [
+    {'version': 1}, {'version': True}, {'version': 3.0}, {'view': 'changes'},
+    {'sourceRect': {'x': 0, 'y': 0, 'width': 1024, 'height': 768}},
+    {'windowId': -1}, {'ownerPid': -1}, {'ownerPid': 12.0}, {'data': ''}, {'sourceHeight': 768},
+])
+def test_overview_readback_rejects_an_invalid_success_without_retrying_input(window, invalid):
+    window.read(view='overview')
+    window.project()
+    window.override = invalid
+    receipt = window.act(1, action='click', x=8, y=8, after='overview')
+    assert receipt['executed'] and not receipt['verified'] and receipt['readback'] == 'unavailable'
+    assert 'version' not in receipt and not computer_tools.observation_budget()
+    assert window.project() is None and not window.native.observation
+    assert not window.act(1, action='click', x=8, y=8).get('executed')
+    assert [cmd['action'] for cmd in window.calls] == ['observe', 'click', 'observe']
 
 
 def test_pi_later_observation_retires_readback_pixels_but_not_effect(window, monkeypatch):

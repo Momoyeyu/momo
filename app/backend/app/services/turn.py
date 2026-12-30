@@ -542,7 +542,9 @@ def react(
             computer_tools.retire_game_observations(messages)
         capture_edge = budget.capture_edge(call, live_tools)
         if capture_edge is None:
-            if name in {"computer_observe","screen_observe"} or binding_read:
+            # A denied readback must not leave the previous frame available
+            # to a second action in this same precomputed batch.
+            if name in {"computer_observe", "screen_observe", "computer_action"} or binding_read:
                 native_control.retire_input(desktop=True)
             released = game_event
             failure = {"ok": False, "code": "COMPUTER_CONTEXT_CAPACITY",

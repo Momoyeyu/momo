@@ -211,7 +211,7 @@ def capture_budget(call,max_edge=1536):
                 window_input.parse_request(args)
             else:
                 from .native_control import native_control
-                if _readback(args, native_control) != 'changes':
+                if _readback(args, native_control) not in ('changes', 'overview'):
                     return []
         except (ValueError, TypeError, AttributeError):
             return []
