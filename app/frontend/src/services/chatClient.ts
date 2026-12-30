@@ -17,6 +17,15 @@ import {
 } from "./onboardingClient";
 import { ServiceError } from "../lib/errors";
 
+// Fetch's keepalive limit applies to the sum of in-flight body bytes.
+// A display update may still be pending when the player presses Stop.
+// https://fetch.spec.whatwg.org/#http-network-or-cache-fetch
+const RECEIPT_BUDGET = 30 * 1024;
+function smallReceipt(body: string): boolean {
+  return body.length * 3 <= RECEIPT_BUDGET ||
+    (body.length <= RECEIPT_BUDGET && new TextEncoder().encode(body).byteLength <= RECEIPT_BUDGET);
+}
+
 /** Playback describes worklet output. The existing assistant field remains the exact visible prefix. */
 export async function interrupt(
   user: string,
@@ -27,18 +36,20 @@ export async function interrupt(
   messageId?: string,
   playback?: components["schemas"]["PlaybackLine"][],
 ): Promise<void> {
-  const body = JSON.stringify({
+  const stop = {
     ...owner, user, assistant,
     ...(generation == null ? {} : { generation }),
     ...(runId ? { runId } : {}),
     ...(messageId ? { messageId } : {}),
-    ...(runId && owner && generation != null && playback?.length ? {playback} : {}),
-  });
+  };
+  const withAudio = runId && owner && generation != null && playback?.length
+    ? JSON.stringify({...stop, playback}) : undefined;
+  const body = withAudio && smallReceipt(withAudio) ? withAudio : JSON.stringify(stop);
   const deliver = async () => {
     const response = await runtimeFetch(command("conversation.interrupt"), {
       headers: { "content-type": "application/json" },
       body,
-      keepalive: true,
+      keepalive: smallReceipt(body),
       signal: AbortSignal.timeout(8000),
     });
     await response.arrayBuffer();
@@ -78,10 +89,11 @@ export function acknowledgeDisplay(
   text: string,
   owner = meetingIdentity(),
 ): Promise<void> {
+  const body = JSON.stringify({ ...owner, runId, generation, text });
   return runtimeFetch(command("conversation.ack"), {
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...owner, runId, generation, text }),
-    keepalive: true,
+    body,
+    keepalive: smallReceipt(body),
     signal: AbortSignal.timeout(5000),
   }).then((response) => {
     if (!response.ok) throw new ServiceError("llm", "http", response.status);

@@ -230,3 +230,24 @@ it("sends audio evidence on the stop receipt without rewriting or extending the 
   await interrupt("hi", "", 1, undefined, owner, "pending", playback);
   expect(body(1)).not.toHaveProperty("playback");
 });
+
+it.each([
+  ["normal", 200, true, true],
+  ["near the shared receipt limit", 10_000, true, false],
+  ["large concurrent stop", 21_520, false, false],
+  ["large caption", 24_000, false, false],
+] as const)("never lets optional audio evidence block a %s stop", async (_name, length, keepalive, evidence) => {
+  const fetch = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(null, {status:204}));
+  vi.stubGlobal("fetch", fetch);
+  const {interrupt} = await import("./chatClient");
+  const caption = "话".repeat(length);
+  const playback = Array.from({length:32}, (_,i) => ({eventId:"voice-" + i, state:"rendered" as const}));
+  await interrupt("hi", caption, 2, "latest", {clientId:"test", leaseId:"active"}, undefined, playback);
+  expect(fetch).toHaveBeenCalledOnce();
+  const init = fetch.mock.calls[0][1]!;
+  const payload = JSON.parse(String(init.body));
+  expect(payload.assistant).toBe(caption);
+  expect(payload.playback).toEqual(evidence ? playback : undefined);
+  expect(init.keepalive).toBe(keepalive);
+  if (keepalive) expect(new TextEncoder().encode(String(init.body)).byteLength).toBeLessThanOrEqual(30 * 1024);
+});

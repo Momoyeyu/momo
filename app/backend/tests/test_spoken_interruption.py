@@ -157,7 +157,8 @@ def test_optional_output_failure_cannot_undo_display_or_leave_half_a_batch(meeti
             conn.execute("UPDATE inbox SET status='interrupted' WHERE run_id=?", (rid,))
     entries = [(first, "drained"), (second, "rendered")]
     if disconnected:
-        assert checkpoint.settle_disconnected_reply(rid, OWNER["clientId"], req["assistant"], playback=entries)
+        receipt = reply_playback.Receipt(OWNER["clientId"], tuple(entries))
+        assert checkpoint.settle_disconnected_reply(rid, OWNER["clientId"], req["assistant"], playback=receipt)
         assert checkpoint.generation() == req["generation"]
     else:
         interrupt(meeting, req | {"playback": [{"eventId":event,"state":s} for event,s in entries]})
@@ -178,3 +179,61 @@ def test_stop_storage_failures_are_not_swallowed(meeting):
     assert not checkpoint.live_messages()
     reply_playback.schema()
     assert not db.query("SELECT 1 FROM reply_playback")
+
+
+def test_owner_is_checked_inside_the_same_write_as_the_interrupted_prefix(meeting):
+    req, (first, _, _) = reply()
+    # A transfer between accepting the request and storing the prefix
+    # cannot also transfer evidence about the caller's audio device.
+    with db.tx() as conn:
+        conn.execute("""CREATE TEMP TRIGGER revoke_audio BEFORE UPDATE OF display_text ON messages
+                        BEGIN UPDATE inbox SET account_id='new'; END""")
+    interrupt(meeting, req | {"playback":[{"eventId": first, "state": "rendered"}]})
+    assert [m["text"] for m in checkpoint.live_messages()] == ["question","First. ","Sec"]
+    reply_playback.schema()
+    assert not db.query("SELECT * FROM reply_playback")
+
+
+@pytest.mark.parametrize("fault", ["ticket", "schema", "savepoint"])
+def test_optional_storage_errors_cannot_block_a_stop(meeting, monkeypatch, fault):
+    from app.services import delivery_ledger
+    req, (first, _, _) = reply()
+
+    def fail(*_args, **_kwargs):
+        raise sqlite3.OperationalError("optional storage unavailable")
+
+    if fault == "ticket":
+        monkeypatch.setattr(delivery_ledger, "incoming_for_run", fail)
+    elif fault == "schema":
+        monkeypatch.setattr(reply_playback, "schema", fail)
+    else:
+        def deny_savepoint(op, action, name, *_):
+            if op == sqlite3.SQLITE_SAVEPOINT and action == "BEGIN" and name == "playback_batch":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        db.conn().set_authorizer(deny_savepoint)
+    try:
+        interrupt(meeting, req | {"playback": [{"eventId": first, "state": "rendered"}]})
+    finally:
+        if fault == "savepoint":
+            db.conn().set_authorizer(None)
+    assert [m["text"] for m in checkpoint.live_messages()] == ["question","First. ","Sec"]
+    assert db.query("SELECT status FROM runs WHERE id=?", (req["runId"],))[0][0] == "interrupted"
+    projection = message_display.project(checkpoint.context_rows(), for_model=True)
+    assert projection[-1]["text"].startswith("Sec") and "interrupted" in projection[-1]["text"]
+
+
+@pytest.mark.parametrize("source", ["qq", "virtual", "lark"])
+def test_late_stop_settles_only_the_disconnected_local_run_during_other_activity(meeting, source):
+    req, (first, _, _) = reply()
+    rid = req["runId"]
+    with db.tx() as conn:
+        conn.execute("UPDATE inbox SET status='interrupted' WHERE run_id=?", (rid,))
+    runtime.active = "external"
+    runtime.activity = {"runId":"external","source":source,"accountId":"other","phase":"thinking"}
+    res = meeting.post("/api/chat/interrupt",json=req|{"playback":[{"eventId":first,"state":"rendered"}]})
+    assert res.status_code == 204
+    assert int(res.headers["x-momo-generation"]) == req["generation"] == checkpoint.generation()
+    assert runtime.active == "external" and runtime.activity["source"] == source
+    assert [m["text"] for m in checkpoint.live_messages()] == ["question","First. ","Sec"]
+    assert reply_playback.observations([rid])[first] == {"playback":"rendered"}

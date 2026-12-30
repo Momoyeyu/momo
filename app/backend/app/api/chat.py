@@ -421,13 +421,15 @@ def interrupt(req: InterruptIn) -> Response:
         playback = None
         if (req.playback and req.generation is not None and req.runId and req.clientId and req.leaseId
                 and runtime.active_meeting_id() == req.leaseId and runtime.owner["clientId"] == req.clientId):
-            ticket = delivery_ledger.incoming_for_run(run_id)
-            if ticket and ticket["source"] == "meeting" and ticket["account_id"] == req.clientId:
-                playback = [(entry.eventId, entry.state) for entry in req.playback]
+            # Check the originating ticket inside the same transaction as
+            # the observed prefix. Optional lookups cannot block stopping.
+            playback = reply_playback.Receipt(
+                req.clientId, tuple((entry.eventId, entry.state) for entry in req.playback),
+            )
         # A disconnect can release the phone before the stop ACK arrives.
         # Reconcile the old prefix without touching the new ticket or generation.
         if (run_id and runtime.started and runtime.activity
-                and runtime.activity["source"] in {"qq", "virtual"}
+                and runtime.activity["source"] != "meeting"
                 and runtime.active_meeting_id() == req.leaseId):
             generation = checkpoint.generation()
             if req.generation not in (None, generation) or not checkpoint.settle_disconnected_reply(
