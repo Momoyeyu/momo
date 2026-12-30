@@ -31,10 +31,8 @@ def test_onset_and_close_ignore_slow_cancel_cleanup(monkeypatch):
             sent.append(event)
 
         delivery = TranscriptDelivery(send, True)
-        expected = [
-            {"type": "transcript", "text": "前一段原文", "sequence": 1},
-            {"type": "speech_started"},
-        ]
+        onset = {"type": "speech_started"}
+        expected = [onset]
         try:
             await delivery.events([{"type": "transcript", "text": "前一段原文"}])
             await asyncio.wait_for(entered.wait(), 1)
@@ -44,9 +42,17 @@ def test_onset_and_close_ignore_slow_cancel_cleanup(monkeypatch):
             assert not release.is_set()
             assert sent == expected
 
-            await delivery.events([{"type": "transcript", "text": "第二段原文"}])
+            # A retracted continuation leaves only a recoverable draft,
+            # even while cancellation of the provider call is still blocked.
+            await delivery.events([{"type": "speech_discarded"}])
+            expected.extend([{"type":"speech_draft", "text":"前一段原文", "sequence":1, "utterance":1},
+                             {"type":"speech_discarded", "utterance":1}])
+            assert sent == expected
+            await delivery.events([onset, {"type": "transcript", "text": "第二段原文"}])
+            expected.append(onset)
             await asyncio.wait_for(entered.wait(), 1)
             await asyncio.wait_for(delivery.close(), 0.2)
+            assert len(jobs) == 2 and not release.is_set()
             assert sent == expected
 
             release.set()
