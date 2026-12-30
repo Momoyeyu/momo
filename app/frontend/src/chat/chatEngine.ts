@@ -43,7 +43,7 @@ interface ChatEngineEvents {
 type Phase = "idle" | "thinking" | "speaking";
 type ImageResult = (ok: boolean) => void;
 type Input =
-  | {kind: "message"; text: string; images: ImageRef[]; imageResult?: ImageResult}
+  | {kind: "message"; text: string; images: ImageRef[]; imageResult?: ImageResult; spoken?: boolean}
   | {kind: "opening"}
   | {kind: "screen" | "game"; generation: number};
 
@@ -66,6 +66,7 @@ interface Turn extends TurnRequest, DisplayedTurn {
   generation: number | null;
   presentationToken: string | null;
   speech: SpeechQueue;
+  spokenInput: boolean;
   audioUnavailable: boolean;
   /** Once the voice changes, even a later undo cannot authorize the rest of this reply. */
   voiceRetired: boolean;
@@ -130,7 +131,10 @@ export class ChatEngine {
       if (this.phase !== "idle" && !this.usingPhone()) {
         // Barge-in stops only the current local answer, not committed inputs
         // waiting behind the phone. Keep draining even if VAD yields no text.
+        const prior = this.turn;
         this.interruptCurrent();
+        if (prior?.spokenInput && prior.publishedThrough < 0 && !prior.finalizing)
+          this.holdDraft(prior.userText, prior.owner);
         this.advanceFollowUps();
       } else {
         this.speechRevision++;
@@ -148,34 +152,40 @@ export class ChatEngine {
       // A delayed decoder callback belongs to the utterance at onset. A stop,
       // new meeting or typed correction must not revive the old instruction.
       const utterance = this.utterance;
-      if (!utterance || utterance.revision !== this.speechRevision || !sameOwner(utterance.owner)) return;
+      if (!utterance || utterance.ended || utterance.revision !== this.speechRevision || !sameOwner(utterance.owner)) return;
+      utterance.ended = true;
+      this.finishListeningPose();
       // A spoken instruction cannot gain desktop authority after onset.
       if (utterance.scope !== desktopScope()) {
         this.holdDraft(text, utterance.owner);
         return;
       }
-      utterance.ended = true;
       this.submit(text, [], undefined, utterance.revision);
     },
     draft: (text, revision) => {
-      const visit = currentDesktopVisit();
-      if (!visit || visit.revision !== revision || visit.leaseId !== meetingIdentity()?.leaseId) return;
-      // A draft can never authorize an input. A confirmed stop can still
-      // withdraw authority before the following utterance reaches chat.
-      if (this.utterance && !sameOwner(this.utterance.owner)) return;
-      if (isDesktopStop(text)) {
+      const current = this.utterance;
+      if (!current || current.ended || current.revision !== this.speechRevision ||
+          !sameOwner(current.owner) || current.scope !== desktopScope()) return;
+      const visit = current.scope;
+      if (visit?.revision !== revision || (visit && visit.leaseId !== current.owner?.leaseId)) return;
+      // A prior confirmed stop still withdraws authority. A draft can
+      // otherwise only be restored by this meeting's player.
+      if (visit && isDesktopStop(text)) {
         this.utterance = undefined;
         takeBackDesktop(visit);
-      } else this.holdDraft(text, meetingIdentity());
+      } else this.holdDraft(text, current.owner);
     },
     discarded: revision => {
-      if (this.utterance?.scope?.revision === revision) {
-        this.utterance = undefined;
-        this.finishListeningPose();
-      }
+      const current = this.utterance;
+      if (!current || current.ended || current.revision !== this.speechRevision ||
+          current.scope?.revision !== revision || current.scope !== desktopScope() ||
+          !sameOwner(current.owner)) return;
+      this.utterance = undefined;
+      this.finishListeningPose();
     },
     statusChanged: () => {
       if (!this.listening) {
+        this.utterance = undefined;
         this.speechRevision++;
         this.finishListeningPose();
       }
@@ -372,7 +382,7 @@ export class ChatEngine {
       return;
     }
     this.finishListeningPose();
-    const input = {kind:"message" as const, text:trimmed, images, imageResult};
+    const input = {kind:"message" as const, text:trimmed, images, imageResult, spoken:speechRevision !== undefined};
     if (owner && !this.disposed && (this.followUpOwner || this.usingPhone())) {
       if (this.followUpOwner && !sameOwner(this.followUpOwner, owner)) this.clearFollowUps();
       this.followUpOwner ??= owner;
@@ -460,7 +470,7 @@ export class ChatEngine {
       if (input.kind !== "message") return;
       if (scope && !this.pendingDesktop.delete(input)) return;
       if (input.imageResult) input.imageResult(false);
-      else if (session === this.session && desktopScope() !== scope) this.holdDraft(input.text, owner);
+      else if (session === this.session && (desktopScope() !== scope || input.spoken)) this.holdDraft(input.text, owner);
     };
     // Never submit a new request ahead of the previous turn's interrupt receipt.
     this.sendQueue = this.sendQueue.then(async () => {
@@ -502,6 +512,7 @@ export class ChatEngine {
       generation: meetingGeneration(),
       opening: input.kind === "opening",
       userText: user?.text ?? "",
+      spokenInput: !!user?.spoken,
       images: user?.images ?? [],
       imageResult: user?.imageResult,
       userMessage: user ? {

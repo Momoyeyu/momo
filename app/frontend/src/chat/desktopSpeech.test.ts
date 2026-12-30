@@ -20,7 +20,9 @@ it.each(["", "听一下", "不停", "取消按钮在哪？", "等一下，先不
 );
 
 it.each([
-  "momo，先别点。", "momo先别点", "不要再点了。", "先别点删除。", "不对，别点那个。",
+  "点击删除momo先别点", "请点击按钮稍等不要点了", "删除按钮不对先别点删除", "削除して違うまだ押さないで",
+  "Wait don’t click that.", "Click delete no wait do not click it.", "请点击按钮 momo 先别点",
+  "momo，先别点。", "momo先别点", "稍等不要点了", "等一下先别点删除按钮", "不要再点了。", "先别点删除。", "不对，别点那个。",
   "先停一下。", "先 别 动", "不要点！", "停手，日期我自己改。", "点删除。不对，先别点删除按钮！",
   "Stop typing now.", "Wait, don’t click that.", "Please do not click it.", "Momo stop clicking now!",
   "click 'OK', no, don't click it!", "Please stop, I’ll do it.",
@@ -31,6 +33,7 @@ it.each([
 });
 
 it.each([
+  "他说momo先别点", "把稍等不要点了写上去", "请输入文字momo先别点", "Type the word wait stop.",
   "不要停。", "比如，别点，是什么意思？", "她说：“往下，停，别点。”",
   "把“左转，停，再右转”填进去。", "请抄写‘你好，先别动，再见’。", "他说，别动，什么意思？",
   "请解释一下「发给她『等等，别动！』就好」的意思。", "请把“你好，停一下。",

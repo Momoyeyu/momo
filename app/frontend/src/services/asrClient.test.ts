@@ -149,3 +149,38 @@ it("delivers each final once, while allowing the same words in distinct utteranc
   expect(onTranscript.mock.calls).toEqual([["再来一次"],["再来一次"]]);
   asr.close();
 });
+
+it("binds drafts, final text and non-desktop retractions to a live onset", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("location", {protocol:"https:",host:"example.test"});
+  const onTranscript = vi.fn(), onDraft = vi.fn(), onDiscarded = vi.fn(), onSpeechStarted = vi.fn();
+  const asr = createAsr({onTranscript,onDraft,onDiscarded,onSpeechStarted});
+  const opening = asr.connect();
+  const ws = FakeSocket.current;
+  ws.emit({type:"speech_started"});
+  ws.emit({type:"ready"});
+  await opening;
+  ws.emit({type:"speech_started"});
+  ws.emit({type:"speech_started"});
+  for (const utterance of [1, 3, null, "2", 0, -1, 1.4]) {
+    ws.emit({type:"speech_discarded",utterance});
+    ws.emit({type:"speech_draft",utterance,sequence:1,text:"retired"});
+    ws.emit({type:"transcript",utterance,sequence:2,text:"retired"});
+  }
+  expect(onSpeechStarted).toHaveBeenCalledTimes(2);
+  expect(onDiscarded).not.toHaveBeenCalled();
+  expect(onDraft).not.toHaveBeenCalled();
+  expect(onTranscript).not.toHaveBeenCalled();
+  ws.emit({type:"speech_draft",utterance:2,sequence:1,text:"held"});
+  ws.emit({type:"speech_discarded",utterance:2});
+  ws.emit({type:"speech_discarded",utterance:2});
+  ws.emit({type:"transcript",utterance:2,sequence:2,text:"retracted"});
+  ws.emit({type:"speech_started"});
+  ws.emit({type:"speech_discarded",utterance:2});
+  ws.emit({type:"transcript",utterance:3,sequence:2,text:"next"});
+  ws.emit({type:"transcript",utterance:3,sequence:3,text:"duplicate"});
+  expect(onDraft).toHaveBeenCalledExactlyOnceWith("held",undefined);
+  expect(onDiscarded).toHaveBeenCalledExactlyOnceWith(undefined);
+  expect(onTranscript).toHaveBeenCalledExactlyOnceWith("next");
+  asr.close();
+});

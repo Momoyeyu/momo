@@ -20,8 +20,8 @@ interface Recording {
 interface InputEvents {
   speechStarted(): void;
   transcript(text: string): void;
-  draft?(text: string, revision: number): void;
-  discarded?(revision: number): void;
+  draft?(text: string, revision?: number): void;
+  discarded?(revision?: number): void;
   statusChanged(): void;
   error(reason: unknown): void;
 }
