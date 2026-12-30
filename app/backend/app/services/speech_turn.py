@@ -28,9 +28,9 @@ _STOP = re.compile(
     r"(?:(?:请|先|马上|立刻|现在){0,2}(?:停{1,3}|停止(?:操作|输入|控制|协助|点击)?|停下|停一下|停手|住手|"
     r"取消(?:操作|指令)?|(?:别|不要)(?:再)?(?:动|输入|操作|点(?:击)?|按)"
     r"(?:(?:这|那)个|这里|那里|它|(?:删除|发送|确定|确认|提交|保存)(?:按钮)?)?(?:了)?)(?:吧)?)|"
-    r"(?:please)?(?:stop(?:clicking|typing|it)?(?:rightnow|now)?|handsoff|cancel(?:that|it)?|"
+    r"(?:hey)?(?:momo)?(?:please)?(?:stop(?:clicking|typing|it)?(?:rightnow|now)?|handsoff|cancel(?:that|it)?|"
     r"(?:don['’]t|donot)(?:click|press)(?:it|that|this|there|delete)?)(?:please)?|"
-    r"(?:もう|まだ|いったん|一旦|ちょっと|今すぐ|今は)?(?:操作を)?(?:やめて|止めて|待って|ストップ|"
+    r"(?:もう|まだ|いったん|一旦|ちょっと|今すぐ|今は)?(?:絶対に)?(?:操作を)?(?:やめて|止めて|待って|ストップ|"
     r"キャンセル|中止(?:して)?|クリックしないで|押さないで|触らないで)(?:ください|下さい|くれる|ね)?)"
     r"(?=[,、。!?.;]|$)", re.I,
 )
@@ -47,9 +47,16 @@ _REPAIR = re.compile(
 _OTHER = re.compile(
     r"^(?:(?:(?:hey|ok(?:ay)?|hi|嘿|喂|你好|ねえ)[ ,、]*)?"
     r"(?:siri|alexa|小爱同学|小度小度|天猫精灵|(?:爸爸|妈妈|爷爷|奶奶|哥哥|姐姐)|お[父母]さん)"
-    r"|(?:hey|ok(?:ay)?) +google|(?:hey|hi) +(?!(?:momo|there|everyone|you|please|wait|stop)\b)"
-    r"[a-z]{2,18}|(?:ねえ[、, ]*)?(?!(?:もも|モモ)さん)[ァ-ヶー]{2,8}さん)"
+    r"|(?:hey|ok(?:ay)?) +google|(?:hey|hi) +(?:mom|mum|dad|grandma|grandpa|sis|bro)"
+    r"|(?:ねえ[、, ]*)?(?!(?:もも|モモ)さん)[ァ-ヶー]{2,8}さん)"
     r"\s*[,、!。.]\s*\S", re.I | re.ASCII,
+)
+# Require positive evidence of a name, not "hey" + any token. ASR
+# capitalization varies, so plain title case is insufficient on its own.
+_NAMED_GREETING = re.compile(
+    r"^(?:hey|hi)\s+(?:(?:mr|dr|mrs|ms|miss|professor)\.?\s+[a-z]{2,24}"
+    r"|alex(?:a|ander|andra)?|alice|bob|charlie|emily|james|lucy|maria|michael|olivia|sarah|sophie|tom)"
+    r"\s*[,!。.]\s*\S", re.I | re.ASCII,
 )
 _RETRACTION = re.compile(
     r"(?:不对|不是|我(?:刚才)?说错了|等一下|稍等|我是说|違う|いや|ちがう|じゃなくて|"
@@ -63,7 +70,8 @@ _UNRESOLVED = re.compile(
 
 def addressed_elsewhere(text: str) -> bool:
     """Keep an explicit aside local. A bare name is not a vocative."""
-    return bool(_OTHER.match(unicodedata.normalize("NFKC", text).strip()))
+    words = unicodedata.normalize("NFKC", text).strip()
+    return bool(_OTHER.match(words) or _NAMED_GREETING.match(words))
 
 
 def unresolved_change(previous: str, text: str) -> bool:
@@ -100,7 +108,9 @@ def patience(text: str, *, desktop: bool) -> float:
     word = _compact(tail)
     if _BRIEF.fullmatch(word.rstrip("。!?.,、")) and not desktop:
         return 0
-    if open_tail(tail) or tail.endswith(("...", ",", "、", "-", ":")) or _ACTION.search(tail) or _ACTION.search(word):
+    if open_tail(tail) or tail.endswith(("...", ",", "、", "-", ":")):
+        return CONTINUATION
+    if _ACTION.search(tail) or _ACTION.search(word):
         return CONTINUATION
     if tail.endswith("?") or word.rstrip("。!").endswith(("吗", "么", "ですか", "ますか")):
         return QUESTION

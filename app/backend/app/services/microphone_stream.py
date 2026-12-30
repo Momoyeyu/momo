@@ -203,7 +203,13 @@ class TranscriptDelivery:
         if sum(map(len, self._parts)) > self.MAX_TEXT:
             raise AsrError("语音输入过长，请分段重试")
         if not self._speaking and not self._cuts:
-            delay = speech_turn.patience(text, desktop=self._priority) if self._onsets and text and not self._interrupted else 0
+            delay = 0.
+            if self._onsets and text and not self._interrupted:
+                # A VAD cut may fall between "do not" and "click".
+                # Only the whole phrase can establish a withdrawal.
+                combined = speech_turn.join_parts(self._parts)
+                if not speech_turn.urgent(combined):
+                    delay = speech_turn.patience(text, desktop=self._priority)
             self._deadline = cut.end + delay
 
     async def _commit(self):

@@ -291,7 +291,7 @@ def test_finalize_without_a_matching_cut_retires_the_onset_without_publishing_a_
 
 
 @pytest.mark.parametrize("text", [
-    "Hey Alex, please open the door.", "OK Google, turn up the volume",
+    "Hey Alex, please open the door.", "hey alex, come here.", "Hi Dr. Smith, nice to see you.", "OK Google, turn up the volume",
     "Alexa，play some music", "嘿，Siri，帮我发消息。", "小爱同学，打开设置。",
     "お母さん、ちょっと来て。", "ねえ、ミナさん、手伝って。", "妈妈，你帮我看看。", "喂，爸爸，等我一下。",
 ])
@@ -408,4 +408,51 @@ def test_non_speech_event_is_not_a_live_turn_even_when_it_has_words(tag, is_prev
             await stream.close()
             recording.close()
             live.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("text", [
+    "Hey listen, can we talk?", "Hey thanks, it worked!", "Hey again, how are you?",
+    "Hey Listen, I meant something else", "Hey Thanks, I love it!", "Hey Again, how are you?",
+    "Hey wait, stop!", "Hey Stop, do not click", "Hey momo, stop typing now.",
+    "Hey please, wait for me.", "Hey There, can you read this?", "Hi everyone, good evening.",
+    "Hey I, um, was going to ask you something.", "Hey Alex is the name I picked.",
+    "Hey momo, tell Alex to stop.",
+    "Hey but, don't press it.", "Hey wow, good job.", "「ミナさん、やめて」を読んで。",
+])
+def test_a_greeting_does_not_turn_an_arbitrary_english_word_into_a_name(text):
+    async def exercise():
+        out = Sink()
+        stream = TranscriptDelivery(out.send, False)
+        try:
+            await stream.events([ONSET, audio(text)])
+            await stream.drain()
+            assert out.words == [text]
+        finally:
+            await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("first,second", [
+    ("Do not.", "Click."), ("不要。", "点击。"), ("絶対に。", "押さないで。"),
+    ("削除を押して。", "もう やめて。"), ("先。", "别点删除。"),
+])
+def test_withdrawal_across_a_cut_uses_the_whole_phrase_for_timing(first, second, monkeypatch):
+    async def exercise():
+        out = Sink()
+        clock = 1.
+        visit = SimpleNamespace(revision=12)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        spell = AsyncMock(side_effect=lambda text:text)
+        monkeypatch.setattr(dictation, "correct", spell)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda:visit, audio_time=lambda:clock)
+        try:
+            await stream.events([ONSET, audio(first)])
+            await wait_for_decode(stream)
+            await stream.events([ONSET, audio(second)])
+            await wait_for_decode(stream)
+            assert len(out.words) == 1
+            spell.assert_not_called()
+        finally:
+            await stream.close()
     asyncio.run(exercise())

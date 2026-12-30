@@ -48,3 +48,12 @@ it.each([
 ])("keeps quotations, discussions and ordinary answers out of the stop path (%s)", text => {
   expect(isDesktopStop(text)).toBe(false);
 });
+
+it.each([
+  "Hey stop!", "Hey momo stop typing", "Please, stop clicking now.", "Alexa, stop!",
+  "絶対に押さないで。", "違う まだ 押さ な いで。", "今は絶対にクリックしないで。",
+  "Do not Click.", "不对，先别点删除。", "点一下删除按钮不对先别点", "momo先别点",
+])("handoff wins over a greeting, mixed-language spacing or emphasis (%s)", phrase => {
+  expect(isDesktopStop(phrase)).toBe(true);
+  expect(isDesktopStop("「" + phrase + "」と書いて")).toBe(false);
+});
