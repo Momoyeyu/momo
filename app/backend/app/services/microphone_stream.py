@@ -207,9 +207,7 @@ class TranscriptDelivery:
             if self._onsets and text and not self._interrupted:
                 # A VAD cut may fall between "do not" and "click".
                 # Only the whole phrase can establish a withdrawal.
-                combined = speech_turn.join_parts(self._parts)
-                if not speech_turn.urgent(combined):
-                    delay = speech_turn.patience(text, desktop=self._priority)
+                delay = speech_turn.patience(speech_turn.join_parts(self._parts), desktop=self._priority)
             self._deadline = cut.end + delay
 
     async def _commit(self):

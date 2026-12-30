@@ -57,3 +57,27 @@ it.each([
   expect(isDesktopStop(phrase)).toBe(true);
   expect(isDesktopStop("「" + phrase + "」と書いて")).toBe(false);
 });
+
+it.each([
+  "Do not, click.", "Don't, press that.", "Please do not. Click it!", "No, do NOT, click.",
+  "Please, don't. Click!", "Do not，click there.", "momo, 先别，点删除。", "不要，点击。",
+  "请先不要。点确定！", "别，再点了。", "不要再，按发送。", "点删除，不对，先别，点。",
+  "まだ、押さないで。", "絶対に、クリックしないで。", "Momo. Do not. Press it.",
+])("keeps prohibitions together across a spurious ASR pause (%s)", phrase => {
+  expect(isDesktopStop(phrase)).toBe(true);
+  for (const [a,b] of [["“","”"],["「","」"],['"','"']])
+    expect(isDesktopStop(a + phrase + b)).toBe(false);
+});
+
+it.each([
+  "Don't stop.", "Don't, stop.", "Do not. Stop clicking.", "Please don't, stop typing now.",
+  "Do, not, stop.", "Don't ever, stop!", "Do not stop, please.", "don't, stop clicking the button",
+  "不要，停。", "别，停手。", "不要，停止操作。", "不要停，继续。", "别，取消。", "请不要。停止。",
+  "You said, do not, click, in that order.", "He said, do not, click.", "Translate, do not, click.",
+  "把“不要，点击”发给她。", "她说，不要，点击。", "例如，不要，点击。", "不要，点击，是什么意思？",
+  "Do not, click the stop button?", "Do not, click to confirm that you agree.", "Do not. Clickable.",
+  "Do not, 'click'.", "请解释「まだ、押さないで」。", "I said 'do not, click', not stop.",
+  "Stop is a word, don't, stop.", "Don't stop, clicking is fine.", "不要，点击什么？",
+])("does not reverse a negation or strip attribution across a pause (%s)", phrase => {
+  expect(isDesktopStop(phrase)).toBe(false);
+});

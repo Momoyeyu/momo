@@ -91,8 +91,53 @@ def _compact(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
+_QUOTES = {"“":"”", "‘":"’", "「":"」", "『":"』", '"':'"', "'":"'", "`":"`"}
+_BREAK = re.compile(r"[,、。.!?;\n]+")
+_NEGATIVE = re.compile(r"(?:please)?(?:donot|don['’]t|not|never)(?:ever)?|(?:请)?(?:先)?(?:不要|别)(?:再)?")
+_MENTION = re.compile(
+    r"(?:比如|例如|他说|她说|怎么说|意思是|翻译|例えば|たとえば|word|phrase|sentence|"
+    r"(?:she|he|you|i|they)said|translate|quote)$"
+)
+
+
+def _clauses(text: str) -> tuple[list[str], bool]:
+    """Ignore quoted stops, including quotations still open at a cut."""
+    text = unicodedata.normalize("NFKC", text)
+    stack, plain = [], []
+    for i, char in enumerate(text):
+        apostrophe = (
+            char in "'’" and 0 < i < len(text) - 1
+            and all(c.isascii() and c.isalpha() for c in (text[i-1], text[i+1]))
+        )
+        if not apostrophe and stack and stack[-1] == char:
+            stack.pop()
+        elif not apostrophe and char in _QUOTES:
+            if not stack:
+                plain.append("□")
+            stack.append(_QUOTES[char])
+        elif not stack:
+            plain.append(char)
+    parts = []
+    for part in _BREAK.split("".join(plain)):
+        word = _compact(part)
+        if not word:
+            continue
+        if parts and _NEGATIVE.fullmatch(parts[-1]):
+            parts[-1] += word
+        else:
+            parts.append(word)
+    return parts, bool(stack)
+
+
 def urgent(text: str) -> bool:
-    return bool(_STOP.search(_compact(text)))
+    parts, _ = _clauses(text)
+    return any(_STOP.search(part) and (i == 0 or not _MENTION.search(parts[i-1]))
+               for i, part in enumerate(parts))
+
+
+def _governs_next(text: str) -> bool:
+    parts, quoting = _clauses(text)
+    return quoting or bool(parts and (_NEGATIVE.fullmatch(parts[-1]) or _MENTION.search(parts[-1])))
 
 
 def open_tail(text: str) -> bool:
@@ -104,6 +149,8 @@ def patience(text: str, *, desktop: bool) -> float:
     """Preserve time to finish an object or reverse an instruction."""
     if urgent(text):
         return 0
+    if _governs_next(text):
+        return CONTINUATION
     tail = unicodedata.normalize("NFKC", text).strip()
     word = _compact(tail)
     if _BRIEF.fullmatch(word.rstrip("。!?.,、")) and not desktop:
@@ -119,6 +166,8 @@ def patience(text: str, *, desktop: bool) -> float:
 
 def revises(previous: str, following: str) -> bool:
     """A reversal must not turn a pending desktop action into a live command."""
+    if _governs_next(previous):
+        return False
     return urgent(following) or bool(
         (_ACTION.search(previous) or _ACTION.search(_compact(previous)))
         and (_REPAIR.search(following) or _REPAIR.search(_compact(following)))

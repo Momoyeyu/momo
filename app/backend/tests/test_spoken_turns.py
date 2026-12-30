@@ -456,3 +456,50 @@ def test_withdrawal_across_a_cut_uses_the_whole_phrase_for_timing(first, second,
         finally:
             await stream.close()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("phrase", [
+    "Do not, click.", "Don't, press that.", "Please do not. Click it!", "No, do NOT, click.",
+    "不要，点击。", "请先不要。点确定！", "别，再点了。", "不要再，按发送。",
+    "まだ、押さないで。", "絶対に、クリックしないで。",
+])
+def test_punctuation_inside_a_stop_never_causes_extra_spelling_or_wait(monkeypatch, phrase):
+    async def exercise():
+        out = Sink()
+        spell = AsyncMock(side_effect=lambda s:s)
+        monkeypatch.setattr(dictation, "correct", spell)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        visit = SimpleNamespace(revision=9)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda:visit, audio_time=lambda:0)
+        try:
+            await stream.events([ONSET,audio(phrase)])
+            await wait_for_decode(stream)
+            assert out.words == [phrase]
+            spell.assert_not_called()
+        finally:
+            await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("parts", [
+    ["Don't", "stop."], ["Please do not.", "Stop clicking."], ["不要。", "停手。"],
+    ["请把“往前，", "停，", "再往后”输入。"], ["He said,", "stop.", "What does that mean?"],
+    ["入力欄に「前へ、", "やめて、", "進む」と書いて。"],
+])
+def test_negating_or_quoting_stop_survives_a_vad_boundary(parts, monkeypatch):
+    async def exercise():
+        out = Sink()
+        visit = SimpleNamespace(revision=14)
+        stream = TranscriptDelivery(out.send, False, desktop_visit=lambda:visit, audio_time=lambda:0)
+        try:
+            for text in parts:
+                await stream.events([ONSET,audio(text)])
+                await wait_for_decode(stream)
+            await stream.drain()
+            assert not [e for e in out if e["type"] == "speech_draft"]
+            assert len(out.words) == 1
+            for part in parts:
+                assert part.rstrip(".。") in out.words[0]
+        finally:
+            await stream.close()
+    asyncio.run(exercise())

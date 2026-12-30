@@ -12,7 +12,7 @@ const stops = [
 const pairs = new Map([
   ["“", "”"], ["‘", "’"], ["「", "」"], ["『", "』"], ['"', '"'], ["'", "'"], ["`", "`"],
 ]);
-const mentionBefore = /(?:比如|例如|他说|她说|怎么说|意思是|翻译|例え(?:ば)?|たとえば|(?:the |a )?(?:word|phrase|sentence)|(?:she|he) said)$/iu;
+const mentionBefore = /(?:比如|例如|他说|她说|怎么说|意思是|翻译|例え(?:ば)?|たとえば|(?:the |a )?(?:word|phrase|sentence)|(?:she|he|you|i|they) said|translate|quote)$/iu;
 const mentionAfter = /^(?:(?:是)?什么意思|是什么意思|怎么翻译|怎么写|という意味|in (?:a|this) sentence|what does (?:it|that) mean)/iu;
 
 function clauses(text: string) {
@@ -32,9 +32,20 @@ function clauses(text: string) {
       quotes.push(pairs.get(ch)!);
     } else if (!quotes.length) plain += ch;
   }
-  return plain.split(/[,、。.!?;\n]+/u)
+  const parts = plain.split(/[,、。.!?;\n]+/u)
     .map(part => part.trim().replace(/\s+/gu, " ").replace(/^momo(?= |[\p{Script=Han}ぁ-ヿ]) */iu, ""))
     .filter(Boolean);
+  // An acoustic comma after a prohibition can invert the meaning of
+  // "don't, stop". Only bind adjacent clauses with an explicit negative
+  // prefix. The joined phrase still has to match a complete stop pattern.
+  const joined: string[] = [];
+  for (const part of parts) {
+    const last = joined.at(-1);
+    if (last && /^(?:(?:please )?(?:do not|don['’]t|not|never)(?: ever)?|(?:请)?(?:先)?(?:不要|别)(?:再)?)$/iu.test(last)) {
+      joined[joined.length - 1] = last + " " + part;
+    } else joined.push(part);
+  }
+  return joined;
 }
 
 // Speech punctuation can omit the boundary between an action and a
