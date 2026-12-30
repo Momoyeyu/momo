@@ -5,8 +5,7 @@ import DesktopPetControls from '../components/DesktopPetControls';
 import {useDesktopWindow} from '../services/desktopWindow';
 import {bindPetInputToggle} from '../services/desktopInput';
 import ExtensionActivities from './ExtensionActivities';
-import {useImageDraft} from '../chat/useImageDraft';
-import {DraftOwnership} from '../chat/draftOwnership';
+import {useMeetingDraft} from '../chat/MeetingDraft';
 import '../styles/images.css';
 import DialogDrawer from '../phone/DialogDrawer';
 import DialogHandle from '../phone/DialogHandle';
@@ -42,7 +41,7 @@ import "../styles/chat.css";
 import {ActivityLine} from "../art/ToolPerformance";
 import ReplyLight from "../art/ReplyLight";
 import MemoryBookmark from "../art/MemoryBookmark";
-import {controlAttention,meetingIdentity,subscribeMeeting,type AttentionState} from '../services/meetingClient';
+import {controlAttention,meetingIdentity,type AttentionState} from '../services/meetingClient';
 import {warmCapture} from '../effects/captureStage';
 import TerminalPrompt from '../ui/TerminalPrompt';
 
@@ -124,26 +123,11 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
   const [streamActive, setStreamActive] = useState(false);
   const [error, setError] = useState<Error | "vision.disabled" | "attention.controlError" | null>(null);
   const [modelError, setModelError] = useState(false);
-  const [input, setInput] = useState("");
+  const {input,setInput,drafts,imageSending,setImageSending,draftOwner} = useMeetingDraft();
   const editor = useRef<HTMLInputElement>(null);
   const held = useSyncExternalStore(subscribeTranscript, () => getChatEngine().heldDrafts);
   const restoreDraftLabel = t("chat.restoreDraft",{count:String(held)});
-  const drafts=useImageDraft();
-  const [imageSending,setImageSending]=useState(false);
-  const [draftOwner] = useState(() => new DraftOwnership(meetingIdentity));
   const renderedOwner = meetingIdentity();
-  const resetImages = drafts.reset;
-  useLayoutEffect(() => {
-    const sync = () => {
-      if (!draftOwner.changed()) return;
-      setInput("");
-      setImageSending(false);
-      resetImages();
-    };
-    sync();
-    const release = subscribeMeeting(sync);
-    return () => { release(); draftOwner.retire(); };
-  }, [draftOwner,resetImages]);
   const imagesEnabled=!!getState().settings.llm.vision&&!introActive;
   const petCollapsed=preferences.petDialogCollapsed!==false;
   const closeUp=desktopWindow.mode==='pet'?preferences.petCloseUp===true:preferences.chatCloseUp!==false;
@@ -362,7 +346,11 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
                 const text=e.clipboardData.getData('text/plain');if(text)setInput(current=>current+text);
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
+                // Restoring a draft moves focus here on keydown. A held
+                // Enter or an IME candidate confirmation must not send it.
+                if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                e.preventDefault();
+                send();
               }}
             />
             {held > 0 && !drafts.items.length && !imageSending && (
@@ -402,7 +390,7 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
 
       </DialogDrawer>
 
-      <DesktopPetControls closeUp={closeUp} onFrame={toggleFrame} collapsed={petCollapsed} onDialog={()=>updateGeneral({petDialogCollapsed:!petCollapsed})} micOn={micOn} onMic={toggleMic}
+      <DesktopPetControls active={active} closeUp={closeUp} onFrame={toggleFrame} collapsed={petCollapsed} onDialog={()=>updateGeneral({petDialogCollapsed:!petCollapsed})} micOn={micOn} onMic={toggleMic}
         draftNotice={held>0?restoreDraftLabel:undefined}
         onInterrupt={interactive && busy && !phoneBusy && !introActive ? () => getChatEngine().interrupt() : undefined}/>
       {/* 固定右侧竖轨，与对话框及手机的显隐独立。 */}

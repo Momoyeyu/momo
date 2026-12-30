@@ -31,6 +31,14 @@ export class DraftOwnership {
     this.pending = undefined;
   }
 
+  /** Explicitly leaving ends the editor even if the lease later reappears. */
+  clear() {
+    const hadOwner = !!this.owner;
+    this.owner = undefined;
+    this.retire();
+    return hadOwner;
+  }
+
   receipt(deliver: (accepted: boolean) => void) {
     const ticket = Symbol();
     this.pending = ticket;

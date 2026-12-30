@@ -98,6 +98,18 @@ it("a late negative receipt does not overwrite new typing by the same owner", ()
   expect([...draft.pictures]).toEqual(["image-a"]);
 });
 
+it("leaving retires the editor and late receipts even if the same lease is reopened", () => {
+  const draft = editor();
+  const rejected = draft.send();
+  expect(draft.session.clear()).toBe(true);
+  expect(draft.session.clear()).toBe(false);
+  expect(draft.session.canSend(first)).toBe(false);
+  draft.sync(first);
+  rejected(false);
+  expect(draft.text()).toBe("");
+  expect(draft.session.canSend(first)).toBe(true);
+});
+
 it.each([true,false])("an old receipt cannot consume the replacement send ticket (accepted=%s)", ok => {
   const draft = editor();
   const prior = draft.send();

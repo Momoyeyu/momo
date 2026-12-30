@@ -14,8 +14,8 @@ import MinecraftPetActivity from '../features/minecraft/MinecraftPetActivity';
 import ProactiveResponseToggle from './ProactiveResponseToggle';
 import WindowCollaboration from '../features/desktop/WindowCollaboration';
 
-type Props={closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void;draftNotice?:string};
-export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt,draftNotice}:Props){
+type Props={active:boolean;closeUp:boolean;onFrame:()=>void;collapsed:boolean;onDialog:()=>void;micOn:boolean;onMic:()=>void;onInterrupt?:()=>void;draftNotice?:string};
+export default function DesktopPetControls({active,closeUp,onFrame,collapsed,onDialog,micOn,onMic,onInterrupt,draftNotice}:Props){
  const t=useT(),state=useDesktopWindow(),enabled=useActivities();
  const visit=useSyncExternalStore(subscribeDesktopVisit,currentDesktopVisit);
  const gameGeneration=useMinecraftControlGeneration(),playing=enabled.minecraft&&gameGeneration!==null;
@@ -94,13 +94,15 @@ export default function DesktopPetControls({closeUp,onFrame,collapsed,onDialog,m
    onLostPointerCapture={()=>{dragging.current=false;drag('end');}}/>
   {host&&createPortal(<div className="chat-toolbar desktop-pet-controls" role="toolbar" aria-label={t('desktop.controls')} data-pet-interactive
     onClickCapture={() => setError(false)}>
-   <div className="tb-side">
+   {/* The portal sits outside the inert chat page. Retire its popovers
+       during reconnect, keeping the emergency stop independent. */}
+   <div className="tb-side" inert={!active}>
     <Button className="tb tb-framing tip" aria-label={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip={t(closeUp?'performance.fullBody':'desktop.halfBody')} data-tip-detail={t('desktop.drag')} onClick={onFrame}><Icon name={closeUp?'frameFull':'frameClose'}/></Button>
     <ProactiveResponseToggle/>
-    {!playing && !sharingWindow && (enabled.computer || enabled.browser) &&
+    {active && !playing && !sharingWindow && (enabled.computer || enabled.browser) &&
       (visit ? <WindowCollaboration onError={()=>setError(true)}/> :
        <Button className="tb tip" disabled aria-label={t('windowSession.off')}><Icon name="eyeOff"/></Button>)}
-    <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>
+    {active && <MinecraftPetActivity playing={playing || (enabled.gameWindow && sharingWindow)}/>}
     <Button className={`tb tip${micOn?' is-active':''}`} aria-pressed={micOn} aria-label={t('chat.mic')}
       aria-keyshortcuts={visit && supportsPetInputToggle()?'Meta+D':undefined}
       data-tip={visit && supportsPetInputToggle()?t('chat.mic')+' · ⌘D':t('chat.mic')} onClick={onMic}><Icon name="mic"/></Button>
