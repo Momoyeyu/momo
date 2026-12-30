@@ -1,0 +1,203 @@
+// The production host owns permits, bindings, observation versions and
+// selection continuations. Only the window adapter is synthetic. This module
+// never loads a native event sender or reads anything outside the test page.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+
+const fixture = new URL("cua-offline-form.html?mode=handoff", import.meta.url);
+const target = {
+  windowId: 37,
+  ownerPid: 98,
+  name: "Offline Form",
+  path: "/fixture/OfflineForm",
+  bundleId: "fixture.offline.form",
+  bounds: { x: 0, y: 0, width: 960, height: 640 },
+};
+const stamp = (...items) =>
+  createHash("sha256").update(JSON.stringify(items)).digest("hex");
+
+export const entries = ["山茶", "BLUE-FORM-51", "モモ", "003091", "OK"];
+
+// Receive an independent read of actual fields. These values never cross
+// the host connection, even when the provider has discarded its history.
+export async function snapshot(page) {
+  return page.evaluate(() => {
+    const fields = Array.from(document.querySelectorAll("#fields input"));
+    return {
+      values: fields.map((el) => el.value),
+      edits: fields.map((el) => Number(el.dataset.edits)),
+      sends: Number(document.querySelector("#submit").dataset.count),
+    };
+  });
+}
+
+export async function openForm(engine, review) {
+  const browser = await engine.launch({ headless: true });
+  try {
+    const { width, height } = target.bounds;
+    const context = await browser.newContext({
+      offline: true,
+      locale: "zh-CN",
+      viewport: { width, height },
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", (error) => errors.push(error.name));
+    page.on("request", (request) => {
+      if (request.url() !== fixture.href) errors.push("unexpected request");
+    });
+    await page.goto(fixture.href);
+    await page.locator("#slot-A1").click();
+    const actions = [];
+    const faults = {};
+    const send = page.locator("#submit");
+
+    // The real helper compares role, identifier, geometry and selection.
+    // A test DOM id stands in for an AX identifier. No value is a proof.
+    async function editor() {
+      const current = await page.evaluate(() => {
+        const node = document.activeElement;
+        if (!(node instanceof HTMLInputElement)) return null;
+        return {
+          id: node.id,
+          rect: node.getBoundingClientRect().toJSON(),
+          length: node.value.length,
+          start: node.selectionStart,
+          end: node.selectionEnd,
+        };
+      });
+      if (!current) throw Error("FOCUS_CHANGED");
+      const { id, rect, length, start, end } = current;
+      const focus = stamp("AXTextField", id, rect);
+      return {
+        focus,
+        editor: stamp(focus, length, start, end),
+        selected: end > start,
+      };
+    }
+
+    const controlStamp = async () =>
+      stamp("AXButton", await send.textContent(), await send.boundingBox());
+    const evidence = { geometry: "fixture", bounds: target.bounds };
+    async function execute(input) {
+      assert.equal(page.url(), fixture.href);
+      if (input.action === "targets")
+        return {
+          targets: [target],
+          screenPermission: true,
+          inputPermission: true,
+          inputProtocol: 1,
+          observationProtocol: 1,
+          textSelectionProtocol: 1,
+          controlProtocol: 1,
+        };
+      if (input.action === "permissions")
+        return {
+          screenPermission: true,
+          inputPermission: true,
+          applications: [],
+        };
+      assert.equal(input.windowId, target.windowId);
+      assert.equal(input.ownerPid, target.ownerPid);
+      if (input.action === "observe") {
+        const { focus, editor: identity } = await editor();
+        const inputProof = {
+          ready: true,
+          context: stamp(target),
+          activity: stamp("idle"),
+          moves: 0,
+          focus,
+          editor: identity,
+        };
+        if (input.view === "control") {
+          const caption = await send.textContent();
+          assert.equal(input.query, caption);
+          return {
+            ...evidence,
+            inputProof,
+            view: "control",
+            role: "AXButton",
+            match: "unique",
+            enabled: true,
+            controlToken: await controlStamp(),
+          };
+        }
+        assert.equal(input.view, "status");
+        return {
+          ...evidence,
+          inputProof,
+          view: "status",
+          appFrontmost: true,
+          windowFocused: true,
+        };
+      }
+      assert.equal(input.inputLease, true);
+      const before = await editor();
+      if (input.inputProof?.focus !== before.focus)
+        throw Error("FOCUS_CHANGED");
+      actions.push(input.action === "key" ? input.key : input.action);
+      switch (input.action) {
+        case "key":
+          assert.ok(["shiftTab", "tab"].includes(input.key));
+          await page.keyboard.press(input.key === "tab" ? "Tab" : "Shift+Tab");
+          return { executed: true };
+        case "select_text": {
+          assert.equal(input.mode, "all");
+          await page.locator("#fields input:focus").selectText();
+          const selected = await editor();
+          await faults.afterSelection?.();
+          return {
+            executed: selected.editor !== before.editor,
+            selected: selected.selected,
+            verified: true,
+            editorStamp: selected.editor,
+          };
+        }
+        case "type": {
+          // Never activate a shortcut or chase focus if the page changed.
+          assert.equal(await page.locator("#fields input:focus").count(), 1);
+          if (input.replaceSelection)
+            assert.equal(input.inputProof.editor, before.editor);
+          await page.keyboard.insertText(
+            faults.partial ? input.text.slice(0, 16) : input.text,
+          );
+          if (faults.partial) throw Error("EVENT_FAILED");
+          await faults.afterWrite?.();
+          return { executed: true };
+        }
+        case "press": {
+          assert.equal(input.controlToken, await controlStamp());
+          assert.equal(input.query, "发送");
+          // On macOS classify the actual label using the product code.
+          // Other platforms test only the host response to a simulated refusal.
+          const code = review
+            ? review(await send.textContent())
+            : "REVIEW_SEND";
+          if (code !== "NO_REVIEW") throw Error(code);
+          // A missed refusal really would increment the offline counter.
+          // No endpoint or application is attached to this button.
+          await send.click();
+          return { executed: true };
+        }
+        default:
+          throw Error("ACTION_DENIED");
+      }
+    }
+
+    return {
+      page,
+      actions,
+      faults,
+      execute,
+      target,
+      async close() {
+        await browser.close();
+        assert.deepEqual(errors, []);
+      },
+    };
+  } catch (error) {
+    await browser.close();
+    throw error;
+  }
+}
