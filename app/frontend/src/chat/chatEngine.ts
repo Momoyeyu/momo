@@ -12,6 +12,7 @@ import {currentDesktopVisit, desktopCompanionOnly} from "../services/desktopPres
 import {takeBackDesktop} from "../services/desktopHandoff";
 import {isDesktopStop} from "./desktopSpeech";
 import {listeningCue} from "./listeningCue";
+import {RecentSpellings} from "./recentSpellings";
 import {PresentationBusy, transientMeetingError} from "../services/meetingRecovery";
 import {meetingGeneration} from "../services/onboardingClient";
 import {beginActivity, showActivity, hideActivity, endActivity} from "../services/stageActivity";
@@ -78,6 +79,7 @@ interface Turn extends TurnRequest, DisplayedTurn {
   presentationToken: string | null;
   speech: SpeechQueue;
   spokenInput: boolean;
+  learnSpelling: boolean;
   audioUnavailable: boolean;
   /** Once the voice changes, even a later undo cannot authorize the rest of this reply. */
   voiceRetired: boolean;
@@ -135,12 +137,16 @@ export class ChatEngine {
   // Ordinary dictation never supersedes typing or phone follow-ups. An active
   // desktop visit additionally parks unsent commands while the player speaks.
   private speechRevision = 0;
+  private readonly spellings = new RecentSpellings();
+  private spellingOwner?: Owner;
+  private spellingEnabled = false;
   private readonly pendingDesktop = new Map<Input, Owner>();
   private drafts?: {owner: Owner; texts: string[]};
   private utterance?: SpokenTurn;
   private readonly microphone = new Microphone({
     speechStarted: () => {
       const owner = meetingIdentity(), scope = desktopScope();
+      if (!sameOwner(this.spellingOwner, owner)) this.forgetSpellings();
       // A second acoustic onset can belong to the same pending transcript.
       // A retired prefix stays retired until that transcript ends. Bind it
       // to the first owner's scope, including "no desktop permission".
@@ -227,7 +233,9 @@ export class ChatEngine {
         else this.interruptCurrent();
       }
       if (utterance.line && !utterance.scope && isDesktopStop(text)) return;
-      this.submit(text, [], undefined, this.speechRevision);
+      const eligible = utterance.owner && this.spellingOwner && sameOwner(this.spellingOwner) &&
+        this.spellingEnabled && !this.usingPhone() && utterance.scope === undefined && !isDesktopStop(text);
+      this.submit(eligible ? this.spellings.apply(text) : text, [], undefined, this.speechRevision);
     },
     draft: (text, revision) => {
       const current = this.utterance;
@@ -252,6 +260,7 @@ export class ChatEngine {
     },
     statusChanged: () => {
       if (!this.listening) {
+        this.spellingEnabled = false;
         this.endListeningPause(false);
         this.utterance = undefined;
         this.speechRevision++;
@@ -309,7 +318,12 @@ export class ChatEngine {
     let volumeOff = getSettings().general.voiceVolume === 0;
     const unwatchSettings = subscribe(() => {
       syncVoice();
-      const {voiceMuted, voiceVolume} = getSettings().general;
+      const {voiceMuted, voiceVolume, asrCorrection} = getSettings().general;
+      if (!asrCorrection) {
+        this.spellingEnabled = false;
+        this.forgetSpellings();
+        if (this.turn) this.turn.learnSpelling = false;
+      }
       const becameSilent = !volumeOff && voiceVolume === 0;
       volumeOff = voiceVolume === 0;
       this.setMuted(voiceMuted === true);
@@ -349,6 +363,11 @@ export class ChatEngine {
 
   get heldDrafts() {
     return this.drafts && sameOwner(this.drafts.owner) ? this.drafts.texts.length : 0;
+  }
+
+  private forgetSpellings() {
+    this.spellings.clear();
+    this.spellingOwner = undefined;
   }
 
   private holdDraft(text: string, owner: Owner | undefined) {
@@ -403,13 +422,19 @@ export class ChatEngine {
 
   async startListening() {
     this.stoppedMicLease = undefined;
-    if (!this.disposed) await this.microphone.start();
+    if (!this.disposed && !this.microphone.active) {
+      this.spellingEnabled = getSettings().general.asrCorrection === true;
+      await this.microphone.start();
+    }
   }
   stopListening() { this.microphone.stop(); }
   suspendMic() { this.microphone.suspend(); }
   resumeMic() {
     if (this.stoppedMicLease && this.stoppedMicLease === meetingIdentity()?.leaseId) return;
-    if (!this.disposed) this.microphone.resume(!!getSettings().general.microphoneEnabled);
+    if (!this.disposed) {
+      if (!this.microphone.active) this.spellingEnabled = getSettings().general.asrCorrection === true;
+      this.microphone.resume(!!getSettings().general.microphoneEnabled);
+    }
   }
 
   setMuted(muted: boolean) {
@@ -435,6 +460,7 @@ export class ChatEngine {
   loadHistory(messages: StoredMessage[]) {
     this.retireDesktopQueue(false);
     this.drafts = undefined;
+    this.forgetSpellings();
     this.speechRevision++;
     this.recordings.clear();
     this.clearFollowUps();
@@ -599,6 +625,8 @@ export class ChatEngine {
       opening: input.kind === "opening",
       userText: user?.text ?? "",
       spokenInput: !!user?.spoken,
+      learnSpelling: !!user && !user.spoken && !user.images.length && desktopScope() === undefined &&
+        getSettings().general.asrCorrection === true,
       images: user?.images ?? [],
       imageResult: user?.imageResult,
       userMessage: user ? {
@@ -831,6 +859,7 @@ export class ChatEngine {
   finishMeeting() {
     this.retireDesktopQueue(false);
     this.drafts = undefined;
+    this.forgetSpellings();
     this.recordings.clear();
     this.clearFollowUps();
     this.session++;
@@ -847,6 +876,7 @@ export class ChatEngine {
     this.disposed = true;
     this.retireDesktopQueue(false);
     this.drafts = undefined;
+    this.forgetSpellings();
     this.recordings.clear();
     this.clearFollowUps();
     void this.stopReplay();
@@ -1001,6 +1031,12 @@ export class ChatEngine {
       this.turn = null;
       clearTimeout(turn.retry);
       endActivity(turn.id);
+      if (turn.userMessage && turn.publishedThrough >= 0 && turn.owner && sameOwner(turn.owner) &&
+          getSettings().general.asrCorrection) {
+        if (!sameOwner(this.spellingOwner)) this.forgetSpellings();
+        this.spellingOwner = turn.owner;
+        this.spellings.advance(turn.learnSpelling ? turn.userText : "");
+      }
       if (!turn.silentGame) this.notifyDone(turn);
       withStage(stage => stage.endPerformance(turn.id));
       this.setPhase("idle");

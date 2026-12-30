@@ -2261,3 +2261,58 @@ it("keeps only an incomplete draft after a properly scoped desktop discard", asy
     expect(eng.restoreDraft("")).toBe("选择表单里的");
   } finally {eng.dispose();}
 });
+
+describe("microphone spelling isolated to the meeting", () => {
+  const owner = {clientId:"owner",leaseId:"live"};
+  let saved: ReturnType<typeof getSettings>;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    saved = getSettings();
+    update({settings:{...saved,general:{...saved.general,asrCorrection:true,voiceMuted:true,textSpeed:100,sentenceSpeed:100}}});
+    chatMock.mockImplementation(async function* () {
+      yield {t:"sentence", no:0,text:"StarDesk",at:"t",cues:[]};
+      yield {t:"done"};
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    update({settings:saved});
+  });
+  it.each(["explicit", "disabled", "different meeting", "restore", "aborted", "speech", "off when typed", "off then on", "desktop", "opt in mid-mic", "expired"])(
+    "uses only recent confirmed typing (%s)", async mode => {
+      const enabled = (value: boolean) => update({settings:{...getSettings(),general:{...getSettings().general,asrCorrection:value}}});
+      if (mode === "off when typed" || mode === "disabled" || mode === "opt in mid-mic") enabled(false);
+      const {eng} = makeEngine();
+      try {
+        await eng.startListening();
+        const input=vi.mocked(createAsr).mock.calls.at(-1)![0];
+        if (mode === "opt in mid-mic") enabled(true);
+        if (mode === "speech") {
+          input.onSpeechStarted?.();
+          input.onTranscript?.("Please try OpenDeck");
+        } else eng.sendText("Please try OpenDeck");
+        if (mode === "aborted") {
+          await vi.advanceTimersByTimeAsync(1);
+          eng.interrupt();
+        }
+        await vi.advanceTimersByTimeAsync(6000);
+        if (mode === "different meeting") vi.mocked(meetingIdentity).mockReturnValue({...owner,leaseId:"later"});
+        if (mode === "desktop") vi.mocked(currentDesktopVisit).mockReturnValue({...owner,revision:3});
+        if (mode === "expired") {
+          vi.mocked(meetingIdentity).mockReturnValue(undefined);
+          input.onSpeechStarted?.();
+          input.onDiscarded?.();
+          vi.mocked(meetingIdentity).mockReturnValue(owner);
+        }
+        if (mode === "restore") eng.loadHistory([{role:"user",text:"Please try OpenDeck",source:"meeting",at:"t"}]);
+        if (mode === "off then on") enabled(false);
+        if (mode === "off then on" || mode === "off when typed") enabled(true);
+        input.onSpeechStarted?.();
+        input.onTranscript?.("opendeck 和 stardesk");
+        await vi.advanceTimersByTimeAsync(10);
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["Please try OpenDeck",
+          mode === "explicit" ? "OpenDeck 和 stardesk" : "opendeck 和 stardesk"]);
+      } finally {eng.dispose();}
+    });
+});
