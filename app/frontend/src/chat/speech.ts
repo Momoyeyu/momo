@@ -217,6 +217,13 @@ export class SpeechQueue {
     this.played.set(item.eventId, "rendered");
   }
 
+  /** A buffered or prefetched line does not establish that the player is listening. */
+  get renderedLine() {
+    const item = this.items.get(this.current);
+    if (item?.eventId && this.output.playing && this.played.get(item.eventId) === "rendered")
+      return item.text;
+  }
+
   outputDrained() {
     const item = this.items.get(this.current);
     if (!item?.pushed || this.paused) return;

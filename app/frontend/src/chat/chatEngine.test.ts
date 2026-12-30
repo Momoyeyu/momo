@@ -48,6 +48,7 @@ vi.mock("../audio/player", () => ({
     onMouthOpen: ((v: number) => void) | null = null;
     onDrain: (() => void) | null = null;
     setVolume(): void {}
+    setPaused(_paused:boolean): void {}
     push(): void {}
     stop(): void {}
     dispose(): void {}
@@ -1958,4 +1959,165 @@ it.each([0,50,100])("reports render evidence independently of text speed %i",asy
     update({settings:saved});
     vi.useRealTimers();
   }
+});
+
+describe("speech over a rendered answer", () => {
+  const owner = {clientId:"player", leaseId:"active"};
+  let previous: ReturnType<typeof getSettings>;
+  let eng: ChatEngine;
+  let playing = false;
+  let pauses: boolean[];
+  let device: TtsPlayer;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    previous = getSettings();
+    update({settings:{...previous, tts:{...previous.tts, voice:"test"},
+      general:{...previous.general, voiceVolume:50, voiceMuted:false}}});
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    vi.mocked(streamSpeech).mockImplementation(async (_text, callbacks) => {
+      callbacks.onSampleRate?.(24000);
+      callbacks.onChunk(new Uint8Array(48000));
+    });
+    pauses = [];
+    playing = false;
+    vi.spyOn(TtsPlayer.prototype, "playing", "get").mockImplementation(() => playing);
+    vi.spyOn(TtsPlayer.prototype, "setPaused").mockImplementation(paused => { pauses.push(paused); });
+    vi.spyOn(TtsPlayer.prototype, "stop").mockImplementation(() => {playing = false;});
+    vi.spyOn(TtsPlayer.prototype, "push").mockImplementation(function (this:TtsPlayer) {
+      device = this; playing = true;
+    });
+    chatMock.mockImplementation(async function* (_text, signal) { await untilAborted(signal); });
+    eng = makeEngine().eng;
+  });
+
+  afterEach(() => {
+    eng.dispose();
+    vi.restoreAllMocks();
+    vi.mocked(streamSpeech).mockReset().mockResolvedValue(undefined);
+    update({settings:previous});
+    vi.useRealTimers();
+  });
+
+  async function start(text = "Let me tell you about our trip.", active = false, rendered = true) {
+    chatMock.mockImplementationOnce(async function* (_text, signal) {
+      yield {t:"sentence", no:0, text, runId:"story", eventId:"line", generation:4, at:"now", cues:[]};
+      if (active) await untilAborted(signal);
+      yield {t:"done"};
+    });
+    await eng.startListening();
+    eng.sendText("tell me a story");
+    await vi.advanceTimersByTimeAsync(140);
+    expect(playing).toBe(true);
+    if (rendered) device.onRendered?.();
+    return vi.mocked(createAsr).mock.calls.at(-1)![0];
+  }
+
+  it.each(["嗯。", "哦", "Yeah.", "uh-huh", "うん。", "はい。"])(
+    "keeps the same local reply on a listening cue %s, with a recoverable draft", async word => {
+      const input = await start();
+      const line = eng.display;
+      input.onSpeechStarted?.();
+      expect(pauses).toEqual([true]);
+      await vi.advanceTimersByTimeAsync(480);
+      expect(eng.display).toBe(line);
+      input.onTranscript?.(word);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(pauses).toEqual([true, false]);
+      expect(playing).toBe(true);
+      expect(interruptMock).not.toHaveBeenCalled();
+      expect(chatMock).toHaveBeenCalledOnce();
+      expect(eng.restoreDraft("")).toBe(word);
+      expect(eng.display.length).toBeGreaterThanOrEqual(line.length);
+    },
+  );
+
+  it.each([["你喜欢这首吗？", "嗯"], ["Stay a little longer?", "yeah"], ["続けますか。", "うん"],
+    ["Then she said hello.", "yeah, but wait a second"], ["然后就这样。", "嗯，不对。"]])(
+    "still sends an answer or revision to %s", async (prompt, words) => {
+      const input = await start(prompt);
+      input.onSpeechStarted?.();
+      input.onTranscript?.(words);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(interruptMock).toHaveBeenCalledOnce();
+      expect(chatMock.mock.calls.map(([t])=>t)).toEqual(["tell me a story", words]);
+      expect(eng.heldDrafts).toBe(0);
+      expect(playing).toBe(false);
+    });
+
+  it("keeps the pause across cuts, then resumes only on a matching discard", async () => {
+    const input = await start();
+    input.onSpeechStarted?.();
+    input.onSpeechStarted?.();
+    input.onDiscarded?.(3);
+    expect(pauses).toEqual([true]);
+    input.onDiscarded?.();
+    expect(pauses).toEqual([true,false]);
+    expect(playing).toBe(true);
+    expect(interruptMock).not.toHaveBeenCalled();
+    input.onTranscript?.("late");
+    expect(chatMock).toHaveBeenCalledOnce();
+  });
+
+  it("drops the audio on lease change even when the only result is a discard", async () => {
+    const input = await start();
+    input.onSpeechStarted?.();
+    vi.mocked(meetingIdentity).mockReturnValue({...owner, leaseId:"later"});
+    input.onDiscarded?.();
+    expect(playing).toBe(false);
+    expect(chatMock).toHaveBeenCalledOnce();
+  });
+
+  it("does not leave a presentation frozen when recognition stops responding", async () => {
+    const input = await start();
+    input.onSpeechStarted?.();
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(playing).toBe(false);
+    expect(chatMock).toHaveBeenCalledOnce();
+    expect(internals(eng).turn).toBeNull();
+    expect(eng.status).toBe("listening");
+    input.onTranscript?.("a very late instruction");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chatMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(["grant", "active model", "no render", "desktop companion"])(
+    "never parks a pending action or resumes across %s", async reason => {
+      const input = await start(undefined, reason === "active model", reason !== "no render");
+      if (reason === "grant") vi.mocked(currentDesktopVisit).mockReturnValue({leaseId:"active",revision:3} as never);
+      if (reason === "desktop companion") vi.mocked(desktopCompanionOnly).mockReturnValue(true);
+      input.onSpeechStarted?.();
+      expect(pauses).toEqual([]);
+      expect(playing).toBe(false);
+      expect(interruptMock).toHaveBeenCalledOnce();
+      input.onTranscript?.("嗯");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(playing).toBe(false);
+      if (reason !== "no render") {
+        expect(eng.restoreDraft("")).toBe("嗯");
+        expect(chatMock).toHaveBeenCalledOnce();
+      }
+    });
+
+  it.each(["manual stop", "voice stop", "mic stopped", "typed", "grant", "owner", "mute", "hidden"])(
+    "cannot play retained audio after %s", async reason => {
+      const input = await start();
+      input.onSpeechStarted?.();
+      expect(pauses).toEqual([true]);
+      if (reason === "manual stop") eng.interrupt();
+      if (reason === "voice stop") input.onTranscript?.("停一下！");
+      if (reason === "mic stopped") eng.stopListening();
+      if (reason === "typed") eng.sendText("actually");
+      if (reason === "grant") vi.mocked(currentDesktopVisit).mockReturnValue({leaseId:"active",revision:4} as never);
+      if (reason === "owner") vi.mocked(meetingIdentity).mockReturnValue({...owner,leaseId:"later"});
+      if (reason === "mute") eng.setMuted(true);
+      if (reason === "hidden") eng.setSceneActive(false);
+      input.onTranscript?.("嗯");
+      input.onDiscarded?.();
+      await vi.advanceTimersByTimeAsync(40);
+      expect(playing).toBe(false);
+      expect(chatMock.mock.calls.map(([t])=>t)).toEqual(reason === "typed"
+        ? ["tell me a story","actually"] : ["tell me a story"]);
+      if (reason === "owner") expect(eng.heldDrafts).toBe(0);
+    });
 });

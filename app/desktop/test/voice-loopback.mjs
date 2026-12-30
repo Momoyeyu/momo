@@ -25,7 +25,7 @@ function installEchoLine({ delay, gain, player, wav }) {
       stats.onset = performance.now();
       // Both listeners run in the same dispatch, in either order.
       queueMicrotask(() => {
-        stats.clearedOnStart = stats.cleared !== undefined;
+        stats.silentOnStart = stats.silenced !== undefined;
       });
     }
     if (type === "transcript") {
@@ -113,16 +113,33 @@ function installEchoLine({ delay, gain, player, wav }) {
       if (wav) {
         const send = this.port.postMessage.bind(this.port);
         this.port.postMessage = (packet, ...args) => {
-          if (packet.type === "clear" && stats.playerAt && !stats.cleared) {
-            stats.cleared = performance.now();
-            stats.gapAtClearMs = window.voiceClip.gapMs;
+          // Generated local speech can pause for a listening cue. Both a
+          // correction and a cancelled mic must still clear the old queue.
+          const hold = packet.type === "pause" && packet.paused;
+          if (
+            (packet.type === "clear" || hold) &&
+            stats.playerAt &&
+            !stats.silenced
+          ) {
+            stats.silenced = performance.now();
+            stats.silenceMode = packet.type;
+            stats.gapAtStopMs = window.voiceClip.gapMs;
             queueMicrotask(() => {
-              stats.clearedBeforeStart = stats.onset === undefined;
+              stats.silencedBeforeStart = stats.onset === undefined;
             });
           }
+          if (packet.type === "clear" && stats.playerAt && !stats.cleared)
+            stats.cleared = performance.now();
+          if (
+            packet.type === "pause" &&
+            !packet.paused &&
+            stats.silenced &&
+            !stats.cleared
+          )
+            stats.staleResume = true;
           // A successful correction may start a new answer, but only after
           // the final transcript. A cancelled utterance gets no new audio.
-          if (packet.type === "push" && stats.cleared && !stats.final)
+          if (packet.type === "push" && stats.silenced && !stats.final)
             stats.stalePush = true;
           return send(packet, ...args);
         };
@@ -242,12 +259,15 @@ export async function observeEcho(page, order, wav) {
       probe.baseline = probe.voiced;
       for (const key of [
         "cleared",
-        "clearedBeforeStart",
-        "clearedOnStart",
+        "silenced",
+        "silenceMode",
+        "silencedBeforeStart",
+        "silentOnStart",
+        "staleResume",
         "playerAt",
         "echoOnly",
         "gapBeforePlayerMs",
-        "gapAtClearMs",
+        "gapAtStopMs",
         "stalePush",
         "drained",
         "onset",
@@ -281,9 +301,9 @@ export async function observeEcho(page, order, wav) {
     expect(onset.echoOnly - prior.voiced).toBeGreaterThanOrEqual(18);
     expect(onset.onset).toBeGreaterThan(onset.playerAt);
     expect(onset.drained).toBeUndefined();
-    expect(onset.clearedOnStart).toBe(true);
-    expect(onset.clearedBeforeStart).toBe(false);
-    expect(onset.cleared).toBeGreaterThanOrEqual(onset.playerAt);
+    expect(onset.silentOnStart).toBe(true);
+    expect(onset.silencedBeforeStart).toBe(false);
+    expect(onset.silenced).toBeGreaterThanOrEqual(onset.playerAt);
     if (cancel) {
       await close();
       await waitOpen();
@@ -301,10 +321,12 @@ export async function observeEcho(page, order, wav) {
     expect(result.starts - prior.starts).toBe(1);
     expect(result.transcripts - prior.transcripts).toBe(cancel ? 0 : 1);
     expect(result.stalePush).toBeUndefined();
+    expect(result.staleResume).toBeUndefined();
+    expect(result.cleared).toBeGreaterThanOrEqual(result.silenced);
     if (!cancel) {
       expect(result.sequence).toBe(1);
       expect(result.negation).toBe(true);
-      expect(result.final).toBeGreaterThan(result.cleared);
+      expect(result.final).toBeGreaterThan(result.silenced);
     }
     console.log(
       JSON.stringify({
@@ -315,9 +337,11 @@ export async function observeEcho(page, order, wav) {
         gainPlayer: player,
         echoOnly: result.echoOnly - prior.voiced,
         gapBeforePlayerMs: result.gapBeforePlayerMs,
-        gapMs: result.gapAtClearMs,
+        gapMs: result.gapAtStopMs,
         onsetMs: result.onset - result.playerAt,
-        clearedOnStart: result.clearedOnStart,
+        silentOnStart: result.silentOnStart,
+        silenceMode: result.silenceMode,
+        clearedMs: result.cleared - result.playerAt,
         finalMs: result.final ? result.final - result.playerAt : null,
         negation: result.negation,
         starts: result.starts - prior.starts,

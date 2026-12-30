@@ -11,6 +11,7 @@ import {meetingIdentity, meetingSnapshot, subscribeMeeting} from "../services/me
 import {currentDesktopVisit, desktopCompanionOnly} from "../services/desktopPresence";
 import {takeBackDesktop} from "../services/desktopHandoff";
 import {isDesktopStop} from "./desktopSpeech";
+import {listeningCue} from "./listeningCue";
 import {PresentationBusy, transientMeetingError} from "../services/meetingRecovery";
 import {meetingGeneration} from "../services/onboardingClient";
 import {beginActivity, showActivity, hideActivity, endActivity} from "../services/stageActivity";
@@ -79,6 +80,7 @@ interface Turn extends TurnRequest, DisplayedTurn {
   /** Gameplay continues offscreen. Its unseen commentary must never play on return. */
   silentGame: boolean;
   llmDone: boolean;
+  listeningPause?: {since: number; timeout: ReturnType<typeof setTimeout>};
   finished: boolean;
 }
 
@@ -125,24 +127,48 @@ export class ChatEngine {
   private speechRevision = 0;
   private readonly pendingDesktop = new Map<Input, Owner>();
   private drafts?: {owner: Owner; texts: string[]};
-  private utterance?: {revision: number; owner?: Owner; scope: Scope; ended?: boolean};
+  private utterance?: {revision: number; owner?: Owner; scope: Scope; line?: string; ended?: boolean};
   private readonly microphone = new Microphone({
     speechStarted: () => {
       const owner = meetingIdentity(), scope = desktopScope();
       const visit = this.localDesktop();
-      if (this.phase !== "idle" && !this.usingPhone()) {
+      const prior = this.turn;
+      const onPhone = this.usingPhone();
+      const line = !onPhone ? prior?.speech.renderedLine : undefined;
+      if (line && prior && scope === undefined && owner && sameOwner(prior.owner, owner) &&
+          !this.paused && !this.followUpOwner && !prior.finished && prior.llmDone &&
+          !prior.opening && prior.screenGeneration === undefined && !prior.receipts.suspended) {
+        // Only already-generated local audio can resume. In-flight work
+        // (especially desktop input) always stops synchronously at onset.
+        this.speechRevision++;
+        if (!prior.listeningPause) {
+          // If audio transport stalls, drop this buffer rather than replay
+          // it or block the presentation forever. This never restarts input.
+          prior.listeningPause = {
+            since: performance.now(),
+            timeout: setTimeout(() => {
+              if (this.turn !== prior || !prior.listeningPause) return;
+              this.utterance = undefined;
+              this.endListeningPause(false);
+            }, 45_000),
+          };
+          prior.clock.stop();
+          prior.speech.pause(true);
+          this.player.setPaused(true);
+        }
+      } else if (this.phase !== "idle" && !onPhone) {
         // Barge-in stops only the current local answer, not committed inputs
         // waiting behind the phone. Keep draining even if VAD yields no text.
-        const prior = this.turn;
         this.interruptCurrent();
         if (prior?.spokenInput && prior.publishedThrough < 0 && !prior.finalizing)
           this.holdDraft(prior.userText, prior.owner);
         this.advanceFollowUps();
       } else {
         this.speechRevision++;
+        this.endListeningPause(false);
         void this.stopReplay();
       }
-      this.utterance = {revision: this.speechRevision, owner, scope};
+      this.utterance = {revision: this.speechRevision, owner, scope, line};
       if (visit) this.retireDesktopQueue(true);
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
@@ -154,15 +180,26 @@ export class ChatEngine {
       // A delayed decoder callback belongs to the utterance at onset. A stop,
       // new meeting or typed correction must not revive the old instruction.
       const utterance = this.utterance;
-      if (!utterance || utterance.ended || utterance.revision !== this.speechRevision || !sameOwner(utterance.owner)) return;
+      if (!utterance || utterance.ended || utterance.revision !== this.speechRevision) return;
       utterance.ended = true;
       this.finishListeningPose();
       // A spoken instruction cannot gain desktop authority after onset.
-      if (utterance.scope !== desktopScope()) {
+      if (!sameOwner(utterance.owner) || utterance.scope !== desktopScope()) {
+        this.endListeningPause(false);
         this.holdDraft(text, utterance.owner);
         return;
       }
-      this.submit(text, [], undefined, utterance.revision);
+      if (utterance.line && listeningCue(text, utterance.line)) {
+        this.endListeningPause(true);
+        this.holdDraft(text, utterance.owner);
+        return;
+      }
+      if (this.turn?.listeningPause) {
+        if (this.usingPhone()) this.endListeningPause(false);
+        else this.interruptCurrent();
+      }
+      if (utterance.line && !utterance.scope && isDesktopStop(text)) return;
+      this.submit(text, [], undefined, this.speechRevision);
     },
     draft: (text, revision) => {
       const current = this.utterance;
@@ -180,13 +217,14 @@ export class ChatEngine {
     discarded: revision => {
       const current = this.utterance;
       if (!current || current.ended || current.revision !== this.speechRevision ||
-          current.scope?.revision !== revision || current.scope !== desktopScope() ||
-          !sameOwner(current.owner)) return;
+          current.scope?.revision !== revision) return;
       this.utterance = undefined;
       this.finishListeningPose();
+      this.endListeningPause(true);
     },
     statusChanged: () => {
       if (!this.listening) {
+        this.endListeningPause(false);
         this.utterance = undefined;
         this.speechRevision++;
         this.finishListeningPose();
@@ -308,6 +346,24 @@ export class ChatEngine {
     if (editing) this.drafts.texts.push(editing);
     this.events.onDraftChanged?.();
     return held;
+  }
+
+  private endListeningPause(resume: boolean) {
+    const turn = this.turn;
+    if (!turn?.listeningPause) return;
+    if (!resume || this.paused || !this.sceneActive || documentHidden() || this.usingPhone() ||
+        desktopScope() !== undefined || !sameOwner(turn.owner)) {
+      this.stopSpeech(turn);
+      return;
+    }
+    const held = performance.now() - turn.listeningPause.since;
+    clearTimeout(turn.listeningPause.timeout);
+    turn.listeningPause = undefined;
+    if (turn.disp.doneAt) turn.disp.doneAt += held;
+    if (turn.disp.pausedUntil) turn.disp.pausedUntil += held;
+    turn.speech.pause(false);
+    this.player.setPaused(false);
+    this.wake(turn);
   }
 
   private finishListeningPose() {
@@ -621,7 +677,11 @@ export class ChatEngine {
 
   private applyVisibility() {
     const hidden = !this.sceneActive || documentHidden();
-    if (hidden) {this.finishListeningPose(); hideActivity();}
+    if (hidden) {
+      this.endListeningPause(false);
+      this.finishListeningPose();
+      hideActivity();
+    }
     const turn = this.turn;
     if (turn && typeof turn.screenGeneration === "object" && (hidden || turn.silentGame)) {
       this.silenceGame(turn);
@@ -820,6 +880,12 @@ export class ChatEngine {
   private stopSpeech(turn: Turn) {
     turn.speech.clear();
     this.player.stop();
+    if (turn.listeningPause) {
+      clearTimeout(turn.listeningPause.timeout);
+      turn.listeningPause = undefined;
+      // Reset only after clearing the old samples. A new turn shares this device.
+      this.player.setPaused(this.paused);
+    }
     this.wake(turn);
   }
 
@@ -831,14 +897,14 @@ export class ChatEngine {
   }
 
   private wake(turn: Turn) {
-    if (this.turn !== turn || this.paused || turn.finished || turn.silentGame) return;
+    if (this.turn !== turn || this.paused || turn.listeningPause || turn.finished || turn.silentGame) return;
     if (turn.disp.idx < turn.sentences.length) turn.clock.schedule();
     else this.maybeFinish(turn);
   }
 
   /** Advance a single visible frame. Long waits use a deadline or an audio callback. */
   private displayTick(turn: Turn, firstFrame = false) {
-    if (this.turn !== turn || turn.finished || this.paused || turn.silentGame) return;
+    if (this.turn !== turn || turn.finished || this.paused || turn.listeningPause || turn.silentGame) return;
     const {disp, clock, speech} = turn;
     const now = performance.now();
     if (now < disp.pausedUntil) return clock.schedule(disp.pausedUntil - now);
@@ -890,7 +956,7 @@ export class ChatEngine {
   }
 
   private maybeFinish(turn: Turn) {
-    if (this.turn !== turn || turn.finished || !turn.llmDone) return;
+    if (this.turn !== turn || turn.finished || turn.listeningPause || !turn.llmDone) return;
     if (!turn.silentGame && (this.paused || turn.receipts.suspended || turn.disp.idx < turn.sentences.length)) return;
     turn.finished = true;
     turn.clock.stop();
