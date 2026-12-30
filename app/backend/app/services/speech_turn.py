@@ -1,0 +1,92 @@
+"""Local microphone endpoint policy. Timing hints here cannot authorize actions."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# Additional quiet time after the 352 ms VAD endpoint. A second onset can
+# trail the next spoken sample by another 100–200 ms.
+CONTINUATION = .80
+ORDINARY = .32
+QUESTION = .08
+_ENDS_OPEN = re.compile(
+    r"(?:那个|这个|名字叫?|我叫|名叫|然后|还有|或者|等我|要不|不对|先别|不要|别|把|给|叫|"
+    r"打开|选择|输入|前往|(?:^|\b)(?:the|a|an|to|of|and|or|my|called|name is|not|no|i mean|but|for|from|in|with)|"
+    r"の|に|は|を|と|が|から|けど|えっと|あの|まだ|絶対に|違う|じゃなくて)$", re.I | re.ASCII,
+)
+_ACTION = re.compile(
+    r"点击?|按|打[开開]|关闭|删除|移除|选|输入|写入|粘贴|发送|提交|确认|保存|执行|修改|操作|"
+    r"\b(?:click|tap|press|choose|select|open|close|remove|delete|type|write|enter|send|submit|"
+    r"save|pay|transfer|install|run|change|paste|check|confirm|cancel)\b|"
+    r"押|開|消|閉|削除|クリック|選択|送信|実行|入力|保存|決定|操作", re.I | re.ASCII,
+)
+# Only skip the continuation and spelling delay. The client checks the
+# entire confirmed sentence (including quotations) before handing back.
+_STOP = re.compile(
+    r"(?:^|[,、。!?.;]|不对|稍等|等一下|違う|いや|momo|(?:no)?wait|actually)(?:momo)?(?:"
+    r"(?:(?:请|先|马上|立刻|现在){0,2}(?:停{1,3}|停止(?:操作|输入|控制|协助|点击)?|停下|停一下|停手|住手|"
+    r"取消(?:操作|指令)?|(?:别|不要)(?:再)?(?:动|输入|操作|点(?:击)?|按)"
+    r"(?:(?:这|那)个|这里|那里|它|(?:删除|发送|确定|确认|提交|保存)(?:按钮)?)?(?:了)?)(?:吧)?)|"
+    r"(?:please)?(?:stop(?:clicking|typing|it)?(?:rightnow|now)?|handsoff|cancel(?:that|it)?|"
+    r"(?:don['’]t|donot)(?:click|press)(?:it|that|this|there|delete)?)(?:please)?|"
+    r"(?:もう|まだ|いったん|一旦|ちょっと|今すぐ|今は)?(?:操作を)?(?:やめて|止めて|待って|ストップ|"
+    r"キャンセル|中止(?:して)?|クリックしないで|押さないで|触らないで)(?:ください|下さい|くれる|ね)?)"
+    r"(?=[,、。!?.;]|$)", re.I,
+)
+_BRIEF = re.compile(r"嗯+|哦+|好(?:的|啊)?|是的|对|可以|はい|うん|いいえ|yeah|yes|okay|ok|uh-huh", re.I)
+_REPAIR = re.compile(
+    r"^(?:不对|不是|别|先别|先不|不要|我说错了|我是说|等一下|稍等|停|取消|"
+    r"(?:no|wait|stop|don't|don’t|do not|i mean|actually|cancel)\b|違う|ちがう|いや|まだ|やめて|やっぱり)",
+    re.I | re.ASCII,
+)
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
+
+
+def urgent(text: str) -> bool:
+    return bool(_STOP.search(_compact(text)))
+
+
+def open_tail(text: str) -> bool:
+    tail = text.rstrip("。!?,.、;…！？ ，")
+    return bool(_ENDS_OPEN.search(tail) or _ENDS_OPEN.search(_compact(tail)))
+
+
+def patience(text: str, *, desktop: bool) -> float:
+    """Preserve time to finish an object or reverse an instruction."""
+    if urgent(text):
+        return 0
+    tail = unicodedata.normalize("NFKC", text).strip()
+    word = _compact(tail)
+    if _BRIEF.fullmatch(word.rstrip("。!?.,、")) and not desktop:
+        return 0
+    if open_tail(tail) or tail.endswith(("...", ",", "、", "-", ":")) or _ACTION.search(tail) or _ACTION.search(word):
+        return CONTINUATION
+    if tail.endswith("?") or word.rstrip("。!").endswith(("吗", "么", "ですか", "ますか")):
+        return QUESTION
+    return CONTINUATION if desktop else ORDINARY
+
+
+def revises(previous: str, following: str) -> bool:
+    """A reversal must not turn a pending desktop action into a live command."""
+    return urgent(following) or bool(
+        (_ACTION.search(previous) or _ACTION.search(_compact(previous)))
+        and (_REPAIR.search(following) or _REPAIR.search(_compact(following)))
+    )
+
+
+def join_parts(parts: list[str]) -> str:
+    """Remove only a synthetic endpoint after an open clause. Keep repetitions."""
+    result = ""
+    for part in parts:
+        if not result:
+            result = part
+            continue
+        if result[-1] in ".。" and open_tail(result):
+            result = result[:-1].rstrip()
+        separator = " " if result and (result[-1].isascii() or part[0].isascii()) else ""
+        result += separator + part
+    return result

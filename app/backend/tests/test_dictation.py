@@ -178,11 +178,12 @@ def test_pending_request_never_blocks_new_onset_or_sends_after_stop(monkeypatch)
             output.append(event)
 
         delivery = TranscriptDelivery(send, True)
-        phrase = {"type": "transcript", "text": "别动。"}
+        phrase = {"type": "transcript", "text": "打开 b g m。"}
         await delivery.events([phrase])
-        await asyncio.wait_for(delivery.events([{"type": "speech_started"}, phrase]), 0.1)
+        await asyncio.sleep(0)
+        await asyncio.wait_for(delivery.events([{"type": "speech_started"}]), 0.1)
         await delivery.close()
-        assert output == [{**phrase, "sequence": 1}, {"type": "speech_started"}]
+        assert output == [{"type": "speech_started"}]
 
     asyncio.run(exercise())
 
@@ -211,9 +212,9 @@ def test_mic_websocket_corrected_once_on_input_and_once_on_flush(monkeypatch, co
         assert ws.receive_json()["language"] == "auto"
         ws.send_bytes(bytes(256))
         assert ws.receive_json()["type"] == "speech_started"
-        assert ws.receive_json() == {"type": "transcript", "text": "玩 Minecraft 吧。", "sequence": 1}
+        assert ws.receive_json() == {"type": "transcript", "text": "玩 Minecraft 吧。", "sequence": 1, "utterance": 1}
         ws.send_json({"type": "finalize"})
-        assert ws.receive_json() == {"type": "transcript", "text": "先别开 BGM。", "sequence": 2}
+        assert ws.receive_json() == {"type": "transcript", "text": "先别开 BGM。", "sequence": 2, "utterance": 1}
         assert ws.receive_json() == {"type": "finalized"}
 
 

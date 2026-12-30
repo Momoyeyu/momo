@@ -55,7 +55,7 @@ def test_empty_desktop_endpoint_unlocks_typing_without_fabricating_a_transcript(
         voice = SimpleNamespace(_transcribe=lambda audio: "。")
         await delivery.events([{"type":"speech_started"}, SpeechSegment(voice, b"noise")])
         await delivery.drain()
-        assert sent == [{"type":"speech_started"}, {"type":"speech_discarded", "revision":15}]
+        assert sent == [{"type":"speech_started"}, {"type":"speech_discarded", "revision":15, "utterance":1}]
         await delivery.close()
 
     asyncio.run(exercise())
@@ -84,10 +84,10 @@ def test_audio_already_at_the_port_has_priority_over_a_simultaneous_desktop_resu
             assert sent == [onset]
             await delivery.events([onset, SpeechSegment(voice, "current")])
             await delivery.drain()
+            # A continuation is one input. Only an explicit correction
+            # retires the original to a separate, recoverable draft.
             assert sent == [
-                onset, onset,
-                {"type": "speech_draft", "sequence": 1, "text": "old", "revision": 8},
-                {"type": "transcript", "sequence": 2, "text": "current"},
+                onset, onset, {"type": "transcript", "sequence": 1, "text": "old current", "utterance": 2},
             ]
         finally:
             await delivery.close()
@@ -176,6 +176,9 @@ def test_desktop_correction_cannot_race_an_older_command_into_chat(monkeypatch, 
         try:
             await delivery.events([onset, SpeechSegment(voice, "click")])
             if stage == "correcting":
+                # Start spelling only after the command has settled.
+                await asyncio.wait_for(delivery.pending, 3)
+                await delivery._advance(force=True)
                 while not corrected:
                     await asyncio.sleep(.001)
             if stage == "ready":
@@ -186,11 +189,11 @@ def test_desktop_correction_cannot_race_an_older_command_into_chat(monkeypatch, 
             gate.set()
             await delivery.drain()
             assert sent == [
-                onset, onset, {"type": "speech_draft", "text": "click", "sequence": 1, "revision": 12},
-                {"type": "transcript", "text": "do not click", "sequence": 2},
+                onset, onset, {"type": "speech_draft", "text": "click", "sequence": 1, "revision": 12, "utterance": 2},
+                {"type": "transcript", "text": "do not click", "sequence": 2, "utterance": 2},
             ]
-            if stage == "recognizing":
-                assert corrected == ["do not click"]
+            # A stop never waits for a new correction request.
+            assert corrected == (["click"] if stage == "correcting" else [])
         finally:
             gate.set()
             await delivery.close()
@@ -282,7 +285,10 @@ def test_a_phone_turn_does_not_convert_an_ordinary_follow_up_to_a_desktop_draft(
         onset = {"type":"speech_started"}
         try:
             await delivery.events([onset, {"type":"transcript", "text":"first"}, onset])
-            assert sent == [onset, {"type":"transcript", "text":"first", "sequence":1}, onset]
+            assert sent == [onset, onset]
+            await delivery.events([{"type":"transcript", "text":"second"}])
+            await delivery.drain()
+            assert sent == [onset, onset, {"type":"transcript", "text":"first second", "sequence":1, "utterance":2}]
             assert delivery._warm is None
         finally:
             await delivery.close()
@@ -450,7 +456,7 @@ def test_finalizing_an_undecoded_segment_still_emits_once():
 
 
 @pytest.mark.parametrize("correction", [False, True])
-def test_batched_completed_segments_keep_order_and_do_not_wait_for_next_packet(monkeypatch, correction):
+def test_batched_completed_segments_form_one_ordered_input_without_an_extra_packet(monkeypatch, correction):
     from types import SimpleNamespace
 
     from app.services.asr import SpeechSegment
@@ -465,7 +471,7 @@ def test_batched_completed_segments_keep_order_and_do_not_wait_for_next_packet(m
 
         async def send(event):
             sent.append(event)
-            if len(sent) == 3:
+            if event["type"] == "transcript":
                 all_sent.set()
 
         async def read():
@@ -482,8 +488,7 @@ def test_batched_completed_segments_keep_order_and_do_not_wait_for_next_packet(m
         finally:
             await delivery.close()
         assert sent == [
-            {"type": "transcript", "text": s.upper() if correction else s, "sequence": i}
-            for i, s in enumerate(("one", "two", "three"), 1)
+            {"type": "transcript", "text": "ONE TWO THREE" if correction else "one two three", "sequence": 1}
         ]
 
     asyncio.run(exercise())
@@ -537,7 +542,10 @@ def test_preview_cannot_publish_or_charge_before_identical_final_audio(monkeypat
             expected = "old" if variant == "equal" else "new"
             assert decoded == ([b"pcm"] if variant == "equal" else [b"pcm", final])
             assert billed == [expected]
-            assert sent == [{"type": "transcript", "text": expected + "!", "sequence": 1}]
+            final = {"type": "transcript", "text": expected + "!", "sequence": 1}
+            if variant == "interrupted":
+                final["utterance"] = 1
+            assert sent == [final]
         finally:
             await delivery.close()
         assert not delivery._preview
@@ -605,7 +613,7 @@ def test_cancel_while_finalizing_discards_pending_correction_and_queued_audio(mo
     async def exercise():
         await asyncio.wait_for(asr_stream(Socket()), 2)
         assert closed.is_set()
-        assert calls == ["one"]
+        assert calls == ["one two"]
         assert delivered == ["ready"]
 
     asyncio.run(exercise())

@@ -145,7 +145,7 @@ def test_spoken_stop_is_not_invalidated_by_read_or_speed_preferences(live, monke
         await delivery.close()
 
     asyncio.run(exercise())
-    assert sent == [{"type":"speech_started"}, {"type":"transcript", "text":"停止操作", "sequence":1}]
+    assert sent == [{"type":"speech_started"}, {"type":"transcript", "text":"停止操作", "sequence":1, "utterance":1}]
 
 
 @pytest.fixture

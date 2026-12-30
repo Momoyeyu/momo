@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -46,5 +47,189 @@ def test_an_empty_preview_cannot_erase_the_confirmed_audio(preview):
             assert len(seen) == 2
         finally:
             await stream.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("stage", ["pending", "decoded"])
+def test_reentry_keeps_earlier_words_and_corrects_the_whole_turn_once(monkeypatch, stage):
+    async def exercise():
+        out, started, release = Sink(), asyncio.Event(), asyncio.Event()
+        correct = AsyncMock(side_effect=lambda text: text)
+        monkeypatch.setattr(dictation, "correct", correct)
+        stream = TranscriptDelivery(out.send, True)
+        decode = stream._decode
+
+        async def delayed(segment):
+            started.set()
+            await release.wait()
+            return await decode(segment)
+
+        monkeypatch.setattr(stream, "_decode", delayed)
+        try:
+            await stream.events([ONSET, audio("Please open the")])
+            await asyncio.wait_for(started.wait(), 2)
+            if stage == "decoded":
+                release.set()
+                await asyncio.wait_for(asyncio.shield(stream.pending), 2)
+            await asyncio.wait_for(stream.events([ONSET]), .5)
+            assert out == [ONSET, ONSET]
+            correct.assert_not_called()
+            release.set()
+            await stream.events([audio("settings menu.")])
+            await stream.drain()
+            assert out.words == ["Please open the settings menu."]
+            correct.assert_awaited_once_with(out.words[0])
+        finally:
+            release.set()
+            await stream.close()
+
+    asyncio.run(exercise())
+
+
+async def wait_for_decode(stream):
+    await asyncio.wait_for(asyncio.shield(stream.pending), 3)
+    await stream.events([])
+
+
+@pytest.mark.parametrize("first,second", [
+    ("打开那个。", "显示网格"), ("我叫。", "小雨"), ("不要。", "点击。"),
+    ("Please open the.", "display settings."), ("My name is.", "Alice."),
+    ("Do not.", "press it."), ("設定画面の。", "メニューを開いて。"), ("私の名前は。", "みさき。"),
+    ("点删除。", "不对，先别点删除。"), ("Click delete.", "No, don't click it."),
+    ("削除ボタンを押して。", "違う、まだ押さないで。"),
+])
+@pytest.mark.parametrize("gap", [300, 400, 600, 900])
+def test_opening_and_negation_survive_a_thinking_pause(first, second, gap, monkeypatch):
+    async def exercise():
+        out, clock = Sink(), 0.
+        correct = AsyncMock(side_effect=lambda text: text)
+        monkeypatch.setattr(dictation, "correct", correct)
+        stream = TranscriptDelivery(out.send, True, audio_time=lambda: clock)
+        try:
+            await stream.events([ONSET])
+            # Even a 300 ms gap can produce two cuts under some VAD alignments.
+            clock = .352
+            await stream.events([audio(first)])
+            await wait_for_decode(stream)
+            clock = max(.352, gap / 1000 + .16)
+            await stream.events([])
+            assert out == [ONSET]
+            correct.assert_not_called()
+            await stream.events([ONSET])
+            assert out == [ONSET, ONSET]
+            clock += 1.3
+            await stream.events([audio(second)])
+            await stream.drain()
+            text, = out.words
+            assert first.rstrip("。.") in text and second in text
+            assert out[-1]["sequence"] == 1
+            assert correct.await_count <= 1
+            if correct.await_count:
+                correct.assert_awaited_once_with(text)
+        finally:
+            await stream.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("stop", [
+    "先别点删除。", "momo先别点", "稍等不要点了", "不要点击", "停手！", "停止操作",
+    "Stop typing now.", "Please do not click it.", "Stop.", "まだクリックしないで",
+    "もう やめ て。", "やめ て ください。", "もう押さないで。",
+])
+def test_desktop_withdrawal_skips_spelling_and_delay_even_after_another_action(stop, monkeypatch):
+    async def exercise():
+        visit, out = SimpleNamespace(revision=5), Sink()
+        correct = AsyncMock(side_effect=AssertionError("Unexpected spelling request"))
+        monkeypatch.setattr(dictation, "correct", correct)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda: visit, audio_time=lambda: 1.)
+        try:
+            await stream.events([ONSET, audio("点删除")])
+            await wait_for_decode(stream)
+            assert out == [ONSET]
+            await stream.events([ONSET, audio(stop)])
+            await wait_for_decode(stream)
+            assert out[2]["type"] == "speech_draft" and out[2]["text"] == "点删除"
+            assert out.words == [stop]
+            correct.assert_not_called()
+        finally:
+            await stream.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("short", ["嗯。", "Yeah.", "うん。", "はい。"])
+def test_a_short_answer_is_still_one_live_input(short):
+    async def exercise():
+        out = Sink()
+        delivery = TranscriptDelivery(out.send, False, audio_time=lambda: 0)
+        await delivery.events([ONSET, audio(short)])
+        await wait_for_decode(delivery)
+        assert out.words == [short]
+        await delivery.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("question", ["今天好吗？", "How are you?", "元気ですか？"])
+def test_clear_non_action_questions_do_not_pay_the_desktop_action_delay(question):
+    async def exercise():
+        clock, out = 0., Sink()
+        visit = SimpleNamespace(revision=1)
+        stream = TranscriptDelivery(out.send, False, desktop_visit=lambda: visit, audio_time=lambda: clock)
+        await stream.events([ONSET, audio(question)])
+        await wait_for_decode(stream)
+        clock += .096
+        await stream.events([])
+        assert out.words == [question]
+        await stream.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("revoked", ["owner", "visit", "new-visit"])
+def test_late_decode_cannot_open_a_model_request_under_another_grant(revoked, monkeypatch):
+    async def exercise():
+        lease = ("a", "x", 1)
+        scope = SimpleNamespace(revision=7) if revoked != "new-visit" else None
+        out = Sink()
+        correct = AsyncMock()
+        monkeypatch.setattr(dictation, "correct", correct)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda: scope, owner=lambda: lease)
+        await stream.events([ONSET, audio("play b g m")])
+        await stream.pending
+        if revoked == "owner":
+            lease = ("b", "x", 1)
+        else:
+            scope = None if scope else SimpleNamespace(revision=8)
+        await stream.drain()
+        assert out == [ONSET]
+        correct.assert_not_called()
+        await stream.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_discard_during_continuation_can_only_return_a_local_draft(desktop, monkeypatch):
+    async def exercise():
+        out = Sink()
+        visit = SimpleNamespace(revision=8) if desktop else None
+        correct = AsyncMock()
+        monkeypatch.setattr(dictation, "correct", correct)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda: visit, audio_time=lambda: 0)
+        await stream.events([ONSET, audio("Click delete."), ONSET, NOISE])
+        await stream.drain()
+        assert not out.words
+        assert [e["type"] for e in out] == ["speech_started", "speech_started", "speech_draft", "speech_discarded"]
+        assert out[2]["text"] == "Click delete."
+        for item in out[2:]:
+            assert item["revision" if desktop else "utterance"] == (8 if desktop else 2)
+        correct.assert_not_called()
+        await stream.close()
 
     asyncio.run(exercise())

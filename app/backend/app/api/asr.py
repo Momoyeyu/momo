@@ -1,7 +1,7 @@
 """Microphone only. Native IPC and WebSocket share the same final transcript.
 
 Input is mono s16le at 16 kHz, followed by finalize or close. Output is ready,
-speech_started, a final transcript or held desktop draft, finalized, or error.
+speech_started, transcript, speech_draft, speech_discarded, finalized, or error.
 """
 
 from __future__ import annotations
@@ -41,7 +41,20 @@ def _phone_busy():
     from ..services.coordinator import runtime
 
     activity = runtime.activity or {}
-    return activity.get("source") == "qq" or activity.get("toolSource") == "qq"
+    source = activity.get("source")
+    if source == "meeting":
+        source = activity.get("toolSource")
+    return source not in (None, "meeting", "virtual")
+
+
+def _meeting_owner():
+    from ..services.coordinator import runtime
+
+    if not runtime.started:
+        return None
+    with runtime.condition:
+        lease = runtime.active_meeting_id()
+        return (runtime.owner["clientId"], lease, runtime.epoch) if lease else None
 
 
 @router.get("/api/asr/status")
@@ -55,6 +68,7 @@ async def asr_stream(ws: WebSocket) -> None:
     await ws.accept()
     correction = dictation.enabled()
     lang = "auto" if correction else conversation_lang()
+    owner = _meeting_owner()
     opening = asyncio.create_task(asyncio.to_thread(asr.AsrSession, lang, microphone=True))
     try:
         session = await asyncio.shield(opening)
@@ -71,7 +85,11 @@ async def asr_stream(ws: WebSocket) -> None:
         await ws.close()
         return
 
-    delivery = TranscriptDelivery(ws.send_json, correction, desktop_visit=_desktop_visit, phone_busy=_phone_busy)
+    samples = 0
+    delivery = TranscriptDelivery(
+        ws.send_json, correction, desktop_visit=_desktop_visit, phone_busy=_phone_busy,
+        owner=_meeting_owner, audio_time=lambda: samples / asr.SAMPLE_RATE,
+    )
     warm = asyncio.create_task(asyncio.to_thread(session.warmup))
     try:
         await ws.send_json({"type": "ready", "language": asr.status(lang)["language"]})
@@ -79,11 +97,13 @@ async def asr_stream(ws: WebSocket) -> None:
             if warm.done() and not warm.cancelled():
                 warm.result()
             msg = await delivery.receive(ws.receive)
-            if msg["type"] == "websocket.disconnect":
+            if msg["type"] == "websocket.disconnect" or _meeting_owner() != owner:
                 break
             chunk = msg.get("bytes")
             if chunk:
-                await delivery.events(await asyncio.to_thread(session.feed, chunk))
+                frames = await asyncio.to_thread(session.feed, chunk)
+                samples += len(chunk) // 2
+                await delivery.events(frames)
                 continue
             text = msg.get("text")
             if not text:
