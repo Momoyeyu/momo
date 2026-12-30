@@ -238,13 +238,13 @@ def test_lazy_array_runtime_keeps_partial_pcm_and_decodes_completed_segments(stu
 
     monkeypatch.setattr(asr, "_vad", Vad)
     session = asr.AsrSession("zh")
-    monkeypatch.setattr(session, "_transcribe", lambda samples: str(len(samples)))
+    monkeypatch.setattr(session, "_decode", lambda samples: asr.Recognition(str(len(samples))))
     try:
         assert session.feed(b"\x00\x40" * 256) == []
         started, segment = session.feed(b"\x00\xc0" * 256)
         assert started == {"type": "speech_started"}
         assert isinstance(segment, asr.SpeechSegment)
-        assert segment.recognize() == "512"
+        assert segment.recognize().text == "512"
         assert list(frames[0]) == [0.5] * 256 + [-0.5] * 256
     finally:
         session.close()

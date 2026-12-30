@@ -15,7 +15,7 @@ NOISE = {"type": "speech_discarded"}
 
 
 def audio(text, *, preview=False, source=None):
-    voice = source or SimpleNamespace(_transcribe=lambda data: data.decode())
+    voice = source or SimpleNamespace(_decode=lambda data: asr.Recognition(data.decode()))
     return asr.SpeechSegment(voice, text.encode(), preview=preview)
 
 
@@ -35,7 +35,7 @@ def test_an_empty_preview_cannot_erase_the_confirmed_audio(preview):
         def decode(_):
             seen.append(True)
             return preview if len(seen) == 1 else "先不要点击"
-        voice = SimpleNamespace(_transcribe=decode)
+        voice = SimpleNamespace(_decode=lambda data: asr.Recognition(decode(data)))
         out = Sink()
         stream = TranscriptDelivery(out.send, False)
         try:
@@ -287,4 +287,125 @@ def test_finalize_without_a_matching_cut_retires_the_onset_without_publishing_a_
         assert out[2]["text"] == "press send"
         assert not out.words
         await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("text", [
+    "Hey Alex, please open the door.", "OK Google, turn up the volume",
+    "Alexa，play some music", "嘿，Siri，帮我发消息。", "小爱同学，打开设置。",
+    "お母さん、ちょっと来て。", "ねえ、ミナさん、手伝って。", "妈妈，你帮我看看。", "喂，爸爸，等我一下。",
+])
+def test_clear_other_addressee_never_leaves_the_microphone(monkeypatch, text):
+    async def exercise():
+        out = Sink()
+        correct = AsyncMock(side_effect=lambda t: t)
+        monkeypatch.setattr(dictation, "correct", correct)
+        stream = TranscriptDelivery(out.send, True)
+        try:
+            await stream.events([ONSET, audio(text)])
+            await stream.drain()
+            assert not out.words
+            assert [e["type"] for e in out] == ["speech_started", "speech_draft", "speech_discarded"]
+            assert out[1]["text"] == text
+            assert out[1]["utterance"] == out[-1]["utterance"] == 1
+            correct.assert_not_called()
+        finally:
+            await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("text", [
+    "Hey momo, open my diary.", "Alexa is a name.", "Hey, can you check this?",
+    "妈妈说，让我们回家。", "你知道 Siri 吗？", "嘿，momo，帮我看看。",
+    "ねえ、モモさん、続けて。", "お母さんの誕生日はいつ？",
+    "嗯。", "嗯，继续。", "No.", "Stop.", "違う、待って。", "Siri 是什么？",
+])
+def test_addressing_the_companion_or_discussing_a_name_still_delivers(text):
+    async def exercise():
+        out = Sink()
+        stream = TranscriptDelivery(out.send, False)
+        try:
+            await stream.events([ONSET, audio(text)])
+            await stream.drain()
+            assert out.words == [text]
+        finally:
+            await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("parts", [
+    ["点一下删除按钮", "不对。"],
+    ["click delete", "no, wait"],
+    ["削除ボタンを押して。", "違う、まだ 幼さ な いで。"],
+    ["削除ボタンを押して 違う まだ 幼さ な いで。"],
+    ["点击删除按钮。不是，我刚才说错了。"],
+])
+def test_unresolved_withdrawal_cannot_be_submitted_as_desktop_work(monkeypatch, parts):
+    async def exercise():
+        out = Sink()
+        visit = SimpleNamespace(revision=12)
+        monkeypatch.setattr(dictation, "prewarm", lambda: None)
+        spell = AsyncMock(side_effect=lambda text:text)
+        monkeypatch.setattr(dictation, "correct", spell)
+        stream = TranscriptDelivery(out.send, True, desktop_visit=lambda: visit)
+        try:
+            await stream.events([entry for text in parts for entry in (ONSET,audio(text))])
+            await stream.drain()
+            assert not out.words
+            drafts = [t["text"] for t in out if t["type"] == "speech_draft"]
+            assert all(any(part in draft for draft in drafts) for part in parts)
+            assert out[-1]["type"] == "speech_discarded"
+            spell.assert_not_called()
+        finally:
+            await stream.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("tag", ["<|BGM|>", "<|Sing|>", "<|Applause|>", "<|Cough|>", "<|nospeech|>"])
+@pytest.mark.parametrize("is_preview", [False, True])
+def test_non_speech_event_is_not_a_live_turn_even_when_it_has_words(tag, is_preview, monkeypatch):
+    import numpy as np
+
+    async def exercise():
+        out = Sink()
+        decoded = []
+        result = SimpleNamespace(text="play b g m", event=tag)
+
+        def receive(data):
+            decoded.append(data)
+            return result
+
+        engine = SimpleNamespace(
+            create_stream=lambda: SimpleNamespace(accept_waveform=lambda *_: None, result=result),
+            decode_stream=receive,
+        )
+        monkeypatch.setattr(asr, "_recognizer", lambda *_: engine)
+        monkeypatch.setattr(asr, "_vad", lambda **kw: object())
+        monkeypatch.setattr(asr, "_verify_models", lambda: None)
+        monkeypatch.setattr(asr, "ready", lambda: True)
+        correct = AsyncMock(side_effect=lambda t:t)
+        monkeypatch.setattr(dictation, "correct", correct)
+        live = asr.AsrSession("zh", microphone=True)
+        recording = asr.AsrSession("zh")
+        pcm = np.full(16000, .05,dtype="f")
+        stream = TranscriptDelivery(out.send, True)
+        try:
+            await stream.events([ONSET])
+            if is_preview:
+                await stream.events([asr.SpeechSegment(live, pcm, preview=True)])
+                await asyncio.wait_for(stream._preview[1], 2)
+                assert out == [ONSET]
+            await stream.events([asr.SpeechSegment(live, pcm.copy())])
+            await stream.drain()
+            assert len(decoded) == 1
+            assert out.words == []
+            assert out[1] == {"type":"speech_draft", "text":result.text,"sequence":1,"utterance":1}
+            assert out[2] == {"type":"speech_discarded","utterance":1}
+            correct.assert_not_called()
+            # The complete-file IM path is deliberately independent.
+            assert recording._transcribe(pcm) == result.text
+        finally:
+            await stream.close()
+            recording.close()
+            live.close()
     asyncio.run(exercise())

@@ -5,7 +5,14 @@ import asyncio
 import pytest
 
 from app.services import dictation
+from app.services.asr import Recognition
 from app.services.microphone_stream import TranscriptDelivery
+
+
+def decoder(recognize):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(_decode=lambda samples: Recognition(recognize(samples)))
 
 
 @pytest.mark.parametrize("active, authorized", [(True, True), (True, False), (False, True)])
@@ -52,7 +59,7 @@ def test_empty_desktop_endpoint_unlocks_typing_without_fabricating_a_transcript(
         async def send(event):
             sent.append(event)
         delivery = TranscriptDelivery(send, False, desktop_visit=lambda: visit)
-        voice = SimpleNamespace(_transcribe=lambda audio: "。")
+        voice = decoder(lambda audio: "。")
         await delivery.events([{"type":"speech_started"}, SpeechSegment(voice, b"noise")])
         await delivery.drain()
         assert sent == [{"type":"speech_started"}, {"type":"speech_discarded", "revision":15, "utterance":1}]
@@ -67,7 +74,7 @@ def test_audio_already_at_the_port_has_priority_over_a_simultaneous_desktop_resu
 
     async def exercise():
         visit, sent = SimpleNamespace(revision=8), []
-        voice = SimpleNamespace(_transcribe=lambda audio: audio)
+        voice = decoder(lambda audio: audio)
 
         async def send(event):
             sent.append(event)
@@ -105,11 +112,11 @@ def test_a_preview_never_waits_in_the_shared_recognizer_queue(monkeypatch):
 
     calls = []
     monkeypatch.setattr(asr, "_rec_lock", SimpleNamespace(acquire=busy))
-    voice = SimpleNamespace(_transcribe=lambda audio: calls.append(audio) or "confirmed")
+    voice = decoder(lambda audio: calls.append(audio) or "confirmed")
     with pytest.raises(asr.AsrError):
         asr.SpeechSegment(voice, b"stale", preview=True).recognize()
     assert not calls
-    assert asr.SpeechSegment(voice, b"latest").recognize() == "confirmed"
+    assert asr.SpeechSegment(voice, b"latest").recognize().text == "confirmed"
     assert calls == [b"latest"]
 
 
@@ -123,7 +130,7 @@ def test_a_batched_final_never_competes_with_its_own_stale_preview():
         async def send(event):
             sent.append(event)
 
-        voice = SimpleNamespace(_transcribe=lambda audio: decoded.append(audio) or "whole phrase")
+        voice = decoder(lambda audio: decoded.append(audio) or "whole phrase")
         delivery = TranscriptDelivery(send, False)
         try:
             await delivery.events([
@@ -169,7 +176,7 @@ def test_desktop_correction_cannot_race_an_older_command_into_chat(monkeypatch, 
         async def send(event):
             sent.append(event)
 
-        voice = SimpleNamespace(_transcribe=decode)
+        voice = decoder(decode)
         delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit)
         onset = {"type": "speech_started"}
         monkeypatch.setattr(dictation, "correct", correct)
@@ -254,7 +261,7 @@ def test_revocation_during_local_decode_never_opens_a_spelling_request(monkeypat
         delivery = TranscriptDelivery(send, True, desktop_visit=lambda: visit)
         onset = {"type":"speech_started"}
         try:
-            await delivery.events([onset, SpeechSegment(SimpleNamespace(_transcribe=decode), b"old")])
+            await delivery.events([onset, SpeechSegment(decoder(decode), b"old")])
             assert await asyncio.to_thread(started.wait, 2)
             visit = None
             resume.set()
@@ -422,7 +429,7 @@ def test_vad_interrupts_during_decode_and_discards_the_obsolete_transcript():
             sent.append(event)
 
         delivery = TranscriptDelivery(send, True)
-        segment = SpeechSegment(SimpleNamespace(_transcribe=decode), b"")
+        segment = SpeechSegment(decoder(decode), b"")
         try:
             await delivery.events([segment])
             assert await asyncio.to_thread(entered.wait, 1)
@@ -447,7 +454,7 @@ def test_finalizing_an_undecoded_segment_still_emits_once():
             sent.append(event)
 
         delivery = TranscriptDelivery(send, False)
-        await delivery.events([SpeechSegment(SimpleNamespace(_transcribe=lambda _: "hello"), b"")])
+        await delivery.events([SpeechSegment(decoder(lambda _: "hello"), b"")])
         await delivery.drain()
         await delivery.drain()
         assert sent == [{"type": "transcript", "text": "hello", "sequence": 1}]
@@ -480,7 +487,7 @@ def test_batched_completed_segments_form_one_ordered_input_without_an_extra_pack
 
         monkeypatch.setattr(dictation, "correct", correct)
         delivery = TranscriptDelivery(send, correction)
-        voice = SimpleNamespace(_transcribe=lambda data: data)
+        voice = decoder(lambda data: data)
         try:
             await delivery.events([SpeechSegment(voice, s) for s in ("one", "two", "three")])
             await asyncio.wait_for(delivery.receive(read), 1)
@@ -522,7 +529,7 @@ def test_preview_cannot_publish_or_charge_before_identical_final_audio(monkeypat
             sent.append(event)
 
         delivery = TranscriptDelivery(send, True)
-        voice = SimpleNamespace(_transcribe=decode)
+        voice = decoder(decode)
         try:
             await delivery.events([SpeechSegment(voice, b"pcm", preview=True)])
             assert delivery._preview
@@ -578,7 +585,7 @@ def test_cancel_while_finalizing_discards_pending_correction_and_queued_audio(mo
             assert microphone
 
         def flush(self):
-            voice = SimpleNamespace(_transcribe=lambda text: text.decode())
+            voice = decoder(lambda text: text.decode())
             return [SpeechSegment(voice, b"one"), SpeechSegment(voice, b"two")]
 
         def close(self):
@@ -642,7 +649,7 @@ def test_punctuation_only_asr_noise_never_enters_chat_or_consumes_a_number(monke
         delivery = TranscriptDelivery(send, True)
         for text in ("。", " ,…！？ ", "嗯？", "あ", "42", "+"):
             event = {"type": "transcript", "text": text} if legacy else SpeechSegment(
-                SimpleNamespace(_transcribe=lambda _, value=text: value), b""
+                decoder(lambda _, value=text: value), b""
             )
             await delivery.events([event])
             await delivery.drain()

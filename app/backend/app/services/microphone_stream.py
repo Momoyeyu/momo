@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from . import dictation, speech_turn
-from .asr import AsrError, SpeechSegment
+from .asr import AsrError, Recognition, SpeechSegment
 
 
 def _has_speech(text: str) -> bool:
@@ -23,7 +23,7 @@ def _has_speech(text: str) -> bool:
 class _Cut:
     segment: SpeechSegment | str
     end: float
-    preview: asyncio.Task[str] | None
+    preview: asyncio.Task[Recognition] | None
 
 
 class TranscriptDelivery:
@@ -42,9 +42,9 @@ class TranscriptDelivery:
         self._visit = None
         self._priority = False
         self._warm: asyncio.Task | None = None
-        self._preview: tuple[SpeechSegment, asyncio.Task[str]] | None = None
+        self._preview: tuple[SpeechSegment, asyncio.Task[Recognition]] | None = None
         self._cuts: deque[_Cut] = deque()
-        self._recognizing: asyncio.Task[str] | None = None
+        self._recognizing: asyncio.Task[Recognition] | None = None
         self._spelling: asyncio.Task[str] | None = None
         self._parts: list[str] = []
         self._onsets = 0
@@ -96,14 +96,14 @@ class TranscriptDelivery:
             self._forget_preview()
         return None
 
-    async def _decode(self, cut):
+    async def _decode(self, cut: _Cut) -> Recognition:
         if isinstance(cut.segment, str):
-            return cut.segment
+            return Recognition(cut.segment)
         if cut.preview is not None:
             with suppress(RuntimeError, ValueError):
-                text = await cut.preview
-                if _has_speech(text):
-                    return text
+                result = await cut.preview
+                if _has_speech(result.text):
+                    return result
         return await asyncio.to_thread(cut.segment.recognize)
 
     def _decode_next(self):
@@ -181,14 +181,24 @@ class TranscriptDelivery:
         if self._priority and self.active and self._warm is None:
             self._warm = asyncio.create_task(asyncio.to_thread(dictation.prewarm))
 
-    async def _collect(self, cut: _Cut, text: str):
+    async def _collect(self, cut: _Cut, result: Recognition):
+        text = result.text.strip()
+        if result.background:
+            self._interrupted = True
         if not _has_speech(text):
             # Noise after a command is not proof the player wants to run it.
             self._interrupted = True
         else:
-            if self._priority and self._parts and speech_turn.revises(speech_turn.join_parts(self._parts), text):
-                await self._emit(speech_turn.join_parts(self._parts), draft=True)
+            previous = speech_turn.join_parts(self._parts)
+            if self._visit and speech_turn.unresolved_change(previous, text):
+                self._interrupted = True
+            if self._priority and previous and speech_turn.revises(previous, text):
+                await self._emit(previous, draft=True)
                 self._parts.clear()
+            # Do not even send an aside for optional spelling. The local
+            # player can recover it, and a direct stop still takes priority.
+            if speech_turn.addressed_elsewhere(text):
+                self._interrupted = True
             self._parts.append(text)
         if sum(map(len, self._parts)) > self.MAX_TEXT:
             raise AsrError("语音输入过长，请分段重试")
@@ -199,7 +209,7 @@ class TranscriptDelivery:
     async def _commit(self):
         self._deadline = None
         text = speech_turn.join_parts(self._parts)
-        if self._interrupted or not text:
+        if self._interrupted or not text or speech_turn.addressed_elsewhere(text):
             await self._emit(text, draft=True)
             await self._discarded()
         elif (self.active and not self._corrected and len(self.retiring) < 2
@@ -216,7 +226,7 @@ class TranscriptDelivery:
             self._discard()
         elif self._recognizing and self._recognizing.done():
             job, self._recognizing = self._recognizing, None
-            await self._collect(self._cuts.popleft(), job.result().strip())
+            await self._collect(self._cuts.popleft(), job.result())
             self._decode_next()
         elif self._spelling and self._spelling.done():
             job, self._spelling = self._spelling, None

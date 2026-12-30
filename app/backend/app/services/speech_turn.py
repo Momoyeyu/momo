@@ -42,6 +42,43 @@ _REPAIR = re.compile(
 )
 
 
+# Only explicit vocatives are evidence of a different addressee. No
+# speaker identity or authority is inferred from a name or a voice.
+_OTHER = re.compile(
+    r"^(?:(?:(?:hey|ok(?:ay)?|hi|嘿|喂|你好|ねえ)[ ,、]*)?"
+    r"(?:siri|alexa|小爱同学|小度小度|天猫精灵|(?:爸爸|妈妈|爷爷|奶奶|哥哥|姐姐)|お[父母]さん)"
+    r"|(?:hey|ok(?:ay)?) +google|(?:hey|hi) +(?!(?:momo|there|everyone|you|please|wait|stop)\b)"
+    r"[a-z]{2,18}|(?:ねえ[、, ]*)?(?!(?:もも|モモ)さん)[ァ-ヶー]{2,8}さん)"
+    r"\s*[,、!。.]\s*\S", re.I | re.ASCII,
+)
+_RETRACTION = re.compile(
+    r"(?:不对|不是|我(?:刚才)?说错了|等一下|稍等|我是说|違う|いや|ちがう|じゃなくて|"
+    r"\b(?:no|i mean|wait|actually|rather)\b)", re.I | re.ASCII,
+)
+_UNRESOLVED = re.compile(
+    r"(?:[。!?,.、…]*(?:我(?:刚才)?说错了|是说|等一下|稍等|wait|sorry|imean|まだ)?[。!?,.、…]*|"
+    r".{0,28}(?:ないで|しないでください|ないよ)[。!?,.、…]*)", re.I,
+)
+
+
+def addressed_elsewhere(text: str) -> bool:
+    """Keep an explicit aside local. A bare name is not a vocative."""
+    return bool(_OTHER.match(unicodedata.normalize("NFKC", text).strip()))
+
+
+def unresolved_change(previous: str, text: str) -> bool:
+    """A retraction with no clear replacement cannot authorize earlier work."""
+    if urgent(text):
+        return False
+    words = unicodedata.normalize("NFKC", text)
+    for restart in _RETRACTION.finditer(words):
+        before = previous + " " + words[:restart.start()]
+        if ((_ACTION.search(before) or _ACTION.search(_compact(before)))
+                and _UNRESOLVED.fullmatch(_compact(words[restart.end():]))):
+            return True
+    return False
+
+
 def _compact(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
 

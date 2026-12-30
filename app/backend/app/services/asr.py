@@ -205,20 +205,37 @@ def _vad(*, microphone=False, early=False) -> Any:
 
 
 @dataclass(frozen=True)
+class Recognition:
+    """An acoustic tag belongs to its segment, never to the shared decoder."""
+
+    text: str
+    event: str = ""
+
+    @property
+    def background(self) -> bool:
+        # Speech_Noise is speech with noise. An absent/unknown tag is not
+        # evidence against the speaker either.
+        return self.event in {
+            "<|BGM|>", "<|Sing|>", "<|nospeech|>", "<|Applause|>", "<|Laughter|>",
+            "<|Cough|>", "<|Sneeze|>", "<|Breath|>", "<|Cry|>",
+        }
+
+
+@dataclass(frozen=True)
 class SpeechSegment:
     session: AsrSession
     audio: np.ndarray
     preview: bool = False
 
-    def recognize(self) -> str:
+    def recognize(self) -> Recognition:
         if not self.preview:
-            return self.session._transcribe(self.audio)
+            return self.session._decode(self.audio)
         # Do not queue speculation ahead of a confirmed segment while
         # warming the model or finishing a cancelled native inference.
         if not _rec_lock.acquire(blocking=False):
             raise AsrError("Preview skipped while the recognizer is busy")
         try:
-            return self.session._transcribe(self.audio)
+            return self.session._decode(self.audio)
         finally:
             _rec_lock.release()
 
@@ -437,9 +454,13 @@ class AsrSession:
         return out
 
     def _transcribe(self, samples: np.ndarray) -> str:
+        # Stored voice attachments are deliberate recordings, not live input.
+        return self._decode(samples).text
+
+    def _decode(self, samples: np.ndarray) -> Recognition:
         with _inference():
             if self._closed:
-                return ""
+                return Recognition("")
             rec = _recognizer(self._lang)
 
             def decode(audio):
@@ -451,17 +472,17 @@ class AsrSession:
                 return stream.result
 
             if self._closed:
-                return ""
+                return Recognition("")
             if self._microphone:
                 samples = short_speech(samples, SAMPLE_RATE)
             result = decode(samples)
             if self._closed:
-                return ""
+                return Recognition("")
             if self._lang == "auto" and self._audio is not None:
                 text = multilingual(result, samples, SAMPLE_RATE, decode)
             else:
                 text = str(result.text or "")
-            return "" if self._closed else text
+            return Recognition("") if self._closed else Recognition(text, getattr(result, "event", ""))
 
 
 def status(lang: str) -> dict[str, Any]:
