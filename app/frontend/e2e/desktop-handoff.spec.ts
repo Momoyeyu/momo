@@ -289,3 +289,62 @@ test('returning to the same meeting retains a pending attachment, leaving releas
     expect([uploads,deleted.length,sent]).toEqual([1,1,0]);
   } finally { pending.resolve(); }
 });
+
+for (const gesture of ['hold enter','double click','release pointer','release space'] as const) {
+  test('a gesture started on Stop never sends the pending correction · '+gesture,
+    async({page,request,baseURL})=>{
+      const {input,leavePet}=await pet({page,request,baseURL},'zh');
+      const control=page.locator('.input-row .send-btn');
+      const sent:string[]=[];
+      const stops:string[]=[];
+      const suspended=Promise.withResolvers<void>();
+      await page.route('**/api/chat',async route=>{
+        sent.push(route.request().postDataJSON().text);
+        if (sent.length===1) await suspended.promise;
+        await route.fulfill({contentType:'text/event-stream',body:'data: {"t":"done"}\n\n'}).catch(()=>{});
+      });
+      await page.route('**/api/chat/interrupt',route=>{
+        stops.push(route.request().postDataJSON().user);
+        return route.fulfill({status:204});
+      });
+      const correction='等一下，先别发。';
+      try {
+        await input.fill('查一下进度。');
+        await input.press('Enter');
+        await expect.poll(()=>sent.length).toBe(1);
+        await expect(control).toHaveAccessibleName(zh.chat.stop);
+        await input.fill(correction);
+        await control.focus();
+        if (gesture==='hold enter') {
+          await page.keyboard.down('Enter');
+          await expect(control).toHaveAccessibleName(zh.chat.send);
+          await page.keyboard.down('Enter');
+          await page.keyboard.up('Enter');
+        } else if (gesture==='double click') {
+          await control.dblclick({delay:55});
+        } else {
+          if (gesture==='release pointer') {
+            await hit(control);
+            await control.hover({position:{x:5,y:14}});
+            await page.mouse.down();
+          } else await page.keyboard.down('Space');
+          suspended.resolve();
+          await expect(control).toHaveAccessibleName(zh.chat.send);
+          if (gesture==='release pointer') await page.mouse.up();
+          else await page.keyboard.up('Space');
+        }
+        if (gesture==='hold enter' || gesture==='double click')
+          await expect.poll(()=>stops).toEqual(['查一下进度。']);
+        suspended.resolve();
+        await expect(control).toHaveAccessibleName(zh.chat.send);
+        expect.soft(await input.inputValue()).toBe(correction);
+        if (gesture==='hold enter') await expect(input).toBeFocused();
+        await leavePet();
+        await expect(input).toHaveValue(correction);
+        expect(sent).toEqual(['查一下进度。']);
+        expect(stops).toEqual(gesture.startsWith('release') ? [] : ['查一下进度。']);
+        await control.press('Enter');
+        await expect.poll(()=>sent).toEqual(['查一下进度。',correction]);
+      } finally { suspended.resolve(); }
+    });
+}

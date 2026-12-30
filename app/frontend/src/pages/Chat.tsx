@@ -374,10 +374,22 @@ export default function Chat({active,attention,leaseId,onHome}: {active: boolean
               <Icon name="mic" />
             </Button>
             <Button
+              // Stop and Send share a position. Keep distinct DOM targets so a
+              // press started on one cannot activate the other on release.
+              key={busy ? "stop" : "send"}
               variant="solid"
               className={`send-btn${busy ? " is-stopping" : ""}`}
               sound={busy ? "tap" : false}
-              onClick={busy ? () => getChatEngine().interrupt() : send}
+              onClick={event => {
+                if (event.detail > 1) {
+                  event.preventDefault();
+                  return;
+                }
+                if (busy) {
+                  getChatEngine().interrupt();
+                  if (event.detail === 0) editor.current?.focus({preventScroll:true});
+                } else send();
+              }}
               disabled={!busy && (imageSending||(!input.trim()&&!drafts.items.length)||(drafts.items.length>0&&!drafts.ready))}
               aria-label={t(busy ? "chat.stop" : "chat.send")}
               title={t(busy ? "chat.stop" : "chat.send")}
