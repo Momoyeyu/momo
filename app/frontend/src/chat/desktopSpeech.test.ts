@@ -24,7 +24,7 @@ it.each([
   "先停一下。", "先 别 动", "不要点！", "停手，日期我自己改。", "点删除。不对，先别点删除按钮！",
   "Stop typing now.", "Wait, don’t click that.", "Please do not click it.", "Momo stop clicking now!",
   "click 'OK', no, don't click it!", "Please stop, I’ll do it.",
-  "ちょっと待って。", "いったん止めて。", "まだクリックしないで。", "もう押さないで。", "やめ て ください。",
+  "もうやめて。", "もう 止めて 下さい。", "ちょっと待ってくれる？", "ちょっと待って。", "いったん止めて。", "まだクリックしないで。", "もう押さないで。", "やめ て ください。",
   "「止めて」と言った。もう押さないで！", "请把“停”念给我听。别动！", "momo、ストップ！",
 ])("recognizes a direct withdrawal in a complete clause (%s)", text => {
   expect(isDesktopStop(text)).toBe(true);
@@ -41,7 +41,7 @@ it.each([
   'Translate "move, stop typing now, continue".', "Do not stop.", "Please do not stop clicking.",
   "Click the stop button.", "Use the word, stop, in this sentence.", "Stop sign", "Stop by the shop.",
   "「ここに来て、止めて、戻って」という文を読んで。", "止めないで。", "「やめて」と言われた。",
-  "もう押さないでという意味です。", "ほんとに停止したの？", "うん。",
+  "もうやめてほしくない", "『もうやめて』と書いて", "もう止めてほしくないんだけど", "もう押さないでという意味です。", "ほんとに停止したの？", "うん。",
 ])("keeps quotations, discussions and ordinary answers out of the stop path (%s)", text => {
   expect(isDesktopStop(text)).toBe(false);
 });
