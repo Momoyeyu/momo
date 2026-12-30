@@ -60,6 +60,16 @@ function desktopScope() {
 }
 type Scope = ReturnType<typeof desktopScope>;
 
+interface SpokenTurn {
+  revision: number;
+  owner?: Owner;
+  scope: Scope;
+  lastVisitRevision?: number;
+  line?: string;
+  ended?: boolean;
+  retired?: boolean;
+}
+
 interface Turn extends TurnRequest, DisplayedTurn {
   showPinMatch?: () => void;
   imageResult?: ImageResult;
@@ -127,15 +137,21 @@ export class ChatEngine {
   private speechRevision = 0;
   private readonly pendingDesktop = new Map<Input, Owner>();
   private drafts?: {owner: Owner; texts: string[]};
-  private utterance?: {revision: number; owner?: Owner; scope: Scope; line?: string; ended?: boolean};
+  private utterance?: SpokenTurn;
   private readonly microphone = new Microphone({
     speechStarted: () => {
       const owner = meetingIdentity(), scope = desktopScope();
+      // A second acoustic onset can belong to the same pending transcript.
+      // A retired prefix stays retired until that transcript ends. Bind it
+      // to the first owner's scope, including "no desktop permission".
+      const priorInput = this.utterance?.ended ? undefined : this.utterance;
+      const retired = priorInput && (priorInput.retired || priorInput.revision !== this.speechRevision ||
+        !sameOwner(priorInput.owner, owner) || priorInput.scope !== scope);
       const visit = this.localDesktop();
       const prior = this.turn;
       const onPhone = this.usingPhone();
       const line = !onPhone ? prior?.speech.renderedLine : undefined;
-      if (line && prior && scope === undefined && owner && sameOwner(prior.owner, owner) &&
+      if (!retired && line && prior && scope === undefined && owner && sameOwner(prior.owner, owner) &&
           !this.paused && !this.followUpOwner && !prior.finished && prior.llmDone &&
           !prior.opening && prior.screenGeneration === undefined && !prior.receipts.suspended) {
         // Only already-generated local audio can resume. In-flight work
@@ -148,7 +164,7 @@ export class ChatEngine {
             since: performance.now(),
             timeout: setTimeout(() => {
               if (this.turn !== prior || !prior.listeningPause) return;
-              this.utterance = undefined;
+              if (this.utterance) this.utterance.retired = true;
               this.endListeningPause(false);
             }, 45_000),
           };
@@ -168,7 +184,11 @@ export class ChatEngine {
         this.endListeningPause(false);
         void this.stopReplay();
       }
-      this.utterance = {revision: this.speechRevision, owner, scope, line};
+      this.utterance = {
+        revision: this.speechRevision, retired, owner: priorInput ? priorInput.owner : owner,
+        scope: priorInput ? priorInput.scope : scope, lastVisitRevision: scope?.revision,
+        line: priorInput?.line ?? line,
+      };
       if (visit) this.retireDesktopQueue(true);
       if (this.paused) return;
       // VAD reports onset, but a discarded utterance has no transcript.
@@ -180,9 +200,17 @@ export class ChatEngine {
       // A delayed decoder callback belongs to the utterance at onset. A stop,
       // new meeting or typed correction must not revive the old instruction.
       const utterance = this.utterance;
-      if (!utterance || utterance.ended || utterance.revision !== this.speechRevision) return;
+      if (!utterance || utterance.ended) return;
       utterance.ended = true;
       this.finishListeningPose();
+      if (utterance.retired || utterance.revision !== this.speechRevision) {
+        // No stale continuation can start work or grant authority. Only
+        // withdrawal within the exact same visit remains meaningful.
+        if (utterance.scope && utterance.scope === desktopScope() && sameOwner(utterance.owner) &&
+            utterance.scope.leaseId === utterance.owner?.leaseId && isDesktopStop(text))
+          takeBackDesktop(utterance.scope);
+        return;
+      }
       // A spoken instruction cannot gain desktop authority after onset.
       if (!sameOwner(utterance.owner) || utterance.scope !== desktopScope()) {
         this.endListeningPause(false);
@@ -203,8 +231,7 @@ export class ChatEngine {
     },
     draft: (text, revision) => {
       const current = this.utterance;
-      if (!current || current.ended || current.revision !== this.speechRevision ||
-          !sameOwner(current.owner) || current.scope !== desktopScope()) return;
+      if (!current || current.ended || !sameOwner(current.owner) || current.scope !== desktopScope()) return;
       const visit = current.scope;
       if (visit?.revision !== revision || (visit && visit.leaseId !== current.owner?.leaseId)) return;
       // A prior confirmed stop still withdraws authority. A draft can
@@ -212,14 +239,15 @@ export class ChatEngine {
       if (visit && isDesktopStop(text)) {
         this.utterance = undefined;
         takeBackDesktop(visit);
-      } else this.holdDraft(text, current.owner);
+      } else if (!current.retired && current.revision === this.speechRevision)
+        this.holdDraft(text, current.owner);
     },
     discarded: revision => {
       const current = this.utterance;
-      if (!current || current.ended || current.revision !== this.speechRevision ||
-          current.scope?.revision !== revision) return;
+      if (!current || current.ended || current.lastVisitRevision !== revision) return;
       this.utterance = undefined;
       this.finishListeningPose();
+      if (current.retired || current.revision !== this.speechRevision) return;
       this.endListeningPause(true);
     },
     statusChanged: () => {

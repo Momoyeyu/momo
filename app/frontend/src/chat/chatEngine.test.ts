@@ -2147,3 +2147,117 @@ it.each([
     eng.dispose();
   }
 });
+
+describe("retired speech and resumed acoustic segments", () => {
+  const owner = {clientId:"reader",leaseId:"session"};
+  beforeEach(() => {
+    vi.mocked(meetingIdentity).mockReturnValue(owner);
+    chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+  });
+
+  it.each(["manual", "typed", "history", "replacement", "grant", "revocation"])(
+    "cannot reauthorize an uncommitted prefix with another onset after %s", async reason => {
+      const grant = {leaseId:owner.leaseId, revision:90};
+      if (reason === "revocation") vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+      const {eng} = makeEngine();
+      try {
+        await eng.startListening();
+        const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+        input.onSpeechStarted?.();
+        if (reason === "manual") eng.interrupt();
+        if (reason === "typed") eng.sendText("different request");
+        if (reason === "history") eng.loadHistory([]);
+        if (reason === "replacement") vi.mocked(meetingIdentity).mockReturnValue({...owner,leaseId:"new"});
+        if (reason === "grant") vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+        if (reason === "revocation") vi.mocked(currentDesktopVisit).mockReturnValue(undefined);
+        await tick(5);
+        // The recognizer may be retaining an incomplete clause and attach
+        // it to one or several following VAD regions.
+        input.onSpeechStarted?.();
+        input.onSpeechStarted?.();
+        input.onTranscript?.("old command and its object");
+        await tick(5);
+        const submitted = reason === "typed" ? ["different request"] : [];
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual(submitted);
+        if (reason === "replacement" || reason === "history") expect(eng.heldDrafts).toBe(0);
+        input.onSpeechStarted?.();
+        input.onTranscript?.("fresh request");
+        await tick(5);
+        expect(chatMock.mock.calls.map(([text])=>text)).toEqual([...submitted,"fresh request"]);
+      } finally { eng.dispose(); }
+    });
+
+  it.each(["discard","final"])("allows a fresh phrase after an invalidated input ends with %s", async event => {
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      eng.interrupt();
+      if (event === "discard") input.onDiscarded?.();
+      else input.onTranscript?.("obsolete");
+      input.onSpeechStarted?.();
+      input.onTranscript?.("fresh");
+      await tick(5);
+      expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["fresh"]);
+    } finally {eng.dispose();}
+  });
+
+  it("still accepts a withdrawal in the same desktop visit after a manual cancellation", async () => {
+    const grant = {leaseId:owner.leaseId, revision:90};
+    vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+    const {eng} = makeEngine();
+    try {
+      await eng.startListening();
+      const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+      input.onSpeechStarted?.();
+      eng.interrupt();
+      input.onSpeechStarted?.();
+      input.onTranscript?.("不要，点击。");
+      await tick(5);
+      expect(chatMock).not.toHaveBeenCalled();
+      expect(takeBackDesktop).toHaveBeenCalledExactlyOnceWith(grant);
+    } finally {eng.dispose();}
+  });
+});
+
+it("a change in desktop authority cannot leave typing stuck after a stale continuation", async () => {
+  const owner = {clientId:"owner",leaseId:"lease"};
+  vi.mocked(meetingIdentity).mockReturnValue(owner);
+  chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+  const {eng} = makeEngine();
+  try {
+    await eng.startListening();
+    const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+    input.onSpeechStarted?.();
+    const current = {...owner, revision:20};
+    vi.mocked(currentDesktopVisit).mockReturnValue(current);
+    input.onSpeechStarted?.();
+    input.onDiscarded?.(20);
+    input.onSpeechStarted?.();
+    input.onTranscript?.("read the current form");
+    await tick(5);
+    expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["read the current form"]);
+  } finally {eng.dispose();}
+});
+
+it("keeps only an incomplete draft after a properly scoped desktop discard", async () => {
+  const owner = {clientId:"owner",leaseId:"lease"};
+  vi.mocked(meetingIdentity).mockReturnValue(owner);
+  const grant = {...owner, revision:20};
+  vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+  chatMock.mockImplementation(async function* () { yield {t:"done"}; });
+  const {eng} = makeEngine();
+  try {
+    await eng.startListening();
+    const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+    input.onSpeechStarted?.();
+    input.onDraft?.("选择表单里的",20);
+    input.onDiscarded?.(20);
+    input.onSpeechStarted?.();
+    input.onTranscript?.("go back");
+    await tick(5);
+    expect(chatMock.mock.calls.map(([text])=>text)).toEqual(["go back"]);
+    expect(eng.restoreDraft("")).toBe("选择表单里的");
+  } finally {eng.dispose();}
+});
