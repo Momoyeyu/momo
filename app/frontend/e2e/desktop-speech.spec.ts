@@ -3,6 +3,12 @@ import { bootChat, readState, useStateRestore, writeState } from "./helpers";
 import { zh } from "../src/i18n/zh";
 import { en } from "../src/i18n/en";
 import { ja } from "../src/i18n/ja";
+import type { BuiltinEvent } from "../src/services/asrClient";
+
+type CapturePhase = "connecting" | "ready" | "capturing" | "closed";
+type VoiceWindow = Window & {
+  testAsr?: {generation: number; phase: CapturePhase; emit(expected: number, event: BuiltinEvent): void};
+};
 
 // A handoff stops capture for this meeting but keeps the saved microphone
 // preference. Do not pass this fixture's simulated opt-in to the next test.
@@ -43,18 +49,42 @@ for (const copy of [zh, en, ja]) {
       };
       Object.defineProperty(navigator, "mediaDevices", {value: {getUserMedia}});
       const Original = window.WebSocket;
+      let generation = 0;
       class Socket {
         static OPEN = 1;
         readyState = 1;
+        generation = 0;
+        phase: CapturePhase = "connecting";
+        onopen?: () => void;
         onmessage?: (event: {data:string}) => void;
         constructor(url: string) {
           if (!url.includes("/api/asr/stream")) return new Original(url) as unknown as Socket;
-          const emit = (event: object) => this.onmessage?.({data:JSON.stringify(event)});
-          (window as any).emitVoice = emit;
-          setTimeout(() => emit({type:"ready"}), 10);
+          this.generation = ++generation;
+          (window as VoiceWindow).testAsr = this;
+          queueMicrotask(() => {
+            if (this.readyState === Socket.OPEN) this.onopen?.();
+          });
         }
-        send() {}
-        close() { this.readyState = 3; }
+        send(packet: string | Uint8Array) {
+          if (this.readyState !== Socket.OPEN) return;
+          if (typeof packet === "string") {
+            if (this.phase !== "connecting" || JSON.parse(packet).type !== "authenticate" || !this.onmessage) return;
+            this.onmessage({data:JSON.stringify({type:"ready"})});
+            this.phase = "ready";
+          } else if (this.phase === "ready" && packet instanceof Uint8Array && packet.byteLength > 0) {
+            this.phase = "capturing";
+          }
+        }
+        emit(expected: number, event: BuiltinEvent) {
+          if (this.generation !== expected || this !== (window as VoiceWindow).testAsr ||
+              this.phase !== "capturing" || !this.onmessage)
+            throw Error("Speech event outside the expected capture");
+          this.onmessage({data:JSON.stringify(event)});
+        }
+        close() {
+          this.readyState = 3;
+          this.phase = "closed";
+        }
       }
       window.WebSocket = Socket as unknown as typeof WebSocket;
     }, baseURL!);
@@ -91,6 +121,13 @@ for (const copy of [zh, en, ja]) {
     const mic = page.locator(".input-row .mic-btn");
     const input = page.locator(".input-row input");
     const railMic = page.locator('.desktop-pet-controls [aria-keyshortcuts="Meta+D"]');
+    // The button lights up before capture starts. Wait for the handshake and
+    // the first nonempty PCM frame from each new connection, even on reopen.
+    const voiceState = () => page.evaluate(() => {
+      const socket = (window as VoiceWindow).testAsr;
+      return socket && {generation:socket.generation, phase:socket.phase};
+    });
+    expect(await voiceState()).toBeUndefined();
     await expect(railMic).toHaveCount(1);
     await input.fill("preserved while speaking");
     await page.getByRole("button",{name:copy.desktop.collapseDialog,exact:true}).click();
@@ -99,10 +136,12 @@ for (const copy of [zh, en, ja]) {
     expect(await page.evaluate(() => Object.hasOwn(navigator, "mediaDevices"))).toBe(true);
     await page.keyboard.press("Meta+d");
     await expect(railMic).toHaveAttribute("aria-pressed","true");
+    await expect.poll(voiceState).toEqual({generation:1,phase:"capturing"});
     await page.locator(".desktop-pet-controls .tb-framing").hover();
     await expect(page.locator('.tooltip-bubble[role="dialog"]')).toBeVisible();
     await page.keyboard.press("Meta+d");
     await expect(railMic).toHaveAttribute("aria-pressed","false");
+    await expect.poll(voiceState).toEqual({generation:1,phase:"closed"});
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("preserved while speaking");
     await page.getByRole("button",{name:copy.windowSession.title,exact:true}).click();
@@ -112,17 +151,22 @@ for (const copy of [zh, en, ja]) {
     await expect(railMic).toHaveAttribute("aria-pressed","false");
     await controls.getByRole("button",{name:copy.common.close,exact:true}).click();
     await input.fill("");
+    expect(await voiceState()).toEqual({generation:1,phase:"closed"});
     await mic.click();
     await expect(mic).toHaveClass(/mic-on/);
-    const emit = (msg: object) => page.evaluate(event => (window as any).emitVoice(event),msg);
+    await expect.poll(voiceState).toEqual({generation:2,phase:"capturing"});
+    const emit = (event: BuiltinEvent) => page.evaluate(message =>
+      (window as VoiceWindow).testAsr!.emit(2, message), event);
     const restore = page.locator(".input-row .held-draft");
     await expect(restore).toHaveCount(0);
     await emit({type:"speech_started"});
     await input.fill("held keyboard command");
     await input.press("Enter");
     await expect(restore).toBeVisible();
+    expect(requests).toEqual([]);
     await input.fill("still editing");
     await emit({type:"speech_draft",text:"held voice command",sequence:1,revision});
+    expect(requests).toEqual([]);
     await emit({type:"transcript",text:"only show me where",sequence:2});
     await expect.poll(() => requests).toEqual(["only show me where"]);
     await expect(input).toHaveValue("still editing");
@@ -179,8 +223,11 @@ for (const copy of [zh, en, ja]) {
     } finally { releaseReply.resolve(); }
     await expect(mic).not.toHaveClass(/mic-on/);
     await expect(railMic).toHaveCount(0);
+    await expect.poll(voiceState).toEqual({generation:2,phase:"closed"});
     await page.keyboard.press("Meta+d");
     await expect(mic).not.toHaveClass(/mic-on/);
+    expect(await voiceState()).toEqual({generation:2,phase:"closed"});
+    expect(stopped).toEqual([interrupted]);
     expect(requests).toEqual(["only show me where", interrupted]);
   });
 }
