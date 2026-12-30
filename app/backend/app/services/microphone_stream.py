@@ -133,9 +133,12 @@ class TranscriptDelivery:
                 segment.audio
             ).cast("B"):
                 self._preview = None
-                # A failed preview may be retried with the authoritative audio.
+                # An empty or punctuation-only guess carries no evidence of
+                # speech. Always give the final recording its own decode.
                 with suppress(RuntimeError, ValueError):
-                    return await job
+                    text = await job
+                    if _has_speech(text):
+                        return text
             self._forget_preview()
         return await asyncio.to_thread(segment.recognize)
 
