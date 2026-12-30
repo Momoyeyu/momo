@@ -94,6 +94,25 @@ precondition(contextForChange(CGRect(x:128,y:128,width:1280,height:768),in:full)
 let rect=delta["sourceRect"] as! [String:Int]
 precondition(rect==["x":576,"y":64,"width":256,"height":256])
 precondition(patch!.width==256 && patch!.height==256)
+// The delta retains all hashes for future comparison, but input may only
+// address the pixels that were actually published.
+let (interactiveDelta,_) = windowEvidence(modified,view:"changes",geometry:"a",
+                                         previous:previous,region:nil,guardPointer:true)
+let restricted = interactiveDelta["signature"] as! [String:Any]
+precondition(restricted["crop"] as? [String:Int] == rect)
+precondition((restricted["tiles"] as! [String]).count == 48)
+precondition(restricted["partial"] == nil)
+for point in [CGPoint(x:287.5,y:105), CGPoint(x:416,y:105),CGPoint(x:350,y:31.5),
+              CGPoint(x:350,y:160),CGPoint(x:10,y:10)] {
+ precondition(!pointerStillMatches(modified,proof:restricted,local:point,bounds:logical))
+}
+for point in [CGPoint(x:288,y:32), CGPoint(x:415.5,y:159.5), CGPoint(x:350,y:105)] {
+ precondition(pointerStillMatches(modified,proof:restricted,local:point,bounds:logical))
+}
+precondition(!pointerStillMatches(original,proof:restricted,local:point,bounds:logical))
+let (nextDelta,nextImage)=windowEvidence(modified,view:"changes",geometry:"a",
+                                        previous:restricted,region:nil,guardPointer:true)
+precondition(nextImage==nil && nextDelta["changed"] as? Bool == false)
 let (reset,newImage)=windowEvidence(modified,view:"changes",geometry:"b",previous:previous,region:nil)
 precondition(reset["baselineReset"] as? Bool == true && reset["changed"]==nil && newImage!.width==512)
 let detail=["x":700,"y":210,"width":20,"height":16]

@@ -301,7 +301,7 @@ print("PASS")
   assert.equal((await exit)[0],0);
 });
 
-const signature = {tiles:['HOST-ONLY-SIGNATURE']};
+const signature = {w:1400,h:800,tiles:['HOST-ONLY-SIGNATURE']};
 const inputProof = {ready:true,activity:'PRIVATE-INPUT-PROOF'};
 
 function pointerFixture(calls) {

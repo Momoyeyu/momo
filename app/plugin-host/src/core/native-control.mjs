@@ -50,7 +50,9 @@ function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
   if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 || w*h > 20_000_000)
     throw Error('STALE_OBSERVATION');
   const area = sourceRect ?? {x:0,y:0,width:w,height:h};
-  if (!validBounds(area) || area.x < 0 || area.y < 0 || area.x + area.width > w ||
+  if (!rectKeys.every(k=>Number.isSafeInteger(area[k])) || !validBounds(area) ||
+      (signature.crop !== undefined && !sameBounds(area,signature.crop)) ||
+      area.x < 0 || area.y < 0 || area.x + area.width > w ||
       area.y + area.height > h) throw Error('STALE_OBSERVATION');
   const {x,y,width=0,height=0} = command;
   const left = area.x * bounds.width / w;
@@ -67,7 +69,8 @@ function checkPixelCoverage(command, {signature, bounds, sourceRect}) {
         (r-l)*(b-t)>49152) throw Error('INVALID_COORDINATE');
     return {x:left,y:top,width:right-left,height:bottom-top};
   }
-  const contains = (px,py) => px >= left && py >= top && px < right && py < bottom;
+  const contains = (px,py) => Number.isFinite(px) && Number.isFinite(py) &&
+    px >= left && py >= top && px < right && py < bottom;
   if (!contains(x,y) || x + width > right || y + height > bottom ||
       (command.action === 'drag' && !contains(command.toX,command.toY)))
     throw Error('INVALID_COORDINATE');
@@ -432,14 +435,12 @@ export class NativeControl {
       input.actionSpeed=this.actionSpeed;
      if (pixelAction) {
       if(!this.baseline || this.baseline.version!==this.version)throw Error('STALE_OBSERVATION');
-      if(guide||gesture) {
-       const area=checkPixelCoverage(command,this.baseline);
-       if(guide&&command.shape==='path') {
-        input.guideClip=area;
-        input.guidePathProtocol=1;
-       }
-       if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
+      const area=checkPixelCoverage(command,this.baseline);
+      if(guide&&command.shape==='path') {
+       input.guideClip=area;
+       input.guidePathProtocol=1;
       }
+      if(this.actionSpeed&&command.action==='hover')input.motionBounds=area;
       input.pointerProof=this.baseline.signature;
      }
      input.inputLease=true;

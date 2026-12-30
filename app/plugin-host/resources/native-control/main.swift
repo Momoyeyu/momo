@@ -130,8 +130,9 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
     let y1 = through != nil ? min(h-1,Int(end.y))/tileEdge : max(y0,(Int(ceil(end.y))-1)/tileEdge)
     let partial = proof["partial"] as? [String: String]
     let tiles = proof["tiles"] as? [String]
-    var coverage = CGRect(x: 0, y: 0, width: w, height: h)
-    if partial != nil {
+    let full = CGRect(x: 0, y: 0, width: w, height: h)
+    var coverage = full
+    if proof["crop"] != nil || partial != nil {
         guard let rect = proof["crop"] as? [String: Int],
               let l = rect["x"], let t = rect["y"], let width = rect["width"], let height = rect["height"],
               l >= 0, t >= 0, width > 0, height > 0, width <= w-l, height <= h-t else { return false }
@@ -139,12 +140,15 @@ func pointerStillMatches(_ image: CGImage, proof: [String: Any],
         guard coverage.contains(first), end.x <= coverage.maxX, end.y <= coverage.maxY else { return false }
         if through != nil && !coverage.contains(end) { return false }
     }
+    // A changes crop retains full tile hashes for the next comparison. Do
+    // not let those hashes authorize input outside the delivered image.
+    let digestBounds = partial == nil ? full : coverage
     return withExtendedLifetime(data) {
         for row in y0...y1 {
             for col in x0...x1 {
                 let i = row * ((w + tileEdge - 1) / tileEdge) + col
                 let pixels = CGRect(x: col * tileEdge, y: row * tileEdge, width: tileEdge, height: tileEdge)
-                    .intersection(coverage)
+                    .intersection(digestBounds)
                 let expected: String
                 if let partial, let value = partial[String(i)] { expected = value }
                 else if partial == nil, let tiles, i < tiles.count { expected = tiles[i] }
@@ -250,10 +254,7 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
   }
  }
  var signature:[String:Any]=["w":w,"h":h,"format":format,"geometry":geometry,"tiles":tiles]
- if !partial.isEmpty {
-  signature["partial"]=partial
-  signature["crop"]=["x":Int(rect.minX),"y":Int(rect.minY),"width":Int(rect.width),"height":Int(rect.height)]
- }
+ if !partial.isEmpty { signature["partial"]=partial }
  var result:[String:Any]=["signature":signature,"sourceWidth":w,"sourceHeight":h,"view":view]
  if let labelRect {result["match"]="unique";result["labelRect"]=labelRect}
  if view=="changes" {
@@ -270,7 +271,12 @@ func windowEvidence(_ image:CGImage, view:String, geometry:String, previous:[Str
   }
  }
  if rect != full || view=="region" {
-  result["sourceRect"]=["x":Int(rect.minX),"y":Int(rect.minY),"width":Int(rect.width),"height":Int(rect.height)]
+  let crop = ["x":Int(rect.minX),"y":Int(rect.minY),"width":Int(rect.width),"height":Int(rect.height)]
+  result["sourceRect"]=crop
+  if guardPointer {
+   signature["crop"]=crop
+   result["signature"]=signature
+  }
  }
  guard let cropped=image.cropping(to:rect) else {fail("CAPTURE_FAILED")}
  let maxEdge=view=="window" && [512,1024,1536].contains(windowLimit) ? windowLimit : 512

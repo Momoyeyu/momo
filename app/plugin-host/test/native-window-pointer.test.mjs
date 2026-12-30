@@ -87,6 +87,37 @@ test('no pointer action can escape the published crop or smuggle effects',async 
   assert.deepEqual(await act(row.version,command('drag')),{executed:true,verified:false});
 });
 
+for (const action of ['click','scroll']) {
+  test(action+' checks the delivered change crop even with a full bitmap baseline',async t=>{
+    const sourceRect={x:576,y:64,width:256,height:256};
+    const {read,act,calls}=await fixture(t,{obs:{sourceRect,changed:true}});
+    // Nonzero screen origin, 2x scale, exclusive right and bottom edges.
+    const make=(x,y)=>({action,x,y,...(action==='scroll'&&{delta:32})});
+    for(const [x,y] of [[287.5,105],[416,105],[350,31.5],[350,160],[30,30],['350',105],[320,null]]) {
+      const row=await read('changes');
+      await assert.rejects(act(row.version,make(x,y)),/INVALID_COORDINATE/);
+    }
+    assert.equal(calls.filter(item=>item.action===action).length,0);
+    for (const [x,y] of [[288,32],[415.5,159.5]]) {
+      const row=await read('changes');
+      await act(row.version,make(x,y));
+      assert.equal(calls.at(-1).action,action);
+      assert.deepEqual(calls.at(-1).pointerProof.tiles,['LOCAL']);
+    }
+  });
+}
+
+test('a mismatched crop or a malformed proof never reaches a pointer action',async t=>{
+  const area={x:576,y:64,width:256,height:256};
+  for (const patch of [{crop:{...area,x:575}},{crop:null},{w:0},{h:'1200'}]) {
+    const {read,act,calls}=await fixture(t,{obs:{sourceRect:area,changed:true,
+      signature:{w:1600,h:1200,tiles:['LOCAL'],...patch}}});
+    const row=await read('changes');
+    await assert.rejects(act(row.version,{action:'click',x:350,y:105}),/STALE_OBSERVATION/);
+    assert.equal(calls.length,1);
+  }
+});
+
 test('drag bounds are physical lengths in logical points in any direction',async t=>{
   const {read,act}=await fixture(t);
   for(const dx of [5.999,6,480,480.001]) {
