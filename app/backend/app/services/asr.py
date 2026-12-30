@@ -452,14 +452,15 @@ class AsrSession:
 
             if self._closed:
                 return ""
-            if self._lang == "auto" and self._audio is not None:
+            if self._microphone:
                 samples = short_speech(samples, SAMPLE_RATE)
-                result = decode(samples)
-                if self._closed:
-                    return ""
+            result = decode(samples)
+            if self._closed:
+                return ""
+            if self._lang == "auto" and self._audio is not None:
                 text = multilingual(result, samples, SAMPLE_RATE, decode)
             else:
-                text = str(decode(samples).text or "")
+                text = str(result.text or "")
             return "" if self._closed else text
 
 

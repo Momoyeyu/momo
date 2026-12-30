@@ -46,15 +46,25 @@ def short_speech(samples, rate):
     """
     import numpy as np
 
-    if not rate // 3 <= len(samples) <= rate:
+    # A soft 220 ms interjection may span 1.4 s with the two VAD margins.
+    if not rate // 3 <= len(samples) <= rate * 3 // 2:
         return samples
-    active = np.flatnonzero(np.abs(samples) > 0.003)
+    amplitude = np.abs(samples)
+    peak = amplitude.max()
+    if peak < .003:
+        return samples
+    active = np.flatnonzero(amplitude > max(.0004, peak * .014))
     if not len(active) or active[-1] - active[0] > rate // 2:
         return samples
-    margin = round(rate * 0.08)
-    if active[0] < margin or active[-1] + margin >= len(samples):
+    margin = round(rate * .08)
+    start, end = active[0] - margin, active[-1] + margin + 1
+    if start <= 0 or end >= len(samples):
         return samples
-    return samples[active[0] - margin : active[-1] + margin]
+    # A second, much quieter syllable can be a negation. Do not crop
+    # either side if there is meaningful signal outside the candidate.
+    if amplitude[:start].max() > .0004 or amplitude[end:].max() > .0004:
+        return samples
+    return samples[start:end]
 
 
 def mixed_tail(result, samples, rate, decode) -> str:

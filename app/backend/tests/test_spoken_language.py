@@ -101,3 +101,32 @@ def test_real_pause_search_ignores_clip_edges_and_silence():
     heard = SimpleNamespace(tokens=["你好", "，", "元気"], timestamps=[0.35, 0.72, 1.2])
     assert spoken._pause(heard, x, RATE) == RATE
     assert spoken._pause(heard, np.zeros_like(x), RATE) is None
+
+
+@pytest.mark.parametrize("peak", [0.025, 0.12, 0.76])
+@pytest.mark.parametrize("offset", [0, 83, 161, 338])
+def test_quiet_short_word_keeps_the_same_context_across_vad_alignments(peak, offset):
+    word = peak * np.sin(2*np.pi*228*np.arange(3520)/RATE)
+    # In a duplex stream a 220 ms interjection can include >1 s of quiet context.
+    signal = np.pad(word.astype("f"), (9800+offset, 8400-offset))
+    result = spoken.short_speech(signal, RATE)
+    assert .36 < len(result)/RATE < .40
+    assert np.abs(result[:1100]).max() == np.abs(result[-1100:]).max() == 0
+    assert np.count_nonzero(result) == np.count_nonzero(word)
+
+
+@pytest.mark.parametrize("prefix", [0.025, .003, .001, .0007])
+def test_never_trims_a_faint_negative_prefix(prefix):
+    samples = np.zeros(22528, dtype="f")
+    samples[2900:4300] = prefix * np.sin(2*np.pi*110*np.arange(1400)/RATE)
+    samples[13800:17200] = 0.38
+    assert spoken.short_speech(samples, RATE) is samples
+
+
+@pytest.mark.parametrize("duration", [1.0, 1.5, 1.7])
+def test_a_long_vowel_and_continuous_noise_do_not_qualify_as_isolated_syllables(duration):
+    samples = np.zeros(int(RATE*duration), dtype="f")
+    samples[2100:-2000] = .13
+    assert spoken.short_speech(samples, RATE) is samples
+    samples[2100:-2000] = .001
+    assert spoken.short_speech(samples, RATE) is samples
