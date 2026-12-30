@@ -35,7 +35,7 @@ struct ControlState {
 enum ControlProbe<Node> {
     case children([Node])
     case match(ControlState)
-    case unavailable
+    case otherControl, unavailable
 }
 
 enum ControlMatch<Node> {
@@ -52,29 +52,49 @@ enum ControlMatch<Node> {
     }
 }
 
+private enum ControlWalk {
+    static let nodes = 1024
+    static let depth = 48
+}
+
 // A partial walk cannot establish uniqueness. Never accept the first result
 // merely because the time, depth or node limit was reached.
 func findControl<Node>(
-    root: Node, limit: Int = 256, available: () -> Bool,
+    root: Node, limit: Int = ControlWalk.nodes, available: () -> Bool,
+    controlChildren: (Node, Int) -> ControlProbe<Node> = { _, _ in .children([]) },
     inspect: (Node, [Int], Int) -> ControlProbe<Node>
 ) -> ControlMatch<Node> {
-    var pending: [(Node, [Int])] = [(root, [])]
-    var remaining = limit - 1
+    guard limit > 0 else { return .unavailable }
+    var pending: [(Node, [Int], Bool)] = [(root, [], true)]
+    var remaining = min(limit, ControlWalk.nodes) - 1
     var found: ControlMatch<Node> = .missing
-    while let (node, path) = pending.popLast() {
-        guard available(), path.count <= 24 else { return .unavailable }
-        switch inspect(node, path, remaining) {
+    while let (node, path, selectable) = pending.popLast() {
+        guard available(), path.count <= ControlWalk.depth else { return .unavailable }
+        let descendants: [Node]
+        let probe = inspect(node, path, remaining)
+        let allowChildren: Bool
+        switch probe {
         case .children(let children):
-            guard children.count <= remaining else { return .unavailable }
-            remaining -= children.count
-            for (index, child) in children.enumerated().reversed() {
-                pending.append((child, path + [index]))
+            descendants = children
+            allowChildren = selectable
+        case .match, .otherControl:
+            // Nested controls can disprove uniqueness, but must never become
+            // new action targets, even below an intervening layout group.
+            if case .match(let state) = probe {
+                guard case .missing = found else { return .ambiguous }
+                found = selectable ? .unique(node, state) : .unavailable
             }
-        case .match(let state):
-            if case .unique = found { return .ambiguous }
-            found = .unique(node, state)
+            guard available(), case .children(let children) = controlChildren(node, remaining)
+            else { return .unavailable }
+            descendants = children
+            allowChildren = false
         case .unavailable:
             return .unavailable
+        }
+        guard descendants.count <= remaining else { return .unavailable }
+        remaining -= descendants.count
+        for (index, child) in descendants.enumerated().reversed() {
+            pending.append((child, path + [index], allowChildren))
         }
     }
     return available() ? found : .unavailable
@@ -142,10 +162,12 @@ private func children(_ node: AXUIElement, maximum: Int) -> ControlProbe<AXUIEle
     let key = kAXChildrenAttribute as CFString
     let error = AXUIElementGetAttributeValueCount(node, key, &count)
     if error == .attributeUnsupported || error == .noValue { return .children([]) }
-    guard error == .success, count >= 0, count <= maximum else { return .unavailable }
+    guard error == .success, count >= 0, count <= maximum, count < ControlWalk.nodes else { return .unavailable }
     if count == 0 { return .children([]) }
     var raw: CFArray?
-    guard AXUIElementCopyAttributeValues(node, key, 0, count, &raw) == .success,
+    // A single bounded copy avoids stitching together pages from different
+    // trees. AX returns at most maxValues. Ask for one more to detect growth.
+    guard AXUIElementCopyAttributeValues(node, key, 0, count + 1, &raw) == .success,
           let array = raw as? [AXUIElement], array.count == count else { return .unavailable }
     return .children(array)
 }
@@ -190,12 +212,25 @@ struct WindowControls {
         guard role == kAXCheckBoxRole || role == kAXButtonRole else {
             return children(node, maximum: remaining)
         }
+        // Optional labels may be absent. A failed read could hide a duplicate.
+        func label(_ key: String) -> String? {
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(node, key as CFString, &value) {
+            case .attributeUnsupported, .noValue: return ""
+            case .success: return value as? String
+            default: return nil
+            }
+        }
         // Window chrome, e.g. close and minimize, isn't a content button.
-        if let subrole = axAttribute(node, kAXSubroleAttribute) as? String,
-           ![kAXSwitchSubrole, kAXUnknownSubrole, ""].contains(subrole) { return .children([]) }
-        let caption = (axAttribute(node, kAXTitleAttribute) as? String).flatMap(locateQuery)
-            ?? (axAttribute(node, kAXDescriptionAttribute) as? String).flatMap(locateQuery)
-        guard caption == query else { return .children([]) }
+        guard let subrole = label(kAXSubroleAttribute) else { return .unavailable }
+        guard [kAXSwitchSubrole, kAXUnknownSubrole, ""].contains(subrole) else { return .children([]) }
+        guard let title = label(kAXTitleAttribute) else { return .unavailable }
+        var caption = locateQuery(title)
+        if caption == nil {
+            guard let description = label(kAXDescriptionAttribute) else { return .unavailable }
+            caption = locateQuery(description)
+        }
+        guard caption == query else { return .otherControl }
         guard belongs(node), let frame = axBounds(node), bounds.contains(frame),
               hit(node, at: frame), let enabled = axAttribute(node, kAXEnabledAttribute) as? Bool
         else { return .unavailable }
@@ -218,7 +253,7 @@ struct WindowControls {
     func readback(_ expected: AXUIElement, path: [Int], available: () -> Bool) -> ControlState? {
         var element = window
         for index in path {
-            guard available(), index >= 0, index < 256 else { return nil }
+            guard available(), index >= 0, index < ControlWalk.nodes else { return nil }
             var raw: CFArray?
             guard AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString,
                                                  index, 1, &raw) == .success,
@@ -236,6 +271,6 @@ struct WindowControls {
         let start = DispatchTime.now().uptimeNanoseconds
         return findControl(root: window, available: {
             available() && DispatchTime.now().uptimeNanoseconds - start < 550_000_000
-        }, inspect: inspect)
+        }, controlChildren: children, inspect: inspect)
     }
 }
