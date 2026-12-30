@@ -233,3 +233,58 @@ def test_discard_during_continuation_can_only_return_a_local_draft(desktop, monk
         await stream.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("event", ["cut", "noise", "raw"])
+def test_final_without_a_fresh_onset_cannot_steal_a_pending_spelling_job(monkeypatch, event):
+    """A long VAD region can yield another cut without toggling is_speech."""
+    async def exercise():
+        out, started, release = Sink(), asyncio.Event(), asyncio.Event()
+        calls = []
+        async def spell(text):
+            calls.append(text)
+            started.set()
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+            return "stale provider result"
+
+        monkeypatch.setattr(dictation, "correct", spell)
+        stream = TranscriptDelivery(out.send, True)
+        try:
+            await stream.events([ONSET, audio("Open the")])
+            await stream.pending
+            await stream._advance(force=True)
+            await asyncio.wait_for(started.wait(), 1)
+            final = {"cut":audio("red folder"), "noise":NOISE,
+                     "raw":{"type":"transcript", "text":"blue folder"}}[event]
+            await stream.events([final])
+            release.set()
+            await asyncio.wait_for(stream.drain(), 2)
+            assert calls == ["Open the"]
+            if event == "noise":
+                assert not out.words
+                assert [v["text"] for v in out if v["type"] == "speech_draft"] == ["Open the"]
+            else:
+                assert out.words == ["Open the " + ("red folder" if event == "cut" else "blue folder")]
+        finally:
+            release.set()
+            await stream.close()
+
+    asyncio.run(exercise())
+
+
+def test_finalize_without_a_matching_cut_retires_the_onset_without_publishing_a_command():
+    async def exercise():
+        out = Sink()
+        stream = TranscriptDelivery(out.send, False, audio_time=lambda: 0)
+        await stream.events([ONSET, audio("press send"), ONSET])
+        await stream.finalize()
+        await stream.drain()
+        assert [e["type"] for e in out] == [
+            "speech_started", "speech_started", "speech_draft", "speech_discarded", "finalized"]
+        assert out[2]["text"] == "press send"
+        assert not out.words
+        await stream.close()
+    asyncio.run(exercise())

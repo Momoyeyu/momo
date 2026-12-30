@@ -21,7 +21,7 @@ def _has_speech(text: str) -> bool:
 
 @dataclass
 class _Cut:
-    segment: SpeechSegment
+    segment: SpeechSegment | str
     end: float
     preview: asyncio.Task[str] | None
 
@@ -44,7 +44,8 @@ class TranscriptDelivery:
         self._warm: asyncio.Task | None = None
         self._preview: tuple[SpeechSegment, asyncio.Task[str]] | None = None
         self._cuts: deque[_Cut] = deque()
-        self.pending: asyncio.Task[str] | None = None
+        self._recognizing: asyncio.Task[str] | None = None
+        self._spelling: asyncio.Task[str] | None = None
         self._parts: list[str] = []
         self._onsets = 0
         self._speaking = False
@@ -55,6 +56,10 @@ class TranscriptDelivery:
         self._closed = False
         self.sequence = 0
         self.retiring: set[asyncio.Task] = set()
+
+    @property
+    def pending(self):
+        return self._recognizing or self._spelling
 
     def _now(self):
         return self._audio_time() if self._audio_time else asyncio.get_running_loop().time()
@@ -92,6 +97,8 @@ class TranscriptDelivery:
         return None
 
     async def _decode(self, cut):
+        if isinstance(cut.segment, str):
+            return cut.segment
         if cut.preview is not None:
             with suppress(RuntimeError, ValueError):
                 text = await cut.preview
@@ -101,7 +108,23 @@ class TranscriptDelivery:
 
     def _decode_next(self):
         if self._cuts and not self.pending:
-            self.pending = asyncio.create_task(self._decode(self._cuts[0]))
+            self._recognizing = asyncio.create_task(self._decode(self._cuts[0]))
+
+    def _extend(self):
+        # VAD can flush a second cut without emitting a second onset.
+        # A spelling response can never stand in for a recognition result.
+        self._deadline = None
+        if self._spelling:
+            self._retire(self._spelling)
+            self._spelling = None
+
+    def _unresolved(self):
+        self._extend()
+        self._forget_preview()
+        self._speaking = False
+        self._interrupted = True
+        if not self._cuts:
+            self._deadline = self._now()
 
     def _reset(self):
         self._parts.clear()
@@ -115,9 +138,10 @@ class TranscriptDelivery:
             if cut.preview:
                 self._retire(cut.preview)
         self._cuts.clear()
-        if self.pending:
-            self._retire(self.pending)
-            self.pending = None
+        self._extend()
+        if self._recognizing:
+            self._retire(self._recognizing)
+            self._recognizing = None
         self._speaking = False
         self._reset()
 
@@ -151,13 +175,8 @@ class TranscriptDelivery:
         self._priority = visit is not None and not self._phone_busy()
         self._forget_preview()
         self._onsets += 1
-        self._deadline = None
+        self._extend()
         self._speaking = True
-        if self.pending and not self._cuts:
-            # The previous draft was sent for spelling, not submitted. Its
-            # raw words stay local; do not bill a second time after resuming.
-            self._retire(self.pending)
-            self.pending = None
         await self.send(event)
         if self._priority and self.active and self._warm is None:
             self._warm = asyncio.create_task(asyncio.to_thread(dictation.prewarm))
@@ -174,7 +193,7 @@ class TranscriptDelivery:
         if sum(map(len, self._parts)) > self.MAX_TEXT:
             raise AsrError("语音输入过长，请分段重试")
         if not self._speaking and not self._cuts:
-            delay = speech_turn.patience(text, desktop=self._priority) if self._onsets and text else 0
+            delay = speech_turn.patience(text, desktop=self._priority) if self._onsets and text and not self._interrupted else 0
             self._deadline = cut.end + delay
 
     async def _commit(self):
@@ -186,7 +205,7 @@ class TranscriptDelivery:
         elif (self.active and not self._corrected and len(self.retiring) < 2
               and not speech_turn.urgent(text)):
             self._corrected = True
-            self.pending = asyncio.create_task(dictation.correct(text))
+            self._spelling = asyncio.create_task(dictation.correct(text))
             return
         else:
             await self._emit(text)
@@ -195,21 +214,19 @@ class TranscriptDelivery:
     async def _advance(self, *, force=False):
         if not self._current():
             self._discard()
-        elif self.pending and self.pending.done():
-            job, self.pending = self.pending, None
-            if self._cuts:
-                cut = self._cuts.popleft()
-                text = job.result().strip()
-                await self._collect(cut, text)
-                self._decode_next()
-            else:
-                raw = speech_turn.join_parts(self._parts)
-                try:
-                    result = job.result()
-                except Exception:
-                    result = None
-                await self._emit(result if isinstance(result, str) and result.strip() else raw)
-                self._reset()
+        elif self._recognizing and self._recognizing.done():
+            job, self._recognizing = self._recognizing, None
+            await self._collect(self._cuts.popleft(), job.result().strip())
+            self._decode_next()
+        elif self._spelling and self._spelling.done():
+            job, self._spelling = self._spelling, None
+            raw = speech_turn.join_parts(self._parts)
+            try:
+                result = job.result()
+            except Exception:
+                result = None
+            await self._emit(result if isinstance(result, str) and result.strip() else raw)
+            self._reset()
         if self._deadline is not None and (force or self._finalizing or self._now() >= self._deadline):
             await self._commit()
         if self._finalizing and not self.pending and not self._speaking:
@@ -236,25 +253,30 @@ class TranscriptDelivery:
                     continue
                 if len(self._cuts) >= self.MAX_CUTS:
                     raise AsrError("语音识别积压，请重试")
+                self._extend()
                 self._speaking = False
                 self._cuts.append(_Cut(event, self._now(), self._take_preview(event)))
                 self._decode_next()
             elif event["type"] == "speech_started":
                 await self._onset(event)
             elif event["type"] == "speech_discarded":
+                self._unresolved()
+            elif event["type"] == "transcript":
+                # Complete-utterance input remains compatible. If an earlier
+                # cut is still decoding, maintain acoustic order.
+                self._extend()
                 self._forget_preview()
                 self._speaking = False
-                self._interrupted = True
-                self._deadline = None if self._cuts else self._now()
-            elif event["type"] == "transcript":
-                # Pre-decoded input supplied by a complete-utterance source.
-                self._speaking = False
                 text = event["text"].strip()
-                if _has_speech(text) and self._current():
+                if not _has_speech(text):
+                    self._unresolved()
+                elif self._cuts:
+                    if len(self._cuts) >= self.MAX_CUTS:
+                        raise AsrError("语音识别积压，请重试")
+                    self._cuts.append(_Cut(text, self._now(), None))
+                elif self._current():
                     self._parts.append(text)
                     await self._commit()
-                else:
-                    await self._discarded()
             else:
                 await self.send(event)
         await self._advance()
@@ -268,6 +290,12 @@ class TranscriptDelivery:
         self._forget_preview()
 
     async def finalize(self):
+        if self._closed:
+            return
+        if self._speaking:
+            # The caller already flushed the VAD. An unmatched onset is
+            # not confirmation of any command preceding it.
+            self._unresolved()
         self._finalizing = True
         await self._advance()
 
