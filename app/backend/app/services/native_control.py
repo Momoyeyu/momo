@@ -80,7 +80,7 @@ def _source_rect(observed):
     w,h = observed.get('sourceWidth'),observed.get('sourceHeight')
     if type(w) is not int or type(h) is not int or min(w,h)<=0 or w*h>vision.MAX_PIXELS:
         raise ValueError('Observation mapping unavailable')
-    rect = observed['sourceRect']
+    rect = observed.get('sourceRect')
     if rect is None:
         return 0,0,w,h
     if (not isinstance(rect,dict) or set(rect) != {"x","y","width","height"}
@@ -90,6 +90,18 @@ def _source_rect(observed):
     if min(x,y)<0 or min(rw,rh)<=0 or x+rw>w or y+rh>h:
         raise ValueError('Observation mapping unavailable')
     return x,y,rw,rh
+
+
+def _check_overview_readback(result, target, previous_version):
+    """Only a new, full frame of this target can follow a dispatched input."""
+    if (result.get('view') != 'overview' or type(result.get('version')) is not int
+            or result['version'] <= previous_version):
+        raise ValueError('Observation mapping unavailable')
+    for key in ('windowId', 'ownerPid'):
+        if key in result and (type(result[key]) is not int or result[key] != target[key]):
+            raise ValueError('Observation mapping unavailable')
+    if _source_rect(result) != (0, 0, result['sourceWidth'], result['sourceHeight']):
+        raise ValueError('Observation mapping unavailable')
 
 
 def _validate_box(result, key):
@@ -681,11 +693,18 @@ class NativeControl:
                     or type(width) is not int or type(height) is not int or not 0<width<=1536 or not 0<height<=1536):
                 raise ValueError('Observation mapping unavailable')
             bounds=observed['bounds']
-            if not isinstance(bounds,dict) or any(not isinstance(bounds.get(k),(int,float)) or not math.isfinite(bounds[k]) or bounds[k]<=0 for k in ('width','height')):
+            if not isinstance(bounds, dict) or any(
+                    type(bounds.get(k)) not in (int, float) or not math.isfinite(bounds[k]) or bounds[k] <= 0
+                    for k in ('width', 'height')):
                 raise ValueError('Observation mapping unavailable')
-            _source_rect(observed)
+            _, _, rw, rh = _source_rect(observed)
+            if observed.get('overviewReadback'):
+                # Hosts can supply a smaller preview but must retain the full aspect ratio.
+                scale = max(width, height) / max(rw, rh)
+                if (scale > 1 or max(width, height) > 512 or abs(width - max(1, rw * scale)) > .501
+                        or abs(height - max(1, rh * scale)) > .501):
+                    raise ValueError('Observation mapping unavailable')
             if observed["view"] == "locate":
-                _, _, rw, rh = _source_rect(observed)
                 edge = min(512, max(rw, rh))
                 if (max(width, height) != edge or abs(width - rw * edge / max(rw,rh)) > .501
                         or abs(height - rh * edge / max(rw,rh)) > .501):
@@ -843,7 +862,10 @@ class NativeControl:
             self.observation=self.projection=None
             if reading:self.baseline=None
             observed=time.monotonic()
-            params={'command':command,'version':version,'bindingId':self.session_id,'permit':host.permit('native-action')}
+            # A full readback never uses the consumed input as a crop/delta base.
+            overview_after_input = reading and view == 'overview' and version is not None and not game
+            params={'command':command,'version':None if overview_after_input else version,
+                    'bindingId':self.session_id,'permit':host.permit('native-action')}
             if method=='native.targets':
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
             if not game:
@@ -925,6 +947,8 @@ class NativeControl:
                              for k in ('windowId','ownerPid','bundleId','path'))),None)
                 if not target:raise ValueError('Application grant changed')
                 return {'view':'status','bounds':target.get('bounds'),'windowId':target['windowId'],'pixelsFollow':False}
+            if overview_after_input:
+                _check_overview_readback(result, self.target, version)
             if view=='changes' and command['view']=='overview':
                 result.update(view='overview',baselineReset=True)
             if 'base' in command and result.get('baselineReset') is not True:
@@ -960,7 +984,8 @@ class NativeControl:
             self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
                               'selectable':view=='status' and result.get('selectable') is True,
                               'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
-                              'pending':for_projection, 'role':result.get('role') if view == 'control' else None,
+                              'pending':for_projection, 'overviewReadback':overview_after_input,
+                              'role':result.get('role') if view == 'control' else None,
                               'gameReady':game and game_window.ready(view,result),
                               'sourceWidth':result.get('sourceWidth',1),'sourceHeight':result.get('sourceHeight',1),
                               'sourceRect':result.get('sourceRect'), 'labelRect':result.get('labelRect'),

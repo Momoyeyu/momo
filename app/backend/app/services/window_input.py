@@ -20,7 +20,7 @@ CONTROL_RECEIPTS = (*NAMED_FIELDS, 'guide', 'select_text')
 SELECTION_MODES = ('all', 'start', 'end', 'extend_start', 'extend_end', 'collapse_start', 'collapse_end')
 GUIDE_SHAPES = ('circle', 'arrow', 'box')
 GUIDE_PATH_LIMIT = 6
-READBACK = ('status', 'changes')
+READBACK = ('status', 'changes', 'overview')
 active_turn = ContextVar('desktop_tool_turn', default=None)
 RELEASE_NOTICE = ('Release is scheduled for the end of this reply. '
                   'Do not claim it has completed without a separate release receipt.')
@@ -134,12 +134,12 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
     evidence = 'Observe again after acting.'
     if views:
         fields['after'] = {'type': 'string', 'enum': list(READBACK)}
-        evidence = ('Prefer after=changes for immediate visual feedback or after=status for focus without pixels. '
-                    'Inspect the result before the next input. Dispatch or screen changes alone never prove success.')
-        if live:
-            evidence = ('Live window. Pointer, keyboard and focus actions return changes automatically. '
-                        'Use after=status for focus without pixels. Inspect feedback before continuing. '
-                        'A changed image alone never proves success.')
+        changes = ('Live window. Pointer, keyboard and focus actions return changes automatically. '
+                   if live else 'Use after=changes for local visual feedback. ')
+        evidence = changes + (
+            'Use after=overview for a fresh whole-window image before the next click, '
+            'or after=status for focus without pixels. Inspect feedback before continuing. '
+            'Dispatch or screen changes alone never prove success.')
     named = ['press', 'set_checked']
     point_hint = ''
     if controls:
