@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { markWindowResult } from "./desktop-retention.ts";
 import { getCurrentSystemMessage } from "../vendor/pi/packages/ai/src/utils/transcript.ts";
 import { buildContextEntries, buildSessionProjection } from "../vendor/pi/projection.ts";
 import { SqliteSessionStore, type StoredEntry, type StoredHeader } from "./storage.ts";
@@ -114,7 +115,7 @@ export class SqliteSessionManager {
   appendMessages(messages: any[]) {
     if (messages.some(({role}) => role === "compactionSummary" || role === "branchSummary"))
       throw new Error("Use a summary entry");
-    return this.append("message", messages.map(message => ({message})));
+    return this.append("message", messages.map(message => ({message:markWindowResult(message)})));
   }
 
   appendCompaction(summary: string, firstKeptEntryId: string, tokensBefore: number, details?: unknown, fromHook?: boolean, usage?: unknown) {

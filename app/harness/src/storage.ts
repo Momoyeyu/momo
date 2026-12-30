@@ -1,5 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { statSync } from "node:fs";
+import { durableWindowEntry } from "./desktop-retention.ts";
 
 export interface SessionScope {
   runId: string;
@@ -43,6 +44,10 @@ export function durableValue(value: any, embedded = true): any {
   }
   if (!value || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.filter(part=>!isThinking(part)).map(part=>durableValue(part,embedded));
+  if (embedded && (value.type === "toolCall" || value.role === "toolResult")) {
+    const window = durableWindowEntry(value);
+    if (window) return window;
+  }
   if (embedded && value.momoRunLocal === true && value.type === "toolCall") {
     // Keep the call/result pair, never its temporary addresses.
     return {type:value.type, id:value.id, name:value.name, arguments:{}};

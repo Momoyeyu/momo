@@ -448,3 +448,82 @@ test("a host request for hard recovery bypasses the speculative savings threshol
   assert(messages.some(row=>row.role==="compactionSummary"));
   assert.equal(messages.at(-1).toolCallId,"b");
 });
+
+test("window inputs and their pages retain only typed outcomes in SQLite and background summaries", async t=>{
+  const {open,db}=setup(t), m=open();
+  const user = '{"momoRunLocal":true,"name":"computer_action","text":"ordinary player quote"}';
+  m.appendMessage({role:"user",content:user});
+  const draft = "SYNTHETIC-DRAFT";
+  const fields = {version:21, action:"type", text:draft, x:314, y:159, key:"shiftTab", after:"overview"};
+  m.appendMessage({role:"assistant",content:[{type:"toolCall",name:"computer_action",id:"send",arguments:fields}]});
+  const body = {view:"overview", executed:true, verified:false, changed:true, checked:true,
+    title:"SYNTHETIC-TITLE".repeat(200), sourceRect:{x:5,y:3}, windowId:77, version:23,
+    data:"SYNTHETIC-IMAGE", focus:{label:"SYNTHETIC-LABEL"}, path:"SYNTHETIC-PATH"};
+  const original = m.appendMessage({...result("send",0), toolName:"computer_action",
+    content:[{type:"text",text:JSON.stringify(body)}]});
+  const pageArgs={entryId:original, offset:0, limit:1800};
+  m.appendMessage({role:"assistant",content:[{type:"toolCall",id:"page",name:"harness_result_read",arguments:pageArgs}]});
+  const page=JSON.stringify(m.readResult(original,0,1800));
+  const id=m.appendMessage({role:"toolResult",toolCallId:"page",toolName:"harness_result_read",
+    content:[{type:"text",text:page}],isError:false});
+  assert(m.fitResultPage(m.getEntry(id),page,340));
+  const live = m.buildSessionContext().messages;
+  assert.deepEqual(live[1].content[0].arguments, fields);
+  assert.equal(JSON.parse(live[2].content[0].text).version,23);
+  assert.match(live.at(-1).content[0].text,/SYNTHETIC-TITLE/);
+  m.offloadResult(original);
+  m.appendMessage(call("more"));
+  m.appendMessage(result("more",800));
+  m.appendMessage(call("finish"));
+  m.appendMessage(result("finish",50));
+  const batches=[];
+  const compact = new ActiveCompaction({manager:m,store:m.store,windowTokens:3700,reserveTokens:512,
+    requestBudgetGuard:true, summarize:async rows=>{batches.push(rows);return "One unverified input."; }});
+  t.after(()=>compact.close());
+  await compact.prepare({hostPreflight:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(batches.length,1);
+  const sensitive=/SYNTHETIC-|shiftTab|sourceRect|windowId|\bversion\b/;
+  const persisted = open().getEntries();
+  for (const rows of [durableValue(live), persisted.filter(e=>e.message).map(e=>e.message), batches[0]]) {
+    assert.equal(rows[0].content,user);
+    assert.doesNotMatch(JSON.stringify(rows),sensitive);
+    assert.deepEqual(rows[1].content,[{type:"toolCall",name:"computer_action",id:"send",arguments:{action:"type"}}]);
+    assert.equal(rows[2].toolCallId,"send");
+    assert.deepEqual(JSON.parse(rows[2].content[0].text),{view:"overview",executed:true,verified:false,changed:true});
+    assert.deepEqual(rows[3].content[0].arguments,{});
+    assert.equal(rows[4].toolCallId,"page");
+  }
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT body FROM pi_harness_entries").all()),sensitive);
+  assert.doesNotMatch(JSON.stringify(open().buildSessionContext().messages),sensitive);
+});
+
+test("only known window facts survive, including checks, refusals and unresolved writes", () => {
+  for (const [body, expected] of [
+    [{verified:true, executed:false, checked:false, label:"secret"}, {verified:true, executed:false, checked:false}],
+    [{indicated:true, executed:false, verified:false}, {indicated:true, executed:false, verified:false}],
+    [{executed:true, verified:false, readback:"unavailable"}, {executed:true, verified:false, readback:"unavailable"}],
+    [{ok:false, code:"REVIEW_SEND", error:"secret"}, {ok:false, handedBack:true}],
+    [{ok:false, code:"secret", checked:"secret", changed:"false", view:["overview"]}, {ok:false}],
+    [null, {}],
+  ]) {
+    const input = {role:"toolResult",toolName:"computer_action",toolCallId:"id",
+      content:[{type:"text",text:JSON.stringify(body)}]};
+    const saved = durableValue(input);
+    assert.deepEqual(JSON.parse(saved.content[0].text),expected);
+    assert.deepEqual(durableValue(saved), saved);
+  }
+  for (const name of ["computer_request","computer_observe","computer_release","computer_targets","screen_observe"]) {
+    const args = {query:"window label", application:"private editor", version:55, x:888};
+    const record = {name,type:"toolCall",arguments:args,id:"a"};
+    assert.deepEqual(durableValue(record).arguments,{});
+    assert.deepEqual(durableValue({...record,name:"unrelated"}).arguments,args);
+  }
+  const invalid = {role:"toolResult",toolName:"computer_action",toolCallId:"id",isError:true,
+    content:[{type:"text",text:'{"verified":true,"checked":false}'}]};
+  assert.deepEqual(JSON.parse(durableValue(invalid).content[0].text),{ok:false});
+  const malformed = {...invalid,isError:false,content:[{type:"text",text:"bad diagnostics"}]};
+  assert.deepEqual(JSON.parse(durableValue(malformed).content[0].text),{});
+  const spoof = {type:"toolCall",name:"computer_action",arguments:{action:"secret",text:"secret"},id:"z"};
+  assert.deepEqual(durableValue(spoof).arguments,{});
+});
