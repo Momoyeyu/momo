@@ -18,3 +18,30 @@ it.each(stops)("a complete stop can withdraw, but a mention cannot authorize or 
 it.each(["", "听一下", "不停", "取消按钮在哪？", "等一下，先不要点击告诉我在哪里。", "don't stop", "stopwatch", "stop music", "操作を止めてほしくない"])(
   "leaves ordinary conversation alone (%s)", text => expect(isDesktopStop(text)).toBe(false),
 );
+
+it.each([
+  "momo，先别点。", "momo先别点", "不要再点了。", "先别点删除。", "不对，别点那个。",
+  "先停一下。", "先 别 动", "不要点！", "停手，日期我自己改。", "点删除。不对，先别点删除按钮！",
+  "Stop typing now.", "Wait, don’t click that.", "Please do not click it.", "Momo stop clicking now!",
+  "click 'OK', no, don't click it!", "Please stop, I’ll do it.",
+  "ちょっと待って。", "いったん止めて。", "まだクリックしないで。", "もう押さないで。", "やめ て ください。",
+  "「止めて」と言った。もう押さないで！", "请把“停”念给我听。别动！", "momo、ストップ！",
+])("recognizes a direct withdrawal in a complete clause (%s)", text => {
+  expect(isDesktopStop(text)).toBe(true);
+});
+
+it.each([
+  "不要停。", "比如，别点，是什么意思？", "她说：“往下，停，别点。”",
+  "把“左转，停，再右转”填进去。", "请抄写‘你好，先别动，再见’。", "他说，别动，什么意思？",
+  "请解释一下「发给她『等等，别动！』就好」的意思。", "请把“你好，停一下。",
+  "复制 `hello, stop, done`", "输入「别动」", "请把“停”这个字去掉", "可以继续，不要停止操作。",
+  "不要点击按钮在哪里？", "我不是说别动", "“停，别动”不是指令。", "嗯。", "先不要点击，告诉我在哪里。",
+  'He wrote “go, stop, go”.', 'In the sentence “run, stop, run”, find the verb.',
+  "She said 'Wait, stop, leave.'", "He didn't say 'no, stop now!'",
+  'Translate "move, stop typing now, continue".', "Do not stop.", "Please do not stop clicking.",
+  "Click the stop button.", "Use the word, stop, in this sentence.", "Stop sign", "Stop by the shop.",
+  "「ここに来て、止めて、戻って」という文を読んで。", "止めないで。", "「やめて」と言われた。",
+  "もう押さないでという意味です。", "ほんとに停止したの？", "うん。",
+])("keeps quotations, discussions and ordinary answers out of the stop path (%s)", text => {
+  expect(isDesktopStop(text)).toBe(false);
+});
