@@ -655,7 +655,7 @@ export const ja: Dict = {
     voiceTitleOff: "音声をオンにする",
     voiceNeedCfg: "「モデル」で音声合成を設定してください。",
     stop: "中断",
-    restoreDraft: "未送信の下書きを戻す（{count}）",
+    restoreDraft: "下書きを戻す（{count}）",
     errDefault: "エラーが発生しました",
     errAccess: "API キーと権限を確認してください",
     errBusy: "混み合っています。しばらくお待ちください",

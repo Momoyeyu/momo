@@ -655,7 +655,7 @@ export const en: Dict = {
     voiceTitleOff: "Unmute voice",
     voiceNeedCfg: "Set up speech synthesis in Models first.",
     stop: "Interrupt",
-    restoreDraft: "Restore unsent draft ({count})",
+    restoreDraft: "Restore draft ({count})",
     errDefault: "Something went wrong",
     errAccess: "check the API key and access",
     errBusy: "service busy, try again later",

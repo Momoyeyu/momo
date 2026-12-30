@@ -10,7 +10,7 @@ test.afterEach(useStateRestore());
 
 for (const copy of [zh, en, ja]) {
   const lang = copy === zh ? "zh" : copy === en ? "en" : "ja";
-  test("desktop dictation keeps superseded text editable without sending it (" + lang + ")", async ({page, request, baseURL}, info) => {
+  test("desktop dictation restores queued and interrupted words without replaying them (" + lang + ")", async ({page, request, baseURL}, info) => {
     const saved = await readState(request);
     Object.assign((saved as any).settings.general, {lang, voiceMuted: true, sfxMuted: true, musicMuted: true,
       microphoneEnabled: false, petDialogCollapsed: false, petClickThrough: false});
@@ -29,7 +29,9 @@ for (const copy of [zh, en, ja]) {
         },
         onWindowStateChanged: fn => { listeners.add(fn); return () => listeners.delete(fn); },
       };
-      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {value: async () => {
+      // Keep a stable, silent source. WebKit can replace the JS wrapper for
+      // navigator.mediaDevices and discard properties on the old instance.
+      const getUserMedia = async () => {
         const context = new AudioContext();
         const sink = context.createMediaStreamDestination();
         const silence = context.createConstantSource();
@@ -38,7 +40,8 @@ for (const copy of [zh, en, ja]) {
         silence.start();
         await context.resume();
         return sink.stream;
-      }});
+      };
+      Object.defineProperty(navigator, "mediaDevices", {value: {getUserMedia}});
       const Original = window.WebSocket;
       class Socket {
         static OPEN = 1;
@@ -57,6 +60,7 @@ for (const copy of [zh, en, ja]) {
     }, baseURL!);
     await page.route("**/api/extensions/activities", route => route.fulfill({json:{enabled:{computer:true}}}));
     await page.route("**/api/computer/access", route => route.fulfill({json:{available:true,granted:true,blocked:[]}}));
+    await page.route("**/api/computer/access/system", route => route.fulfill({json:{screenPermission:true,inputPermission:true}}));
     await page.route("**/api/computer/access/precheck", route => route.fulfill({json:{missing:[]}}));
     let revision = 0;
     await page.route("**/api/computer/desktop/presence", route => {
@@ -65,9 +69,20 @@ for (const copy of [zh, en, ja]) {
       return route.fulfill({json:{ok:true}});
     });
     const requests: string[] = [];
-    await page.route("**/api/chat", route => {
-      requests.push(route.request().postDataJSON().text);
-      return route.fulfill({contentType:"text/event-stream", body:'data: {"t":"done"}\n\n'});
+    const interrupted = "Open the draft";
+    const releaseReply = Promise.withResolvers<void>();
+    const stopped: string[] = [];
+    await page.route("**/api/chat/interrupt", route => {
+      stopped.push(route.request().postDataJSON().user);
+      return route.fulfill({status:204});
+    });
+    await page.route("**/api/chat", async route => {
+      const text = route.request().postDataJSON().text;
+      requests.push(text);
+      if (text === interrupted) await releaseReply.promise;
+      const response = route.fulfill({contentType:"text/event-stream", body:'data: {"t":"done"}\n\n'});
+      if (text === interrupted) await response.catch(()=>{}); // The old request has already been aborted.
+      else await response;
     });
     await bootChat(page);
     await page.getByRole("button", {name:copy.desktop.enter,exact:true}).click();
@@ -81,6 +96,7 @@ for (const copy of [zh, en, ja]) {
     await page.getByRole("button",{name:copy.desktop.collapseDialog,exact:true}).click();
     await railMic.hover();
     await expect(page.locator(".tooltip-bubble")).toContainText("⌘D");
+    expect(await page.evaluate(() => Object.hasOwn(navigator, "mediaDevices"))).toBe(true);
     await page.keyboard.press("Meta+d");
     await expect(railMic).toHaveAttribute("aria-pressed","true");
     await page.locator(".desktop-pet-controls .tb-framing").hover();
@@ -143,13 +159,28 @@ for (const copy of [zh, en, ja]) {
     await fold.click();
     await expect(expand).not.toHaveClass(/has-warning/);
     await expand.click();
-    await emit({type:"speech_started"});
-    await emit({type:"transcript",text:"取消操作。",sequence:3});
-    await expect.poll(() => revision).toBe(0);
+    expect(requests).toEqual(["only show me where"]);
+
+    // A spoken request can reach the server before the player interrupts it.
+    // Recovering the text must not imply it was never sent or replay it.
+    try {
+      await emit({type:"speech_started"});
+      await emit({type:"transcript",text:interrupted,sequence:3});
+      await expect.poll(() => requests).toEqual(["only show me where", interrupted]);
+      await emit({type:"speech_started"});
+      await emit({type:"transcript",text:"取消操作。",sequence:4});
+      await expect.poll(() => revision).toBe(0);
+      await expect.poll(() => stopped).toEqual([interrupted]);
+      await expect(restore).toHaveAccessibleName(copy.chat.restoreDraft.replace("{count}", "1"));
+      await expect(restore).not.toHaveAccessibleName(/未发|未送信|unsent/i);
+      await restore.click();
+      await expect(input).toHaveValue(interrupted);
+      await expect(restore).toHaveCount(0);
+    } finally { releaseReply.resolve(); }
     await expect(mic).not.toHaveClass(/mic-on/);
     await expect(railMic).toHaveCount(0);
     await page.keyboard.press("Meta+d");
     await expect(mic).not.toHaveClass(/mic-on/);
-    expect(requests).toEqual(["only show me where"]);
+    expect(requests).toEqual(["only show me where", interrupted]);
   });
 }
