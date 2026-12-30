@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 
 from . import dictation, speech_turn
-from .asr import AsrError, Recognition, SpeechSegment
+from .asr import SAMPLE_RATE, AsrError, Recognition, SpeechSegment
 
 
 def _has_speech(text: str) -> bool:
@@ -24,6 +24,8 @@ class _Cut:
     segment: SpeechSegment | str
     end: float
     preview: asyncio.Task[Recognition] | None
+    uncertain: bool = False
+    withdrawal: str | None = None
 
 
 class TranscriptDelivery:
@@ -47,6 +49,7 @@ class TranscriptDelivery:
         self._recognizing: asyncio.Task[Recognition] | None = None
         self._spelling: asyncio.Task[str] | None = None
         self._parts: list[str] = []
+        self._preceding: SpeechSegment | None = None
         self._onsets = 0
         self._speaking = False
         self._interrupted = False
@@ -96,7 +99,7 @@ class TranscriptDelivery:
             self._forget_preview()
         return None
 
-    async def _decode(self, cut: _Cut) -> Recognition:
+    async def _recognize(self, cut: _Cut) -> Recognition:
         if isinstance(cut.segment, str):
             return Recognition(cut.segment)
         if cut.preview is not None:
@@ -105,6 +108,25 @@ class TranscriptDelivery:
                 if _has_speech(result.text):
                     return result
         return await asyncio.to_thread(cut.segment.recognize)
+
+    async def _decode(self, cut: _Cut) -> Recognition:
+        result = await self._recognize(cut)
+        if not self._visit or self._interrupted or result.background or not self._current():
+            return result
+        if not isinstance(cut.segment, SpeechSegment) or len(self._parts) > 1:
+            return result
+        lead = speech_turn.negative_lead(speech_turn.join_parts([*self._parts, result.text]))
+        if not lead:
+            return result
+        # An uncertain negative can only lead to a local draft. A matched
+        # stop goes through the existing local withdrawal parser, never chat.
+        cut.uncertain = True
+        if not self._speaking and len(self._cuts) == 1 and (self._preceding or not self._parts):
+            with suppress(RuntimeError, ValueError):
+                candidate = await asyncio.to_thread(cut.segment.check_withdrawal, self._preceding)
+                if candidate and not candidate.background:
+                    cut.withdrawal = speech_turn.confirmed_stop(lead, candidate.text)
+        return result
 
     def _decode_next(self):
         if self._cuts and not self.pending:
@@ -127,6 +149,7 @@ class TranscriptDelivery:
             self._deadline = self._now()
 
     def _reset(self):
+        self._preceding = None
         self._parts.clear()
         self._deadline = None
         self._corrected = False
@@ -183,13 +206,23 @@ class TranscriptDelivery:
 
     async def _collect(self, cut: _Cut, result: Recognition):
         text = result.text.strip()
-        if result.background:
+        # A single bounded microphone segment, retired on any decision,
+        # scope change, retraction, new cut or microphone close.
+        self._preceding = None
+        if result.background or cut.uncertain:
             self._interrupted = True
         if not _has_speech(text):
             # Noise after a command is not proof the player wants to run it.
             self._interrupted = True
         else:
             previous = speech_turn.join_parts(self._parts)
+            if cut.withdrawal:
+                # The successful recheck already includes the adverb from
+                # a cut like "absolutely | do not click". Do not hold it twice.
+                if previous and cut.withdrawal.startswith(previous.rstrip("。., ")):
+                    self._parts.clear()
+                    previous = ""
+                text = cut.withdrawal
             if self._visit and speech_turn.unresolved_change(previous, text):
                 self._interrupted = True
             if self._priority and previous and speech_turn.revises(previous, text):
@@ -199,6 +232,10 @@ class TranscriptDelivery:
             # player can recover it, and a direct stop still takes priority.
             if speech_turn.addressed_elsewhere(text):
                 self._interrupted = True
+            if (self._visit and not self._interrupted and not previous
+                    and isinstance(cut.segment, SpeechSegment) and len(cut.segment.audio) <= 4 * SAMPLE_RATE
+                    and speech_turn.may_need_context(text)):
+                self._preceding = cut.segment
             self._parts.append(text)
         if sum(map(len, self._parts)) > self.MAX_TEXT:
             raise AsrError("语音输入过长，请分段重试")

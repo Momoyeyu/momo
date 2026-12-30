@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .speech_window import SpeechWindow
-from .spoken_language import multilingual, short_speech
+from .spoken_language import multilingual, short_speech, shortened_pause
 
 if TYPE_CHECKING:
     import numpy as np
@@ -226,6 +226,23 @@ class SpeechSegment:
     session: AsrSession
     audio: np.ndarray
     preview: bool = False
+
+    def check_withdrawal(self, preceding: SpeechSegment | None) -> Recognition | None:
+        """One opportunistic local decode. No model queue or remote fallback."""
+        if self.preview or len(self.audio) > 6 * SAMPLE_RATE:
+            return None
+        import numpy as np
+        samples = self.audio
+        if not isinstance(samples, np.ndarray):
+            return None
+        if preceding:
+            if preceding.session is not self.session or len(preceding.audio) + len(samples) > 6 * SAMPLE_RATE:
+                return None
+            samples = np.concatenate((preceding.audio, samples))
+        short = shortened_pause(samples, SAMPLE_RATE)
+        if short is not None:
+            return SpeechSegment(self.session, short, preview=True).recognize()
+        return None
 
     def recognize(self) -> Recognition:
         if not self.preview:

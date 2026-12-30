@@ -140,6 +140,34 @@ def _governs_next(text: str) -> bool:
     return quoting or bool(parts and (_NEGATIVE.fullmatch(parts[-1]) or _MENTION.search(parts[-1])))
 
 
+# SenseVoice sometimes renders the /osa/ of 押さないで as 幼さ.
+# This is only a reason to check audio, never a dictionary substitution.
+_SUSPECT = re.compile(r"(?P<before>.*?)(?P<lead>まだ|今は|絶対に)幼さ?ないで(?P<polite>ください)?$")
+
+
+def may_need_context(text: str) -> bool:
+    return bool(re.search(r"(?:押|削除|クリック|違う|まだ|絶対に|今は)", _compact(text)))
+
+
+def negative_lead(text: str) -> tuple[str, str] | None:
+    if "幼" not in text or urgent(text) or any(c in text for c in _QUOTES):
+        return None
+    words = _BREAK.sub("", _compact(text))
+    match = _SUSPECT.fullmatch(words)
+    if not match or not re.search(r"(?:^|違う|ちがう|いや|やっぱり)$", match["before"]):
+        return None
+    return match["before"], match["lead"] + "押さないで" + (match["polite"] or "")
+
+
+def confirmed_stop(lead: tuple[str, str], result: str) -> str | None:
+    # Only an independent decode of the *entire* phrase, with all other
+    # words identical, can supply a stop. It never goes to chat.
+    before, stop = lead
+    if _BREAK.sub("", _compact(result)) == before + stop:
+        return stop
+    return None
+
+
 def open_tail(text: str) -> bool:
     tail = text.rstrip("。!?,.、;…！？ ，")
     return bool(_ENDS_OPEN.search(tail) or _ENDS_OPEN.search(_compact(tail)))

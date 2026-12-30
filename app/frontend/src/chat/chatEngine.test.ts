@@ -2121,3 +2121,29 @@ describe("speech over a rendered answer", () => {
       if (reason === "owner") expect(eng.heldDrafts).toBe(0);
     });
 });
+
+it.each([
+  ["まだ押さないで",true],["絶対に押さないで",true],["絶対に幼さな いで。",false],["『まだ押さないで』",false],
+])("a local recheck can withdraw but cannot grant or submit work (%s)", async (words, confirmed) => {
+  const grant = {leaseId:"local",revision:12};
+  vi.mocked(meetingIdentity).mockReturnValue({clientId:"owner",leaseId:grant.leaseId});
+  vi.mocked(currentDesktopVisit).mockReturnValue(grant);
+  const {eng} = makeEngine();
+  try {
+    await eng.startListening();
+    const input = vi.mocked(createAsr).mock.calls.at(-1)![0];
+    input.onSpeechStarted?.();
+    input.onSpeechStarted?.();
+    input.onDraft?.("削除ボタンを押して。",12);
+    input.onDraft?.(words,12);
+    input.onDiscarded?.(12);
+    input.onTranscript?.("just do it");
+    await tick(4);
+    expect(chatMock).not.toHaveBeenCalled();
+    expect(takeBackDesktop).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    expect(eng.restoreDraft("")).toBe("削除ボタンを押して。");
+    expect(eng.restoreDraft("")).toBe(confirmed ? "" : words);
+  } finally {
+    eng.dispose();
+  }
+});

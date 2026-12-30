@@ -263,3 +263,27 @@ def multilingual(result, samples, rate, decode):
     ):
         return text
     return text if _letters(merged) == whole else merged
+
+
+def shortened_pause(samples, rate: int):
+    """Recheck one short reversal, retaining every non-silent sample."""
+    import numpy as np
+
+    if not 0 < len(samples) <= 6 * rate:
+        return None
+    edges = np.flatnonzero(np.abs(samples) > .0004)
+    if not len(edges):
+        return None
+    # Leave 80 ms around the phrase, 60 ms on either side of an
+    # internal quiet interval of at least 240 ms.
+    edge = round(.08 * rate)
+    side = round(.06 * rate)
+    start = max(0, edges[0] - edge)
+    pieces = []
+    for i in np.flatnonzero(np.diff(edges) > .24 * rate):
+        pieces.append(samples[start:edges[i] + side])
+        start = edges[i + 1] - side
+    pieces.append(samples[start:edges[-1] + edge + 1])
+    if sum(map(len, pieces)) >= len(samples) or len(pieces) > 4:
+        return None
+    return np.concatenate(pieces)
