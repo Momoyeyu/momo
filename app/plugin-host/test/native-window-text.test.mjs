@@ -89,6 +89,38 @@ for (count,offset,length) in [(0,1,0),(-1,0,0),(1,-1,1),(1,0,-1),(2,2,1),(1,0,In
 let before=SelectionState(count:7,range:NSRange(location:2,length:3))!
 let shifted=SelectionState(count:7,range:NSRange(location:3,length:2))!
 let resized=SelectionState(count:8,range:before.range)!
+// An asynchronous editor may expose the exact pre-write state briefly.
+// A different range, length or lost object must end verification immediately,
+// even if the next read would have reported the expected range.
+var delayedConfirmed=0
+for mode in SelectionMode.allCases {
+    let next=before.selecting(mode)
+    precondition(next != before)
+    for delay in 0...8 {
+        for outcome in [next,shifted,resized,nil] as [SelectionState?] {
+            var reads=0, writes=0, pauses=0
+            let result=selectText(mode,observed:before.stamp(focus),focus:focus,read:{
+                defer { reads+=1 }
+                if reads < 2+delay { return before }
+                return reads == 2+delay ? outcome : next
+            },write:{ range in
+                writes+=1
+                return range==next.range
+            },wait:{ pauses+=1 })
+            precondition((result != nil) == (outcome==next))
+            precondition(writes==1 && reads==3+delay && pauses==delay)
+            if result != nil && delay > 0 { delayedConfirmed+=1 }
+        }
+    }
+    var pauses=0, writes=0
+    let expired=selectText(mode,observed:before.stamp(focus),focus:focus,read:{before},
+                           write:{ _ in writes+=1; return true },wait:{ pauses+=1 })
+    precondition(expired==nil && writes==1 && pauses==8)
+    let stable=selectText(mode,observed:next.stamp(focus),focus:focus,read:{next},
+                          write:{ _ in fatalError("unexpected write") },wait:{fatalError("unexpected wait")})
+    precondition(stable?.executed==false)
+}
+precondition(delayedConfirmed==56)
 let zero=NSRange(location:0,length:0)
 precondition(SelectionState(count:7,range:zero,ranges:[]) != nil)
 precondition(SelectionState(count:7,range:before.range,ranges:[before.range]) != nil)

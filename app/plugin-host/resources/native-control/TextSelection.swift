@@ -81,13 +81,27 @@ struct SelectionResult {
     let actual: SelectionState
 }
 
+// Allow a single write to settle. Each read must prove the same editor and
+// input lease. Any third state, lost focus or missing range ends the attempt.
+private func selectionSettled(_ next: SelectionState, replacing current: SelectionState,
+                              read: () -> SelectionState?, wait: () -> Void) -> Bool {
+    for attempt in 0...8 {
+        guard let observed = read() else { return false }
+        if observed == next { return true }
+        guard observed == current, attempt < 8 else { return false }
+        wait()
+    }
+    return false
+}
+
 func selectText(_ mode: SelectionMode, observed: String, focus: String,
-                read: () -> SelectionState?, write: (NSRange) -> Bool) -> SelectionResult? {
+                read: () -> SelectionState?, write: (NSRange) -> Bool,
+                wait: () -> Void = { usleep(5_000) }) -> SelectionResult? {
     guard let current = read(), current.stamp(focus) == observed else { return nil }
     let next = current.selecting(mode)
     guard read() == current else { return nil }
     if next != current && !write(next.range) { return nil }
-    guard read() == next else { return nil }
+    guard selectionSettled(next, replacing:current, read:read, wait:wait) else { return nil }
     return SelectionResult(executed:next != current, actual:next)
 }
 
@@ -100,12 +114,7 @@ func typeIntoSelection(_ chunks: [[UniChar]], observed: String, focus: String,
     for (index,chunk) in chunks.enumerated() {
         if index > 0 { pause() }
         guard let next = current.appending(units:chunk.count), read() == current, post(chunk) else { return false }
-        var after = read()
-        for _ in 0..<8 where after != next && after == current {
-            wait()
-            after = read()
-        }
-        guard after == next else { return false }
+        guard selectionSettled(next, replacing:current, read:read, wait:wait) else { return false }
         current = next
     }
     return true
