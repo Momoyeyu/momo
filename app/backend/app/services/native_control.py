@@ -5,11 +5,13 @@ import time
 import uuid
 from dataclasses import dataclass
 from .coordinator import runtime
+from .desktop_steps import DesktopAccess, LIFETIME, RecentSteps, ReviewHold
 from .run_context import current_run
 from . import vision, activities
 from .app_permissions import is_browser, permissions, read_system_permissions, require_system_permissions
 from . import activity_lifecycle, game_window, window_input
 from ..core import state
+from ..core.plugin_host import HostError
 
 WINDOW_VIEWS = ('status', 'overview', 'changes', 'region', 'window')
 LIVE_HANDOFF = frozenset({
@@ -92,15 +94,15 @@ def _source_rect(observed):
     return x,y,rw,rh
 
 
-def _check_overview_readback(result, target, previous_version):
-    """Only a new, full frame of this target can follow a dispatched input."""
-    if (result.get('view') != 'overview' or type(result.get('version')) is not int
-            or result['version'] <= previous_version):
+def _check_readback(result, target, previous_version, view):
+    """A post-input read cannot reuse the version it just consumed."""
+    if type(result.get('version')) is not int or result['version'] <= previous_version:
         raise ValueError('Observation mapping unavailable')
     for key in ('windowId', 'ownerPid'):
         if key in result and (type(result[key]) is not int or result[key] != target[key]):
             raise ValueError('Observation mapping unavailable')
-    if _source_rect(result) != (0, 0, result['sourceWidth'], result['sourceHeight']):
+    if view == 'overview' and (result.get('view') != view or
+            _source_rect(result) != (0, 0, result['sourceWidth'], result['sourceHeight'])):
         raise ValueError('Observation mapping unavailable')
 
 
@@ -190,7 +192,16 @@ class NativeControl:
         self.turn_window=None
         self.handoff_run=None
         self.desktop_visit=None
-        self.last_input = None
+        self.desktop_access: DesktopAccess | None = None
+        self.recent_steps: RecentSteps | None = None
+        self.review_hold: ReviewHold | None = None
+
+    @property
+    def last_input(self):
+        steps = self.recent_steps
+        if steps and steps.last.state != "handed_back":
+            return steps.last
+        return None
 
     @staticmethod
     def current_visit():
@@ -203,8 +214,10 @@ class NativeControl:
         with self.lock:
             if self.current_visit() is not accepted:
                 return
-            if self.last_input and self.last_input.visit is not accepted:
-                self.last_input = None
+            if self.recent_steps and self.recent_steps.visit is not accepted:
+                self.recent_steps = None
+            if self.review_hold and self.review_hold.visit is not accepted:
+                self.review_hold = None
             if not self.target or self.purpose or self.desktop_visit is accepted:
                 return
             if self.desktop_run:
@@ -230,6 +243,9 @@ class NativeControl:
             if self.purpose or not runtime.can_interrupt_local_reply(run_id):
                 return
             self.handoff_run = run_id
+            if self.recent_steps and self.recent_steps.run_id == run_id:
+                self.recent_steps.handed_back = True
+                self.recent_steps.interrupted = True
             if not self.target or self.desktop_run != run_id:
                 return
             generation = self.generation
@@ -237,24 +253,99 @@ class NativeControl:
         # must not take the operation lock or wait for that response first.
         self.stop('desktop-handoff', desktop_generation=generation)
 
-    def interrupted_input(self):
-        """Only the same local owner can consult a recent handoff via history_read."""
+    def recent_input(self):
+        """Consult the last local task without restoring any grant or observation."""
         with self.lock:
-            step = self.last_input
-            if (not step or step.run_id != self.handoff_run or self.stopping or self.stop_unconfirmed
-                    or self.target or self.purpose or not runtime.owns_local_run(current_run.get())):
+            steps = self.recent_steps
+            run = current_run.get()
+            if (not steps or steps.run_id == run or self.stopping or self.stop_unconfirmed
+                    or self.purpose or not runtime.owns_local_run(run)):
                 return None
-            if (time.monotonic() - step.dispatched > 45 or step.visit is not self.current_visit()
-                    or step.lease != runtime.active_meeting_id() or self.epoch != runtime.epoch
+            now = time.monotonic()
+            if (not 0 <= now - steps.last.dispatched <= LIFETIME
+                    or steps.visit is not self.current_visit() or steps.access != DesktopAccess.current(runtime)
+                    or steps.access.lease != runtime.active_meeting_id()
                     or self.fingerprint != vision.fingerprint(state.load()['settings']['llm'])):
-                self.last_input = None
+                self.recent_steps = None
                 return None
             try:
                 self.gate(allow_text=True)
-                permissions.before_action({'bundleId': step.bundle}, step.policy_version, plugin=self.plugin)
+                permissions.before_action({'bundleId': steps.bundle}, steps.policy_version, plugin=self.plugin)
             except ValueError:
                 return None
-            return step.run_id, step.summary()
+            page = steps.snapshot(now)
+            # The authenticated transcript can settle an interrupt after the
+            # stream has emptied its ticket and this window was already released.
+            # _handoff additionally requires an interrupted, adjacent run.
+            if self.last_input and not self.target:
+                page["lastDesktopInput"] = self.last_input.summary()
+            return steps.run_id, page
+
+    def _forget_steps(self, *, preserve_check):
+        steps = self.recent_steps
+        if not preserve_check:
+            self.review_hold = None
+        elif steps and steps.requires_check():
+            self.review_hold = ReviewHold(steps.access, steps.visit, steps.policy_version, steps.last.dispatched)
+        self.recent_steps = None
+
+    def requires_review(self):
+        """A model cannot clear uncertainty by releasing and requesting a window again."""
+        with self.lock:
+            if self.review_hold:
+                if self.review_hold.active(DesktopAccess.current(runtime), self.current_visit(),
+                                           permissions.version, time.monotonic()):
+                    return True
+                self.review_hold = None
+            steps = self.recent_steps
+            if not steps or not steps.requires_check():
+                return False
+            if steps.run_id == current_run.get():
+                # A version pending delivery still fails the usual pending
+                # check. If a different read displaced it, stop further input.
+                return not (steps.last.awaiting_delivery and self.observation
+                            and self.observation.get("readbackStep") is steps.last)
+            return self.recent_input() is not None
+
+    def pending_readback(self):
+        with self.lock:
+            return bool(self.recent_steps and self.recent_steps.run_id == current_run.get()
+                        and self.recent_steps.last.awaiting_delivery)
+
+    def interrupted_input(self):
+        previous = self.recent_input()
+        if previous and previous[0] == self.handoff_run and (receipt := previous[1].get("lastDesktopInput")):
+            return previous[0], receipt
+        return None
+
+    def _begin_input(self, action, now):
+        """Mark the handoff to the native host only after every local preflight passes."""
+        run = self.desktop_run
+        if not run or action not in (*window_input.MUTATIONS, *window_input.CONTROL_RECEIPTS):
+            return None
+        access = self.desktop_access
+        if not access or not access.client or not access.lease or access.lease != runtime.active_meeting_id():
+            raise ValueError('Application grant changed')
+        steps = self.recent_steps
+        if not steps or steps.run_id != run:
+            self.recent_steps = steps = RecentSteps(
+                run, access, self.desktop_visit, self.target["bundleId"], self.grant["policyVersion"])
+        owner = window_input.active_turn.get()
+        if owner and owner.run_id == run:
+            owner.input_sent = True
+        return steps.begin(action, now)
+
+    def record_readback(self, generation, receipt):
+        # The operation lock serializes a write and its read. A concurrent stop
+        # can still replace the binding, in which case the old result is stale.
+        with self.lock:
+            if (self.generation == generation and self.last_input
+                    and self.recent_steps.run_id == current_run.get()):
+                step = self.last_input
+                step.observe(receipt)
+                if self.observation and self.observation['pending'] and receipt.get('readback') != 'unavailable':
+                    step.awaiting_delivery = True
+                    self.observation['readbackStep'] = step
 
     def gate(self,client=None,lease=None,allow_busy=False,*,allow_text=False):
         if client is None:
@@ -381,6 +472,8 @@ class NativeControl:
             # A model may bind without also reading a control. Its first
             # cancellation must retire that grant even before an observation.
             run = current_run.get() if client is None and not game else None
+            if run and 'interact' in capabilities and self.requires_review():
+                raise ValueError('Input outcome unknown')
             if release_at_end:
                 if self.target or not runtime.owns_local_run(run):
                     raise ValueError('Application grant changed')
@@ -402,7 +495,6 @@ class NativeControl:
                 raise ValueError('Stop the current application activity first')
             if activity_lifecycle.occupied("minecraft") or game and activity_lifecycle.occupied('computer','browser'):
                 raise ValueError('Another activity owns attention')
-            self.last_input = None
             self.plugin=plugin
             visit = None if game else self.current_visit()
             if not game and visit and visit.mode == 'pet' and not visit.observation:
@@ -458,6 +550,7 @@ class NativeControl:
             live = bool(opted_in and visit.live_window and not text_only)
             speed = visit.action_speed if opted_in and 'interact' in capabilities else 'balanced'
             host, epoch = runtime.host, runtime.epoch
+            access = None if game else DesktopAccess.current(runtime)
             started=host.request('native.start',{
                 **scope,
                 **({'liveWindow': True} if live else {}),
@@ -481,13 +574,16 @@ class NativeControl:
                 if game:
                     if runtime.active_meeting_id()!=lease or activity_lifecycle.occupied('computer','browser'):
                         raise ValueError('Application grant changed')
-                elif self.current_visit() is not visit or self.handed_back():
+                elif (access != DesktopAccess.current(runtime) or self.current_visit() is not visit
+                      or self.handed_back()):
                     raise ValueError('Application grant changed')
             except Exception:
                 self.stop_unconfirmed=True
                 if runtime.host is host:
                     self.stop()
                 raise
+            self._forget_steps(preserve_check=bool(run))
+            self.desktop_access = access
             self.desktop_visit = visit
             self.desktop_run = run
             self.text_only=text_only
@@ -540,7 +636,15 @@ class NativeControl:
                 and self.epoch == ticket.epoch == runtime.epoch and runtime.host is ticket.host
                 and runtime.active in (None, ticket.run_id) and runtime.active_meeting_id() == ticket.lease)
 
-    def finish_turn(self, owner):
+    def finish_turn(self, owner, *, disconnected=False):
+        if disconnected and owner.run_id:
+            # A closed stream can unwind Pi before the transport's stop
+            # worker runs. Retire this window while we still own the ticket.
+            try:
+                self.interrupt_desktop(owner.run_id)
+            except Exception:
+                # The stop latch prevents re-entry even if the host failed.
+                pass
         ticket = owner.release_ticket
         if ticket is None or owner.run_id != ticket.run_id:
             return
@@ -589,7 +693,8 @@ class NativeControl:
             raise ValueError('Application grant changed')
         if not self.target or generation!=self.generation or self.epoch!=runtime.epoch or self.fingerprint!=vision.fingerprint(state.load()['settings']['llm']):
             raise ValueError('Application grant changed')
-        if not self.purpose and self.current_visit() is not self.desktop_visit:
+        if not self.purpose and (self.current_visit() is not self.desktop_visit
+                                 or self.desktop_access != DesktopAccess.current(runtime)):
             raise ValueError('Application grant changed')
         if self.live_window and self.desktop_visit.lease != runtime.active_meeting_id():
             raise ValueError('Application grant changed')
@@ -637,6 +742,8 @@ class NativeControl:
         return policy
 
     def _publish_observation(self, observed):
+        if step := observed.pop('readbackStep', None):
+            step.awaiting_delivery = False
         observed['pending'] = False
         if observed['view'] not in ('status', 'control'):
             self.baseline = observed
@@ -778,12 +885,12 @@ class NativeControl:
             mapped.update(width=w, height=h)
         return mapped
 
-    def execute(self,command,version=None,*,expected_generation=None,for_projection=False):
+    def execute(self, command, version=None, *, expected_generation=None, for_projection=False, after_version=None):
         with self.operation:
-            generation=self.generation if expected_generation is None else expected_generation
-            return self._execute(command,version,generation,for_projection=for_projection)
+            generation = self.generation if expected_generation is None else expected_generation
+            return self._execute(command, version, generation, for_projection=for_projection, after_version=after_version)
 
-    def _execute(self,command,version,generation,*,for_projection):
+    def _execute(self, command, version, generation, *, for_projection, after_version):
         host=runtime.host
         if not host:raise ValueError('Application executor unavailable')
         with self.lock:
@@ -792,6 +899,8 @@ class NativeControl:
             game=self.purpose==game_window.PURPOSE
             if not game and self.handed_back():
                 raise ValueError('Desktop returned to player')
+            if not game and not reading and self.requires_review():
+                raise ValueError('Input outcome unknown')
             if game:
                 if reading and (command.get('view','window') not in game_window.VIEWS or not for_projection):
                     raise ValueError('Invalid observation request')
@@ -862,12 +971,10 @@ class NativeControl:
             self.observation=self.projection=None
             if reading:self.baseline=None
             observed=time.monotonic()
-            # A full readback never uses the consumed input as a crop/delta base.
-            overview_after_input = reading and view == 'overview' and version is not None and not game
-            params={'command':command,'version':None if overview_after_input else version,
-                    'bindingId':self.session_id,'permit':host.permit('native-action')}
+            params={'command':command,'version':version,'bindingId':self.session_id,'permit':host.permit('native-action')}
             if method=='native.targets':
                 params={'windowId':self.target['windowId'],'ownerPid':self.target['ownerPid']}
+            step = None
             if not game:
                 self.desktop_run = current_run.get()
                 if (self.live_window and self.desktop_run and reading and for_projection
@@ -876,25 +983,34 @@ class NativeControl:
                         self.live_read = (self.desktop_run, uuid.uuid4().hex)
                     params['liveReadId'] = self.live_read[1]
                 if not reading:
-                    self.last_input = None
-                    if (self.desktop_run and (command['action'] in window_input.MUTATIONS
-                                              or command['action'] in window_input.CONTROL_RECEIPTS)):
-                        lease = runtime.active_meeting_id()
-                        if lease:
-                            self.last_input = window_input.LastInput(
-                                self.desktop_run, lease, self.desktop_visit, observed, command['action'],
-                                self.target['bundleId'], self.grant['policyVersion'])
+                    step = self._begin_input(command['action'], observed)
         try:
             result = host.request(method, params)
             if game and not reading and result.get('executed') is not True:
                 raise ValueError('Game input interrupted')
         except Exception as error:
+            # For a single pixel click/scroll the helper checks its tile before
+            # posting any edge. Discard this version, but allow looking for a
+            # new target. A key, editor, gesture or transport failure has no
+            # such pre-dispatch guarantee.
+            if (step is not None and step.action in ('click', 'scroll')
+                    and isinstance(error, HostError) and str(error) == 'STALE_OBSERVATION'):
+                with self.lock:
+                    if generation == self.generation and self.last_input is step:
+                        step.state = 'not_sent'
+                        step.executed = False
+                        owner = window_input.active_turn.get()
+                        if owner and owner.run_id == self.desktop_run:
+                            owner.input_sent = False
             if not game and method == 'native.action' and str(error) in window_input.PLAYER_REVIEWS:
                 # A review is a terminal refusal, not an input attempt. A
                 # future interaction must start from a fresh binding and image.
                 with self.lock:
                     if generation == self.generation:
-                        self.last_input = None
+                        if step is not None and self.last_input is step:
+                            step.state = 'handed_back'
+                            step.executed = False
+                            self.recent_steps.handed_back = True
                         self.handoff_run = current_run.get()
                 try:
                     self.stop('player-review', desktop_generation=generation)
@@ -935,10 +1051,11 @@ class NativeControl:
             if not reading:
                 if game:
                     return {'executed':True,'verified':False,'notice':'Observe again to check the effect in game.'}
-                if command['action'] in window_input.CONTROL_RECEIPTS:
+                named = command['action'] in window_input.CONTROL_RECEIPTS
+                if named:
                     result = window_input.control_receipt(command, result)
-                    if self.last_input:
-                        self.last_input.acknowledge(result)
+                if step is not None and self.last_input is step:
+                    step.acknowledge(result if named else window_input.dispatch_receipt(result))
                 return result
             hints=game_window.evidence(result) if game else {}
             if method=='native.targets':
@@ -947,8 +1064,8 @@ class NativeControl:
                              for k in ('windowId','ownerPid','bundleId','path'))),None)
                 if not target:raise ValueError('Application grant changed')
                 return {'view':'status','bounds':target.get('bounds'),'windowId':target['windowId'],'pixelsFollow':False}
-            if overview_after_input:
-                _check_overview_readback(result, self.target, version)
+            if after_version is not None:
+                _check_readback(result, self.target, after_version, view)
             if view=='changes' and command['view']=='overview':
                 result.update(view='overview',baselineReset=True)
             if 'base' in command and result.get('baselineReset') is not True:
@@ -984,7 +1101,7 @@ class NativeControl:
             self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
                               'selectable':view=='status' and result.get('selectable') is True,
                               'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
-                              'pending':for_projection, 'overviewReadback':overview_after_input,
+                              'pending':for_projection, 'overviewReadback':after_version is not None and view == 'overview',
                               'role':result.get('role') if view == 'control' else None,
                               'gameReady':game and game_window.ready(view,result),
                               'sourceWidth':result.get('sourceWidth',1),'sourceHeight':result.get('sourceHeight',1),
@@ -1023,14 +1140,18 @@ class NativeControl:
                 raise ValueError('Application grant changed')
             # A tool release can precede the first sentence. Preserve only the
             # current turn's bounded receipt, never the grant or observation.
-            own_release = (reason in ('momo_released_window','turn-ended') and not self.purpose
-                           and self.last_input is not None
-                           and self.last_input.run_id == (ticket.run_id if ticket else current_run.get()) == self.desktop_run)
-            if reason != 'desktop-handoff' and not own_release:
-                self.last_input = None
+            own_release = (reason in ('momo_released_window','turn-ended','selection-ended') and not self.purpose
+                           and self.recent_steps is not None
+                           and self.recent_steps.run_id == (ticket.run_id if ticket else current_run.get()) == self.desktop_run)
+            if own_release:
+                self.recent_steps.handed_back = True
+            if reason not in ('desktop-handoff', 'player-review') and not own_release:
+                self._forget_steps(preserve_check=reason in (
+                    'momo_released_window', 'turn-ended', 'selection-ended', 'first-view-failed'))
             if self.stopping:return self.status()
             scoped = self.turn_window is not None
             self.turn_window = None
+            self.desktop_access = None
             self.game_tickets.clear()
             self.purpose=self.blocked_run=self.game_owner=self.desktop_run=self.desktop_visit=None
             had_binding=self.target is not None or self.stop_unconfirmed
@@ -1055,7 +1176,7 @@ class NativeControl:
         except Exception:
             with self.lock:
                 self.stop_unconfirmed = True
-                self.last_input = None
+                self._forget_steps(preserve_check=True)
             raise
         else:
             with self.lock:self.stop_unconfirmed=False

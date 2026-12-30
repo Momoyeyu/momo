@@ -118,23 +118,87 @@ def _handoff(params):
         return {}
     from .native_control import native_control
 
-    previous = native_control.interrupted_input()
+    previous = native_control.recent_input()
     if not previous:
         return {}
-    rid, receipt = previous
-    # Do not skip intervening turns or revive forgotten input when paging.
-    eligible = db.query("""SELECT 1 FROM runs r JOIN run_audiences a ON a.run_id=r.id
-        WHERE r.id=:previous AND r.status='interrupted' AND a.audience=:audience
-        AND r.rowid=(SELECT max(rowid) FROM runs WHERE source='meeting' AND rowid<:ordinal)
-        AND NOT EXISTS (SELECT 1 FROM intro_runs WHERE run_id=r.id)
-        AND NOT EXISTS (SELECT 1 FROM run_retries WHERE run_id=:run)
+    rid, evidence = previous
+    # Only the latest local window task can contribute steps. Ordinary
+    # intervening dialogue does not make it the previous interrupted input.
+    eligible = db.query("""SELECT r.status,
+        r.rowid=(SELECT max(rowid) FROM runs WHERE source='meeting' AND rowid<:ordinal) AS previous
+        FROM runs r JOIN run_audiences a ON a.run_id=r.id
+        WHERE r.id=:previous AND r.source='meeting' AND r.rowid<:ordinal AND a.audience=:audience
+        AND r.status IN ('interrupted','generated','shown')
+        AND NOT EXISTS (SELECT 1 FROM intro_runs WHERE run_id IN (r.id,:run))
+        AND NOT EXISTS (SELECT 1 FROM run_retries WHERE run_id IN (r.id,:run))
         AND NOT EXISTS (SELECT 1 FROM messages m JOIN suppressed_sources s ON s.event_id=m.event_id
                         WHERE m.run_id=r.id)
-        AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id=r.id AND m.session_id=:session AND m.role='user')""",
-        {**params, "previous": rid})
-    if eligible and not checkpoint.pi_revoked(rid):
-        return {"lastDesktopInput": receipt}
-    return {}
+        AND EXISTS (SELECT 1 FROM messages m WHERE m.run_id=r.id AND m.session_id=:session
+                    AND m.role='user' AND m.source='meeting')""", {**params, "previous": rid})
+    if not eligible or checkpoint.pi_revoked(rid):
+        return {}
+    if eligible[0]["status"] != "interrupted" or not eligible[0]["previous"]:
+        evidence.pop("lastDesktopInput", None)
+    return evidence
+
+
+class HandoffProjection:
+    """Only the next request may see these steps. Keep them out of Pi's journal and result pages."""
+
+    def __init__(self):
+        self.pending = None
+
+    def detach(self, call_id, result, page):
+        keys = ("recentDesktopSteps", "desktopHandoff", "lastDesktopInput")
+        facts = {key: page.pop(key) for key in keys if key in page}
+        if facts:
+            self.pending = (call_id, facts)
+            result["content"] = json.dumps(page, ensure_ascii=False)
+
+    def project(self, rows):
+        """Reserve the facts before budget checks. Never attach them to a page reference."""
+        if not self.pending:
+            return
+        call_id, facts = self.pending
+        matches = [row for row in rows if row.get("role") == "tool" and row.get("tool_call_id") == call_id]
+        if len(matches) != 1:
+            return
+        row, = matches
+        try:
+            page = json.loads(row["content"])
+        except (KeyError, TypeError, ValueError):
+            return
+        if isinstance(page, dict) and isinstance(page.get("messages"), list):
+            row["content"] = json.dumps({**facts, **page}, ensure_ascii=False)
+
+    def delivered(self, projection):
+        """A grant can be lost while fitting the request or materializing other tools' images."""
+        if not self.pending:
+            return
+        call_id, facts = self.pending
+        self.pending = None
+        if current_handoff() == facts:
+            return
+        for row in projection:
+            if row.get("role") != "tool" or row.get("tool_call_id") != call_id:
+                continue
+            try:
+                page = json.loads(row["content"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(page, dict) and "desktopHandoff" in page:
+                for key in facts:
+                    page.pop(key, None)
+                row["content"] = json.dumps(page, ensure_ascii=False)
+
+
+def current_handoff():
+    """Recheck the owner, grant and transcript at the model boundary, not just at lookup."""
+    try:
+        with _scope() as params:
+            return _handoff({**params, "query": "", "before": MAX_CURSOR})
+    except (ValueError, SocialError):
+        return {}
 
 
 def _forward_reference(info, peer):

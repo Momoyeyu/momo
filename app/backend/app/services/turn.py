@@ -231,6 +231,7 @@ def react(
     from .minecraft import minecraft
     from .native_control import native_control
     from .window_input import TurnGuard
+    from .dialogue_history import HandoffProjection
     from .prefix_budget import foreground_scope
 
     cfg = state["settings"]["llm"]
@@ -248,7 +249,9 @@ def react(
     # A release must not broaden the rest of this turn to the desktop. A new
     # binding belongs to the next player request, even if tool names overlap.
     game_generation = native_control.game_generation()
-    desktop = TurnGuard(rid if direct_owner else None)
+    desktop = TurnGuard(rid if direct_owner else None,
+                        review_only=direct_owner and game_generation is None and native_control.requires_review())
+    handoff = HandoffProjection()
 
     def window_scope_changed():
         return game_generation != native_control.game_generation()
@@ -383,6 +386,7 @@ def react(
                 rows.append(row)
                 if row.get("role") == "tool":
                     rows.extend(image_extras.get(row.get("tool_call_id"), ()))
+            handoff.project(rows)
             if latest_window_read is not None:
                 # Image bytes are one-use. A facts lookup or retry can produce
                 # another model request without another observation. Keep the
@@ -490,6 +494,7 @@ def react(
                         and not receipt.get("superseded") and not receipt.get("error")):
                     native_control.publish_status(receipt.get("version"))
                 break
+        handoff.delivered(projection)
         if clock and cancelled():
             return {"stop":True}
         if clock and runtime.opening_clock(rid, consume=True):
@@ -515,6 +520,11 @@ def react(
                 or name not in {item["function"]["name"] for item in live_tools}):
             return {"role":"tool","tool_call_id":call["id"], "content":json.dumps({"ok":False,"code":"TOOL_UNAVAILABLE"})}
         args = json.loads(call["function"].get("arguments") or "{}")
+        if desktop.review_only and name == "computer_request" and (
+                args.get("permissions") != ["observe"] or not args.get("view")):
+            return {"role":"tool", "tool_call_id":call["id"], "content":json.dumps({
+                "ok":False, "code":"DESKTOP_REVIEW_ONLY",
+                "error":"Only read the current window with observe permission. Do not repeat a prior input."})}
         if name == "qq_read" and (args.get("operation") == "forward" or "forwardPath" in args):
             # Quoted text and its attachments are evidence for this answer only.
             reading_forward = True
@@ -523,6 +533,11 @@ def react(
                 if owner_read is None:
                     return {"role":"tool","tool_call_id":call["id"],"content":json.dumps({"ok":False,"code":"QQ_FORWARD_UNAVAILABLE"})}
         binding_read = name == "computer_request" and ("control" in args or "view" in args)
+        if direct_owner and (name in {"computer_observe", "screen_observe", "computer_release"} or binding_read):
+            # A second tool in this packet can replace a frame the model has not seen.
+            # Even a successful independent read must not re-enable the original write.
+            if native_control.pending_readback():
+                desktop.uncertain = True
         if name in {"computer_observe","screen_observe"} or binding_read:
             native_control.retire_input(desktop=name == "screen_observe")
             latest_window_read = call["id"]
@@ -567,7 +582,7 @@ def react(
             if (not runtime.owns_local_run(rid) or cancelled(refresh=True)
                     or name in computer_tools.NAMES and window_scope_changed()):
                 raise llm.LlmError("cancelled")
-        with (desktop.dispatch() if name in ('computer_request','computer_release') else nullcontext(),
+        with (desktop.dispatch() if name in ('computer_request','computer_release','computer_action') else nullcontext(),
               mcp.observe_call() if kind == "tools" else nullcontext() as mcp_status,
               memory.source_scope(checkpoint.run_event_ids(gen, at), generation=gen),
               computer_tools.capture_scope(capture_edge), capability.projection_owner(projection),
@@ -592,6 +607,8 @@ def react(
             )
             stage_events.append(stage_activity.activity(kind, phase))
         if isinstance(content, dict):
+            if direct_owner and name == "history_read":
+                handoff.detach(call["id"], result, content)
             desktop.record(name, args, content)
             if qq_progress and qq_progress.advanced(name, args, content):
                 round_limit += 1
@@ -772,7 +789,7 @@ def react(
             # All provider steps and streamed output have settled. In
             # particular, do not retire a one-use image or a painted guide at
             # the tool result boundary, before Pi can deliver the explanation.
-            native_control.finish_turn(desktop)
+            native_control.finish_turn(desktop, disconnected=_event_revoked(validate_event))
             native_control.finish_selection(rid)
             native_control.finish_live(rid)
 

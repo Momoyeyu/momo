@@ -483,7 +483,11 @@ def test_phone_admitted_between_disconnect_and_stop_keeps_both_receipts(local, m
     from app.services.run_context import current_run
 
     runtime, control, _, _, calls = local
+    # The synthetic owner must match the client that selected the window.
+    control.stop()
     runtime.owner.update(OWNER)
+    control.start(1, 12, ["observe", "interact"], OWNER["clientId"], OWNER["leaseId"])
+    calls.clear()
     monkeypatch.setattr(chat, "runtime", runtime)
     monkeypatch.setattr(coordinator, "runtime", runtime)
     monkeypatch.setattr("app.services.intro.restricted", lambda: False)

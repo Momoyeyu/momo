@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
 import math
 import unicodedata
 
@@ -48,7 +47,7 @@ def request_declaration(add, scope, *, images):
     add('computer_request',
         'For the window the player is looking at, use foreground=true with permissions ["observe"] and view. '
         'This never lists other windows or allows input. Otherwise select the exact application name '
-        'or windowId and ownerPid from computer_targets. '
+        'or windowId and ownerPid from computer_targets. For an interrupted task read current state first. '
         'Include the first read here. ' + first + ' For a named button or checkbox use control instead of view '
         '(exact label, permissions ["observe","interact"]). Inspect the result before acting. '
         'For a new window needed only in this turn, set releaseAtEnd=true and answer after the last result. '
@@ -375,43 +374,13 @@ def control_receipt(command, reply):
     return receipt
 
 
-@dataclass
-class LastInput:
-    """Ephemeral evidence of a dispatch, never a reusable input or observation."""
-
-    run_id: str
-    lease: str
-    visit: object
-    dispatched: float
-    action: str
-    bundle: str
-    policy_version: int
-    outcome: str = 'unconfirmed'
-    checked: bool | None = None
-
-    def acknowledge(self, receipt):
-        if self.action == 'select_text' and receipt.get('verified') is True:
-            self.outcome = 'verified'
-            return
-        if self.action == 'set_checked' and receipt.get('verified') is True:
-            self.outcome = 'verified'
-            self.checked = receipt['checked']
-        elif self.action in ('point', 'guide') and receipt.get('indicated') is True:
-            self.outcome = 'indicated'
-
-    def summary(self):
-        result = {'action': self.action, 'outcome': self.outcome,
-                  'notice': 'Earlier step only. Check the current state before acting. Never replay an uncertain input.'}
-        if self.checked is not None:
-            result['checked'] = self.checked
-        return result
-
-
 class TurnGuard:
     """Keep a failed or ambiguous input from becoming a later blind retry."""
 
-    def __init__(self, run_id=None):
+    def __init__(self, run_id=None, *, review_only=False):
         self.run_id = run_id
+        self.review_only = review_only
+        self.input_sent = False
         self.release_ticket = None
         self.uncertain = False
         self.finish = None
@@ -429,6 +398,8 @@ class TurnGuard:
     def allows(self, name):
         if self.finish:
             return False
+        if self.review_only and name in ('computer_action', 'browser_action', 'browser_open'):
+            return False
         if self.editing:
             return name in ('computer_action', 'computer_release')
         if self.uncertain:
@@ -436,6 +407,12 @@ class TurnGuard:
         return True
 
     def record(self, name, args, receipt):
+        # Only the native dispatcher can mark this call. Unknown helper failures
+        # are unsafe even when a local preflight failure has the same error code.
+        if name == 'computer_action' and self.input_sent:
+            self.input_sent = False
+            if receipt.get('ok') is False and receipt.get('code') not in PLAYER_REVIEWS:
+                self.uncertain = True
         if name == 'computer_action' and args.get('action') == 'select_text':
             if (receipt.get('verified') is True and receipt.get('selectable') is True
                     and receipt.get('view') == 'status' and type(receipt.get('version')) is int):
@@ -490,9 +467,10 @@ class TurnGuard:
         elif name == 'computer_action' and args.get('action') == 'set_checked' and receipt.get('verified') is False:
             self.finish = ('The checkbox was already rechecked locally. Report only the last observed state '
                            'or say that it could not be confirmed. Do not retry or claim completion.')
-        elif self.uncertain and name in ('computer_observe', 'screen_observe'):
+        elif (self.uncertain or self.review_only) and (
+                name in ('computer_observe', 'screen_observe') or name == 'computer_request' and 'view' in args):
             self.finish = ('This is the one follow-up check after an uncertain input. Use this evidence to report '
-                           'the observed state. If it is not what the player requested, say so. Do not claim success.')
+                           'the observed state. Ask the player to verify anything unclear. Never repeat the input.')
         elif name == 'computer_action' and receipt.get('code') in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
             self.finish = ('Control has returned to the player. Briefly mention the interruption. '
                            'Do not claim that the task finished.')

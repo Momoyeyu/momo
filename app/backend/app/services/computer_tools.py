@@ -86,6 +86,10 @@ def retire_window_reads(messages, latest_id):
             expected = True
             continue
         receipt = {key:old[key] for key in ("view","observedAt","version","executed","verified") if key in old}
+        if type(old.get("changed")) is bool:
+            receipt["changed"] = old["changed"]
+        if old.get("readback") == "unavailable":
+            receipt["readback"] = "unavailable"
         if old.get('releaseAtEnd') is True:
             receipt.update(releaseAtEnd=True, releaseNotice=window_input.RELEASE_NOTICE)
         row["content"] = json.dumps({**receipt, "superseded":True, "pixelsFollow":False})
@@ -565,16 +569,18 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                 # follow-up status is pending until Pi receives this result.
                 try:
                     check_visit()
-                    status = control.execute({'action':'observe','view':'status'},
+                    status = control.execute({'action':'observe','view':'status'}, after_version=version,
                                              expected_generation=generation, for_projection=True)
                     check_visit()
                     if status.get('selectable') is not True or type(status.get('version')) is not int:
                         raise ValueError('Observation mapping unavailable')
+                    control.record_readback(generation, status)
                     return {**status, **result}
                 except Exception:
                     with control.lock:
                         if generation == control.generation:
                             control.retire_input(desktop=True)
+                            control.record_readback(generation, window_input.unconfirmed())
                     raise
             if after is None:
                 if not game and command['action'] not in window_input.CONTROL_RECEIPTS:
@@ -585,7 +591,11 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
         try:
             if after:
                 check_visit()
-            result = control.execute(command, version, expected_generation=generation, for_projection=True)
+            # The consumed version is a lower bound on every readback. Only
+            # changes may send it as a delta base. An overview is a fresh read.
+            base = version if after in (None, 'changes') else None
+            result = control.execute(command, base, expected_generation=generation, for_projection=True,
+                                     after_version=version if after else None)
             check_visit()
             data = result.pop('data', None)
             if data and command.get('view') not in ('status', 'control'):
@@ -600,13 +610,18 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                 result['pixelsFollow'] = True
             if after:
                 result.update(executed=True, verified=False)
+                control.record_readback(generation, result)
             return game_window.receipt(result) if game else result
         except Exception:
             if not after:
                 raise
-            control.retire_input(desktop=True)
-            discard_observation()
-            return window_input.unconfirmed()
+            receipt = window_input.unconfirmed()
+            with control.lock:
+                if generation == control.generation:
+                    control.retire_input(desktop=True)
+                    control.record_readback(generation, receipt)
+            _discard_window_capture(control, generation)
+            return receipt
 
 
 def _bind_window(control, args, visit):
@@ -864,6 +879,10 @@ def execute(name,args):
                         'Observation mapping unavailable':'STALE_OBSERVATION',
                         'Invalid observation request':'INVALID_OBSERVATION',
                         'Invalid observation coordinate':'INVALID_COORDINATE'}.get(str(error),code)
+            if (name == 'computer_action' and code == 'STALE_OBSERVATION'
+                    and args.get('action') in ('click', 'scroll')):
+                return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
+                                   'notice': 'No pointer input was sent. Inspect a fresh view. Never reuse coordinates.'})
             if name == 'computer_action' and code in window_input.PLAYER_REVIEWS:
                 return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
                                    'notice': window_input.review_notice(code)})
