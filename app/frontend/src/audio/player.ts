@@ -21,6 +21,8 @@ interface WorkletOutMsg {
 export class TtsPlayer {
   onMouthOpen: ((value: number) => void) | null = null;
   onDrain: (() => void) | null = null;
+  /** A non-silent block has reached this live worklet. No claim about hardware audibility. */
+  onRendered: (() => void) | null = null;
   onUnavailable: (() => void) | null = null;
 
   private unobserve?: () => void;
@@ -244,15 +246,21 @@ export class TtsPlayer {
   }
 
   private onWorkletMsg(msg: WorkletOutMsg) {
-    if (!msg || !this._playing || msg.sequence <= this.clearedThrough) return;
+    if (!msg || !this._playing || !Number.isSafeInteger(msg.sequence) ||
+        msg.sequence <= this.clearedThrough || msg.sequence > this.pushed) return;
     if (msg.type === "rms" && this.audible) {
       const rms = msg.rms ?? 0;
-      ambient.speech(this, rms * this.volume > .001);
+      if (!Number.isFinite(rms) || rms < 0) return;
+      const voiced = rms * this.volume > .001;
+      if (voiced) this.onRendered?.();
+      ambient.speech(this, voiced);
       const target = Math.min(1, rms * MOUTH_GAIN);
       this.mouth += (target - this.mouth) * (target > this.mouth ? MOUTH_ATTACK : MOUTH_RELEASE);
       this.onMouthOpen?.(this.mouth);
     } else if (msg.type === "drain" && msg.sequence === this.pushed) {
       // A drain can cross a newer push in transit to the audio thread.
+      // Late meters from the previous sentence must not credit its successor.
+      this.clearedThrough = msg.sequence;
       this.cancelRecovery();
       this._playing = false;
       this.quiet();

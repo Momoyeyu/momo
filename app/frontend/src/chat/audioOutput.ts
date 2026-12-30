@@ -12,10 +12,12 @@ export class AudioOutput {
   constructor(events: {
     mouth(value: number, playing: boolean): void;
     unavailable(): void;
+    rendered(): void;
     drained(): void;
   }) {
     this.player.onMouthOpen = value => events.mouth(value, this.player.audible);
     this.player.onUnavailable = events.unavailable;
+    this.player.onRendered = events.rendered;
     this.player.onDrain = events.drained;
   }
 

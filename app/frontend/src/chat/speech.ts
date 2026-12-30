@@ -15,7 +15,11 @@ import type {SentenceIdentity} from "../services/chatClient";
 interface Utterance {
   capture?: ReturnType<SpokenLines["capture"]>;
   rate?: number;
+  eventId?: string;
   appliedRate?: number;
+  pushed?: boolean;
+  drained?: boolean;
+  failed?: boolean;
   quietTailSamples?: number;
   text: string;
   language: string;
@@ -54,6 +58,7 @@ export class SpeechQueue {
   private current = 0;
   private paused = false;
   private reported = false;
+  private readonly played = new Map<string, "rendered" | "drained">();
   private turnMood?: NonNullable<SpeechIntent["mood"]>;
   private pendingFace?: PerformanceCue["expression"];
 
@@ -83,6 +88,7 @@ export class SpeechQueue {
     const language = resolveChatLang(general);
     const phase = roomPhase(new Date().getHours());
     const item: Utterance = {
+      eventId: identity?.eventId,
       capture: identity && this.recordings?.capture(identity, text, language),
       text, language, waitMs: firstAudioBudget(tts, text),
       intent: {mood: this.turnMood ?? faceMood(face, phase), scene: opening ? "intro" : phase},
@@ -139,6 +145,7 @@ export class SpeechQueue {
         },
       });
     } catch (reason) {
+      item.failed = true;
       item.capture = undefined;
       item.quietTailSamples = undefined;
       item.chunks.length = 0;
@@ -148,6 +155,7 @@ export class SpeechQueue {
       }
     } finally {
       item.done = true;
+      if (this.items.get(this.current) === item) this.creditDrain(item);
       if (!signal.aborted && !item.received) this.prefetch();
       if (!signal.aborted && this.items.get(this.current) === item) {
         this.releaseLeadIn(item);
@@ -195,9 +203,36 @@ export class SpeechQueue {
       const quiet = trailingQuietSamples(pcm);
       if (quiet * 2 < pcm.byteLength) item.quietTailSamples = quiet;
       else if (item.quietTailSamples !== undefined) item.quietTailSamples += quiet;
+      item.pushed = true;
+      item.drained = false;
       this.output.push(pcm);
     }
     item.chunks.length = 0; // The device owns the samples now.
+  }
+
+  /** A submitted buffer, time spent revealing text and replay are not playback evidence. */
+  rendered() {
+    const item = this.items.get(this.current);
+    if (this.paused || !item?.pushed || !item.eventId || this.played.has(item.eventId)) return;
+    this.played.set(item.eventId, "rendered");
+  }
+
+  outputDrained() {
+    const item = this.items.get(this.current);
+    if (!item?.pushed || this.paused) return;
+    item.drained = true;
+    this.creditDrain(item);
+  }
+
+  private creditDrain(item: Utterance) {
+    // A stream can starve between chunks or finish after the worklet.
+    // Neither the last push nor the last drain in isolation suffices.
+    if (item.done && !item.failed && item.drained && !item.chunks.length && item.eventId &&
+        this.played.get(item.eventId) === "rendered") this.played.set(item.eventId, "drained");
+  }
+
+  playback() {
+    return Array.from(this.played, ([eventId, state]) => ({eventId, state})).slice(-32);
   }
 
   pause(paused: boolean) {

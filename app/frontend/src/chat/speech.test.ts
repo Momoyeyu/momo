@@ -650,3 +650,55 @@ it("resets the tail on a faint pickup and never counts a queued or interrupted c
   queue.clear();
   expect(queue.trailingQuietMs).toBe(0);
 });
+
+it.each([22050,32000,48000])("splits render, producer completion and device drain at %i Hz", async rate=>{
+  const finish = holdNextStream();
+  const queue = new SpeechQueue(output, changed, error);
+  queue.enqueue(0,"Hello",[],false,{eventId:"first"});
+  const cb = speech.mock.calls[0][1];
+  cb.onSampleRate?.(rate);
+  cb.onChunk(new Uint8Array(rate*2));
+  queue.enqueue(1,"Next",[],false,{eventId:"second"});
+  const next = speech.mock.calls[1][1];
+  next.onSampleRate?.(rate);
+  next.onChunk(new Uint8Array(rate*2));
+  expect(queue.playback()).toEqual([]);
+  queue.rendered();
+  queue.outputDrained(); // temporary starvation
+  expect(queue.playback()).toEqual([{eventId:"first",state:"rendered"}]);
+  cb.onChunk(new Uint8Array(rate*2));
+  finish();
+  await Promise.resolve();
+  expect(queue.playback()).toEqual([{eventId:"first",state:"rendered"}]);
+  queue.outputDrained();
+  expect(queue.playback()).toEqual([{eventId:"first",state:"drained"}]);
+  queue.advance(1);
+  queue.outputDrained(); // no non-silent evidence for the second line
+  expect(queue.playback()).toEqual([{eventId:"first",state:"drained"}]);
+  queue.clear();
+  queue.rendered();
+  queue.outputDrained();
+  expect(queue.playback()).toEqual([{eventId:"first",state:"drained"}]);
+});
+
+it("does not convert a failed partial stream, mute or pause to a completed playback",async()=>{
+  let reject!:(reason:Error)=>void;
+  speech.mockReturnValueOnce(new Promise<void>((_,fail)=>{reject=fail;}));
+  const queue = new SpeechQueue(output,changed,error);
+  queue.enqueue(0,"A",[],false,{eventId:"a"});
+  const cb=speech.mock.calls[0][1];
+  cb.onSampleRate?.(32000);
+  cb.onChunk(new Uint8Array(64000));
+  queue.pause(true);
+  queue.rendered();
+  queue.outputDrained();
+  expect(queue.playback()).toEqual([]);
+  queue.pause(false);
+  queue.rendered();
+  reject(new Error("no tail"));
+  await Promise.resolve();
+  queue.outputDrained();
+  expect(queue.playback()).toEqual([{eventId:"a",state:"rendered"}]);
+  queue.clear();
+  expect(queue.playback()).toEqual([{eventId:"a",state:"rendered"}]);
+});

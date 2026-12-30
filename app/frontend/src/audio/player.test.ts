@@ -395,3 +395,40 @@ it("does not change audio speed when the hardware clock is slower than the sourc
   expect(processors[0]?.processorOptions?.kernel).toBeUndefined();
   player.dispose();
 });
+
+it("credits actual non-silent worklet output only to the line that owns the frame", async()=>{
+  const {player,nodes}=fixture(true);
+  const frame=vi.fn();
+  player.onRendered=frame;
+  try {
+    player.push(new Uint8Array(2048));
+    await flush();
+    const node=nodes[0];
+    const meter=(sequence:number, rms=.3)=>node.port.onmessage!({data:{type:"rms",sequence,rms}});
+    const n=node.lastPush().sequence!;
+    meter(n,0);
+    meter(n+1);
+    meter(n,Number.NaN);
+    expect(frame).not.toHaveBeenCalled();
+    player.setPaused(true);
+    meter(n);
+    player.setPaused(false);
+    player.setVolume(0);
+    meter(n);
+    expect(frame).not.toHaveBeenCalled();
+    player.setVolume(.5);
+    player.stop();
+    player.push(new Uint8Array(2048));
+    meter(n);
+    expect(frame).not.toHaveBeenCalled();
+    const next=node.lastPush().sequence!;
+    meter(next);
+    expect(frame).toHaveBeenCalledOnce();
+    node.port.onmessage!({data:{type:"drain",sequence:next}});
+    player.push(new Uint8Array(2048));
+    meter(next);
+    expect(frame).toHaveBeenCalledOnce();
+    meter(node.lastPush().sequence!);
+    expect(frame).toHaveBeenCalledTimes(2);
+  } finally {player.dispose();}
+});

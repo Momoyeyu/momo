@@ -109,7 +109,9 @@ export class ChatEngine {
         this.stopSpeech(this.turn);
       }
     },
+    rendered: () => this.turn?.speech.rendered(),
     drained: () => {
+      this.turn?.speech.outputDrained();
       this.replay.drained();
       if (this.turn) this.wake(this.turn);
     },
