@@ -147,6 +147,10 @@ Pi 在当前任务内仍可按需读取结果页。写 SQLite 和生成后台摘
 
 折叠沿用当前对话引擎。工具栏挂在聊天禁用区外，忙时可直接打断，展开后回到对话框里的同一操作。工具栏和对话框独立于立绘。拖动只改变桌宠位置，失焦或取消时停止并限制在工作区。聊天和桌宠各记住自己的取景。
 
+取回未发送的指令时，正在编辑的文字排入草稿队尾。按住取回键或用输入法选词都不会发送。打断回复后，停止键会换成发送键，原来的按键或双击不能顺带发送草稿。
+
+同一次见面切到记录或设置再回来，编辑中的文字和图片仍在。回到标题或确认换人时清空。重连遮罩出现时，桌宠普通按钮退出键盘导航，停止协助独立于这些按钮。
+
 点击穿透开启时，前端每 100 毫秒提交一次需保留交互的区域，外扩 8 像素。主进程每 16 毫秒按实际窗口位置核对指针。最多接受 64 个有限、合法的归一化矩形。区域为空、超过一秒未更新或退出桌宠时恢复点击。托盘和快捷键仍可恢复窗口。
 
 偏好保留麦克风意向、静音、折叠和点击穿透。通用设置仅重放未确认字段。备份恢复不延续已绑定窗口、临时许可、待发像素、音频缓存或活动中的操作。麦克风只在有效的聊天会话恢复。
@@ -173,7 +177,7 @@ node scripts/browser-e2e.mjs --spec e2e/46-desktop-pet.spec.ts --spec e2e/78-voi
 (cd backend && MOMO_CUA_FORM_SAMPLES=10 .venv/bin/python -m pytest -q -s tests/test_cua_form_benchmark.py tests/test_window_form_roundtrip.py)
 (cd backend && .venv/bin/python -m pytest -q tests/test_window_*.py tests/test_live_window.py tests/test_foreground_selection.py tests/test_realtime_provider.py)
 (cd harness && node --test test/realtime.test.mjs)
-node scripts/browser-e2e.mjs --spec e2e/46-desktop-pet.spec.ts --spec e2e/desktop-speech.spec.ts --spec e2e/78-voice-interrupt.spec.ts
+node scripts/browser-e2e.mjs --spec e2e/desktop-handoff.spec.ts --spec e2e/46-desktop-pet.spec.ts --spec e2e/desktop-speech.spec.ts --spec e2e/78-voice-interrupt.spec.ts
 ```
 
 表单按种子改变目标位置、比例和应填写的内容。真实 Pi 与回环 HTTP 服务交换本轮可见的图像、回执和工具。程序从实际 JPEG 解出目标和随机值。虚拟窗口根据收到的动作改字段、提交并重新画图。用显示提示到正确点击、填对、提交和视觉确认四段时间评估。打断从本机中断接口收到请求开始，结束需等在途动作退出且按键全部抬起。另测迟到动作、失效画面、错误值和错误操作目标。这里未计外部模型推理、物理设备与真实桌面时间。
@@ -197,6 +201,25 @@ node scripts/browser-e2e.mjs --spec e2e/46-desktop-pet.spec.ts --spec e2e/deskto
 4. 需要保留结果时手动导出计分 JSON。导出不含原始输入和编号。计分只存在当前页面，刷新会清空。
 
 从 `app` 目录运行 `node --test --test-concurrency=1 desktop/test/cua-offline-form.test.mjs` 可在 Chromium 和 WebKit 中检查页面及其计分。脚本产生的分数不能用作两个产品的成绩。
+
+### 五栏填写、末步交还与在途打断
+
+同一表单加 `?mode=handoff` 进入独立演练，不参与单栏计分。准备好桌面、后端、插件宿主的依赖和两个无头浏览器。在 `app` 目录执行以下命令。每次修改 Pi 后重新构建。
+
+```sh
+(cd harness && npm run build)
+node --test --test-concurrency=1 desktop/test/cua-offline-*.test.mjs
+(cd backend && .venv/bin/python -m pytest -q -s ../desktop/test/cua_pi_form.py)
+```
+
+| 检查 | 证据与边界 |
+| --- | --- |
+| 宿主与表单 | 实际 Node 宿主核验许可和观察版本。浏览器代替原生窗口，按输入事件计数。同位同名的输入框换标识后，旧选区不能写入。撤权后到达的回执不能使旧操作再次生效。 |
+| 像素与提交 | macOS 只编译离线检查需要的 Swift 代码。用网页两帧核对局部动画，用实际按钮标题检查发送前拒绝。其他平台跳过像素检查并模拟拒绝信号。 |
+| 对话到表单 | 回环模型按独立步骤计数。真实 Pi、后端工具和标准输入输出宿主发出操作。五栏各写一次，前进、后退各四次，最后交还玩家，页面发送零次。另测同位替换、只写入前缀、首个写入回执返回前连续打断。 |
+| 历史与压缩 | 用第二栏的合成标记核对实际落字。Pi 的持久记录和发送给摘要模型的请求都不应保留该标记。测试从页面取最终结果，不靠回放动作正文还原。 |
+
+这些用例不触碰系统键鼠和真实应用，也不测模型规划、系统辅助功能或真人响应时间。外观、位置和可用身份信息均未变化时，不能据此断言能识别替换。
 
 ### macOS 签名包与原生测试窗
 
