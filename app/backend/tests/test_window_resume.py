@@ -220,9 +220,15 @@ def test_no_old_scope_after_revocation(local, pi_window, driver):
 
 
 @pytest.mark.parametrize("text", [
-    "继续", "momo，继续。", "momo继续", "请继续吧", "接着刚才的事", "接着刚才的操作", "你接着来", "请从上次中断的地方继续",
+    "继续", "momo，继续。", "momo继续", "请继续吧", "接着刚才的事", "继续刚才的操作", "接着来。",
+    "你接着来", "请从上次中断的地方继续", "好，继续。", "嗯，接着做吧", "momo，继续执行",
+    "继续执行刚才的任务", "继续完成刚才的工作", "刚才那个继续", "接着弄", "请接着做下去。",
+    "繼續剛才的操作", "繼續剛才的任務", "好，麻煩你接著做下去", "繼續填寫", "請繼續上一步",
     "Continue…", "Please, resume.", "go on", "Ｃａｒｒｙ　ｏｎ!", "Continue where we left off", "Try again!",
-    "続けてください。", "続きから", "続きをお願いします", "再開して",
+    "momo, go ahead", "ok, go on", "pick up where we left off", "continue from where you stopped",
+    "continue with the task", "please proceed", "Okay, let's continue.", "Can you finish what you started?",
+    "続けてください。", "続きから", "続きをお願いします", "再開して", "再開してください", "続けて。",
+    "はい、続けてください", "さっきの続きからお願いします", "続きからやって", "うん、そのまま続けて",
 ])
 def test_only_current_words_are_needed_to_limit_a_bare_resume(text):
     assert window_input.bare_continuation(text)
@@ -230,7 +236,20 @@ def test_only_current_words_are_needed_to_limit_a_bare_resume(text):
 
 @pytest.mark.parametrize("text", [
     "", "点继续", "在 Test 里输入继续", "继续在 Test 里按 Tab", "把继续两个字改成取消。",
+    "按继续按钮。", "点击继续", "输入 continue", "继续写一封给家人的信", "继续把第三个框填成 200 元",
+    "請點擊繼續", "继续执行第二个命令", "好，继续向右滚动 20 像素", "不用继续",
     "Continue to the next field with Tab.", "Click Continue", "Type 'resume'.", "続けてを入力して",
+    "Continue to type the exact word 'please'.", "Open the menu and click Resume", "continue editing column 2",
+    "yes, please continue to row 3", "don't continue", "「続けて」を入力して", "続けてボタンを押して",
 ])
 def test_explicit_new_operations_still_go_through_normal_checks(text):
     assert not window_input.bare_continuation(text)
+
+
+@pytest.mark.parametrize("text", ["嗯，接着做吧", "繼續剛才的操作", "ok, go on", "はい、続けてください"])
+def test_conversational_prefix_cannot_restart_an_expired_edit(pi_window, driver, text):
+    _write_once(pi_window, driver, "partial")
+    pi_window.control.last_input.dispatched -= 46
+    requests = _resume(pi_window, text)
+    assert driver("trace") == {"seen": ["type"], "stopped": True}
+    assert requests[-1][1]["permissions"] == ["observe"]

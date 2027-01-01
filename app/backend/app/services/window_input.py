@@ -428,15 +428,27 @@ def control_receipt(command, reply):
     return receipt
 
 
-# Match standalone requests only. A button named "Continue", text to
-# dictate, or a new instruction with its own target is not a bare resume.
-_RESUME = re.compile(
-    r"(?:momo)?(?:请|請|麻烦|帮我)?你?(?:从(?:刚才|上次)(?:停下|中断)的地方)?"
-    r"(?:继续|繼續|接着|接著)(?:(?:刚才|上次|之前)(?:的|那个)?)?"
-    r"(?:操作|任务|工作|输入|填写|事情?|往下做|来|做|填|写|下去)?(?:一下|就好)?(?:吧|啊|呀|哦)?"
-    r"|(?:please )?(?:continue|resume|carry on|go on|keep going|go ahead|pick up|try again)"
-    r"(?: (?:from (?:here|there)|(?:from )?where (?:you|we|i) left off|the task|typing))?(?: please)?"
-    r"|(?:そのまま|さっきの)?(?:続けて|再開(?:して)?|続き(?:から|を)?)(?:ください|下さい|お願い(?:します)?)?"
+# Match the entire utterance. A button labelled "Continue", a quoted word
+# to type, or an instruction for a specific field is not a bare resume.
+_RESUME_ZH = re.compile(
+    r"(?:好的?|嗯嗯?|行|可以|ok)?(?:请|麻烦|帮我)?你?"
+    r"(?:(?:刚才|上次|之前)(?:那个|的)?|从(?:刚才|上次)(?:停下|中断)的地方)?"
+    r"(?:继续|接着)(?:执行|完成|处理)?"
+    r"(?:(?:刚才|上次|之前)(?:的|那个)?|上一步)?"
+    r"(?:操作|任务|工作|输入|填写|事情?|往下做?|来|做|填|写|弄)?"
+    r"(?:下去|一下|就好)?(?:吧|啊|呀|哦)?"
+)
+_TRADITIONAL = str.maketrans("繼續著剛請務執輸寫煩幫個從斷處", "继续着刚请务执输写烦帮个从断处")
+_RESUME_EN = re.compile(
+    r"(?:(?:ok|okay|yes|yeah|sure) )?(?:(?:can|could|would) you |let's )?(?:please )?"
+    r"(?:continue|resume|proceed|carry on|go on|keep going|go ahead|pick up|try again|finish what you started)"
+    r"(?: (?:from (?:here|there)|(?:from )?where (?:you|we|i) (?:left off|stopped)|"
+    r"(?:with )?the (?:task|last step)|typing))?(?: please)?"
+)
+_RESUME_JA = re.compile(
+    r"(?:はい|うん|じゃあ)?(?:そのまま|さっきの|前の)?"
+    r"(?:続けて|再開(?:して)?|続き(?:から|を)?(?:やって|続けて)?)"
+    r"(?:ください|下さい|お願い(?:します)?|ね)?"
 )
 
 REVIEW_ONLY_NOTICE = (
@@ -449,11 +461,12 @@ REVIEW_ONLY_NOTICE = (
 def bare_continuation(text: str) -> bool:
     if not text:
         return False
-    words = unicodedata.normalize("NFKC", text).casefold()
+    words = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
     words = re.sub(r"[\s.,!?:;。、~—…\u200b]+", " ", words).strip().removeprefix("momo ")
-    if not words.isascii():
-        words = words.replace(" ", "")
-    return bool(_RESUME.fullmatch(words))
+    if words.isascii():
+        return bool(_RESUME_EN.fullmatch(words))
+    compact = words.replace(" ", "").removeprefix("momo")
+    return bool(_RESUME_JA.fullmatch(compact) or _RESUME_ZH.fullmatch(compact.translate(_TRADITIONAL)))
 
 
 class TurnGuard:
