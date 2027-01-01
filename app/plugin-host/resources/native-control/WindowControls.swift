@@ -55,7 +55,9 @@ enum ControlMatch<Node> {
 }
 
 private enum ControlWalk {
-    static let nodes = 1024
+    // Accommodate large, fast local trees without granting a longer walk
+    // or carrying partial uniqueness across observations.
+    static let nodes = 4096
     static let depth = 48
 }
 

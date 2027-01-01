@@ -15,7 +15,7 @@ test('a named control needs a complete, bounded AX tree and a usable readback pa
   const file=join(root,'main.swift'), binary=join(root,'mock');
   // No AppKit import. Compile the resolver against a local AX tree and clock.
   const query=main.slice(main.indexOf('func normalizedLabel('),main.indexOf('enum LabelMatch'));
-  const walk=controls.slice(controls.indexOf('struct ControlState'),controls.indexOf('enum ControlOperation'));
+  const walk=controls.slice(controls.indexOf('struct ControlState'),controls.indexOf('func axAttribute('));
   const resolver=controls.slice(controls.indexOf('private func children('));
   writeFileSync(file,String.raw`
 import Foundation
@@ -38,7 +38,7 @@ let kAXCheckBoxRole="check", kAXButtonRole="button", kAXUnknownSubrole="unknown"
 final class AXUIElement:NSObject {
     let role:String
     var title:String, nodes:[AXUIElement], copies=[Int]()
-    var pid:pid_t=7, visible=true, reads=0, delay:UInt64=0
+    var pid:pid_t=7, visible=true, checked=1, reads=0, delay:UInt64=0
     var count:Int?, countError=AXError.success, copyError=AXError.success
     var failedAttribute:String?, detail:String?
     init(_ nodes:[AXUIElement]=[], role:String="group", title:String="") {
@@ -69,7 +69,7 @@ func axAttribute(_ node:AXUIElement,_ key:String) -> CFTypeRef? {
     case kAXDescriptionAttribute: return node.detail as NSString?
     case kAXWindowAttribute: return window
     case kAXEnabledAttribute: return true as NSNumber
-    case kAXValueAttribute: return 1 as NSNumber
+    case kAXValueAttribute: return node.checked as NSNumber
     default: return nil
     }
 }
@@ -164,18 +164,56 @@ for role in [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole,kAXStaticTextRole,
     check("scoped "+role,[button(),AXUIElement([privateField],role:role)],"unique")
 }
 if privateField.reads != 0 { print("visited an excluded subtree") }
-check("node limit",[button(),AXUIElement(leaves(1022))],"unavailable")
+// A late match is usable only when the rest of the tree was actually read.
+// Simulate the same large window with fast and slow AX calls.
+let rows=leaves(2304)
+for row in rows { row.delay=100_000 }
+check("late checkbox",rows+[button([],"Find",kAXCheckBoxRole)],"unique",path:[2304])
+check("duplicate beyond 2k",[button()]+rows+[button()],"ambiguous")
+check("two large subtrees",[AXUIElement(leaves(1500)),AXUIElement(leaves(1500)+[button()])],
+      "unique",path:[1,1500])
+let reads=rows.last!.reads
+let firstReads=rows[0].reads
+for row in rows { row.delay=300_000 }
+check("incomplete large tree",[button()]+rows,"unavailable")
+if rows[0].reads != firstReads+1 { print("large tree was not visited") }
+if rows.last!.reads != reads { print("scanned beyond the time budget") }
+check("node limit",[button(),AXUIElement(leaves(4094))],"unavailable")
 check("depth limit",[button(),chain(48,button())],"unavailable")
-check("exact node budget",leaves(1022)+[button()],"unique",path:[1022])
+check("exact node budget",leaves(4094)+[button()],"unique",path:[4094])
 check("exact depth budget",[chain(47,button())],"unique")
 let indexed=button()
 window.nodes=[indexed]
 window.copies=[]
 if controls.readback(indexed,path:[-1],available:{true}) != nil ||
-   controls.readback(indexed,path:[1024],available:{true}) != nil ||
+   controls.readback(indexed,path:[4096],available:{true}) != nil ||
    !window.copies.isEmpty { print("invalid index") }
 window.nodes=[button()]
 if controls.readback(indexed,path:[0],available:{true}) != nil { print("replacement accepted") }
+
+// Re-rendering the same label, bounds and checked state does not prove that
+// the original checkbox changed. In either case send exactly one press.
+for replace in [false,true] {
+    let target=button([],"Find",kAXCheckBoxRole)
+    target.checked=0
+    window.nodes=leaves(2304)+[target]
+    guard case .unique(let item,let state)=controls.resolve(available:{true}),
+          state.path == [2304], state.checked == false else { print("checkbox not found"); continue }
+    var presses=0
+    let receipt=applyControl(.setChecked(true),token:state.token,read:{
+        controls.readback(item,path:state.path,available:{true})
+    },press:{
+        presses+=1
+        if replace { window.nodes[2304]=button([],"Find",kAXCheckBoxRole) }
+        else { target.checked=1 }
+        return true
+    },keepWaiting:{false})
+    if presses != 1 || receipt?["executed"] as? Bool != true ||
+       receipt?["verified"] as? Bool != !replace ||
+       (replace ? receipt?["checked"] != nil : receipt?["checked"] as? Bool != true) {
+        print("wrong checkbox receipt")
+    }
+}
 `);
   const sdk=process.env.SDKROOT || join(execFileSync('xcode-select',['-p'],{encoding:'utf8'}).trim(),'SDKs','MacOSX.sdk');
   const args=existsSync(sdk)?['-sdk',sdk]:[];
