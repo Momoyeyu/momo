@@ -89,6 +89,15 @@ for (count,offset,length) in [(0,1,0),(-1,0,0),(1,-1,1),(1,0,-1),(2,2,1),(1,0,In
 let before=SelectionState(count:7,range:NSRange(location:2,length:3))!
 let shifted=SelectionState(count:7,range:NSRange(location:3,length:2))!
 let resized=SelectionState(count:8,range:before.range)!
+// Position alone never enables form navigation. Use stable identifiers of
+// eligible single-line editors, never names, contents or document text.
+let namedField=traversalField(role:kAXTextFieldRole,subrole:"",identifier:"A1",dom:"")!
+precondition(namedField != "A1" && namedField.count==64)
+precondition(traversalField(role:kAXTextFieldRole,subrole:"",identifier:"new",dom:"A1")==namedField)
+precondition(traversalField(role:kAXTextFieldRole,subrole:"",identifier:"A2",dom:"") != namedField)
+precondition(traversalField(role:kAXTextFieldRole,subrole:"",identifier:"   ",dom:"")==nil)
+precondition(traversalField(role:kAXTextAreaRole,subrole:"",identifier:"memo",dom:"")==nil)
+precondition(traversalField(role:kAXTextFieldRole,subrole:kAXSearchFieldSubrole,identifier:"q",dom:"")==nil)
 // An asynchronous editor may expose the exact pre-write state briefly.
 // A different range, length or lost object must end verification immediately,
 // even if the next read would have reported the expected range.

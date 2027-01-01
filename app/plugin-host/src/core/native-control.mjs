@@ -226,7 +226,8 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guidePathProtocol,guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,horizontalScrollProtocol,
+         guidePathProtocol,guideAckProtocol,pointerProtocol,textSelectionProtocol,fieldTraversalProtocol,
+         actionSpeedProtocol,horizontalScrollProtocol,
          gameInputProtocol,readSessionProtocol,liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
@@ -252,7 +253,8 @@ export class NativeControl {
   this.canGuidePath=this.canGuide&&guidePathProtocol===1;
   this.canPointer=this.guardInput&&pointerProtocol===1;
   this.canHorizontalScroll=this.guardInput&&horizontalScrollProtocol===1;
-  this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1 ? new WindowSelection() : undefined;
+  this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1
+    ? new WindowSelection(fieldTraversalProtocol===1) : undefined;
   this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
@@ -264,6 +266,7 @@ export class NativeControl {
           ...(this.canHorizontalScroll&&{horizontalScrollProtocol:1}),
           ...(this.canGuidePath&&{guidePathProtocol:1}),
           ...(this.selection&&{textSelectionProtocol:1}),
+          ...(this.selection?.traversal&&{fieldTraversalProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
@@ -336,7 +339,7 @@ export class NativeControl {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
   else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection,
-                              this.canGuidePath,this.canHorizontalScroll);
+                              this.canGuidePath,this.canHorizontalScroll,this.selection?.traversal);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -546,6 +549,7 @@ export class NativeControl {
    if(reading&&(Date.now()-at>15000||(input.previous&&Date.now()-baseTime>15000)))throw new Error('STALE_OBSERVATION');
    if(reading) {
     delete result.selectable;
+    delete result.fieldStep;
     if(this.selection?.observe(view,result,inputProof,geometry)) {
      result.selectable=true;
      result.focusStatus='observed';

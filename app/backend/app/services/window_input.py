@@ -128,7 +128,7 @@ def application_match(targets, name):
 
 
 def declaration(add, *, views, controls, text_only, point, guide=False, live=False, pointer=False,
-                select=False, editing=False, guide_path=False, horizontal_scroll=False):
+                select=False, editing=False, guide_path=False, horizontal_scroll=False, field_step=None):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
         'version': {'type': 'integer', 'minimum': 1},
@@ -171,17 +171,36 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
         fields['action']['enum'].append('select_text')
         fields['mode'] = {'type':'string', 'enum':list(SELECTION_MODES)}
         if editing:
+            if field_step == 'navigate':
+                add('computer_action', 'Only for another explicitly requested adjacent field in this form: '
+                    'move by one tab or shiftTab, with after=status. Never repeat the previous edit or submit.',
+                    {'version':fields['version'], 'action':{'type':'string','enum':['key']},
+                     'key':{'type':'string','enum':['tab','shiftTab']},
+                     'after':{'type':'string','enum':['status']}}, ['action','version','key','after'])
+                return
+            if field_step == 'select':
+                add('computer_action', 'Only select all in the newly focused field for an intended replacement. '
+                    'If the target is unclear, stop and ask the player.',
+                    {'version':fields['version'], 'action':{'type':'string','enum':['select_text']},
+                     'mode':{'type':'string','enum':['all']}}, ['action','version','mode'])
+                return
             fields = {k:fields[k] for k in ('action','version','mode','text')}
             fields['action']['enum'] = ['select_text','type']
+            tail = 'No additional readback.'
+            if field_step == 'replace':
+                fields['after'] = {'type':'string', 'enum':['status']}
+                tail = ('Only if the player requested multiple known fields, use after=status on type '
+                        'to recheck the editor before navigating. Omit after to finish.')
             add('computer_action', 'Only adjust the current selection with select_text and mode, or insert '
-                'plain text using type and text with the returned status version. No submission, shortcuts '
-                'or additional readback. Stop if the selection is uncertain.', fields, ['action','version'])
+                'plain text using type and text with the returned status version. No submission or shortcuts. '
+                'Stop if the selection is uncertain. '+tail, fields, ['action','version'])
             return
         evidence += (' To edit the current field, first get status with selectable=true. Select all only '
                      'for an intended whole-field edit. Never guess the original text. '
                      'select_text uses mode all, start/end for the caret, extend_start/end to extend the '
                      'selection or collapse_start/end to collapse it. No after. Inspect the returned status '
-                     'before using type with its fresh version. No clipboard, submission or field text returned.')
+                     'before using type with its fresh version. Only fieldStep=replace can offer further '
+                     'field navigation. No clipboard, submission or field text returned.')
     if horizontal_scroll and views:
         fields['axis'] = {'type':'string', 'enum':['vertical','horizontal']}
         evidence += (' Scroll at an observed point with one signed pixel delta. '
@@ -303,6 +322,23 @@ def target_summary(target):
         if isinstance(target.get(key), str):
             result[key] = ' '.join(target[key].split())[:128]
     return result
+
+
+def selection_followup(step, command, after):
+    """Only sequenced status reads can advance a whole-field replacement."""
+    action = command['action']
+    if step == 'navigate':
+        if action == 'key' and command['key'] in ('tab', 'shiftTab') and after == 'status':
+            return 'select'
+    elif action == 'select_text':
+        if after is None and (step != 'select' or command['mode'] == 'all'):
+            return None
+    elif action == 'type' and step != 'select':
+        if after is None:
+            return None
+        if step == 'replace' and after == 'status':
+            return 'navigate'
+    raise ValueError('Invalid observation request')
 
 
 def target_list(inventory):
@@ -438,6 +474,16 @@ class TurnGuard:
                 self.finish = ('The selection was not confirmed. Stop here and ask the player to check '
                                'the field. Do not type, retry or submit anything.')
             return
+        if self.editing and name == 'computer_action' and args.get('action') in ('type', 'key'):
+            expected = 'navigate' if args['action'] == 'type' else 'select'
+            if (args.get('after') == 'status' and receipt.get('executed') is True
+                    and receipt.get('fieldStep') == expected and receipt.get('view') == 'status'
+                    and receipt.get('selectable') is True and type(receipt.get('version')) is int):
+                return
+            if args['action'] == 'key' or args.get('after') is not None:
+                self.finish = ('The next field was not confirmed. Stop here. Ask the player to check what '
+                               'changed. Do not repeat an input, submit or claim completion.')
+                return
         if self.editing and (name == 'computer_release' or
                              (name == 'computer_action' and args.get('action') == 'type'
                               and receipt.get('executed') is True)):

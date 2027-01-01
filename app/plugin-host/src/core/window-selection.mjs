@@ -11,6 +11,9 @@ export function validateSelection(command) {
 export class WindowSelection {
   #current;
   #next;
+  #edited = new Set();
+
+  constructor(traversal=false) { this.traversal=traversal; }
 
   observe(view, status, proof, geometry) {
     const eligible = view === 'status' && status.view === 'status' &&
@@ -19,18 +22,26 @@ export class WindowSelection {
       proof?.ready === true && stamp(proof.focus) && stamp(proof.context) && stamp(proof.activity) &&
       stamp(proof.editor) && Number.isInteger(proof.moves) && proof.moves >= 0 && proof.moves <= 0xffffffff &&
       typeof geometry === 'string' && geometry.length > 0;
+    const field = this.traversal && stamp(proof?.field) ? proof.field : undefined;
     const next = this.#next;
     this.#current = undefined;
     if (next) {
       if (!eligible || !next.editor || Date.now() < next.at || Date.now()-next.at > 15000 ||
-          next.geometry !== geometry || next.focus !== proof.focus || next.context !== proof.context ||
-          next.editor !== proof.editor) this.#refuse('FOCUS_CHANGED');
+          next.geometry !== geometry || next.context !== proof.context) this.#refuse('FOCUS_CHANGED');
       if (next.activity !== proof.activity || ((proof.moves-next.moves) >>> 0) >= 3)
         this.#refuse('USER_TAKEOVER');
+      if (next.step==='select') {
+        // Tab must have left the previous field, without cycling back to
+        // an earlier field. No input ever follows an ambiguous transition.
+        if (!field || next.focus===proof.focus || this.#edited.has(field)) this.#refuse('FOCUS_CHANGED');
+      } else if (next.focus!==proof.focus || next.editor!==proof.editor || next.field!==field) {
+        this.#refuse('FOCUS_CHANGED');
+      }
+      if (next.step) status.fieldStep=next.step;
     }
     if (eligible) {
       const {focus,context,editor,activity,moves} = proof;
-      this.#current = {geometry,focus,context,editor,activity,moves};
+      this.#current = {geometry,focus,context,editor,activity,moves,field};
       return true;
     }
     return false;
@@ -44,14 +55,22 @@ export class WindowSelection {
 
   begin(input) {
     const selecting = input.action === 'select_text';
+    if (input.continueField && this.#next?.step!=='replace') this.#refuse('ACTION_DENIED');
     if (!selecting && !this.#next) return;
     if (this.#next?.blocked || !this.#current || this.#current.editor !== input.inputProof?.editor)
       this.#refuse('FOCUS_CHANGED');
     if (this.#next && (Date.now() < this.#next.at || Date.now()-this.#next.at > 15000))
       this.#refuse('STALE_OBSERVATION');
-    if (!selecting && input.action !== 'type') this.#refuse('ACTION_DENIED');
-    if (selecting) validateSelection(input);
-    else input.replaceSelection = true;
+    if (this.#next?.step==='navigate') {
+      if (input.action!=='key' || !['tab','shiftTab'].includes(input.key)) this.#refuse('ACTION_DENIED');
+      input.fieldNavigation=true;
+    } else if (selecting) {
+      if (this.#next?.step==='select' && input.mode!=='all') this.#refuse('ACTION_DENIED');
+      validateSelection(input);
+    } else {
+      if (this.#next?.step==='select' || input.action!=='type') this.#refuse('ACTION_DENIED');
+      input.replaceSelection = true;
+    }
     // Any failed dispatch, late reply or malformed result now requires a
     // fresh binding instead of silently falling back to unrestricted typing.
     this.#next = {blocked:true};
@@ -65,13 +84,28 @@ export class WindowSelection {
           (selected && !['all','extend_start','extend_end'].includes(input.mode)) ||
           executed !== (editorStamp !== this.#current.editor))
         this.#refuse('SELECTION_UNCONFIRMED');
-      this.#next = {...this.#current, editor:editorStamp, at};
+      const step = this.#current.field && input.mode==='all' ? 'replace' : undefined;
+      this.#next = {...this.#current, editor:editorStamp, at, step};
       this.#current = undefined;
       return {verified:true,executed,selected};
     }
     if (input.replaceSelection === true) {
       if (result.executed !== true) this.#refuse('SELECTION_UNCONFIRMED');
+      if (input.continueField) {
+        if (!this.#current.field || !stamp(result.editorStamp)) this.#refuse('SELECTION_UNCONFIRMED');
+        this.#edited.add(this.#current.field);
+        this.#next={...this.#current,editor:result.editorStamp,at,step:'navigate'};
+        this.#current=undefined;
+        return {executed:true,verified:false};
+      }
       this.#next = this.#current = undefined;
+      return {executed:true,verified:false};
+    }
+    if (input.fieldNavigation) {
+      if (result.executed!==true) this.#refuse('SELECTION_UNCONFIRMED');
+      this.#next={...this.#current,at,step:'select'};
+      this.#current=undefined;
+      return {executed:true,verified:false};
     }
     return undefined;
   }

@@ -184,6 +184,7 @@ class NativeControl:
         self.can_pointer=False
         self.can_horizontal_scroll=False
         self.can_select=False
+        self.can_traverse=False
         self.selection_run=None
         self.live_window=False
         self.change_wait=False
@@ -635,6 +636,8 @@ class NativeControl:
             self.can_select = (not game and not text_only and self.window_views and 'interact' in capabilities
                                and type(started.get('textSelectionProtocol')) is int
                                and started['textSelectionProtocol'] == 1)
+            self.can_traverse = (self.can_select and type(started.get('fieldTraversalProtocol')) is int
+                                 and started['fieldTraversalProtocol'] == 1)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
             self.change_wait = (self.live_window and type(started.get('changeWaitProtocol')) is int
@@ -683,6 +686,11 @@ class NativeControl:
             # The stop latch prevents re-entry without masking a provider
             # failure or converting a scheduled release into confirmation.
             pass
+
+    @property
+    def field_step(self):
+        if self.selection_run and self.can_traverse:
+            return (self.observation or {}).get('fieldStep')
 
     def finish_selection(self, run_id):
         """A pending replacement belongs only to the turn that selected the field."""
@@ -950,9 +958,17 @@ class NativeControl:
                         (not reading and command['action'] not in ('focus', 'press', 'set_checked', 'point'))):
                     raise vision.VisionError('vision.disabled')
             previous=self.baseline
-            if self.selection_run and (self.selection_run != current_run.get() or
-                                       (not reading and command['action'] not in ('type','select_text'))):
+            if self.selection_run and self.selection_run != current_run.get():
                 raise ValueError('Invalid observation request')
+            if self.selection_run and not reading:
+                if self.field_step == 'navigate':
+                    if command['action'] != 'key' or command.get('key') not in ('tab','shiftTab'):
+                        raise ValueError('Invalid observation request')
+                elif self.field_step == 'select':
+                    if command['action'] != 'select_text' or command.get('mode') != 'all':
+                        raise ValueError('Invalid observation request')
+                elif command['action'] not in ('type','select_text'):
+                    raise ValueError('Invalid observation request')
             if not reading:
                 if 'interact' not in self.grant['capabilities']:
                     raise ValueError('Interaction not granted')
@@ -1107,9 +1123,13 @@ class NativeControl:
                 raise ValueError('Observation mapping unavailable')
             unchanged=view=='changes' and result.get('changed') is False and 'base' in command
             if view=='status':
+                step_name = result.get('fieldStep')
                 result=_window_status(result,'interact' in self.grant['capabilities'])
                 if not self.can_select or self.text_only:
                     result.pop('selectable',None)
+                if (self.can_traverse and self.selection_run and after_version is not None and
+                        result.get('selectable') and step_name in ('replace', 'navigate', 'select')):
+                    result['fieldStep'] = step_name
             elif view == 'control':
                 result = window_input.control_evidence(result)
                 if 'version' not in result:
@@ -1130,6 +1150,7 @@ class NativeControl:
                 _validate_box(result, "changedRect")
             self.observation={'version':result.get('version'),'bounds':result.get('bounds'),'generation':generation,
                               'selectable':view=='status' and result.get('selectable') is True,
+                              'fieldStep':result.get('fieldStep') if view=='status' else None,
                               'run':current_run.get(),'observed':observed,'view':view,'unchanged':unchanged,
                               'pending':for_projection, 'overviewReadback':after_version is not None and view == 'overview',
                               'role':result.get('role') if view == 'control' else None,
@@ -1195,6 +1216,7 @@ class NativeControl:
             self.can_horizontal_scroll=False
             self.can_guide_path=False
             self.can_select=False
+            self.can_traverse=False
             self.selection_run=None
             self.live_read=None
             self.window_views=self.can_locate=self.can_control=self.can_point=self.can_guide=self.text_only=False

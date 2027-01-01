@@ -76,6 +76,16 @@ func eligibleEditor(role: String, subrole: String, identifiers: [String],
     return true
 }
 
+// A field's stable identity is separate from its position. A different AX
+// rectangle is not sufficient proof that Tab moved to a different field.
+// Called only after eligibleEditor has excluded protected editors.
+func traversalField(role: String, subrole: String, identifier: String, dom: String) -> String? {
+    guard role == kAXTextFieldRole, subrole.isEmpty else { return nil }
+    let key = (dom.isEmpty ? identifier : dom).trimmingCharacters(in:.whitespacesAndNewlines)
+    guard !key.isEmpty else { return nil }
+    return ControlState.identity(["field",key])
+}
+
 struct SelectionResult {
     let executed: Bool
     let actual: SelectionState
@@ -172,7 +182,7 @@ struct FocusedEditor {
         return NSRange(location:span.location,length:span.length)
     }
 
-    func read() -> SelectionState? {
+    func read(expectedField: String? = nil, captureField: ((String?) -> Void)? = nil) -> SelectionState? {
         guard active(), let role = axAttribute(item,kAXRoleAttribute) as? String,
               [kAXTextFieldRole,kAXTextAreaRole].contains(role),
               let subrole = optionalName(kAXSubroleAttribute), let identifier = optionalName(kAXIdentifierAttribute),
@@ -202,8 +212,11 @@ struct FocusedEditor {
             }
         default: return nil
         }
-        guard active() else { return nil }
-        return SelectionState(count:count,range:selection,ranges:ranges)
+        guard active(), let state = SelectionState(count:count,range:selection,ranges:ranges) else { return nil }
+        let field = traversalField(role:role,subrole:subrole,identifier:identifier,dom:dom)
+        if let expectedField, expectedField != field { return nil }
+        captureField?(field)
+        return state
     }
 
     func write(_ range: NSRange, permitted: () -> Bool) -> Bool {

@@ -206,8 +206,8 @@ class _WindowPixels:
 
 def _readback(args, control):
     """Use the same policy when reserving visual context and dispatching the input."""
-    if control.selection_run and args.get('action') == 'type':
-        return None
+    if control.selection_run:
+        return args.get('after')
     if 'after' in args:
         return args['after']
     if control.live_window and args.get('action') in window_input.MUTATIONS:
@@ -522,7 +522,7 @@ def declarations(source='meeting'):
                                      guide_path=native_control.can_guide_path,
                                      horizontal_scroll=native_control.can_horizontal_scroll,
                                      pointer=native_control.can_pointer, select=native_control.can_select,
-                                     editing=bool(native_control.selection_run))
+                                     editing=bool(native_control.selection_run),field_step=native_control.field_step)
     can_observe = visit.observation if visit else enabled.get('computer',False) and (native_desktop() or computer.desktop_allowed)
     if not minecraft.binding and not companion_only and not native_control.text_only and can_observe:
         reaction = ' If a relevant change is seen while working, mention it when helpful.' if computer.proactive and computer.reactions else ''
@@ -557,6 +557,7 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     if bound_generation is not None and generation != bound_generation:
         raise ValueError('Application grant changed')
     after = None
+    expected_field_step = None
     if name == 'computer_observe':
         control.retire_input()
         discard_observation()
@@ -570,9 +571,11 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                                         point=control.can_point, guide=control.can_guide, pointer=control.can_pointer,
                                         horizontal_scroll=control.can_horizontal_scroll,
                                         select=control.can_select, guide_path=control.can_guide_path)
-        if control.selection_run and (command['action'] not in ('type','select_text') or 'after' in args):
-            raise ValueError('Invalid observation request')
         after = _readback(args, control)
+        if control.selection_run:
+            expected_field_step = window_input.selection_followup(control.field_step, command, after)
+            if expected_field_step == 'navigate':
+                command['continueField'] = True
         if control.text_only and (after or not control.can_control):
             raise vision.VisionError('vision.disabled')
 
@@ -623,6 +626,8 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
             result = control.execute(command, base, expected_generation=generation, for_projection=True,
                                      after_version=version if after else None)
             check_visit()
+            if expected_field_step and result.get('fieldStep') != expected_field_step:
+                raise ValueError('Observation mapping unavailable')
             data = result.pop('data', None)
             if data and command.get('view') not in ('status', 'control'):
                 validate = _WindowPixels(control, generation, check_visit)

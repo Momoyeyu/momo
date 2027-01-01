@@ -704,6 +704,7 @@ func windowProtocols() -> [String: Int] {
         "pointerProtocol": 1,
         "horizontalScrollProtocol": 1,
         "textSelectionProtocol": 1,
+        "fieldTraversalProtocol": 1,
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
@@ -1242,8 +1243,12 @@ func checkedEditor() -> (FocusedEditor,String) {
 }
 
 func readSelection(_ editor: FocusedEditor) -> SelectionState? {
+ let field = inputProof["field"] as? String
+ if field == nil && (input["continueField"] as? Bool == true || input["fieldNavigation"] as? Bool == true) {
+  return nil
+ }
  guard inputLease.open(), Date().timeIntervalSince1970*1000 < expires,
-       AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), let state=editor.read()
+       AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), let state=editor.read(expectedField:field)
  else { return nil }
  checkKeyboard()
  return state
@@ -1470,11 +1475,14 @@ else if action=="type" {
  guard let text=input["text"] as? String,let chunks=textChunks(text) else {fail("INVALID_TEXT")}
  if input["replaceSelection"] as? Bool == true {
   let (editor,stamp)=checkedEditor()
+  var settled: SelectionState?
   guard typeIntoSelection(chunks,observed:stamp,focus:editor.focus,
-          read:{ readSelection(editor) },post:{ postText($0,to:pid_t(pid)) },
+          read:{ settled=readSelection(editor); return settled },post:{ postText($0,to:pid_t(pid)) },
           pause:{usleep(actionSpeed.textDelay)},wait:{usleep(5_000)})
   else { fail("FOCUS_CHANGED") }
-  output(["executed":true])
+  if input["continueField"] as? Bool == true, let settled {
+   output(["executed":true, "editorStamp":settled.stamp(editor.focus)])
+  } else { output(["executed":true]) }
   exit(0)
  }
  let complete=typeChunks(chunks,permitted:{
@@ -1490,6 +1498,11 @@ else if action=="key" {
  else {fail("EVENT_FAILED")}
  down.flags=stroke.flags
  up.flags=stroke.flags
+ if input["fieldNavigation"] as? Bool == true {
+  guard key=="tab" || key=="shiftTab" else {fail("ACTION_DENIED")}
+  let (editor,stamp)=checkedEditor()
+  guard readSelection(editor)?.stamp(editor.focus)==stamp else {fail("FOCUS_CHANGED")}
+ }
  checkKeyboard(key:key)
  down.postToPid(pid_t(pid))
  up.postToPid(pid_t(pid))

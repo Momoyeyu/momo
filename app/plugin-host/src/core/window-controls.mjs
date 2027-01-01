@@ -60,15 +60,19 @@ function guideCommand(command, canGuidePath) {
 }
 
 export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect, canGuidePath,
-                               canHorizontalScroll=false) {
+                               canHorizontalScroll=false, canTraverse=false) {
   const action = command?.action;
   if (action === 'guide') {
     if (!canGuide || reference) throw Error('ACTION_DENIED');
     return guideCommand(command, canGuidePath);
   }
   if (typeof action !== 'string' || !Object.hasOwn(fields, action)) throw Error('ACTION_DENIED');
-  const keys = action==='scroll' && canHorizontalScroll && Object.hasOwn(command,'axis')
-    ? [...fields.scroll,'axis'] : fields[action];
+  let keys = fields[action];
+  if (action==='scroll' && canHorizontalScroll && Object.hasOwn(command,'axis')) keys=[...keys,'axis'];
+  if (action==='type' && canSelect && canTraverse && Object.hasOwn(command,'continueField')) {
+    if (command.continueField!==true) throw Error('ACTION_DENIED');
+    keys=[...keys,'continueField'];
+  }
   if (Object.keys(command).some(key => key !== 'action' && !keys.includes(key)) ||
       keys.some(key => !Object.hasOwn(command, key))) throw Error('ACTION_DENIED');
   if (action === 'point' && !canPoint) throw Error('ACTION_DENIED');

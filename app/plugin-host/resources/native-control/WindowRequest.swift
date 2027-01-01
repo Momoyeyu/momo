@@ -246,17 +246,21 @@ struct WindowRequest {
                 // Only a requested status can lend a text selection. The
                 // range, length and control identity stay in this process.
                 var editorStamp: String?
+                var field: String?
                 if view == "status", !gamePurpose, !foreground, input["readSelection"] as? Bool == true,
                    result["windowFocused"] as? Bool == true, let focus = beforeInput.focus,
                    let row = selectedWindow(id,pid), let window = focusedWindow(row,initial).0,
                    let editor = FocusedEditor(pid:pid_t(pid),window:window,focus:focus),
-                   let state = editor.read() {
+                   let state = editor.read(captureField:{ field=$0 }) {
                     guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), target(true) == initial,
                           geometryKey(initial) == geometry else { fail("FOCUS_CHANGED") }
                     editorStamp = state.stamp(focus)
                 }
                 var proof = beforeInput.evidence(until: InputSample.current())
-                if proof["ready"] as? Bool == true, let editorStamp { proof["editor"] = editorStamp }
+                if proof["ready"] as? Bool == true, let editorStamp {
+                    proof["editor"] = editorStamp
+                    if let field { proof["field"] = field }
+                }
                 result["inputProof"] = proof
             }
             return result
