@@ -585,7 +585,8 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
         rejected = False
         if name == 'computer_action':
             try:
-                result = control.execute(command, version, expected_generation=generation)
+                result = control.execute(command, version, expected_generation=generation,
+                                         requires_readback=after is not None)
             except StalePointer:
                 # Only use the single full read the caller already requested and budgeted.
                 # A guessed version, unknown outcome or interrupted gesture never arrives here.
@@ -602,8 +603,9 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                     check_visit()
                     if status.get('selectable') is not True or type(status.get('version')) is not int:
                         raise ValueError('Observation mapping unavailable')
-                    control.record_readback(generation, status)
-                    return {**status, **result}
+                    receipt = {**status, **result}
+                    control.record_readback(generation, receipt)
+                    return receipt
                 except Exception:
                     with control.lock:
                         if generation == control.generation:
