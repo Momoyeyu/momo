@@ -452,7 +452,7 @@ _RESUME_JA = re.compile(
 )
 
 REVIEW_ONLY_NOTICE = (
-    'If resuming a desktop task, history and focus do not confirm an edit. '
+    'Desktop input is unavailable this turn. History and focus do not confirm an edit. '
     'Check the current state once with observe permission only if the target is clear. '
     'Otherwise ask the player. Do not repeat an input or guess missing text.'
 )
@@ -467,6 +467,33 @@ def bare_continuation(text: str) -> bool:
         return bool(_RESUME_EN.fullmatch(words))
     compact = words.replace(" ", "").removeprefix("momo")
     return bool(_RESUME_JA.fullmatch(compact) or _RESUME_ZH.fullmatch(compact.translate(_TRADITIONAL)))
+
+
+# Whole clauses only. An instruction like "fill in the name, don't click
+# Send" limits one action and is not a request to disable all input.
+_INSPECT_ONLY = re.compile(
+    r"(?:请|請)?(?:先)?(?:(?:不要|别|別|禁止)(?:再)?(?:动手?|動手?|操作|修改|改动|改動|"
+    r"做任何(?:操作|修改|改动)|执行任何操作)(?:了|吧)?|"
+    r"(?:只|仅|僅)(?:读|讀|看不动|看不動|查(?:一下)?(?:刚才|剛才)(?:做了什么|做了什麼)|(?:查看|看|核对|检查|确认|確認|檢查|核對)"
+    r"(?:一下)?(?:当前|目前|當前)?(?:状态|结果|窗口|进度|畫面|狀態|結果|視窗|進度|屏幕|画面)?))"
+    r"|(?:please )?(?:(?:do not|don't) (?:do anything(?: else)?|make any changes|change anything|"
+    r"take any actions?|touch anything|click anything|type anything)|read[ -]only|"
+    r"(?:only|just) (?:check|review) what (?:you (?:just )?did|happened)|"
+    r"(?:inspect|check|look at) (?:the )?(?:current )?(?:window|screen|status|result) only)(?: please)?"
+    r"|(?:もう)?(?:操作しないで|変更しないで|触らないで|何もしないで|確認だけして|見るだけにして)(?:ください|下さい|ね)?"
+)
+
+
+def inspection_only(text: str) -> bool:
+    """Limit this desktop turn even if evidence from an older turn expired."""
+    if not text:
+        return False
+    words = unicodedata.normalize("NFKC", text).casefold().replace("’", "'")
+    for clause in re.split(r"[\r\n,.;!?。、]", words):
+        clause = " ".join(clause.split()).removeprefix("momo ")
+        if _INSPECT_ONLY.fullmatch(clause if clause.isascii() else clause.replace(" ", "")):
+            return True
+    return False
 
 
 class TurnGuard:

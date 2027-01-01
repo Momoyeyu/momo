@@ -153,7 +153,8 @@ def test_review_leaves_no_new_binding_and_allows_a_later_explicit_task(pi_window
     assert driver("trace") == {"seen": ["type", "key"], "stopped": True}
 
 
-def test_bare_resume_checks_existing_window_without_consuming_the_players_grant(pi_window, driver):
+@pytest.mark.parametrize("text", ["続けてください。", "只查看当前窗口。", "Check the result only."])
+def test_read_only_turn_checks_existing_window_without_consuming_the_players_grant(pi_window, driver, text):
     # The player granted interact before this turn, without any surviving handoff.
     control = pi_window.control
     control.start(1, 12, ["observe", "interact"], OWNER["clientId"], OWNER["leaseId"])
@@ -168,7 +169,7 @@ def test_bare_resume_checks_existing_window_without_consuming_the_players_grant(
         return "Please verify."
 
     pi_window.decide = inspect
-    _reply("borrow", "続けてください。")
+    _reply("borrow", text)
     assert driver("trace") == {"seen": [], "stopped": False}
     assert control.status() == original
     control.stop()
@@ -244,6 +245,38 @@ def test_only_current_words_are_needed_to_limit_a_bare_resume(text):
 ])
 def test_explicit_new_operations_still_go_through_normal_checks(text):
     assert not window_input.bare_continuation(text)
+
+
+@pytest.mark.parametrize("text", [
+    "只查一下刚才做了什么，不要再操作。", "只看一下当前窗口，不要点击。", "帮我看看结果，先别动。",
+    "Just check what you did. Don't do anything else.",
+    "Inspect the current window only. Do not make any changes.",
+    "確認だけしてください。操作しないでください。",
+])
+def test_explicit_check_cannot_restart_an_expired_edit(pi_window, driver, text):
+    _write_once(pi_window, driver, "timeout")
+    pi_window.control.last_input.dispatched -= 46
+    requests = _resume(pi_window, text)
+    assert all("computer_action" not in tools for tools, _ in requests)
+    assert driver("trace") == {"seen": ["type"], "stopped": True}
+    assert requests[-1][1]["permissions"] == ["observe"]
+
+
+@pytest.mark.parametrize("text", [
+    "只查一下刚才做了什么", "Just check what happened.", "只查看状态", "请先别操作", "先別動", "請不要操作", "僅檢查當前視窗", "只读。",
+    "Read-only", "Please don’t touch anything.", "Check the result only.", "操作しないで", "確認だけしてください。",
+])
+def test_read_only_clause_limits_input(text):
+    assert window_input.inspection_only(text)
+
+
+@pytest.mark.parametrize("text", [
+    "填写名字，不要点击。", "只看一次之后按 Tab", "填写名字，不要点击发送。", "输入「不要操作」。", "点击只读按钮。",
+    "Enter 'read only'", "Fill out the name. Don't click Send.", "Check the form, then press Tab.",
+    "「操作しないで」と入力して", "確認したら次の欄を埋めてください", "",
+])
+def test_scoped_or_quoted_phrases_are_not_blanket_restrictions(text):
+    assert not window_input.inspection_only(text)
 
 
 @pytest.mark.parametrize("text", ["嗯，接着做吧", "繼續剛才的操作", "ok, go on", "はい、続けてください"])

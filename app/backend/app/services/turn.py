@@ -230,7 +230,7 @@ def react(
     from .coordinator import runtime
     from .minecraft import minecraft
     from .native_control import native_control
-    from .window_input import REVIEW_ONLY_NOTICE, TurnGuard, bare_continuation
+    from .window_input import REVIEW_ONLY_NOTICE, TurnGuard, bare_continuation, inspection_only
     from .dialogue_history import HandoffProjection
     from .prefix_budget import foreground_scope
 
@@ -252,7 +252,7 @@ def react(
     # Expiring the short-lived evidence must not turn "continue" into a
     # fresh instruction to write. Never look up an old grant to decide this.
     review_only = direct_owner and game_generation is None and (
-        native_control.requires_review() or bare_continuation(player_text)
+        native_control.requires_review() or bare_continuation(player_text) or inspection_only(player_text)
     )
     desktop = TurnGuard(rid if direct_owner else None, review_only=review_only)
     handoff = HandoffProjection()
