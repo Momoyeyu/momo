@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreML
 import Foundation
 import ScreenCaptureKit
 import CryptoKit
@@ -43,7 +44,7 @@ func matchedLabel(_ hits:[(CGRect,Float)],width:Int,height:Int)->LabelMatch {
  return rect.isEmpty ? .unavailable : .unique(rect)
 }
 
-func findWindowLabel(_ image:CGImage,query:String)->LabelMatch {
+func labelReader(for query: String) throws -> VNRecognizeTextRequest? {
  let request=VNRecognizeTextRequest()
  request.recognitionLevel = .accurate
  request.usesLanguageCorrection=false
@@ -52,10 +53,31 @@ func findWindowLabel(_ image:CGImage,query:String)->LabelMatch {
  let kana=query.unicodeScalars.contains{(0x3040...0x30ff).contains($0.value) || (0xff66...0xff9f).contains($0.value)}
  let han=query.unicodeScalars.contains{(0x3400...0x9fff).contains($0.value) || (0x20000...0x323af).contains($0.value)}
  let languages=kana ? ["ja-JP","en-US"] : han ? ["zh-Hans","zh-Hant","ja-JP","en-US"] : ["en-US"]
+ let supported=try request.supportedRecognitionLanguages()
+ guard supported.contains(languages[0]) else {return nil}
+ request.recognitionLanguages=languages.filter(supported.contains)
+ // Vision can stall loading an idle Neural Engine model longer than
+ // the host's 12 s deadline. Prefer a supported GPU for the main stage,
+ // falling back to CPU. Keep the same language and accuracy settings.
+ if #available(macOS 14.0, *), let devices=try? request.supportedComputeStageDevices[.main] {
+  var cpu: MLComputeDevice?
+  for device in devices {
+   switch device {
+   case .gpu:
+    request.setComputeDevice(device,for:.main)
+    return request
+   case .cpu: cpu=device
+   default: break
+   }
+  }
+  if let cpu { request.setComputeDevice(cpu,for:.main) }
+ }
+ return request
+}
+
+func findWindowLabel(_ image:CGImage,query:String)->LabelMatch {
  do {
-  let supported=try request.supportedRecognitionLanguages()
-  guard supported.contains(languages[0]) else {return .unavailable}
-  request.recognitionLanguages=languages.filter(supported.contains)
+  guard let request=try labelReader(for:query) else { return .unavailable }
   try VNImageRequestHandler(cgImage:image,orientation:.up,options:[:]).perform([request])
   guard let observations=request.results else {return .unavailable}
   var hits=[(CGRect,Float)]()

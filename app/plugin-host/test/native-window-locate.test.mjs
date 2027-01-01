@@ -84,6 +84,25 @@ for (query,expected) in [("CANCEL","ambiguous"),("Save","missing"),("Unknown Ite
  let (result,frame)=locate(query)
  precondition(frame==nil && result as? [String:String]==["view":"locate","match":expected])
 }
+if languages.contains("zh-Hans") {
+ for partial in ["导出","保存"] {
+  let (result,frame)=locate(partial)
+  precondition(frame==nil && result["match"] as? String=="missing")
+ }
+}
+// Inspect the real request after the cold run. Device availability depends
+// on the machine. Never trade exact labels or recognition quality for speed.
+for (label,language) in [("Save Report","en-US"),("导出文件","zh-Hans"),("保存する","ja-JP")] {
+ let reader=try! labelReader(for:label)
+ guard languages.contains(language) else {precondition(reader==nil);continue}
+ precondition(reader?.recognitionLanguages.first==language)
+ precondition(reader?.recognitionLevel == .accurate && reader?.usesLanguageCorrection == false)
+ if #available(macOS 14.0, *),let reader,let devices=try? reader.supportedComputeStageDevices[.main] {
+  let gpu=devices.first { if case .gpu = $0 { return true }; return false }
+  let cpu=devices.first { if case .cpu = $0 { return true }; return false }
+  if let desired=gpu ?? cpu {precondition(reader.computeDevice(for:.main)==desired)}
+ }
+}
 print("synthetic-locate-ok")
 `;
   const root=mkdtempSync(join(tmpdir(),'momo-locate-test-'));
