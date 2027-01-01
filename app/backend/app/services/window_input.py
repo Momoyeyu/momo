@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
+import re
 import unicodedata
 
 KEYS = ('enter', 'tab', 'shiftTab', 'escape', 'backspace', 'delete', 'left', 'right', 'up', 'down',
@@ -427,6 +428,34 @@ def control_receipt(command, reply):
     return receipt
 
 
+# Match standalone requests only. A button named "Continue", text to
+# dictate, or a new instruction with its own target is not a bare resume.
+_RESUME = re.compile(
+    r"(?:momo)?(?:请|請|麻烦|帮我)?你?(?:从(?:刚才|上次)(?:停下|中断)的地方)?"
+    r"(?:继续|繼續|接着|接著)(?:(?:刚才|上次|之前)(?:的|那个)?)?"
+    r"(?:操作|任务|工作|输入|填写|事情?|往下做|来|做|填|写|下去)?(?:一下|就好)?(?:吧|啊|呀|哦)?"
+    r"|(?:please )?(?:continue|resume|carry on|go on|keep going|go ahead|pick up|try again)"
+    r"(?: (?:from (?:here|there)|(?:from )?where (?:you|we|i) left off|the task|typing))?(?: please)?"
+    r"|(?:そのまま|さっきの)?(?:続けて|再開(?:して)?|続き(?:から|を)?)(?:ください|下さい|お願い(?:します)?)?"
+)
+
+REVIEW_ONLY_NOTICE = (
+    'If resuming a desktop task, history and focus do not confirm an edit. '
+    'Check the current state once with observe permission only if the target is clear. '
+    'Otherwise ask the player. Do not repeat an input or guess missing text.'
+)
+
+
+def bare_continuation(text: str) -> bool:
+    if not text:
+        return False
+    words = unicodedata.normalize("NFKC", text).casefold()
+    words = re.sub(r"[\s.,!?:;。、~—…\u200b]+", " ", words).strip().removeprefix("momo ")
+    if not words.isascii():
+        words = words.replace(" ", "")
+    return bool(_RESUME.fullmatch(words))
+
+
 class TurnGuard:
     """Keep a failed or ambiguous input from becoming a later blind retry."""
 
@@ -536,8 +565,8 @@ class TurnGuard:
                            'or say that it could not be confirmed. Do not retry or claim completion.')
         elif (self.uncertain or self.review_only) and (
                 name in ('computer_observe', 'screen_observe') or name == 'computer_request' and 'view' in args):
-            self.finish = ('This is the one follow-up check after an uncertain input. Use this evidence to report '
-                           'the observed state. Ask the player to verify anything unclear. Never repeat the input.')
+            self.finish = ('Report only the state observed in this check. Focus alone does not confirm an edit. '
+                           'Ask the player to verify anything unclear. Never repeat the input.')
         elif name == 'computer_action' and receipt.get('code') in ('USER_TAKEOVER', 'FOCUS_CHANGED'):
             self.finish = ('Control has returned to the player. Briefly mention the interruption. '
                            'Do not claim that the task finished.')

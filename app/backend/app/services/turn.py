@@ -230,7 +230,7 @@ def react(
     from .coordinator import runtime
     from .minecraft import minecraft
     from .native_control import native_control
-    from .window_input import TurnGuard
+    from .window_input import REVIEW_ONLY_NOTICE, TurnGuard, bare_continuation
     from .dialogue_history import HandoffProjection
     from .prefix_budget import foreground_scope
 
@@ -249,8 +249,12 @@ def react(
     # A release must not broaden the rest of this turn to the desktop. A new
     # binding belongs to the next player request, even if tool names overlap.
     game_generation = native_control.game_generation()
-    desktop = TurnGuard(rid if direct_owner else None,
-                        review_only=direct_owner and game_generation is None and native_control.requires_review())
+    # Expiring the short-lived evidence must not turn "continue" into a
+    # fresh instruction to write. Never look up an old grant to decide this.
+    review_only = direct_owner and game_generation is None and (
+        native_control.requires_review() or bare_continuation(player_text)
+    )
+    desktop = TurnGuard(rid if direct_owner else None, review_only=review_only)
     handoff = HandoffProjection()
 
     def window_scope_changed():
@@ -440,6 +444,8 @@ def react(
         # The host decides anew at every request and again immediately before reading.
         native_names = set(params.get("nativeReads", ()))
         domain_names = {d["function"]["name"] for d in domain_tools}
+        if desktop.review_only and domain_names.intersection({"computer_request", "computer_observe", "screen_observe"}):
+            messages.append({"role": "system", "content": REVIEW_ONLY_NOTICE})
         native_reads = [d for d in params.get("tools", ()) if d["function"]["name"] in native_names - domain_names]
         admitted_session_reads.clear()
         if not remote and not ack_only and not finish_qq and not desktop.finish and not observation_only and not intro.restricted():

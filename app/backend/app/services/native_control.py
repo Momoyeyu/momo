@@ -500,6 +500,13 @@ class NativeControl:
             # A model may bind without also reading a control. Its first
             # cancellation must retire that grant even before an observation.
             run = current_run.get() if client is None and not game else None
+            if run and owner and owner.review_only:
+                if owner.run_id != run or 'interact' in capabilities:
+                    raise ValueError('Input outcome unknown')
+                # A check may borrow an existing window, never leave a new one
+                # bound. Decide under the grant lock, before creating its ticket.
+                if not self.target:
+                    release_at_end = True
             if run and 'interact' in capabilities and self.requires_review():
                 raise ValueError('Input outcome unknown')
             if release_at_end:
