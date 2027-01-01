@@ -182,6 +182,7 @@ class NativeControl:
         self.can_guide=False
         self.can_guide_path=False
         self.can_pointer=False
+        self.can_horizontal_scroll=False
         self.can_select=False
         self.selection_run=None
         self.live_window=False
@@ -627,6 +628,10 @@ class NativeControl:
                                    and started['guidePathProtocol'] == 1)
             self.can_pointer = (not game and not text_only and self.window_views and 'interact' in capabilities
                                 and type(started.get('pointerProtocol')) is int and started['pointerProtocol'] == 1)
+            self.can_horizontal_scroll = (not game and not text_only and self.window_views
+                                          and 'interact' in capabilities
+                                          and type(started.get('horizontalScrollProtocol')) is int
+                                          and started['horizontalScrollProtocol'] == 1)
             self.can_select = (not game and not text_only and self.window_views and 'interact' in capabilities
                                and type(started.get('textSelectionProtocol')) is int
                                and started['textSelectionProtocol'] == 1)
@@ -1187,6 +1192,7 @@ class NativeControl:
             self.live_window=False
             self.change_wait=False
             self.can_pointer=False
+            self.can_horizontal_scroll=False
             self.can_guide_path=False
             self.can_select=False
             self.selection_run=None

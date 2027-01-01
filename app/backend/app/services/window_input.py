@@ -128,7 +128,7 @@ def application_match(targets, name):
 
 
 def declaration(add, *, views, controls, text_only, point, guide=False, live=False, pointer=False,
-                select=False, editing=False, guide_path=False):
+                select=False, editing=False, guide_path=False, horizontal_scroll=False):
     fields = {
         'action': {'type': 'string', 'enum': list(FIELDS)},
         'version': {'type': 'integer', 'minimum': 1},
@@ -182,6 +182,10 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
                      'select_text uses mode all, start/end for the caret, extend_start/end to extend the '
                      'selection or collapse_start/end to collapse it. No after. Inspect the returned status '
                      'before using type with its fresh version. No clipboard, submission or field text returned.')
+    if horizontal_scroll and views:
+        fields['axis'] = {'type':'string', 'enum':['vertical','horizontal']}
+        evidence += (' Scroll at an observed point with one signed pixel delta. '
+                     'Use axis=horizontal for left/right, otherwise vertical. Check the result.')
     if pointer and views:
         fields['action']['enum'].extend(POINTER_FIELDS)
         fields['toX'] = {'type': 'number'}
@@ -230,12 +234,17 @@ def path_points(points, width=1536, height=1536):
     return points
 
 
-def parse(args, *, views, controls, point, guide=False, pointer=False, select=False, guide_path=False):
+def parse(args, *, views, controls, point, guide=False, pointer=False, select=False, guide_path=False,
+          horizontal_scroll=False):
     """Reject mixed operations before consuming a reference or dispatching an effect."""
     action = args.get('action')
     fields = FIELDS | NAMED_FIELDS if controls else FIELDS
     if pointer and views:
         fields = fields | POINTER_FIELDS
+    if action == 'scroll' and 'axis' in args:
+        if not views or not horizontal_scroll or args['axis'] not in ('vertical','horizontal'):
+            raise ValueError('Invalid observation request')
+        fields = {'scroll': (*FIELDS['scroll'], 'axis')}
     if action == 'select_text':
         if not select or not views or args.get('mode') not in SELECTION_MODES or 'after' in args:
             raise ValueError('Invalid observation request')

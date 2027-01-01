@@ -91,6 +91,28 @@ func desktopKey(_ name: String) -> (code: CGKeyCode, flags: CGEventFlags)? {
     }
 }
 
+// Both axes use the same one-shot, pixel-scoped permission. Never synthesize
+// Shift or a second wheel event to emulate horizontal movement.
+struct DesktopWheel {
+    let horizontal: Bool
+    let delta: Int32
+
+    init?(action: String, delta raw: Any?) {
+        guard action == "scroll" || action == "scroll_horizontal",
+              let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let amount = Int32(exactly: number.doubleValue),
+              (-768...768).contains(amount), amount != 0 else { return nil }
+        horizontal = action == "scroll_horizontal"
+        delta = amount
+    }
+
+    func event(_ source: CGEventSource?) -> CGEvent? {
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel,
+                wheelCount: horizontal ? 2 : 1, wheel1: horizontal ? 0 : delta,
+                wheel2: horizontal ? delta : 0, wheel3: 0)
+    }
+}
+
 // Quartz accepts UTF-16 units. Keep grapheme boundaries and bounded payloads,
 // including mixed Japanese, Chinese, combining marks and emoji sequences.
 func textChunks(_ text: String, limit: Int = 16) -> [[UniChar]]? {

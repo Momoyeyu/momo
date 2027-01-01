@@ -702,6 +702,7 @@ func windowProtocols() -> [String: Int] {
         "controlProtocol": 1,
         "inputProtocol": 1,
         "pointerProtocol": 1,
+        "horizontalScrollProtocol": 1,
         "textSelectionProtocol": 1,
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
@@ -1380,7 +1381,7 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
 }
 
 func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
-    guard action == "click" || action == "scroll" else { fail("ACTION_DENIED") }
+    guard action == "click" || action == "scroll" || action == "scroll_horizontal" else { fail("ACTION_DENIED") }
     let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
     guard let proof = input["pointerProof"] as? [String: Any],
           pointerStillMatches(image, proof: proof, local: local, bounds: initial) else {
@@ -1400,9 +1401,8 @@ func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
         usleep(useconds_t(actionSpeed.clickDelay*1_000_000))
         up.post(tap: .cghidEventTap)
     } else {
-        guard let delta = input["delta"] as? Int, (-768...768).contains(delta), delta != 0 else { fail("INVALID_SCROLL") }
-        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel,
-                                  wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0) else { fail("EVENT_FAILED") }
+        guard let wheel = DesktopWheel(action: action, delta: input["delta"]) else { fail("INVALID_SCROLL") }
+        guard let event = wheel.event(source) else { fail("EVENT_FAILED") }
         event.location = p
         checkVisible(p)
         checkInput()
@@ -1427,7 +1427,7 @@ func legacyWindowImage() -> CGImage? {
 }
 
 let isGesture = PointerGesture.Kind(rawValue:action) != nil
-if action=="click" || action=="scroll" || action=="guide" || isGesture {
+if action=="click" || action=="scroll" || action=="scroll_horizontal" || action=="guide" || isGesture {
  // Validate artwork before image capture. No guide, including a malformed
  // route, can ever become an input command or acquire a pointer position.
  let guide = action == "guide" ? PixelGuide(input,window:initial) : nil

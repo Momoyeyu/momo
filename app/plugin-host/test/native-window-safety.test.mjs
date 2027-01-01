@@ -160,13 +160,27 @@ import Darwin
 func fail(_ reason:String)->Never {exit(90)}
 `+query+common+String.raw`
 let protocols = windowProtocols()
-for name in ["readSession", "observation", "locate", "control", "input", "pointer",
+for name in ["readSession", "observation", "locate", "control", "input", "pointer", "horizontalScroll",
              "point", "guide", "guidePath", "guideAck", "actionSpeed", "textSelection"] {
     precondition(protocols[name+"Protocol"] == 1)
 }
 if #available(macOS 14.2, *) { precondition(protocols["liveWindowProtocol"] == 1) }
 else { precondition(protocols["liveWindowProtocol"] == nil) }
 precondition(protocols["gameInputProtocol"] == nil)
+// Construct Quartz events only. Do not post or sample the desktop.
+for delta in [-768,-31,1,768] {
+    for horizontal in [false,true] {
+        let kind = horizontal ? "scroll_horizontal" : "scroll"
+        let event = DesktopWheel(action:kind, delta:delta)!.event(nil)!
+        let x = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)
+        let y = event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)
+        precondition(x == Int64(horizontal ? delta : 0) && y == Int64(horizontal ? 0 : delta))
+    }
+}
+for raw:Any in [true,false,0,769,-769,"32",1.5,NSNull(),[10]] {
+    precondition(DesktopWheel(action:"scroll_horizontal",delta:raw) == nil)
+}
+precondition(DesktopWheel(action:"drag",delta:2) == nil)
 precondition(guideBounds(CGRect(x:-400,y:300,width:90,height:24),primaryHeight:900)
              == CGRect(x:-409,y:567,width:108,height:42))
 precondition(guideBounds(CGRect(x:40,y:-200,width:60,height:20),primaryHeight:900)

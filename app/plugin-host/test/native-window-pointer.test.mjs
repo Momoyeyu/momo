@@ -87,6 +87,38 @@ test('no pointer action can escape the published crop or smuggle effects',async 
   assert.deepEqual(await act(row.version,command('drag')),{executed:true,verified:false});
 });
 
+test('horizontal scrolling never falls back to vertical, skips a lease, or borrows a stale crop',async t=>{
+  const scroll = {action:'scroll',x:45,y:30,delta:-320,axis:'horizontal'};
+  for(const caps of [{},{horizontalScrollProtocol:0},{horizontalScrollProtocol:'1'},
+    {horizontalScrollProtocol:true},{horizontalScrollProtocol:1,inputProtocol:0}]) {
+    const {read,act,binding,calls}=await fixture(t,{protocol:caps});
+    assert.equal(binding.horizontalScrollProtocol,undefined);
+    const row=await read();
+    await assert.rejects(act(row.version,scroll),/ACTION_DENIED/);
+    assert.deepEqual(calls.map(c=>c.action),['observe']);
+  }
+  const {host,read,act,binding,calls}=await fixture(t,{protocol:{horizontalScrollProtocol:1},
+    obs:{sourceRect:{x:50,y:30,width:110,height:120},changed:true}});
+  assert.equal(binding.horizontalScrollProtocol,1);
+  const row=await read('changes');
+  for(const invalid of [{axis:null},{axis:'x'},{axis:0},{axis:true},{axis:['horizontal']},
+      {delta:0},{delta:769},{delta:false},{delta:1.5},{deltaX:10},{momentum:true},{action:'scroll_horizontal'}]) {
+    await assert.rejects(act(row.version,{...scroll,...invalid}),/INVALID_SCROLL|ACTION_DENIED/);
+  }
+  await assert.rejects(act(row.version,{...scroll,x:80}),/INVALID_COORDINATE/);
+  await act(row.version,scroll);
+  assert.equal(calls[1].action,'scroll_horizontal');
+  assert.equal(calls[1].delta,-320);
+  assert.equal(calls[1].inputLease,true);
+  assert.ok(calls[1].pointerProof);
+  assert.equal(calls[1].inputProof.activity,'PRIVATE');
+  await assert.rejects(act(row.version,scroll),/STALE/);
+  await act((await read()).version,{...scroll,axis:'vertical'});
+  assert.deepEqual(calls.map(c=>c.action),['observe','scroll_horizontal','observe','scroll']);
+  await host.stop();
+  assert.equal(host.canHorizontalScroll,false);
+});
+
 for (const action of ['click','scroll']) {
   test(action+' checks the delivered change crop even with a full bitmap baseline',async t=>{
     const sourceRect={x:576,y:64,width:256,height:256};

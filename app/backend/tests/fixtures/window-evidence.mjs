@@ -12,7 +12,7 @@ let fixture;
 const host = new NativeControl(() => {}, async input => {
   if (input.action === "permissions") return {inputPermission:true, screenPermission:true, applications:[]};
   if (input.action === "targets") return {observationProtocol:1, inputProtocol:1, targets:[target],
-    inputPermission:true, screenPermission:true};
+    inputPermission:true, screenPermission:true, horizontalScrollProtocol:1};
   if (input.action === "observe") {
     const frame = {view:input.view, geometry:"fixture", bounds, inputProof:proof};
     if (input.view === "status") return frame;

@@ -59,15 +59,18 @@ function guideCommand(command, canGuidePath) {
   return command;
 }
 
-export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect, canGuidePath) {
+export function desktopCommand(command, reference, canPoint, canGuide, canPointer, canSelect, canGuidePath,
+                               canHorizontalScroll=false) {
   const action = command?.action;
   if (action === 'guide') {
     if (!canGuide || reference) throw Error('ACTION_DENIED');
     return guideCommand(command, canGuidePath);
   }
-  if (typeof action !== 'string' || !Object.hasOwn(fields, action) ||
-      Object.keys(command).some(key => key !== 'action' && !fields[action].includes(key)) ||
-      fields[action].some(key => !Object.hasOwn(command, key))) throw Error('ACTION_DENIED');
+  if (typeof action !== 'string' || !Object.hasOwn(fields, action)) throw Error('ACTION_DENIED');
+  const keys = action==='scroll' && canHorizontalScroll && Object.hasOwn(command,'axis')
+    ? [...fields.scroll,'axis'] : fields[action];
+  if (Object.keys(command).some(key => key !== 'action' && !keys.includes(key)) ||
+      keys.some(key => !Object.hasOwn(command, key))) throw Error('ACTION_DENIED');
   if (action === 'point' && !canPoint) throw Error('ACTION_DENIED');
   if (action === 'press' || action === 'set_checked' || action === 'point') {
     if (!reference) throw Error('STALE_OBSERVATION');
@@ -76,6 +79,13 @@ export function desktopCommand(command, reference, canPoint, canGuide, canPointe
     return {...command, query: reference.query, controlToken: reference.token};
   }
   if (reference) throw Error('STALE_OBSERVATION');
+  if (action === 'scroll') {
+    const {x,y,delta} = command;
+    const axis = Object.hasOwn(command,'axis') ? command.axis : 'vertical';
+    if (!['vertical','horizontal'].includes(axis) ||
+        !Number.isSafeInteger(delta) || !delta || Math.abs(delta)>768) throw Error('INVALID_SCROLL');
+    return {action,x,y,delta,...(axis==='horizontal' && {axis})};
+  }
   if (action === 'key') {
     const {key} = command;
     if (!desktopKeys.has(key)) throw Error('ACTION_DENIED');

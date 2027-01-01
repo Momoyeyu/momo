@@ -226,7 +226,7 @@ export class NativeControl {
      params.permissions.some(p=>!['observe','interact'].includes(p)))throw new Error('INVALID_SCOPE');
   const generation=this.generation;
   const {targets,observationProtocol,locateProtocol,controlProtocol,inputProtocol,pointProtocol,guideProtocol,
-         guidePathProtocol,guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,
+         guidePathProtocol,guideAckProtocol,pointerProtocol,textSelectionProtocol,actionSpeedProtocol,horizontalScrollProtocol,
          gameInputProtocol,readSessionProtocol,liveWindowProtocol,changeWaitProtocol}=await this.targets(params);
   this.checkPermit(params.permit);
   if(generation!==this.generation)throw new Error('REVOKED');
@@ -251,6 +251,7 @@ export class NativeControl {
   this.canGuide=this.guardInput&&guideProtocol===1;
   this.canGuidePath=this.canGuide&&guidePathProtocol===1;
   this.canPointer=this.guardInput&&pointerProtocol===1;
+  this.canHorizontalScroll=this.guardInput&&horizontalScrollProtocol===1;
   this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1 ? new WindowSelection() : undefined;
   this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
@@ -260,6 +261,7 @@ export class NativeControl {
           ...(this.liveWindow&&{liveWindowProtocol:1}),
           ...(this.changeWait&&{changeWaitProtocol:1}),
           ...(this.canPointer&&{pointerProtocol:1}),
+          ...(this.canHorizontalScroll&&{horizontalScrollProtocol:1}),
           ...(this.canGuidePath&&{guidePathProtocol:1}),
           ...(this.selection&&{textSelectionProtocol:1}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
@@ -334,7 +336,7 @@ export class NativeControl {
   if(!this.binding?.permissions.includes('interact')) throw new Error('ACTION_DENIED');
   if(this.binding.purpose==='minecraft')validateGamePulse(command);
   else command=desktopCommand(command,this.controlRef,this.canPoint,this.canGuide,this.canPointer,!!this.selection,
-                              this.canGuidePath);
+                              this.canGuidePath,this.canHorizontalScroll);
   if(version!==this.version||!this.observed||Date.now()<this.observed||Date.now()-this.observed>15000)
     throw new Error('STALE_OBSERVATION');
   return this.run(command,permit,bindingId);
@@ -416,6 +418,12 @@ export class NativeControl {
    }
    const input={...(reading?{action:'observe',view,maxEdge:command.maxEdge}:command),windowId:target.windowId,ownerPid:target.ownerPid,
     bundleId:target.bundleId,path:target.path,...(game?gameIdentity(binding):{})};
+   // A helper replaced by an older build must reject this action, never
+   // silently convert a horizontal request into an ordinary vertical scroll.
+   if(command.action==='scroll'&&input.axis==='horizontal') {
+    input.action='scroll_horizontal';
+    delete input.axis;
+   }
    if(this.foregroundOnly){
     if(!reading||game||namedRead)throw Error('ACTION_DENIED');
     input.foreground=true;
@@ -613,6 +621,7 @@ export class NativeControl {
   this.earlyGuide=false;
   this.canPointer=false;
   this.canGuidePath=false;
+  this.canHorizontalScroll=false;
   this.selection=undefined;
   this.actionSpeed=undefined;
   const closing=this.reader?.close();
