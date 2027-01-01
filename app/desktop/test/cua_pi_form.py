@@ -7,6 +7,7 @@ No OS capture, global keyboard, accessibility or physical pointer calls.
 
 import asyncio
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from app.services import pi_transport  # noqa: E402
 MARKER = "BLUE-FORM-51"
 VALUES = ["山茶", MARKER, "モモ", "003091", "OK"]
 REPLY = "Please check the form."
+TRAVERSAL = ("tab", "shiftTab", "swap", "lostEdit", "cycle")
 
 
 class FormHost(PluginHost):
@@ -49,6 +51,43 @@ class FormHost(PluginHost):
 
 def open_window():
     return "computer_request", dict(application="Offline Form", permissions=["observe", "interact"], view="status")
+
+
+def replace_three(lab, case):
+    """A single request, one fresh status at every decision. No DOM data reaches the policy."""
+    direction = "shiftTab" if case == "shiftTab" else "tab"
+    order = [2, 1, 0] if direction == "shiftTab" else [0, 1, 2]
+    commands = []
+    for pos, index in enumerate(order):
+        commands.append((None if pos == 0 else "select", dict(action="select_text", mode="all")))
+        more = pos < 2
+        commands.append(("replace", dict(action="type", text=VALUES[index], **({"after":"status"} if more else {}))))
+        if more:
+            commands.append(("navigate", dict(action="key", key=direction, after="status")))
+    seen = set()
+
+    def decide(_, previous):
+        step = len(lab.requests) - 1
+        if not step:
+            return open_window()
+        tools, _ = lab.requests[-1]
+        if not tools:
+            return REPLY
+        expected, command = commands[step - 1]
+        assert "computer_action" in tools
+        assert previous["view"] == "status" and previous["selectable"] is True
+        assert previous.get("fieldStep") == expected
+        if expected:
+            assert tools <= {"computer_action", "computer_release"}
+            if expected == "replace":
+                assert previous["selected"] and previous["verified"]
+            else:
+                assert previous["executed"] and previous["verified"] is False
+        version = previous["version"]
+        assert version not in seen
+        seen.add(version)
+        return "computer_action", dict(command, version=version)
+    return decide
 
 
 def script(case):
@@ -228,7 +267,7 @@ async def inspect_history(lab, case):
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
 @pytest.mark.parametrize("case", ["handoff", "replacement", "partial", "interrupt", "prefilled",
-                                  "linebreak", "return"])
+                                  "linebreak", "return", *TRAVERSAL])
 def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, reviewer):
     if case == "return" and not reviewer:
         pytest.skip("This check uses the Swift key reviewer with synthetic field roles")
@@ -254,7 +293,7 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
     host.ready = output.with_suffix(".json.ready")
     monkeypatch.setattr(runtime, "host", host)
     monkeypatch.setattr(meeting, "runtime", runtime)
-    pi_window.decide = script(case)
+    pi_window.decide = replace_three(pi_window, case) if case in TRAVERSAL else script(case)
     try:
         host.start()
         assert host.channel is None
@@ -263,7 +302,10 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         elif case == "prefilled":
             asyncio.run(replace_one_per_request(pi_window, output))
         else:
-            asyncio.run(fill_and_show())
+            if case in TRAVERSAL:
+                asyncio.run(fill_and_show("Replace the three adjacent fields, without submitting."))
+            else:
+                asyncio.run(fill_and_show())
             tools, result = pi_window.requests[-1]
             assert not tools
         if case in ("handoff", "partial", "interrupt"):
@@ -280,8 +322,10 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
     # snapshot at shutdown. A late input cannot hide behind an earlier report.
     effects = json.loads(output.read_text())
     assert effects["stage"] == "closed" and effects["sends"] == 0
-    hidden = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3")
+    hidden = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3",
+              "continueField", "fieldNavigation", "replaceSelection", "fieldTraversalProtocol")
     assert not any(key in str(row) for _, row in pi_window.requests for key in hidden)
+    assert not any(re.search(r"[0-9a-f]{64}", str(row)) for _, row in pi_window.requests)
     journal = [json.loads(row["body"]) for row in db.query("SELECT body FROM pi_harness_entries")]
     persisted = json.dumps([journal, pi_window.summaries], ensure_ascii=False)
     for key in (*hidden, "recentDesktopSteps", "desktopHandoff", "lastDesktopInput", "0123456789abcdef"):
@@ -299,6 +343,28 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         assert result["code"] == "FOCUS_CHANGED"
         assert effects["replaced"] and effects["edits"] == [0] * 5
         assert effects["actions"] == ["select_text"]
+    elif case in TRAVERSAL:
+        direction = "shiftTab" if case == "shiftTab" else "tab"
+        order = ["select_text", "type", direction] * 2 + ["select_text", "type"]
+        assert control.target is None and control.selection_run is None and control.observation is None
+        assert "version" not in result and "fieldStep" not in result
+        if case == "cycle":
+            assert result["readback"] == "unavailable" and result["verified"] is False
+            assert effects["actions"] == order[:3]
+            check_existing(output, 1)
+        elif case == "swap":
+            assert result["code"] == "FOCUS_CHANGED" and effects["replaced"]
+            assert effects["actions"] == order[:4]
+            check_existing(output, 1)
+        elif case == "lostEdit":
+            assert result["code"] == "EVENT_FAILED"
+            assert effects["actions"] == order[:5]
+            check_existing(output, 2)
+        else:
+            assert result["executed"] is True and result["verified"] is False
+            assert effects["actions"] == order
+            check_existing(output, 3)
+        assert MARKER not in persisted
     elif case == "prefilled":
         assert effects["actions"] == ["select_text", "type"] + ["tab", "select_text", "type"] * 2
         check_existing(output, 3)

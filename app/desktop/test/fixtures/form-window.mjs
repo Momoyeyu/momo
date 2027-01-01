@@ -20,14 +20,18 @@ export const entries = ["山茶", "BLUE-FORM-51", "モモ", "003091", "OK"];
 export const originals = ["旧值-A1", "OLD-A2", "変更前-A3", "", ""];
 
 // Prepare the page before any action. Initial values must not count as edits.
-export async function prefill(page) {
-  await page.locator("#fields input").evaluateAll((fields, values) => {
-    fields.forEach((field, i) => {
-      field.value = values[i];
-    });
-    fields[0].focus();
-    fields[0].setSelectionRange(fields[0].value.length, fields[0].value.length);
-  }, originals);
+export async function prefill(page, first = 0) {
+  await page.locator("#fields input").evaluateAll(
+    (fields, { values, first }) => {
+      fields.forEach((field, i) => {
+        field.value = values[i];
+      });
+      const active = fields[first];
+      active.focus();
+      active.setSelectionRange(active.value.length, active.value.length);
+    },
+    { values: originals, first },
+  );
   assert.deepEqual(await snapshot(page), {
     values: originals,
     edits: [0, 0, 0, 0, 0],
@@ -50,7 +54,11 @@ export async function snapshot(page) {
   });
 }
 
-export async function openForm(engine, review, { notes = false } = {}) {
+export async function openForm(
+  engine,
+  review,
+  { notes = false, traversal = false } = {},
+) {
   const browser = await engine.launch({ headless: true });
   try {
     const { width, height } = target.bounds;
@@ -102,6 +110,11 @@ export async function openForm(engine, review, { notes = false } = {}) {
       return {
         role,
         focus,
+        // Only a stable ID in an ordinary single-line field is eligible.
+        field:
+          traversal && role === "AXTextField" && id
+            ? stamp("field", id)
+            : undefined,
         editor: stamp(focus, length, start, end),
         selected: end > start,
       };
@@ -120,6 +133,7 @@ export async function openForm(engine, review, { notes = false } = {}) {
           inputProtocol: 1,
           observationProtocol: 1,
           textSelectionProtocol: 1,
+          ...(traversal && { fieldTraversalProtocol: 1 }),
           controlProtocol: 1,
         };
       if (input.action === "permissions")
@@ -131,7 +145,7 @@ export async function openForm(engine, review, { notes = false } = {}) {
       assert.equal(input.windowId, target.windowId);
       assert.equal(input.ownerPid, target.ownerPid);
       if (input.action === "observe") {
-        const { focus, editor: identity } = await editor();
+        const { focus, editor: identity, field } = await editor();
         const inputProof = {
           ready: true,
           context: stamp(target),
@@ -154,6 +168,7 @@ export async function openForm(engine, review, { notes = false } = {}) {
           };
         }
         assert.equal(input.view, "status");
+        if (field) inputProof.field = field;
         return {
           ...evidence,
           inputProof,
@@ -169,6 +184,11 @@ export async function openForm(engine, review, { notes = false } = {}) {
       actions.push(input.action === "key" ? input.key : input.action);
       switch (input.action) {
         case "key":
+          if (input.fieldNavigation) {
+            assert.ok(before.field);
+            assert.equal(input.inputProof.field, before.field);
+            assert.equal(input.inputProof.editor, before.editor);
+          }
           if (input.key === "enter") {
             // Simulate a known AX default action, not generic webpage inference.
             assert.ok(review);
@@ -179,10 +199,11 @@ export async function openForm(engine, review, { notes = false } = {}) {
           }
           assert.ok(["shiftTab", "tab"].includes(input.key));
           await page.keyboard.press(input.key === "tab" ? "Tab" : "Shift+Tab");
+          await faults.afterNavigation?.();
           return { executed: true };
         case "select_text": {
           assert.equal(input.mode, "all");
-          await page.locator("#fields input:focus").selectText();
+          await page.locator("#fields :is(input,textarea):focus").selectText();
           const selected = await editor();
           await faults.afterSelection?.();
           return {
@@ -198,15 +219,21 @@ export async function openForm(engine, review, { notes = false } = {}) {
             await page.locator("#fields :is(input,textarea):focus").count(),
             1,
           );
-          if (before.selected) assert.equal(input.replaceSelection, true);
           if (input.replaceSelection)
             assert.equal(input.inputProof.editor, before.editor);
+          if (input.continueField) {
+            assert.ok(before.field);
+            assert.equal(input.replaceSelection, true);
+            assert.equal(input.inputProof.field, before.field);
+          }
           await page.keyboard.insertText(
             faults.partial ? input.text.slice(0, 16) : input.text,
           );
           if (faults.partial) throw Error("EVENT_FAILED");
+          const reply = { executed: true };
+          if (input.continueField) reply.editorStamp = (await editor()).editor;
           await faults.afterWrite?.();
-          return { executed: true };
+          return reply;
         }
         case "press": {
           assert.equal(input.controlToken, await controlStamp());

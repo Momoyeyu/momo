@@ -17,17 +17,21 @@ import {
 
 const transport = { chromium, webkit }[process.env.FORM_ENGINE];
 const scenario = process.env.FORM_CASE;
+const traversal = ["tab", "shiftTab", "swap", "lostEdit", "cycle"].includes(
+  scenario,
+);
 assert.ok(
   transport &&
-    [
-      "handoff",
-      "replacement",
-      "partial",
-      "interrupt",
-      "prefilled",
-      "linebreak",
-      "return",
-    ].includes(scenario),
+    (traversal ||
+      [
+        "handoff",
+        "replacement",
+        "partial",
+        "interrupt",
+        "prefilled",
+        "linebreak",
+        "return",
+      ].includes(scenario)),
 );
 const form = await openForm(
   transport,
@@ -40,10 +44,13 @@ const form = await openForm(
         return result.trim();
       }
     : undefined,
-  { notes: scenario === "return" || scenario === "linebreak" },
+  {
+    notes: scenario === "return" || scenario === "linebreak",
+    traversal,
+  },
 );
 const { page, actions, faults } = form;
-const fields = page.locator("#fields input");
+const fields = page.locator("#fields :is(input,textarea)");
 const evidence = async (stage = "observed") => {
   const { edits, values: filled, sends } = await snapshot(page);
   const report = {
@@ -66,6 +73,26 @@ async function start() {
   if (scenario === "prefilled") {
     await prefill(page);
     faults.afterWrite = () => evidence("edited");
+  }
+  if (traversal) {
+    await prefill(page, scenario === "shiftTab" ? 2 : 0);
+    if (scenario === "cycle") {
+      // Return focus to A1 after a real Tab. Fresh rectangles alone must
+      // never authorize a second write to that stable field.
+      faults.afterNavigation = () => fields.first().focus();
+    }
+    if (scenario === "swap") {
+      faults.afterSelection = async () => {
+        if (actions.filter((a) => a === "select_text").length === 2)
+          await page.locator("#replace").evaluate((el) => el.click());
+      };
+    }
+    if (scenario === "lostEdit") {
+      faults.afterWrite = async () => {
+        if (actions.filter((a) => a === "type").length === 2)
+          throw Error("EVENT_FAILED");
+      };
+    }
   }
   if (scenario === "replacement") {
     await fields.nth(1).fill("private");

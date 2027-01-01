@@ -63,7 +63,7 @@ async function bind(form, t) {
     });
     assert.doesNotMatch(
       JSON.stringify(receipt),
-      /controlToken|inputProof|slot-A|editorStamp|PRIVATE/,
+      /controlToken|inputProof|slot-A|editorStamp|PRIVATE|"field":|[a-f0-9]{64}/,
     );
     return receipt;
   };
@@ -103,6 +103,40 @@ test(
 );
 
 for (const engine of [chromium, webkit]) {
+  test(
+    "Consumed field receipts cannot replay or submit in " + engine.name(),
+    async (t) => {
+      const form = await openForm(engine, local?.review, { traversal: true });
+      t.after(() => form.close());
+      const { page, actions } = form;
+      const { step, read, act, stop } = await bind(form, t);
+      await prefill(page);
+      await step(select);
+      const chosen = await read();
+      assert.equal(chosen.fieldStep, "replace");
+      const replace = { ...type(entries[0]), continueField: true };
+      const receipt = await act(chosen.version, replace);
+      assert.deepEqual(receipt, { executed: true, verified: false });
+      const next = await read();
+      assert.equal(next.fieldStep, "navigate");
+      await assert.rejects(act(chosen.version, replace), /STALE_OBSERVATION/);
+      await act(next.version, key("tab"));
+      const second = await read();
+      assert.equal(second.fieldStep, "select");
+      await assert.rejects(act(next.version, key("tab")), /STALE_OBSERVATION/);
+      // Even a fresh observation cannot turn the next selection into Enter.
+      await assert.rejects(act(second.version, key("enter")), /ACTION_DENIED/);
+      await assert.rejects(read(), /FOCUS_CHANGED/);
+      await stop();
+      assert.deepEqual(actions, ["select_text", "type", "tab"]);
+      assert.deepEqual(await snapshot(page), {
+        values: [entries[0], ...originals.slice(1)],
+        edits: [1, 0, 0, 0, 0],
+        sends: 0,
+      });
+    },
+  );
+
   test(
     "Enter edits a textarea but hands a default Send back in " + engine.name(),
     { skip: process.platform !== "darwin" },
@@ -238,8 +272,8 @@ for (const engine of [chromium, webkit]) {
       await t.test(
         "Host only: replacing three existing fields needs three independent selection checks",
         async () => {
-          // Direct host calls exercise a lower layer than a Pi reply. The
-          // latter closes its input grant after one replacement (cua_pi_form.py).
+          // This legacy helper has no traversal capability. Direct host calls
+          // do not measure how many edits Pi can request in a single reply.
           await page.reload();
           await prefill(page);
           await start();
@@ -254,6 +288,7 @@ for (const engine of [chromium, webkit]) {
             assert.equal(selected.verified, true);
             assert.equal(selected.selected, true);
             const checked = await read();
+            assert.equal(checked.fieldStep, undefined);
             assert.notEqual(checked.version, prior.version);
             assert.equal(checked.selectable, true);
             assert.equal(
