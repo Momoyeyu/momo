@@ -51,9 +51,12 @@ class Step:
     changed: bool | None = None
     awaiting_delivery: bool = False
 
-    def acknowledge(self, receipt):
-        """Only typed helper checks can confirm an effect. A new image cannot."""
+    def acknowledge(self, receipt, *, requires_readback):
+        """Keep the dispatch fact separate from the follow-up check."""
         self.executed = receipt["executed"]
+        # Focus loss can retire a window before its read returns. A selection
+        # always needs a fresh check, even when no change was necessary.
+        self.awaiting_delivery = requires_readback or self.action == "select_text"
         if self.action in ("point", "guide") and receipt.get("indicated") is True:
             self.state = "indicated"
         elif self.action in ("set_checked", "select_text"):
@@ -67,6 +70,7 @@ class Step:
         if receipt.get("readback") == "unavailable":
             self.readback = "unavailable"
             self.state = "unconfirmed"
+            self.awaiting_delivery = False
         elif receipt.get("view") in ("status", "changes", "overview"):
             self.readback = receipt["view"]
             if self.readback == "changes" and type(receipt.get("changed")) is bool:

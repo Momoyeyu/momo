@@ -325,18 +325,20 @@ class NativeControl:
                 return True
             step = self.recent_steps.last
             item = self.observation
+            selection = step.action == "select_text"
             delivered = (item and item.get("readbackStep") is step
-                         and receipt is not None and receipt.get("view") == step.readback
+                         and isinstance(receipt, dict) and receipt.get("view") == step.readback
                          and type(receipt.get("version")) is int and receipt["version"] == item["version"]
                          and receipt.get("executed") is step.executed and not receipt.get("superseded")
-                         and (not item.get("fieldStep") or
-                              (receipt.get("fieldStep") == item["fieldStep"] and receipt.get("selectable") is True))
+                         and receipt.get("verified") is selection
+                         and (not selection or receipt.get("selected") is item["selected"])
+                         and receipt.get("fieldStep") == item.get("fieldStep")
+                         and (not (selection or item.get("fieldStep")) or receipt.get("selectable") is True)
                          and receipt.get("pixelsFollow") is (item["view"] != "status" and not item["unchanged"]))
             if not delivered:
                 if item and item.get("readbackStep") is step:
                     item.pop("readbackStep")
                 step.observe(window_input.unconfirmed())
-                step.awaiting_delivery = False
                 return False
             return True
 
@@ -372,8 +374,11 @@ class NativeControl:
                 step = self.last_input
                 step.observe(receipt)
                 if self.observation and self.observation['pending'] and receipt.get('readback') != 'unavailable':
-                    step.awaiting_delivery = True
                     self.observation['readbackStep'] = step
+                    if step.action == 'select_text':
+                        # Compare even an empty selection. Keep this flag with
+                        # the live observation, outside the handoff history.
+                        self.observation['selected'] = receipt['selected']
 
     def gate(self,client=None,lease=None,allow_busy=False,*,allow_text=False):
         if client is None:
@@ -931,12 +936,14 @@ class NativeControl:
             mapped.update(width=w, height=h)
         return mapped
 
-    def execute(self, command, version=None, *, expected_generation=None, for_projection=False, after_version=None):
+    def execute(self, command, version=None, *, expected_generation=None, for_projection=False,
+                after_version=None, requires_readback=False):
         with self.operation:
             generation = self.generation if expected_generation is None else expected_generation
-            return self._execute(command, version, generation, for_projection=for_projection, after_version=after_version)
+            return self._execute(command, version, generation, for_projection=for_projection,
+                                 after_version=after_version, requires_readback=requires_readback)
 
-    def _execute(self, command, version, generation, *, for_projection, after_version):
+    def _execute(self, command, version, generation, *, for_projection, after_version, requires_readback):
         host=runtime.host
         if not host:raise ValueError('Application executor unavailable')
         with self.lock:
@@ -1110,7 +1117,8 @@ class NativeControl:
                 if named:
                     result = window_input.control_receipt(command, result)
                 if step is not None and self.last_input is step:
-                    step.acknowledge(result if named else window_input.dispatch_receipt(result))
+                    receipt = result if named else window_input.dispatch_receipt(result)
+                    step.acknowledge(receipt, requires_readback=requires_readback)
                 return result
             hints=game_window.evidence(result) if game else {}
             if method=='native.targets':
