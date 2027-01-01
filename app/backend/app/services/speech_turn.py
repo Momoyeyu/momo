@@ -15,6 +15,9 @@ _ENDS_OPEN = re.compile(
     r"打开|选择|输入|前往|(?:^|\b)(?:the|a|an|to|of|and|or|my|called|name is|not|no|i mean|but|for|from|in|with)|"
     r"の|に|は|を|と|が|から|けど|えっと|あの|まだ|絶対に|違う|じゃなくて)$", re.I | re.ASCII,
 )
+# A whole clock question has no click instruction. Keep the longer
+# reversal window for fragments, mixed commands and all other uses of 点.
+_CLOCK_QUESTION = re.compile(r"(?:请问|你知道)?(?:现在|今天)?是?几点(?:钟)?(?:了|吗)?[?]")
 _ACTION = re.compile(
     r"点击?|按|打[开開]|关闭|删除|移除|选|输入|写入|粘贴|发送|提交|确认|保存|执行|修改|操作|"
     r"\b(?:click|tap|press|choose|select|open|close|remove|delete|type|write|enter|send|submit|"
@@ -235,6 +238,8 @@ def patience(text: str, *, desktop: bool) -> float:
         return 0
     if open_tail(tail) or tail.endswith(("...", ",", "、", "-", ":")):
         return CONTINUATION
+    if _CLOCK_QUESTION.fullmatch(word):
+        return QUESTION
     if _ACTION.search(tail) or _ACTION.search(word):
         return CONTINUATION
     if tail.endswith("?") or word.rstrip("。!").endswith(("吗", "么", "ですか", "ますか")):

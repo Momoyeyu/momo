@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.services import dictation
+from app.services import dictation, speech_turn
 from app.services.asr import Recognition, SpeechSegment
 from app.services.microphone_stream import TranscriptDelivery
 
@@ -172,3 +172,56 @@ def test_quoted_asides_stay_with_the_speakers_actual_request(parts, spelling):
     messages = recognize(parts, desktop=False, gap=.2)
     assert len(messages) == 1 and messages[0]["type"] == "transcript"
     assert all(part in messages[0]["text"] for part in parts)
+
+
+@pytest.mark.parametrize("desktop", [True,False])
+@pytest.mark.parametrize("phrase", [
+    "现在几点了？", "请问现在几点？", "今天几点钟？", "你知道现在是几点吗？", "现在 几 点 了?",
+])
+def test_pure_clock_question_does_not_use_the_click_delay(phrase,desktop):
+    assert speech_turn.patience(phrase,desktop=desktop) == speech_turn.QUESTION
+
+
+@pytest.mark.parametrize("text", [
+    "点这里吗？", "现在几点按确定？", "几点打开文件？", "几点钟取消闹钟？",
+    "现在几点？帮我打开设置。", "现在几点发给他们？", "几点帮我点外卖？",
+    "先点“几点了？”", "现在几点。", "几点", "打开时钟，", "Do not.", "不要。", "絶対に。",
+])
+def test_clock_shortcut_never_shortens_an_action_or_incomplete_phrase(text):
+    assert speech_turn.patience(text, desktop=True) == speech_turn.CONTINUATION
+
+
+@pytest.mark.parametrize("text,interval", [("请打开设置。", .800), ("很高兴认识你。", .320), ("What time is it?", .080)])
+def test_exact_audio_frame_deadline_never_rounds_to_a_later_packet(text, interval):
+    async def exercise():
+        # Times are derived from the receiver's 16 kHz sample counter.
+        now = 0
+        out = []
+        voice = SimpleNamespace(_decode=lambda b: Recognition(b.decode()))
+
+        async def send(event):
+            out.append(event)
+
+        for frame in (1, 7, 53, 107, 200, 5201):
+            delivery = TranscriptDelivery(send, False, audio_time=lambda: now/16000)
+            try:
+                out.clear()
+                now = frame * 512
+                await delivery.events([{"type":"speech_started"}, SpeechSegment(voice, text.encode())])
+                await delivery.pending
+                await delivery.events([])
+                now += round(interval * 16000) - 1
+                await delivery.events([])
+                assert [e["type"] for e in out] == ["speech_started"]
+                now += 1
+                await delivery.events([])
+                assert [e["type"] for e in out] == ["speech_started", "transcript"]
+                assert out[-1]["text"] == text
+            finally:
+                await delivery.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("phrase", ["好的。","Yeah.", "はい。", "可以。", "No.", "好"])
+def test_confirmation_while_desktop_is_armed_keeps_the_retraction_window(phrase):
+    assert speech_turn.patience(phrase, desktop=True) == speech_turn.CONTINUATION

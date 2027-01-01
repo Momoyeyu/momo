@@ -249,6 +249,10 @@ class TranscriptDelivery:
                 elif speech_turn.unfinished_aside(combined):
                     delay = speech_turn.CONTINUATION
             self._deadline = cut.end + delay
+            if self._audio_time is not None:
+                # Compare like the capture clock (whole audio samples).
+                # Float addition can otherwise defer an exact tick by 32 ms.
+                self._deadline = round(self._deadline * SAMPLE_RATE) / SAMPLE_RATE
 
     async def _commit(self):
         self._deadline = None
