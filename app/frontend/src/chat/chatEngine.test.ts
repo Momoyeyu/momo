@@ -2060,12 +2060,12 @@ describe("speech over a rendered answer", () => {
   it.each([
     ["要不要继续？", "嗯，嗯。"], ["Would you like to continue?", "Mm hmm."],
     ["もう少し話しますか。", "うん うん。"], ["Do you want to continue?", "Aha."],
-  ])("does not suppress a reply to a direct question (%s)", async (question,answer) => {
+  ])("does not suppress a reply to a direct question (%s)", async (question, answer) => {
     const input = await start(question);
     input.onSpeechStarted?.();
     input.onTranscript?.(answer);
     await vi.advanceTimersByTimeAsync(50);
-    expect(chatMock.mock.calls.map(([t])=>t)).toEqual(["tell me a story",answer]);
+    expect(chatMock.mock.calls.map(([t]) => t)).toEqual(["tell me a story", answer]);
     expect(eng.heldDrafts).toBe(0);
   });
 
@@ -2089,7 +2089,7 @@ describe("speech over a rendered answer", () => {
       input.onSpeechStarted?.();
       input.onTranscript?.(text);
       await vi.advanceTimersByTimeAsync(50);
-      expect(chatMock.mock.calls.map(([t])=>t)).toEqual(["tell me a story",text]);
+      expect(chatMock.mock.calls.map(([t]) => t)).toEqual(["tell me a story", text]);
       expect(eng.heldDrafts).toBe(0);
     });
 
@@ -2467,3 +2467,62 @@ it.each(["ready", "timeout", "cancel", "replace", "disabled", "phone", "attachme
       vi.useRealTimers();
     }
   });
+
+describe("displayed prefix and output evidence at interruption", () => {
+  const owner = { clientId: "reader", leaseId: "room" };
+  const line = "已经看见的字幕不会因为音频播放进度而改变。";
+  it.each(["before paint", "only painted", "short prefix drained", "opaque playback"] as const)(
+    "keeps exact display text for %s", async state => {
+      vi.useFakeTimers();
+      const saved = getSettings();
+      vi.mocked(meetingIdentity).mockReturnValue(owner);
+      update({ settings: {
+        ...saved,
+        tts: { ...saved.tts, voice: "test" },
+        general: { ...saved.general, voiceVolume: 50, voiceMuted: false, textSpeed: 10 },
+      } });
+      const push = vi.spyOn(TtsPlayer.prototype, "push");
+      vi.mocked(streamSpeech).mockImplementation(async (_text, handlers) => {
+        handlers.onSampleRate?.(24000);
+        handlers.onChunk(new Uint8Array(48000));
+      });
+      chatMock.mockImplementationOnce(async function* (_text, signal) {
+        yield {
+          t: "sentence", no: 0, text: line, runId: "local", generation: 7, at: "now", cues: [],
+          eventId: state === "opaque playback" ? undefined : "first",
+        };
+        await untilAborted(signal);
+      });
+      const { eng } = makeEngine();
+      try {
+        eng.sendText("hello");
+        await vi.advanceTimersByTimeAsync(state === "before paint" ? 1 : 100);
+        expect(push).toHaveBeenCalledOnce();
+        const player = push.mock.instances[0] as unknown as TtsPlayer;
+        const prefix = eng.display;
+        if (state === "before paint") expect(prefix).toBe("");
+        else {
+          expect(prefix.length).toBeGreaterThan(0);
+          expect(prefix.length).toBeLessThan(line.length);
+          expect(line.startsWith(prefix)).toBe(true);
+        }
+        if (state !== "only painted") {
+          player.onRendered?.();
+          player.onDrain?.();
+        }
+        eng.interrupt();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(interruptMock).toHaveBeenCalledOnce();
+        const [user, shown, generation, run, device, , proof] = interruptMock.mock.calls[0];
+        expect([user, shown, generation, run, device]).toEqual(["hello", prefix, 7, "local", owner]);
+        expect(proof).toEqual(state === "short prefix drained" ? [{ eventId: "first", state: "drained" }] : undefined);
+        expect(eng.history.map(m => m.text)).toEqual(prefix ? ["hello", prefix] : []);
+      } finally {
+        eng.dispose();
+        push.mockRestore();
+        vi.mocked(streamSpeech).mockReset().mockResolvedValue(undefined);
+        update({ settings: saved });
+        vi.useRealTimers();
+      }
+    });
+});

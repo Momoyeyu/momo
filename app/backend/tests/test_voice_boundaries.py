@@ -337,3 +337,54 @@ def test_exact_audio_frame_deadline_never_rounds_to_a_later_packet(text, interva
 @pytest.mark.parametrize("phrase", ["好的。", "Yeah.", "はい。", "可以。", "No.", "好"])
 def test_confirmation_while_desktop_is_armed_keeps_the_retraction_window(phrase):
     assert speech_turn.patience(phrase, desktop=True) == speech_turn.CONTINUATION
+
+
+@pytest.mark.parametrize("same_audio", [True, False])
+def test_action_preview_is_never_a_stable_instruction(spelling, same_audio):
+    """A preview can be usable for ASR and still be wrong for the whole turn."""
+
+    async def exercise():
+        decoded, sent = [], []
+
+        async def send(message):
+            sent.append(message)
+
+        def decode(samples):
+            decoded.append(samples)
+            return Recognition(samples.decode())
+
+        visit = SimpleNamespace(revision=12)
+        channel = TranscriptDelivery(send, True, desktop_visit=lambda: visit, audio_time=lambda: 0.0)
+        voice = SimpleNamespace(_decode=decode)
+        first = "点一下删除按钮。".encode()
+        second = "不对，先别点删除。".encode()
+        onset = {"type": "speech_started"}
+        try:
+            await channel.events([onset, SpeechSegment(voice, first, preview=True)])
+            await asyncio.wait_for(channel._preview[1], 2)
+            assert sent == [onset] and decoded == [first]
+            spelling.assert_not_called()
+            if same_audio:
+                # Exact PCM reuse saves a decode. It must not publish the
+                # complete first clause during the reversal window.
+                await channel.events([SpeechSegment(voice, first)])
+                await channel.pending
+                await channel.events([])
+                assert decoded == [first] and sent == [onset]
+                spelling.assert_not_called()
+                await channel.events([onset, SpeechSegment(voice, second)])
+            else:
+                # If VAD joined a short pause the authoritative slice supersedes it.
+                await channel.events([SpeechSegment(voice, first + second)])
+            await channel.drain()
+            assert decoded == [first, second if same_audio else first + second]
+            (final,) = [e["text"] for e in sent if e["type"] == "transcript"]
+            assert final.endswith(second.decode()) and speech_turn.urgent(final)
+            assert [e["text"] for e in sent if e["type"] == "speech_draft"] == (
+                [first.decode()] if same_audio else []
+            )
+            spelling.assert_not_called()
+        finally:
+            await channel.close()
+
+    asyncio.run(exercise())
