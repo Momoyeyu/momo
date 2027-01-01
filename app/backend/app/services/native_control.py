@@ -646,7 +646,7 @@ class NativeControl:
                                and type(started.get('textSelectionProtocol')) is int
                                and started['textSelectionProtocol'] == 1)
             self.can_traverse = (self.can_select and type(started.get('fieldTraversalProtocol')) is int
-                                 and started['fieldTraversalProtocol'] == 1)
+                                 and started['fieldTraversalProtocol'] == 2)
             self.live_window = (live and self.window_views and type(started.get('liveWindowProtocol')) is int
                                 and started['liveWindowProtocol'] == 1)
             self.change_wait = (self.live_window and type(started.get('changeWaitProtocol')) is int

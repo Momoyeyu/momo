@@ -704,7 +704,7 @@ func windowProtocols() -> [String: Int] {
         "pointerProtocol": 1,
         "horizontalScrollProtocol": 1,
         "textSelectionProtocol": 1,
-        "fieldTraversalProtocol": 1,
+        "fieldTraversalProtocol": 2,
         "actionSpeedProtocol": 1,
         "pointProtocol": 1,
         "guideProtocol": 1,
@@ -1515,14 +1515,22 @@ else if action=="key" {
  else {fail("EVENT_FAILED")}
  down.flags=stroke.flags
  up.flags=stroke.flags
+ var destination: String?
  if input["fieldNavigation"] as? Bool == true {
   guard key=="tab" || key=="shiftTab" else {fail("ACTION_DENIED")}
   let (editor,stamp)=checkedEditor()
-  guard readSelection(editor)?.stamp(editor.focus)==stamp else {fail("FOCUS_CHANGED")}
+  let deadline=DispatchTime.now().uptimeNanoseconds+180_000_000
+  let available = { inputLease.open() && DispatchTime.now().uptimeNanoseconds < deadline &&
+                    Date().timeIntervalSince1970*1000 < expires }
+  guard let expected=editor.destination(reverse:key=="shiftTab",available:available),
+        expected != inputProof["field"] as? String, available(),
+        readSelection(editor)?.stamp(editor.focus)==stamp else {fail("FOCUS_CHANGED")}
+  destination=expected
  }
  checkKeyboard(key:key)
  down.postToPid(pid_t(pid))
  up.postToPid(pid_t(pid))
+ if let destination { output(["executed":true,"fieldDestination":destination]); exit(0) }
 }
 else {fail("UNSUPPORTED_ACTION")}
 output(["executed":true])

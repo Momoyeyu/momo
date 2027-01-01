@@ -133,7 +133,7 @@ export async function openForm(
           inputProtocol: 1,
           observationProtocol: 1,
           textSelectionProtocol: 1,
-          ...(traversal && { fieldTraversalProtocol: 1 }),
+          ...(traversal && { fieldTraversalProtocol: 2 }),
           controlProtocol: 1,
         };
       if (input.action === "permissions")
@@ -198,9 +198,22 @@ export async function openForm(
             return { executed: true };
           }
           assert.ok(["shiftTab", "tab"].includes(input.key));
+          const neighbour = input.fieldNavigation
+            ? await page.locator("#fields input").evaluateAll(
+                (fields, step) => {
+                  const i = fields.indexOf(document.activeElement);
+                  return i < 0 ? null : fields[i + step]?.id;
+                },
+                input.key === "tab" ? 1 : -1,
+              )
+            : null;
+          if (input.fieldNavigation && !neighbour) throw Error("FOCUS_CHANGED");
           await page.keyboard.press(input.key === "tab" ? "Tab" : "Shift+Tab");
           await faults.afterNavigation?.();
-          return { executed: true };
+          return {
+            executed: true,
+            ...(neighbour && { fieldDestination: stamp("field", neighbour) }),
+          };
         case "select_text": {
           assert.equal(input.mode, "all");
           await page.locator("#fields :is(input,textarea):focus").selectText();

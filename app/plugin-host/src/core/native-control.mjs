@@ -254,7 +254,7 @@ export class NativeControl {
   this.canPointer=this.guardInput&&pointerProtocol===1;
   this.canHorizontalScroll=this.guardInput&&horizontalScrollProtocol===1;
   this.selection=this.guardInput&&params.textSelection===true&&textSelectionProtocol===1
-    ? new WindowSelection(fieldTraversalProtocol===1) : undefined;
+    ? new WindowSelection(fieldTraversalProtocol===2) : undefined;
   this.actionSpeed=this.guardInput&&actionSpeedProtocol===1 ? params.actionSpeed??'balanced' : undefined;
   this.earlyGuide=(this.canPoint||this.canGuide)&&guideAckProtocol===1;
   if(game)return {active:true,bindingId:this.binding.bindingId,observationProtocol:1,gameInputProtocol:1};
@@ -266,7 +266,7 @@ export class NativeControl {
           ...(this.canHorizontalScroll&&{horizontalScrollProtocol:1}),
           ...(this.canGuidePath&&{guidePathProtocol:1}),
           ...(this.selection&&{textSelectionProtocol:1}),
-          ...(this.selection?.traversal&&{fieldTraversalProtocol:1}),
+          ...(this.selection?.traversal&&{fieldTraversalProtocol:2}),
           ...(this.canControl&&{controlProtocol:1}),...(this.canPoint&&{pointProtocol:1}),...(this.canGuide&&{guideProtocol:1})};
  }
  async observe(permit,bindingId,options={},liveReadId) {
@@ -506,7 +506,7 @@ export class NativeControl {
     input.liveWindow=true;
     input.liveUntil=Math.min(permit.expiresAt,at+2000);
    }
-   const {signature,geometry,inputProof,...response}=await this.invoke(input).catch(error=>{
+   const {signature,geometry,inputProof,fieldDestination,...response}=await this.invoke(input).catch(error=>{
     if(this.binding===binding&&this.liveHandoff)throw Error(following?'REVOKED':'USER_TAKEOVER');
     throw error;
    });
@@ -555,7 +555,7 @@ export class NativeControl {
      result.focusStatus='observed';
     }
    }
-   const selectionReceipt=!reading&&this.selection?.finish(input,result,at);
+   const selectionReceipt=!reading&&this.selection?.finish(input,result,at,fieldDestination);
    this.version++;
    this.observed=at;
    binding.bounds=reading?result.bounds:target.bounds;

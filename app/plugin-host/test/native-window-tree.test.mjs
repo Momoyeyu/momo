@@ -17,6 +17,9 @@ test('a named control needs a complete, bounded AX tree and a usable readback pa
   const query=main.slice(main.indexOf('func normalizedLabel('),main.indexOf('enum LabelMatch'));
   const walk=controls.slice(controls.indexOf('struct ControlState'),controls.indexOf('func axAttribute('));
   const resolver=controls.slice(controls.indexOf('private func children('));
+  const editing=read('TextSelection.swift');
+  const fieldOrder=editing.slice(editing.indexOf('private func safeFieldNames'),editing.indexOf('struct SelectionResult'))+
+    editing.slice(editing.indexOf('private func editorName('),editing.indexOf('struct FocusedEditor'));
   writeFileSync(file,String.raw`
 import Foundation
 import CoreGraphics
@@ -34,6 +37,7 @@ let kAXWindowAttribute="window", kAXParentAttribute="parent", kAXIdentifierAttri
 let kAXEnabledAttribute="enabled", kAXTextFieldRole="field", kAXTextAreaRole="editor"
 let kAXComboBoxRole="combo", kAXStaticTextRole="static", kAXWindowRole="window"
 let kAXCheckBoxRole="check", kAXButtonRole="button", kAXUnknownSubrole="unknown", kAXSwitchSubrole="switch"
+let kAXGroupRole="group", kAXDOMIdentifierAttribute="dom"
 
 final class AXUIElement:NSObject {
     let role:String
@@ -41,6 +45,8 @@ final class AXUIElement:NSObject {
     var pid:pid_t=7, visible=true, checked=1, reads=0, delay:UInt64=0
     var count:Int?, countError=AXError.success, copyError=AXError.success
     var failedAttribute:String?, detail:String?
+    weak var parent: AXUIElement?
+    var identifier="", subrole=""
     init(_ nodes:[AXUIElement]=[], role:String="group", title:String="") {
         self.nodes=nodes; self.role=role; self.title=title
     }
@@ -64,12 +70,17 @@ func AXUIElementCopyAttributeValues(_ node:AXUIElement,_ key:CFString,_ index:In
 func axAttribute(_ node:AXUIElement,_ key:String) -> CFTypeRef? {
     if key == node.failedAttribute { return nil }
     switch key {
+    case kAXParentAttribute: return node.parent
+    case kAXDOMIdentifierAttribute: return node.identifier as NSString
+    case kAXSubroleAttribute: return node.subrole as NSString
     case kAXRoleAttribute: return node.role as NSString
     case kAXTitleAttribute: return node.title as NSString
     case kAXDescriptionAttribute: return node.detail as NSString?
     case kAXWindowAttribute: return window
     case kAXEnabledAttribute: return true as NSNumber
-    case kAXValueAttribute: return node.checked as NSNumber
+    case kAXValueAttribute:
+        precondition(node.role != kAXTextFieldRole)
+        return node.checked as NSNumber
     default: return nil
     }
 }
@@ -88,7 +99,7 @@ func AXUIElementCopyElementAtPosition(_ node:AXUIElement,_ x:Float,_ y:Float,
                                       _ result:inout AXUIElement?) -> AXError {
     result=hitNode; return .success
 }
-`+query+walk+resolver+String.raw`
+`+query+walk+resolver+fieldOrder+String.raw`
 func button(_ nodes:[AXUIElement]=[],_ title:String="Find",_ role:String=kAXButtonRole) -> AXUIElement {
     AXUIElement(nodes,role:role,title:title)
 }
@@ -97,6 +108,42 @@ func chain(_ count:Int,_ end:AXUIElement) -> AXUIElement {
     (0..<count).reduce(end) { node,_ in AXUIElement([node]) }
 }
 let controls=WindowControls(window:window,pid:7,bounds:CGRect(x:0,y:0,width:100,height:100),query:"find")
+func checkNeighbours() {
+    func group(_ nodes:[AXUIElement]) -> AXUIElement {
+        let container=AXUIElement(nodes)
+        for n in nodes { n.parent=container }
+        return container
+    }
+    func destination(_ node:AXUIElement,_ reverse:Bool=false) -> String? {
+        adjacentField(to:node,in:window,pid:7,reverse:reverse,available:{true})
+    }
+    let a=AXUIElement(role:kAXTextFieldRole), b=AXUIElement(role:kAXTextFieldRole)
+    let la=AXUIElement(role:kAXStaticTextRole), lb=AXUIElement(role:kAXStaticTextRole)
+    a.identifier="first"; b.identifier="second"
+    let first=ControlState.identity(["field","first"]), second=ControlState.identity(["field","second"])
+    let flat=group([la,a,lb,b])
+    withExtendedLifetime(flat) {
+        precondition(destination(a)==second && destination(b,true)==first)
+        precondition(destination(a,true)==nil && destination(b)==nil)
+        precondition(adjacentField(to:a,in:window,pid:7,reverse:false,available:{false})==nil)
+        b.identifier=""; precondition(destination(a)==nil)
+        b.identifier="pinInput"; precondition(destination(a)==nil)
+        b.identifier="second"; b.subrole="secure"; precondition(destination(a)==nil)
+        b.subrole=""; b.pid=8; precondition(destination(a)==nil)
+        b.pid=7; b.failedAttribute=kAXDOMIdentifierAttribute; precondition(destination(a)==nil)
+        b.failedAttribute=nil; flat.count=2; precondition(destination(a)==nil)
+        flat.count=nil; flat.nodes.insert(button(),at:2); precondition(destination(a)==nil)
+        flat.nodes=[a,a,b]; precondition(destination(a)==nil)
+        flat.nodes=leaves(63)+[a,b]; precondition(destination(a)==nil)
+    }
+    let rows=group([group([la,a]),group([lb,b])])
+    withExtendedLifetime(rows) {
+        precondition(destination(a)==second && destination(b,true)==first)
+        rows.nodes[1].nodes.append(AXUIElement(role:kAXTextFieldRole))
+        precondition(destination(a)==nil)
+    }
+}
+checkNeighbours()
 func check(_ name:String,_ nodes:[AXUIElement],_ expected:String,path:[Int]?=nil,
            available:()->Bool={true}) {
     window.nodes=nodes

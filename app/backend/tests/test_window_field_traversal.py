@@ -19,7 +19,7 @@ def fields(local, window, monkeypatch):
     window.progress = None
     window.disappear = False
     window.default = None
-    window.protocol = 1
+    window.protocol = 2
 
     def handle(method,params=None):
         if method == "native.action":
@@ -90,7 +90,7 @@ def test_edit_three_prefilled_fields_in_one_reply_without_enabling_submit(fields
     assert not fields.native.target
 
 
-@pytest.mark.parametrize("protocol", [0,2,True,1.0,None,"1"])
+@pytest.mark.parametrize("protocol", [0,1,3,True,2.0,None,"2"])
 def test_unnegotiated_helper_can_only_do_a_single_edit(fields, protocol):
     fields.protocol=protocol
     fields.native.stop()

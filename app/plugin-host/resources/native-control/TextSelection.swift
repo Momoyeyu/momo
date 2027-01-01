@@ -53,6 +53,10 @@ func eligibleEditor(role: String, subrole: String, identifiers: [String],
     guard [kAXTextFieldRole,kAXTextAreaRole].contains(role),
           subrole.isEmpty || subrole == kAXSearchFieldSubrole,
           enabled, focused, editable, selectionWritable else { return false }
+    return safeFieldNames(identifiers)
+}
+
+private func safeFieldNames(_ identifiers: [String]) -> Bool {
     for id in identifiers {
         guard id.unicodeScalars.count <= 256 else { return false }
         let normalized = id.precomposedStringWithCompatibilityMapping
@@ -78,7 +82,7 @@ func eligibleEditor(role: String, subrole: String, identifiers: [String],
 
 // A field's stable identity is separate from its position. A different AX
 // rectangle is not sufficient proof that Tab moved to a different field.
-// Called only after eligibleEditor has excluded protected editors.
+// The destination is also checked as a focused, writable editor after Tab.
 func traversalField(role: String, subrole: String, identifier: String, dom: String) -> String? {
     guard role == kAXTextFieldRole, subrole.isEmpty else { return nil }
     let key = (dom.isEmpty ? identifier : dom).trimmingCharacters(in:.whitespacesAndNewlines)
@@ -130,6 +134,81 @@ func typeIntoSelection(_ chunks: [[UniChar]], observed: String, focus: String,
     return true
 }
 
+private func editorName(_ item: AXUIElement, _ key: String) -> String? {
+    var value: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(item,key as CFString,&value) {
+    case .attributeUnsupported, .noValue: return ""
+    case .success: return value as? String
+    default: return nil
+    }
+}
+
+// Tab can be redirected by a page. Before posting it, bind the expected
+// neighbour in AX order. Accept a direct sibling or a row consisting of
+// one field and static labels. Never inspect field values or label text.
+func adjacentField(to item: AXUIElement, in window: AXUIElement, pid: pid_t,
+                   reverse: Bool, available: () -> Bool) -> String? {
+    func role(_ node: AXUIElement) -> String? {
+        var owner: pid_t = 0
+        guard available(), AXUIElementGetPid(node,&owner) == .success, owner == pid else { return nil }
+        _ = AXUIElementSetMessagingTimeout(node,0.045)
+        return axAttribute(node,kAXRoleAttribute) as? String
+    }
+    func members(_ parent: AXUIElement, limit: Int) -> [AXUIElement]? {
+        var count = 0
+        var raw: CFArray?
+        let key = kAXChildrenAttribute as CFString
+        guard available(), AXUIElementGetAttributeValueCount(parent,key,&count) == .success,
+              (1...limit).contains(count), available(),
+              AXUIElementCopyAttributeValues(parent,key,0,count+1,&raw) == .success,
+              let rows = raw as? [AXUIElement], rows.count == count else { return nil }
+        return rows
+    }
+    func onlyField(_ rows: [AXUIElement]) -> AXUIElement? {
+        var field: AXUIElement?
+        for row in rows {
+            guard let kind = role(row) else { return nil }
+            if kind == kAXStaticTextRole { continue }
+            guard kind == kAXTextFieldRole, field == nil else { return nil }
+            field = row
+        }
+        return field
+    }
+    let direction = reverse ? -1 : 1
+    var cursor = item
+    for depth in 0...1 {
+        guard available(), let parent = axElement(axAttribute(cursor,kAXParentAttribute)),
+              let kind = role(parent), CFEqual(parent,window) || [kAXGroupRole,"AXWebArea","AXForm"].contains(kind),
+              let rows = members(parent,limit:64) else { return nil }
+        let current = rows.indices.filter { CFEqual(rows[$0],cursor) }
+        guard current.count == 1 else { return nil }
+        // A labelled field is sometimes exposed as one group per row.
+        if depth == 0, kind == kAXGroupRole, rows.count <= 4,
+           let single = onlyField(rows), CFEqual(single,item) {
+            cursor = parent
+            continue
+        }
+        var next = current[0]+direction
+        for _ in 0..<4 {
+            guard rows.indices.contains(next), let kind = role(rows[next]) else { return nil }
+            if kind == kAXStaticTextRole { next += direction; continue }
+            var field = rows[next]
+            if kind == kAXGroupRole {
+                guard let contents = members(field,limit:4), let single = onlyField(contents) else { return nil }
+                field = single
+            } else if kind != kAXTextFieldRole { return nil }
+            guard !CFEqual(field,item), available(),
+                  let scope = axElement(axAttribute(field,kAXWindowAttribute)), CFEqual(scope,window),
+                  let subrole = editorName(field,kAXSubroleAttribute),
+                  let identifier = editorName(field,kAXIdentifierAttribute),
+                  let dom = editorName(field,kAXDOMIdentifierAttribute), available(),
+                  safeFieldNames([identifier,dom]) else { return nil }
+            return traversalField(role:kAXTextFieldRole,subrole:subrole,identifier:identifier,dom:dom)
+        }
+    }
+    return nil
+}
+
 // Short-lived native reference only. No editable values, selected strings,
 // descriptions, passwords or clipboard data are read. AXValue is queried
 // only for writability, never fetched or set.
@@ -150,13 +229,9 @@ struct FocusedEditor {
         self.focus = focus
     }
 
-    private func optionalName(_ key: String) -> String? {
-        var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(item,key as CFString,&value) {
-        case .attributeUnsupported, .noValue: return ""
-        case .success: return value as? String
-        default: return nil
-        }
+    func destination(reverse: Bool, available: () -> Bool) -> String? {
+        guard available(), active() else { return nil }
+        return adjacentField(to:item,in:window,pid:pid,reverse:reverse,available:available)
     }
 
     private func writable(_ key: String) -> Bool {
@@ -185,8 +260,8 @@ struct FocusedEditor {
     func read(expectedField: String? = nil, captureField: ((String?) -> Void)? = nil) -> SelectionState? {
         guard active(), let role = axAttribute(item,kAXRoleAttribute) as? String,
               [kAXTextFieldRole,kAXTextAreaRole].contains(role),
-              let subrole = optionalName(kAXSubroleAttribute), let identifier = optionalName(kAXIdentifierAttribute),
-              let dom = optionalName(kAXDOMIdentifierAttribute),
+              let subrole = editorName(item,kAXSubroleAttribute), let identifier = editorName(item,kAXIdentifierAttribute),
+              let dom = editorName(item,kAXDOMIdentifierAttribute),
               eligibleEditor(role:role, subrole:subrole, identifiers:[identifier,dom],
                              enabled:axAttribute(item,kAXEnabledAttribute) as? Bool == true,
                              focused:axAttribute(item,kAXFocusedAttribute) as? Bool == true,

@@ -9,7 +9,7 @@ const select = {action:'select_text',mode:'all'};
 const replace = {action:'type',text:'June',continueField:true};
 const tab = {action:'key',key:'tab'};
 
-async function setup(t, protocol=1) {
+async function setup(t, protocol=2) {
   const fields = {focus:id(10), editor:id(20), field:id(1), moves:0, activity:id(111),context:id(101),ready:true};
   const writes=[];
   let stamp=20;
@@ -19,7 +19,7 @@ async function setup(t, protocol=1) {
       case 'targets':return {targets:[target],observationProtocol:1,inputProtocol:1,
         textSelectionProtocol:1,fieldTraversalProtocol:protocol};
       case 'observe':return {bounds:target.bounds,geometry:'stable',inputProof:{...fields},view:'status',
-        windowFocused:true,appFrontmost:true,fieldStep:'spoof'};
+        windowFocused:true,appFrontmost:true,fieldStep:'spoof',fieldDestination:id(404)};
       case 'select_text':
         writes.push('select');
         fields.editor=id(++stamp);
@@ -32,12 +32,13 @@ async function setup(t, protocol=1) {
       case 'key':
         assert.ok(input.fieldNavigation);
         writes.push(input.key);
+        const fieldDestination=flags.omitDestination ? undefined : id(stamp+3);
         if (!flags.stuck) {
           fields.focus=id(++stamp);
           fields.editor=id(++stamp);
           fields.field=id(++stamp);
         }
-        return {executed:true};
+        return {executed:true,fieldDestination};
       default:assert.fail(input.action);
     }
   });
@@ -54,9 +55,10 @@ async function setup(t, protocol=1) {
 
 test('one status per select, insertion and focus change, without disclosing identifiers',async t=>{
   const {read,act,writes,binding}=await setup(t);
-  assert.equal(binding.fieldTraversalProtocol,1);
+  assert.equal(binding.fieldTraversalProtocol,2);
   let status=await read();
   assert.equal(status.fieldStep,undefined);
+  assert.equal(status.fieldDestination,undefined);
   for(let n=0;n<3;n++){
     const chosen=await act(status,select);
     assert.deepEqual(chosen,{executed:true,selected:true,verified:true});
@@ -69,7 +71,8 @@ test('one status per select, insertion and focus change, without disclosing iden
     assert.equal(confirmed.fieldStep,'navigate');
     assert.doesNotMatch(JSON.stringify(confirmed),/inputProof|context|[a-f0-9]{64}/);
     if(n<2){
-      await act(confirmed,tab);
+      const moved=await act(confirmed,tab);
+      assert.deepEqual(moved,{executed:true,verified:false});
       status=await read();
       assert.equal(status.fieldStep,'select');
     }
@@ -78,7 +81,7 @@ test('one status per select, insertion and focus change, without disclosing iden
 });
 
 test('legacy helpers, incomplete evidence and disallowed requests cannot enter a sequence',async t=>{
-  for(const value of [0,2,'1',true,null]){
+  for(const value of [0,1,3,'2',true,null]){
     const {step,read,act,writes,binding}=await setup(t,value);
     assert.equal(binding.fieldTraversalProtocol,undefined);
     await step(select);
@@ -121,7 +124,13 @@ test('a stale editor cannot supply navigation or be written twice',async t=>{
 });
 
 test('navigation must lead to a different, eligible, previously unedited field',async t=>{
-  for(const kind of ['stuck','same-id','no-id','visited','skips-select','edited-after-navigation']){
+  const lost=await setup(t);
+  await lost.step(select);
+  await lost.step(replace);
+  lost.flags.omitDestination=true;
+  await assert.rejects(lost.step(tab),/SELECTION_UNCONFIRMED/);
+  await assert.rejects(lost.read(),/FOCUS_CHANGED/);
+  for(const kind of ['stuck','same-id','no-id','visited','redirect','skips-select','edited-after-navigation']){
     const {read,step,act,flags,fields,writes}=await setup(t);
     await step(select);
     await step(replace);
@@ -133,6 +142,12 @@ test('navigation must lead to a different, eligible, previously unedited field',
       await step({...tab,key:'shiftTab'});
     }
     if(kind==='same-id'||kind==='visited')fields.field=id(1);
+    if(kind==='redirect'){
+      // An ordinary identified editor, but the page redirected Tab past the requested neighbour.
+      fields.field=id(777);
+      fields.focus=id(778);
+      fields.editor=id(779);
+    }
     if(kind==='no-id')delete fields.field;
     if(kind==='skips-select'||kind==='edited-after-navigation'){
       const row=await read();
