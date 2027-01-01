@@ -438,6 +438,7 @@ class TurnGuard:
         self.uncertain = False
         self.finish = None
         self.editing = False
+        self.edit_dispatches = 0
 
     @contextmanager
     def dispatch(self):
@@ -475,20 +476,23 @@ class TurnGuard:
                                'the field. Do not type, retry or submit anything.')
             return
         if self.editing and name == 'computer_action' and args.get('action') in ('type', 'key'):
+            if args['action'] == 'type' and receipt.get('executed') is True:
+                self.edit_dispatches += 1
             expected = 'navigate' if args['action'] == 'type' else 'select'
             if (args.get('after') == 'status' and receipt.get('executed') is True
                     and receipt.get('fieldStep') == expected and receipt.get('view') == 'status'
                     and receipt.get('selectable') is True and type(receipt.get('version')) is int):
                 return
             if args['action'] == 'key' or args.get('after') is not None:
-                self.finish = ('The next field was not confirmed. Stop here. Ask the player to check what '
-                               'changed. Do not repeat an input, submit or claim completion.')
+                self.finish = (f'The next field was not confirmed. Acknowledged text inputs: {self.edit_dispatches}. '
+                               'Ask the player to check what changed. Do not repeat an input, submit or claim completion.')
                 return
         if self.editing and (name == 'computer_release' or
                              (name == 'computer_action' and args.get('action') == 'type'
                               and receipt.get('executed') is True)):
-            self.finish = ('The edit step is over. Report only what was confirmed. Do not submit, send or '
-                           'repeat anything. The selection receipt contains no original text.')
+            self.finish = (f'The edit step is over. Acknowledged text inputs: {self.edit_dispatches}. '
+                           'Field contents and saving are unverified. Report only these attempts. '
+                           'Ask the player to check. Do not claim all fields are correct, submit or repeat.')
             return
         if (name == 'computer_action' and receipt.get('ok') is False and receipt.get('executed') is False
                 and isinstance(receipt.get('code'), str) and receipt['code'] in PLAYER_REVIEWS):

@@ -133,3 +133,56 @@ def test_unknown_navigation_evidence_does_not_authorize_typing(fields):
     assert result.get("readback")=="unavailable" and not result["verified"]
     assert fields.act(selected["version"],action="type",text="again")["ok"] is False
     assert len(fields.writes)==2
+
+
+@pytest.mark.parametrize("missing", ["fieldStep", "selectable", "executed", "version"])
+def test_edit_navigation_requires_delivery_of_the_entire_status(fields, missing):
+    row = fields.read(view="status")
+    fields.native.publish_status(row["version"])
+    chosen = fields.act(row["version"], action="select_text", mode="all")
+    fields.native.publish_status(chosen["version"])
+    latest = fields.act(chosen["version"], action="type", text="one", after="status")
+    assert fields.native.pending_readback()
+    broken = {key: value for key, value in latest.items() if key != missing}
+    assert not fields.native.check_readback_delivery(broken)
+    fields.native.publish_status(latest["version"])
+    assert not fields.act(latest["version"], action="key", key="tab", after="status").get("executed")
+    assert [c["action"] for c in fields.writes] == ["select_text", "type"]
+
+
+@pytest.mark.parametrize("phase", ["replace", "navigate", "select"])
+def test_an_unseen_new_step_cannot_be_precomputed_in_the_same_packet(fields, phase):
+    row = fields.read(view="status")
+    fields.native.publish_status(row["version"])
+    chosen = fields.act(row["version"], action="select_text", mode="all")
+    next_action = dict(action="type", text="do not type", after="status")
+    if phase == "replace":
+        unseen = chosen
+    else:
+        fields.native.publish_status(chosen["version"])
+        placed = fields.act(chosen["version"], action="type", text="first", after="status")
+        if phase == "navigate":
+            unseen = placed
+            next_action = dict(action="key",key="tab",after="status")
+        else:
+            fields.native.publish_status(placed["version"])
+            unseen = fields.act(placed["version"],action="key",key="tab",after="status")
+            next_action = dict(action="select_text",mode="all")
+    assert unseen["fieldStep"] == phase
+    before = list(fields.writes)
+    assert not fields.act(unseen["version"], **next_action).get("executed")
+    assert fields.writes == before
+
+
+def test_final_edit_instruction_counts_only_acknowledged_inputs():
+    from app.services.window_input import TurnGuard
+
+    guard = TurnGuard()
+    guard.editing = True
+    for action, step in (("type", "navigate"), ("key", "select")):
+        guard.record("computer_action", {"action":action, "after":"status"},
+                     {"executed":True, "fieldStep":step, "view":"status", "selectable":True, "version":4})
+        assert not guard.finish
+    guard.record("computer_action", {"action":"type"}, {"executed":True,"verified":False})
+    assert "Acknowledged text inputs: 2" in guard.finish and "unverified" in guard.finish
+    assert not guard.allows("computer_action")

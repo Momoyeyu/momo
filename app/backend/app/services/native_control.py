@@ -329,6 +329,8 @@ class NativeControl:
                          and receipt is not None and receipt.get("view") == step.readback
                          and type(receipt.get("version")) is int and receipt["version"] == item["version"]
                          and receipt.get("executed") is step.executed and not receipt.get("superseded")
+                         and (not item.get("fieldStep") or
+                              (receipt.get("fieldStep") == item["fieldStep"] and receipt.get("selectable") is True))
                          and receipt.get("pixelsFollow") is (item["view"] != "status" and not item["unchanged"]))
             if not delivered:
                 if item and item.get("readbackStep") is step:
