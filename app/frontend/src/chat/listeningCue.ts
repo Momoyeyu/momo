@@ -6,5 +6,7 @@ export function listeningCue(text: string, line: string): boolean {
       /(?:吗|嗎|么|怎么样|要不要|好不好|行不行|对不对|ですか|ますか|いいかな|いいかい)[。.!…」』”"]*$/u.test(target))
     return false;
   const word = text.normalize("NFKC").trim().replace(/[。.!…]+$/u, "").trim();
-  return /^(?:嗯{1,3}|哦{1,2}|唔|嗯哼|うん(?:うん)?|はい|yeah|uh[ -]?huh|m+h+m+)$/iu.test(word);
+  // A short interjection can acquire a space or comma in transcription.
+  // Match the entire utterance so a following correction is never lost.
+  return /^(?:嗯(?:[,、 ]*嗯){0,2}|哦{1,2}|唔|嗯哼|うん(?:[,、 ]*うん)?|はい|yeah|uh[ -]?huh|aha|mm+|m+[ -]?h+m+)$/iu.test(word);
 }

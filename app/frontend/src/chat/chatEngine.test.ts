@@ -2045,6 +2045,54 @@ describe("speech over a rendered answer", () => {
       expect(playing).toBe(false);
     });
 
+  it.each(["Mm.", "Mm hmm.", "Aha.", "嗯，嗯。", "うん うん。"])(
+    "keeps short spoken acknowledgements local during a rendered statement (%s)", async text => {
+      const input = await start();
+      input.onSpeechStarted?.();
+      input.onTranscript?.(text);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(chatMock).toHaveBeenCalledOnce();
+      expect(eng.restoreDraft("")).toBe(text);
+      expect(playing).toBe(true);
+      expect(interruptMock).not.toHaveBeenCalled();
+    });
+
+  it.each([
+    ["要不要继续？", "嗯，嗯。"], ["Would you like to continue?", "Mm hmm."],
+    ["もう少し話しますか。", "うん うん。"], ["Do you want to continue?", "Aha."],
+  ])("does not suppress a reply to a direct question (%s)", async (question,answer) => {
+    const input = await start(question);
+    input.onSpeechStarted?.();
+    input.onTranscript?.(answer);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(chatMock.mock.calls.map(([t])=>t)).toEqual(["tell me a story",answer]);
+    expect(eng.heldDrafts).toBe(0);
+  });
+
+  it.each(["Hey, Alex, send this.", "妈妈：帮我点一下。", "お 母さん、窓を閉めて。", "play b g m"])(
+    "a non-addressed or music-tagged draft never reaches local chat (%s)", async text => {
+      const input = await start();
+      input.onSpeechStarted?.();
+      input.onDraft?.(text);
+      input.onDiscarded?.();
+      input.onTranscript?.("stale");
+      await vi.advanceTimersByTimeAsync(50);
+      expect(chatMock).toHaveBeenCalledOnce();
+      expect(eng.restoreDraft("")).toBe(text);
+      expect(playing).toBe(true);
+      expect(interruptMock).not.toHaveBeenCalled();
+    });
+
+  it.each(["Open the window.", "帮我把灯关上。", "窓を閉めて。"])(
+    "without an addressee the same speech is indistinguishable from a direct request (%s)", async text => {
+      const input = await start();
+      input.onSpeechStarted?.();
+      input.onTranscript?.(text);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(chatMock.mock.calls.map(([t])=>t)).toEqual(["tell me a story",text]);
+      expect(eng.heldDrafts).toBe(0);
+    });
+
   it("keeps the pause across cuts, then resumes only on a matching discard", async () => {
     const input = await start();
     input.onSpeechStarted?.();
