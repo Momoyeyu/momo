@@ -1,5 +1,5 @@
-// Compile only pure image/label checks, never the native CLI. Inputs are a
-// synthetic button caption and two offline browser PNGs, not screen captures.
+// Run only pure image, text and label checks, never the native CLI. All
+// inputs come from synthetic fixtures. No desktop or AX queries run here.
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -18,6 +18,11 @@ let args = CommandLine.arguments
 if args.count == 2 {
  let button=ControlState(role:kAXButtonRole,token:"offline",enabled:true,checked:nil,caption:args[1])
  print(namedReview(button)?.rawValue ?? "NO_REVIEW")
+} else if args.count == 3 && args[1] == "text" {
+ print(textChunks(args[2]) == nil ? "INVALID_TEXT" : "VALID_TEXT")
+} else if args.count == 4 && args[1] == "enter" {
+ let primary=CommitControl(role:kAXButtonRole,caption:args[3],enabled:true)
+ print(keyReview("enter",role:args[2],primary:primary)?.rawValue ?? "NO_REVIEW")
 } else {
  guard args.count == 5, let x=Double(args[3]), let y=Double(args[4]) else {fail("BAD_INPUT")}
  func load(_ path:String)->CGImage {
@@ -63,6 +68,7 @@ export function formReview(directory) {
         ...(existsSync(sdk) ? ["-sdk", sdk] : []),
         input,
         join(source, "ActionReview.swift"),
+        join(source, "DesktopInput.swift"),
         join(source, "WindowControls.swift"),
         "-o",
         binary,
@@ -76,7 +82,7 @@ export function formReview(directory) {
         encoding: "utf8",
       }).trim();
     return {
-      review: (caption) => run(caption),
+      review: run,
       compare(before, after, point) {
         const a = join(dir, "first.png"),
           b = join(dir, "second.png");

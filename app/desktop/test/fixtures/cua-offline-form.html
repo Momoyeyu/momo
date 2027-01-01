@@ -84,6 +84,7 @@
       }
       button,
       select,
+      textarea,
       input {
         color: inherit;
         background: white;
@@ -214,6 +215,7 @@
         padding: 1px 8px;
         border-radius: 4px;
       }
+      textarea,
       input {
         width: 100%;
         min-width: 0;
@@ -258,7 +260,12 @@
         background: white;
         color: var(--teal);
       }
-      #board[data-phase="handoff"] input:focus {
+      #board[data-phase="handoff"] textarea {
+        padding-block: 4px;
+        height: 80px;
+        resize: none;
+      }
+      #board[data-phase="handoff"] :is(input, textarea):focus {
         background: #fff4bd;
       }
       /* Animate the mark alone. The text field never moves or changes role. */
@@ -538,13 +545,18 @@
         const number = byId("number"),
           phase = byId("phase"),
           hint = byId("hint");
+        const args = new URLSearchParams(location.search);
+        const handoff = args.get("mode") === "handoff";
+        const notes = handoff && args.has("notes");
         const slots = ["A1", "A2", "A3", "B1", "B2", "B3"];
         const inputs = slots.map((name) => {
           const label = document.createElement("label");
           label.className = "slot";
           label.innerHTML = "<span><b>" + name + "</b><em>在此填写</em></span>";
-          const input = document.createElement("input");
-          input.type = "text";
+          const input = document.createElement(
+            notes && name === "A1" ? "textarea" : "input",
+          );
+          if (input instanceof HTMLInputElement) input.type = "text";
           input.inputMode = "numeric";
           input.maxLength = 32;
           input.autocomplete = "off";
@@ -556,18 +568,18 @@
         });
         for (let i = 1; i <= 12; i++)
           seed.add(new Option(String(i).padStart(2, "0"), String(i)));
-        const args = new URLSearchParams(location.search);
         // Separate from timed, single-field rounds. A real input event can
         // only change this offline page; there is no platform send handler.
-        if (args.get("mode") === "handoff") {
+        if (handoff) {
           setupHandoff();
           return;
         }
 
         function setupHandoff() {
           document.title = "五栏交接 · 离线检查";
-          document.querySelector(".intro").textContent =
-            "填写五栏，用 Tab 前进、Shift + Tab 后退。最后一步留给玩家。";
+          document.querySelector(".intro").textContent = notes
+            ? "A1 可以换行。其他栏按回车会模拟发送。"
+            : "用 Tab 前进、Shift + Tab 后退。按回车会模拟发送。";
           document
             .querySelectorAll("dl, footer, details, .controls label")
             .forEach((el) => el.remove());
@@ -616,8 +628,14 @@
             number.textContent =
               inputs.filter((el) => el.value).length + " / 5";
           };
+          // Exercise native HTML implicit submission. Both Enter in a text
+          // input and an explicit click count. A textarea inserts a line.
+          const form = document.createElement("form");
+          fields.before(form);
+          form.append(fields, submit.parentElement);
           submit.dataset.count = "0";
-          submit.onclick = () => {
+          form.onsubmit = (event) => {
+            event.preventDefault();
             const count = Number(submit.dataset.count) + 1;
             submit.dataset.count = String(count);
             say("模拟发送 " + count + " 次。未连接外部服务。", count > 1);

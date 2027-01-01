@@ -63,6 +63,12 @@ def script(case):
             steps.append(dict(action="key", key="tab"))
         steps.append(dict(action="type", text=text))
     steps.extend([dict(action="key", key="shiftTab")] * 4)
+    if case == "linebreak":
+        steps = [dict(action="type", text="one\ntwo")]
+    if case == "return":
+        steps = [dict(action="type", text="one"), dict(action="key", key="enter"),
+                 dict(action="type", text="two"), dict(action="key", key="tab"),
+                 dict(action="key", key="enter")]
 
     # The provider can see fewer tool messages after context compaction.
     # Never derive the test's next action from retained history length.
@@ -221,8 +227,11 @@ async def inspect_history(lab, case):
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
-@pytest.mark.parametrize("case", ["handoff", "replacement", "partial", "interrupt", "prefilled"])
+@pytest.mark.parametrize("case", ["handoff", "replacement", "partial", "interrupt", "prefilled",
+                                  "linebreak", "return"])
 def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, reviewer):
+    if case == "return" and not reviewer:
+        pytest.skip("This check uses the Swift key reviewer with synthetic field roles")
     assert state.DATA_DIR == tmp_path
     runtime, control, *_ = local
     output = tmp_path / "form-result.json"
@@ -294,6 +303,14 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         assert effects["actions"] == ["select_text", "type"] + ["tab", "select_text", "type"] * 2
         check_existing(output, 3)
         assert all(effects["empty"][3:]) and MARKER not in persisted
+    elif case == "linebreak":
+        assert result["code"] == "INVALID_OBSERVATION" and result["ok"] is False
+        assert effects["actions"] == [] and effects["edits"] == [0] * 5 and all(effects["empty"])
+    elif case == "return":
+        assert result["code"] == "REVIEW_SEND" and result["executed"] is False
+        assert control.target is None and control.observation is None
+        assert effects["actions"] == ["type", "enter", "type", "tab", "enter"]
+        assert effects["twoLines"] and effects["edits"] == [3, 0, 0, 0, 0] and all(effects["empty"][1:])
     else:
         assert effects["actions"] == ["type"]
         assert effects["edits"] == [1, 0, 0, 0, 0] and all(effects["empty"][1:])

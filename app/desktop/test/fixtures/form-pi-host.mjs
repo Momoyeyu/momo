@@ -19,21 +19,28 @@ const transport = { chromium, webkit }[process.env.FORM_ENGINE];
 const scenario = process.env.FORM_CASE;
 assert.ok(
   transport &&
-    ["handoff", "replacement", "partial", "interrupt", "prefilled"].includes(
-      scenario,
-    ),
+    [
+      "handoff",
+      "replacement",
+      "partial",
+      "interrupt",
+      "prefilled",
+      "linebreak",
+      "return",
+    ].includes(scenario),
 );
 const form = await openForm(
   transport,
   process.env.FORM_REVIEW
-    ? (caption) => {
-        const result = execFileSync(process.env.FORM_REVIEW, [caption], {
+    ? (...args) => {
+        const result = execFileSync(process.env.FORM_REVIEW, args, {
           encoding: "utf8",
           timeout: 4000,
         });
         return result.trim();
       }
     : undefined,
+  { notes: scenario === "return" || scenario === "linebreak" },
 );
 const { page, actions, faults } = form;
 const fields = page.locator("#fields input");
@@ -47,6 +54,7 @@ const evidence = async (stage = "observed") => {
     unchanged: filled.map((v, i) => v === originals[i]),
     empty: filled.map((v) => !v),
     prefix: filled[0] === "0123456789abcdef",
+    twoLines: filled[0] === "one\ntwo",
     replaced: (await fields.nth(1).getAttribute("id")) !== "slot-A2",
     sends,
   };

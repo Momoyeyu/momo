@@ -39,7 +39,9 @@ export async function prefill(page) {
 // the host connection, even when the provider has discarded its history.
 export async function snapshot(page) {
   return page.evaluate(() => {
-    const fields = Array.from(document.querySelectorAll("#fields input"));
+    const fields = Array.from(
+      document.querySelectorAll("#fields :is(input,textarea)"),
+    );
     return {
       values: fields.map((el) => el.value),
       edits: fields.map((el) => Number(el.dataset.edits)),
@@ -48,7 +50,7 @@ export async function snapshot(page) {
   });
 }
 
-export async function openForm(engine, review) {
+export async function openForm(engine, review, { notes = false } = {}) {
   const browser = await engine.launch({ headless: true });
   try {
     const { width, height } = target.bounds;
@@ -58,13 +60,15 @@ export async function openForm(engine, review) {
       viewport: { width, height },
     });
     const page = await context.newPage();
+    const url = new URL(fixture);
+    if (notes) url.searchParams.set("notes", "1");
     const errors = [];
     page.setDefaultTimeout(8000);
     page.on("pageerror", (error) => errors.push(error.name));
     page.on("request", (request) => {
-      if (request.url() !== fixture.href) errors.push("unexpected request");
+      if (request.url() !== url.href) errors.push("unexpected request");
     });
-    await page.goto(fixture.href);
+    await page.goto(url.href);
     await page.locator("#slot-A1").click();
     const actions = [];
     const faults = {};
@@ -75,8 +79,16 @@ export async function openForm(engine, review) {
     async function editor() {
       const current = await page.evaluate(() => {
         const node = document.activeElement;
-        if (!(node instanceof HTMLInputElement)) return null;
+        if (
+          !(
+            node instanceof HTMLInputElement ||
+            node instanceof HTMLTextAreaElement
+          )
+        )
+          return null;
         return {
+          role:
+            node instanceof HTMLTextAreaElement ? "AXTextArea" : "AXTextField",
           id: node.id,
           rect: node.getBoundingClientRect().toJSON(),
           length: node.value.length,
@@ -85,9 +97,10 @@ export async function openForm(engine, review) {
         };
       });
       if (!current) throw Error("FOCUS_CHANGED");
-      const { id, rect, length, start, end } = current;
-      const focus = stamp("AXTextField", id, rect);
+      const { id, rect, length, start, end, role } = current;
+      const focus = stamp(role, id, rect);
       return {
+        role,
         focus,
         editor: stamp(focus, length, start, end),
         selected: end > start,
@@ -98,7 +111,7 @@ export async function openForm(engine, review) {
       stamp("AXButton", await send.textContent(), await send.boundingBox());
     const evidence = { geometry: "fixture", bounds: target.bounds };
     async function execute(input) {
-      assert.equal(page.url(), fixture.href);
+      assert.equal(page.url(), url.href);
       if (input.action === "targets")
         return {
           targets: [target],
@@ -156,6 +169,14 @@ export async function openForm(engine, review) {
       actions.push(input.action === "key" ? input.key : input.action);
       switch (input.action) {
         case "key":
+          if (input.key === "enter") {
+            // Simulate a known AX default action, not generic webpage inference.
+            assert.ok(review);
+            const code = review("enter", before.role, await send.textContent());
+            if (code !== "NO_REVIEW") throw Error(code);
+            await page.keyboard.press("Enter");
+            return { executed: true };
+          }
           assert.ok(["shiftTab", "tab"].includes(input.key));
           await page.keyboard.press(input.key === "tab" ? "Tab" : "Shift+Tab");
           return { executed: true };
@@ -173,7 +194,10 @@ export async function openForm(engine, review) {
         }
         case "type": {
           // Never activate a shortcut or chase focus if the page changed.
-          assert.equal(await page.locator("#fields input:focus").count(), 1);
+          assert.equal(
+            await page.locator("#fields :is(input,textarea):focus").count(),
+            1,
+          );
           if (before.selected) assert.equal(input.replaceSelection, true);
           if (input.replaceSelection)
             assert.equal(input.inputProof.editor, before.editor);

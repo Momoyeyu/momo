@@ -89,7 +89,53 @@ const press = { action: "press" };
 const key = (key) => ({ action: "key", key });
 const sendControl = { view: "control", query: "发送" };
 
+test(
+  "Swift text validation distinguishes a literal backslash from line separators",
+  { skip: process.platform !== "darwin" },
+  () => {
+    assert.equal(local.review("text", String.raw`one\ntwo`), "VALID_TEXT");
+    for (const separator of ["\n", "\r", "\r\n", "\u0085", "\u2028", "\u2029"])
+      assert.equal(
+        local.review("text", "one" + separator + "two"),
+        "INVALID_TEXT",
+      );
+  },
+);
+
 for (const engine of [chromium, webkit]) {
+  test(
+    "Enter edits a textarea but hands a default Send back in " + engine.name(),
+    { skip: process.platform !== "darwin" },
+    async (t) => {
+      const form = await openForm(engine, local.review, { notes: true });
+      t.after(() => form.close());
+      const { page } = form;
+      const { step, read, act, stop } = await bind(form, t);
+      await step(type("one"));
+      await step(key("enter"));
+      await step(type("two"));
+      const filled = {
+        values: ["one\ntwo", "", "", "", ""],
+        edits: [3, 0, 0, 0, 0],
+        sends: 0,
+      };
+      assert.deepEqual(await snapshot(page), filled);
+      await step(key("tab"));
+      assert.equal(await page.locator("#slot-A2:focus").count(), 1);
+      const status = await read();
+      await assert.rejects(act(status.version, key("enter")), /REVIEW_SEND/);
+      await assert.rejects(
+        act(status.version, key("enter")),
+        /STALE_OBSERVATION/,
+      );
+      assert.deepEqual(await snapshot(page), filled);
+      await stop();
+      // Positive control: the actual browser would have submitted this field.
+      await page.keyboard.press("Enter");
+      assert.deepEqual(await snapshot(page), { ...filled, sends: 1 });
+    },
+  );
+
   test(
     "Five fields and guarded handoff in " + engine.name(),
     { timeout: 120000 },
