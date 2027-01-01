@@ -230,7 +230,7 @@ class TranscriptDelivery:
                 self._parts.clear()
             # Do not even send an aside for optional spelling. The local
             # player can recover it, and a direct stop still takes priority.
-            if speech_turn.addressed_elsewhere(text):
+            if speech_turn.addressed_elsewhere(text, previous=previous):
                 self._interrupted = True
             if (self._visit and not self._interrupted and not previous
                     and isinstance(cut.segment, SpeechSegment) and len(cut.segment.audio) <= 4 * SAMPLE_RATE
@@ -241,10 +241,13 @@ class TranscriptDelivery:
             raise AsrError("语音输入过长，请分段重试")
         if not self._speaking and not self._cuts:
             delay = 0.
-            if self._onsets and text and not self._interrupted:
-                # A VAD cut may fall between "do not" and "click".
-                # Only the whole phrase can establish a withdrawal.
-                delay = speech_turn.patience(speech_turn.join_parts(self._parts), desktop=self._priority)
+            if self._onsets and text:
+                combined = speech_turn.join_parts(self._parts)
+                if not self._interrupted:
+                    # A cut may fall between a negation and its verb.
+                    delay = speech_turn.patience(combined, desktop=self._priority)
+                elif speech_turn.unfinished_aside(combined):
+                    delay = speech_turn.CONTINUATION
             self._deadline = cut.end + delay
 
     async def _commit(self):

@@ -42,22 +42,71 @@ _REPAIR = re.compile(
 )
 
 
-# Only explicit vocatives are evidence of a different addressee. No
-# speaker identity or authority is inferred from a name or a voice.
-_OTHER = re.compile(
-    r"^(?:(?:(?:hey|ok(?:ay)?|hi|嘿|喂|你好|ねえ)[ ,、]*)?"
-    r"(?:siri|alexa|小爱同学|小度小度|天猫精灵|(?:爸爸|妈妈|爷爷|奶奶|哥哥|姐姐)|お[父母]さん)"
-    r"|(?:hey|ok(?:ay)?) +google|(?:hey|hi) +(?:mom|mum|dad|grandma|grandpa|sis|bro)"
-    r"|(?:ねえ[、, ]*)?(?!(?:もも|モモ)さん)[ァ-ヶー]{2,8}さん)"
-    r"\s*[,、!。.]\s*\S", re.I | re.ASCII,
+# Only recognize an explicit addressee. Never infer speaker identity
+# from a voice, or assume every word after "Hey" is a person's name.
+_GREETING = r"(?:(?:hey|hi|ok(?:ay)?)[ ,.!:、。]+|k[,、] +)"
+_EN_ADDRESS = re.compile(
+    rf"(?:(?:{_GREETING}|(?:嘿|喂|你好)[ ,、。!]*)?(?:siri|alexa)\b|"
+    rf"{_GREETING}(?:(?:mr|dr|mrs|ms|miss|professor)\.? +[a-z]{{2,24}}|"
+    r"alex(?:a|ander|andra)?|alice|bob|charlie|emily|james|lucy|maria|michael|olivia|sarah|sophie|tom|"
+    r"mom|mum|dad|grandma|grandpa|sis|bro|google)\b)", re.I | re.ASCII,
 )
-# Require positive evidence of a name, not "hey" + any token. ASR
-# capitalization varies, so plain title case is insufficient on its own.
-_NAMED_GREETING = re.compile(
-    r"^(?:hey|hi)\s+(?:(?:mr|dr|mrs|ms|miss|professor)\.?\s+[a-z]{2,24}"
-    r"|alex(?:a|ander|andra)?|alice|bob|charlie|emily|james|lucy|maria|michael|olivia|sarah|sophie|tom)"
-    r"\s*[,!。.]\s*\S", re.I | re.ASCII,
+_CJK_ADDRESS = re.compile(
+    r"(?:(?:嘿|喂|你好|ねえ)[,、。!]*)?(?:爸爸|妈妈|爷爷|奶奶|哥哥|姐姐|お[父母]さん|皆さん|"
+    r"(?!(?:もも|モモ)さん)[ァ-ヶー]{2,8}さん|小爱同学|小度小度|天猫精灵)"
 )
+_ADDRESS_BREAK = re.compile(r"^[,、!:.。]+\s*")
+# Without punctuation only a clear imperative provides a second cue.
+_REQUEST = re.compile(
+    r"(?:please +)?(?:play|open|start|stop|pause|resume|call|turn on|turn off|set|send|check|click|"
+    r"close|bring|go to|can you|could you|would you)\b|"
+    r"请|麻烦你|帮我把|你(?:能|可以)|(?:窓|ドア)?を?(?:閉じて|開けて|閉めて)|ちょっと来て", re.I | re.ASCII,
+)
+_DEVICE_COMMAND = re.compile(r"(?:小爱同学|小度小度|天猫精灵)(?:帮我)?(?:打开|关闭|播放|暂停|设置|拨打|发送|调高|调低)")
+_ASIDE = re.compile(
+    r"(?:(?:^|[.!。])(?:(?:sorry|no|抱歉|ごめん)[,、]?)?|"
+    r"[,、](?:(?:sorry|no|抱歉|ごめん)[,、]?|(?=我不是)))"
+    r"(?:i(?:wasn['’]t|wasnot|['’]mnot|amnot)talkingtoyou|"
+    r"(?:我)?不是(?:在)?(?:跟|对|和)你说话|(?:君|あなた)に言って(?:ないよ|ない|ません))"
+    r"(?:[.!。]*$|[,、])"
+)
+
+
+def _address_tail(text: str) -> str | None:
+    """Keep English word boundaries, but ignore spaces inside CJK names."""
+    words = " ".join(unicodedata.normalize("NFKC", text).split())
+    match = _EN_ADDRESS.match(words)
+    if not match:
+        words = _compact(words)
+        match = _CJK_ADDRESS.match(words)
+    return words[match.end():].strip() if match else None
+
+
+def addressed_elsewhere(text: str, *, previous: str = "") -> bool:
+    # A VAD boundary inside a quotation cannot change who is speaking.
+    if previous and _governs_next(previous):
+        return False
+    words = _compact(text)
+    if _ASIDE.search(words):
+        plain = _compact(_unquoted(text)[0])
+        for aside in _ASIDE.finditer(plain):
+            if not _MENTION.search(plain[:aside.start()]):
+                return True
+    tail = _address_tail(text)
+    if not tail:
+        return False
+    request = _ADDRESS_BREAK.sub("", tail)
+    if not request or re.match(r"(?:siri|alexa|dad|mom|mum)[ ,]+(?:and|or)\b", request, re.I):
+        return False
+    if request != tail:
+        return True
+    if request.endswith(("了。", "了")) or "的功能" in request:
+        return False
+    if _REQUEST.match(request):
+        return True
+    return bool(_DEVICE_COMMAND.match(words) and not request.endswith(("吗", "?")))
+
+
 _RETRACTION = re.compile(
     r"(?:不对|不是|我(?:刚才)?说错了|等一下|稍等|我是说|違う|いや|ちがう|じゃなくて|"
     r"\b(?:no|i mean|wait|actually|rather)\b)", re.I | re.ASCII,
@@ -66,12 +115,6 @@ _UNRESOLVED = re.compile(
     r"(?:[。!?,.、…]*(?:我(?:刚才)?说错了|是说|等一下|稍等|wait|sorry|imean|まだ)?[。!?,.、…]*|"
     r".{0,28}(?:ないで|しないでください|ないよ)[。!?,.、…]*)", re.I,
 )
-
-
-def addressed_elsewhere(text: str) -> bool:
-    """Keep an explicit aside local. A bare name is not a vocative."""
-    words = unicodedata.normalize("NFKC", text).strip()
-    return bool(_OTHER.match(words) or _NAMED_GREETING.match(words))
 
 
 def unresolved_change(previous: str, text: str) -> bool:
@@ -95,13 +138,13 @@ _QUOTES = {"“":"”", "‘":"’", "「":"」", "『":"』", '"':'"', "'":"'",
 _BREAK = re.compile(r"[,、。.!?;\n]+")
 _NEGATIVE = re.compile(r"(?:please)?(?:donot|don['’]t|not|never)(?:ever)?|(?:请)?(?:先)?(?:不要|别)(?:再)?")
 _MENTION = re.compile(
-    r"(?:比如|例如|他说|她说|怎么说|意思是|翻译|例えば|たとえば|word|phrase|sentence|"
+    r"(?:比如|例如|[他她](?:刚才|刚刚)?说|怎么说|意思是|翻译|例えば|たとえば|word|phrase|sentence|"
     r"(?:she|he|you|i|they)said|translate|quote)$"
 )
 
 
-def _clauses(text: str) -> tuple[list[str], bool]:
-    """Ignore quoted stops, including quotations still open at a cut."""
+def _unquoted(text: str) -> tuple[str, bool]:
+    """Mask quoted text, including quotations still open at a cut."""
     text = unicodedata.normalize("NFKC", text)
     stack, plain = [], []
     for i, char in enumerate(text):
@@ -117,8 +160,13 @@ def _clauses(text: str) -> tuple[list[str], bool]:
             stack.append(_QUOTES[char])
         elif not stack:
             plain.append(char)
+    return "".join(plain), bool(stack)
+
+
+def _clauses(text: str) -> tuple[list[str], bool]:
+    plain, quoting = _unquoted(text)
     parts = []
-    for part in _BREAK.split("".join(plain)):
+    for part in _BREAK.split(plain):
         word = _compact(part)
         if not word:
             continue
@@ -126,7 +174,7 @@ def _clauses(text: str) -> tuple[list[str], bool]:
             parts[-1] += word
         else:
             parts.append(word)
-    return parts, bool(stack)
+    return parts, quoting
 
 
 def urgent(text: str) -> bool:
@@ -177,7 +225,9 @@ def patience(text: str, *, desktop: bool) -> float:
     """Preserve time to finish an object or reverse an instruction."""
     if urgent(text):
         return 0
-    if _governs_next(text):
+    following_name = _address_tail(text)
+    if (_governs_next(text) or (following_name is not None and not _ADDRESS_BREAK.sub("", following_name))
+            or _compact(text).rstrip("。,!、.") in {"hey", "hi", "喂", "嘿", "ねえ"}):
         return CONTINUATION
     tail = unicodedata.normalize("NFKC", text).strip()
     word = _compact(tail)
@@ -190,6 +240,13 @@ def patience(text: str, *, desktop: bool) -> float:
     if tail.endswith("?") or word.rstrip("。!").endswith(("吗", "么", "ですか", "ますか")):
         return QUESTION
     return CONTINUATION if desktop else ORDINARY
+
+
+def unfinished_aside(text: str) -> bool:
+    """Do not turn the remainder of a split aside into an independent order."""
+    return addressed_elsewhere(text) and not urgent(text) and (
+        open_tail(text) or not text.endswith(("。", "！", "？", "!", ".", "?"))
+    )
 
 
 def revises(previous: str, following: str) -> bool:

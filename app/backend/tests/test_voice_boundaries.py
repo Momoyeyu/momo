@@ -1,0 +1,174 @@
+"""Exercise the local ASR delivery boundary without a model or microphone."""
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.services import dictation
+from app.services.asr import Recognition, SpeechSegment
+from app.services.microphone_stream import TranscriptDelivery
+
+
+def recognize(parts, *, desktop, event="<|Speech|>", gap=.64):
+    async def exercise():
+        now = 0.
+        result = []
+        visit = SimpleNamespace(revision=9) if desktop else None
+
+        async def send(message):
+            result.append(message)
+
+        decoder = SimpleNamespace(_decode=lambda data: Recognition(data.decode(), event))
+        channel = TranscriptDelivery(send, True, desktop_visit=lambda: visit, audio_time=lambda: now)
+        try:
+            for text in parts:
+                await channel.events([{"type":"speech_started"}])
+                now += .6
+                await channel.events([SpeechSegment(decoder, text.encode())])
+                await asyncio.wait_for(channel.pending, timeout=2)
+                await channel.events([])
+                now += gap
+                await channel.events([])
+            await channel.drain()
+            return [e for e in result if e["type"] != "speech_started"]
+        finally:
+            await channel.close()
+    return asyncio.run(exercise())
+
+
+@pytest.fixture
+def spelling(monkeypatch):
+    correct = AsyncMock(side_effect=lambda text: text)
+    monkeypatch.setattr(dictation, "correct", correct)
+    monkeypatch.setattr(dictation, "prewarm", lambda: None)
+    return correct
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+@pytest.mark.parametrize("parts", [
+    ("Hey, Alex, click the red button.",), ("K, Alex, open the window.",), ("Hey Alex: send the file.",),
+    ("Hi, Dr. Smith, please check this.",), ("Hey, Dad, bring a towel.",),
+    ("Siri: open the blinds.",), ("Alexa play music.",), ("Hey Google turn on the lights.",),
+    ("小爱同学打开音乐。",), ("妈妈：帮我点一下。",), ("ミナさん：ここを押して。",),
+    ("Hey Alex", "Click the red button."), ("Hey, Alex.", "Go to settings."),
+    ("妈妈", "你能关一下窗户吗？"), ("お母さん", "閉じて。"),
+    ("ねえ、ミナさん。", "こっちに来て。"), ("喂，妈妈。", "请帮我关灯。"),
+    ("不是在跟你说话。",), ("我不是在跟你说话，去拿快递。",),
+    ("Sorry, I wasn't talking to you.",), ("ごめん、君に言ってないよ。",),
+])
+def test_explicit_asides_only_offer_a_local_draft(parts, desktop, spelling):
+    messages = recognize(parts, desktop=desktop)
+    assert [m["type"] for m in messages] == ["speech_draft", "speech_discarded"]
+    assert all(part in messages[0]["text"] for part in parts)
+    assert messages[0]["utterance"] == messages[1]["utterance"] == len(parts)
+    assert all(m.get("revision") == (9 if desktop else None) for m in messages)
+    spelling.assert_not_called()
+
+
+@pytest.mark.parametrize("text", [
+    "Hey, listen, can we talk?", "Hey, thanks, that worked!", "Hey again, what did you mean?",
+    "Hey Alex is a great song.", "Hey, momo, let's talk.", "I told Alex to come in.",
+    "Alexa is a name.", "Please translate “I wasn't talking to you.”", "I wasn't talking to you about it.",
+    "我想问「不是在跟你说话」这句怎么翻译？", "妈妈说她回来啦。", "妈妈", "你认识小爱同学吗？",
+    "小爱同学是什么？", "モモさん、ここを押して。", "お母さんの誕生日はいつ？",
+    "把窗户关一下。", "Come and get your food.", "もうご飯だよ。", "Click the next button.",
+])
+def test_direct_discussion_and_indistinguishable_speech_still_finish_once(text, spelling):
+    messages = recognize((text,), desktop=False)
+    assert [m["type"] for m in messages] == ["transcript"]
+    assert messages[0]["text"] == text
+    assert spelling.await_count <= 1
+
+
+@pytest.mark.parametrize("tag", ["<|BGM|>", "<|Sing|>", "<|nospeech|>", "<|Cough|>"])
+def test_background_label_outweighs_command_text(tag, spelling):
+    events = recognize(("Open the menu.",), desktop=True, event=tag)
+    assert [e["type"] for e in events] == ["speech_draft", "speech_discarded"]
+    spelling.assert_not_called()
+
+
+@pytest.mark.parametrize("parts", [
+    ("お 母さん、窓 を 閉め て。",), ("ねえ、ミ ナ さん、窓を閉めて。",),
+    ("Okay, Dad, can you help me?",), ("妈妈帮我把灯关上。",),
+    ("ごめん、君 に 言 って な いよ。",), ("Close the window. Sorry, I wasn't talking to you.",),
+    ("Hey,", "Alex,", "please open the door."),
+])
+def test_spoken_spacing_and_attached_addresses(parts, spelling):
+    result = recognize(parts, desktop=True)
+    assert [e["type"] for e in result] == ["speech_draft", "speech_discarded"]
+    spelling.assert_not_called()
+
+
+@pytest.mark.parametrize("phrase", [
+    "妈妈帮我买了个蛋糕。", "我不是在跟你说话吗？", "妈妈帮我关灯了。",
+    "你刚才说的是「妈妈，帮我把门关上」吗？", "小爱同学打开音乐的功能怎么做？",
+    "He said, I wasn't talking to you.", "I'm not talking to you about the weather.",
+    "Alexa, Siri and Google are wake words.", "Alexa plays music well.",
+    "Mom, Dad and I went out.", "お 母 さん の こと、知ってる？", "みんなで行こう。",
+    "ねえ、モ モ さん、続けて。", "「ごめん、君に言ってないよ。」と書いて。",
+])
+def test_aside_detection_does_not_rewrite_reports_lists_or_questions(phrase, spelling):
+    result = recognize((phrase,), desktop=True)
+    assert [e["type"] for e in result] == ["transcript"]
+    assert result[0]["text"] == phrase
+
+
+@pytest.mark.parametrize("phrase", [
+    'Tell them “go. I was not talking to you.”', "你是不是在跟我说话？",
+    "Hey Alex was the phrase.", "Can you tell Mom to open the window?",
+    "Hey, Alex is the name of my friend.", "妈妈说你能帮我吗？", "お母さんはどこ？",
+])
+def test_mentions_do_not_establish_a_new_addressee(phrase, spelling):
+    messages = recognize((phrase,), desktop=False)
+    assert [msg["type"] for msg in messages] == ["transcript"]
+    assert messages[0]["text"] == phrase
+
+
+def test_other_address_does_not_poison_the_next_independent_request(spelling):
+    async def exercise():
+        seen = []
+        async def send(item):
+            seen.append(item)
+        voice = SimpleNamespace(_decode=lambda b: Recognition(b.decode()))
+        channel = TranscriptDelivery(send, True)
+        try:
+            for text in ("Hey, Alex, open this.", "What is this?"):
+                await channel.events([{"type":"speech_started"}, SpeechSegment(voice, text.encode())])
+                await channel.drain()
+            assert [item["type"] for item in seen] == [
+                "speech_started", "speech_draft", "speech_discarded", "speech_started", "transcript",
+            ]
+            assert seen[-1] == {"type":"transcript","text":"What is this?","sequence":2,"utterance":2}
+            spelling.assert_awaited_once_with("What is this?")
+        finally:
+            await channel.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+@pytest.mark.parametrize("parts", [
+    ("Hey Alex, I want you to", "click the red button."),
+    ("妈妈，帮我把", "这张照片发给他。"),
+    ("お母さん、これを", "クリックして。"),
+    ("Hey", "Alex, please send this."),
+    ("妈妈，", "帮我点确认。"),
+])
+def test_cut_does_not_strip_the_addressee_from_a_following_command(parts, desktop, spelling):
+    messages = recognize(parts, desktop=desktop)
+    assert [e["type"] for e in messages] == ["speech_draft", "speech_discarded"]
+    assert all(part in messages[0]["text"] for part in parts)
+    spelling.assert_not_called()
+
+
+@pytest.mark.parametrize("parts", [
+    ("Translate “", "Hey Alex, can we talk?", "” into Chinese."),
+    ("「この言葉を言って、", "お母さん、窓を閉めて。", "」と書いて。"),
+    ("请翻译“", "妈妈，开一下灯。", "”这句话。"),
+    ("He said,", "Hey Alex, send the file."),
+    ("他刚刚说，", "我不是在跟你说话。"),
+])
+def test_quoted_asides_stay_with_the_speakers_actual_request(parts, spelling):
+    messages = recognize(parts, desktop=False, gap=.2)
+    assert len(messages) == 1 and messages[0]["type"] == "transcript"
+    assert all(part in messages[0]["text"] for part in parts)
