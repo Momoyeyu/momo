@@ -17,9 +17,14 @@ import {
 
 const transport = { chromium, webkit }[process.env.FORM_ENGINE];
 const scenario = process.env.FORM_CASE;
-const traversal = ["tab", "shiftTab", "swap", "lostEdit", "cycle"].includes(
-  scenario,
-);
+const traversal = [
+  "tab",
+  "shiftTab",
+  "swap",
+  "lostEdit",
+  "cycle",
+  "missingId",
+].includes(scenario);
 assert.ok(
   transport &&
     (traversal ||
@@ -51,12 +56,14 @@ const form = await openForm(
 );
 const { page, actions, faults } = form;
 const fields = page.locator("#fields :is(input,textarea)");
+const continued = [];
 const evidence = async (stage = "observed") => {
   const { edits, values: filled, sends } = await snapshot(page);
   const report = {
     stage,
     edits,
     actions,
+    continued,
     expected: filled.map((v, i) => v === entries[i]),
     unchanged: filled.map((v, i) => v === originals[i]),
     empty: filled.map((v) => !v),
@@ -80,6 +87,10 @@ async function start() {
       // Return focus to A1 after a real Tab. Fresh rectangles alone must
       // never authorize a second write to that stable field.
       faults.afterNavigation = () => fields.first().focus();
+    }
+    if (scenario === "missingId") {
+      // The next input is visible and focused, but offers no stable ID.
+      await fields.nth(1).evaluate((field) => field.removeAttribute("id"));
     }
     if (scenario === "swap") {
       faults.afterSelection = async () => {
@@ -119,6 +130,12 @@ async function start() {
     };
   }
   mock.method(NativeControl.prototype, "invoke", async function (input) {
+    if (traversal && input.action === "type") {
+      assert.equal(input.replaceSelection, true);
+      continued.push(input.continueField === true);
+    }
+    if (traversal && input.action === "key")
+      assert.equal(input.fieldNavigation, true);
     try {
       return await form.execute(input);
     } finally {

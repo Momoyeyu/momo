@@ -3,6 +3,14 @@
 From app/backend, run the file explicitly with python -m pytest. The loopback
 model is scripted. The simulated browser uses actual DOM input and focus events.
 No OS capture, global keyboard, accessibility or physical pointer calls.
+
+#164 acceptance is based on DOM writes and submissions, never the scripted
+reply. Without continuation one request replaces 1/3 existing values. With
+distinct single-line fields and fresh receipts it can replace 3/3. Neither
+path can confirm that the receiving application saved the changes.
+Plain text containing LF is refused. With a synthetic default Send button,
+Return in a textarea inserts LF, while Return in a single-line field hands
+back control. macOS evaluates these two cases with the Swift key reviewer.
 """
 
 import asyncio
@@ -34,7 +42,16 @@ from app.services import pi_transport  # noqa: E402
 MARKER = "BLUE-FORM-51"
 VALUES = ["山茶", MARKER, "モモ", "003091", "OK"]
 REPLY = "Please check the form."
-TRAVERSAL = ("tab", "shiftTab", "swap", "lostEdit", "cycle")
+STOPPED = ("swap", "lostEdit", "cycle", "missingId")
+TRAVERSAL = ("tab", "shiftTab", *STOPPED)
+PRIVATE = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3",
+           "continueField", "fieldNavigation", "replaceSelection", "fieldTraversalProtocol")
+
+
+def check_receipt(encoded):
+    assert not any(key in encoded for key in PRIVATE)
+    assert not re.search(r"[0-9a-f]{64}", encoded)
+    assert '"field":' not in encoded
 
 
 class FormHost(PluginHost):
@@ -47,6 +64,14 @@ class FormHost(PluginHost):
             assert self.process.poll() is None, "the isolated form did not start"
             assert time.monotonic() < deadline, "timed out preparing the isolated form"
             time.sleep(.025)
+
+    def request(self, method, *args, **kwargs):
+        result = super().request(method, *args, **kwargs)
+        # Check the actual sidecar boundary too: filtering at the later Pi
+        # projection could otherwise conceal a leak in the host's response.
+        if method in ("native.action", "native.observe"):
+            self.receipts.append(json.dumps(result, ensure_ascii=False))
+        return result
 
 
 def open_window():
@@ -61,7 +86,10 @@ def replace_three(lab, case):
     for pos, index in enumerate(order):
         commands.append((None if pos == 0 else "select", dict(action="select_text", mode="all")))
         more = pos < 2
-        commands.append(("replace", dict(action="type", text=VALUES[index], **({"after":"status"} if more else {}))))
+        write = dict(action="type", text=VALUES[index])
+        if more:
+            write["after"] = "status"
+        commands.append(("replace", write))
         if more:
             commands.append(("navigate", dict(action="key", key=direction, after="status")))
     seen = set()
@@ -104,7 +132,7 @@ def script(case):
     steps.extend([dict(action="key", key="shiftTab")] * 4)
     if case == "linebreak":
         steps = [dict(action="type", text="one\ntwo")]
-    if case == "return":
+    elif case == "return":
         steps = [dict(action="type", text="one"), dict(action="key", key="enter"),
                  dict(action="type", text="two"), dict(action="key", key="tab"),
                  dict(action="key", key="enter")]
@@ -190,8 +218,7 @@ async def fill_and_show(text="Fill the offline form, then let me review.", messa
     ))
 
 
-def check_existing(output, count):
-    report = json.loads(output.read_text())
+def check_existing(report, count):
     assert report["sends"] == 0
     assert report["edits"] == [1] * count + [0] * (5 - count)
     assert report["expected"] == [True] * count + [False] * (5 - count)
@@ -233,7 +260,7 @@ async def replace_one_per_request(lab, output):
         assert not lab.requests[-1][0] and lab.control.target is None and lab.control.selection_run is None
         assert lab.control.observation is None
         assert len(lab.requests) - start == 4 + bool(index)
-        check_existing(output, index + 1)
+        check_existing(json.loads(output.read_text()), index + 1)
         print(f"Without after: {index + 1}/3 fields after {index + 1} player request(s), submits=0")
 
 
@@ -246,8 +273,25 @@ async def inspect_history(lab, case):
     page = lookup[1]
     steps = page["recentDesktopSteps"]
     handoff = page["desktopHandoff"]
-    assert handoff["requiresCheck"] is True
-    if case == "handoff":
+    if case != "swap":
+        assert handoff["requiresCheck"] is True
+    if case in STOPPED:
+        # Selection evidence may be verified. A write, including an edit
+        # applied just before its reply was lost, must not look verified.
+        assert handoff["handedBack"] and not handoff["omitted"]
+        assert steps[0]["state"] == "verified" and steps[1]["state"] == "executed"
+        if case == "lostEdit":
+            assert steps[-1]["action"] == "type" and steps[-1]["state"] == "unconfirmed"
+        elif case == "swap":
+            # The old selection was verified before the new DOM node took
+            # its place. There must be no readback or write to that node.
+            assert steps[-1]["action"] == "select_text" and steps[-1].get("readback") != "status"
+        else:
+            # A Tab dispatch can be recorded even if the target is unknown.
+            assert steps[-1]["action"] == "key" and steps[-1]["state"] != "verified"
+            assert steps[-1].get("readback") != "status"
+        assert all(s["state"] != "verified" for s in steps if s["action"] == "type")
+    elif case == "handoff":
         # Five writes, four Tabs and four Shift+Tabs. The final attempted
         # press is step 14 and must never become a completed submission.
         assert handoff["handedBack"] and handoff["omitted"]
@@ -291,6 +335,7 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
     failures = []
     host = FormHost(uuid.uuid4().hex, lambda name, _: failures.append(name), lambda: runtime.epoch)
     host.ready = output.with_suffix(".json.ready")
+    host.receipts = []
     monkeypatch.setattr(runtime, "host", host)
     monkeypatch.setattr(meeting, "runtime", runtime)
     pi_window.decide = replace_three(pi_window, case) if case in TRAVERSAL else script(case)
@@ -308,7 +353,7 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
                 asyncio.run(fill_and_show())
             tools, result = pi_window.requests[-1]
             assert not tools
-        if case in ("handoff", "partial", "interrupt"):
+        if case in ("handoff", "partial", "interrupt", *STOPPED):
             asyncio.run(inspect_history(pi_window, case))
         assert not failures
     finally:
@@ -322,13 +367,14 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
     # snapshot at shutdown. A late input cannot hide behind an earlier report.
     effects = json.loads(output.read_text())
     assert effects["stage"] == "closed" and effects["sends"] == 0
-    hidden = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3",
-              "continueField", "fieldNavigation", "replaceSelection", "fieldTraversalProtocol")
-    assert not any(key in str(row) for _, row in pi_window.requests for key in hidden)
-    assert not any(re.search(r"[0-9a-f]{64}", str(row)) for _, row in pi_window.requests)
+    assert host.receipts
+    for receipt in host.receipts:
+        check_receipt(receipt)
+    for _, receipt in pi_window.requests:
+        check_receipt(json.dumps(receipt, ensure_ascii=False))
     journal = [json.loads(row["body"]) for row in db.query("SELECT body FROM pi_harness_entries")]
     persisted = json.dumps([journal, pi_window.summaries], ensure_ascii=False)
-    for key in (*hidden, "recentDesktopSteps", "desktopHandoff", "lastDesktopInput", "0123456789abcdef"):
+    for key in (*PRIVATE, "recentDesktopSteps", "desktopHandoff", "lastDesktopInput", "0123456789abcdef"):
         assert key not in persisted
     if case == "handoff":
         assert result["code"] == "REVIEW_SEND" and result["executed"] is False
@@ -348,26 +394,27 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         order = ["select_text", "type", direction] * 2 + ["select_text", "type"]
         assert control.target is None and control.selection_run is None and control.observation is None
         assert "version" not in result and "fieldStep" not in result
-        if case == "cycle":
+        assert effects["continued"] == [True, True, False][:effects["actions"].count("type")]
+        if case in ("cycle", "missingId"):
             assert result["readback"] == "unavailable" and result["verified"] is False
             assert effects["actions"] == order[:3]
-            check_existing(output, 1)
+            check_existing(effects, 1)
         elif case == "swap":
             assert result["code"] == "FOCUS_CHANGED" and effects["replaced"]
             assert effects["actions"] == order[:4]
-            check_existing(output, 1)
+            check_existing(effects, 1)
         elif case == "lostEdit":
             assert result["code"] == "EVENT_FAILED"
             assert effects["actions"] == order[:5]
-            check_existing(output, 2)
+            check_existing(effects, 2)
         else:
             assert result["executed"] is True and result["verified"] is False
             assert effects["actions"] == order
-            check_existing(output, 3)
+            check_existing(effects, 3)
         assert MARKER not in persisted
     elif case == "prefilled":
         assert effects["actions"] == ["select_text", "type"] + ["tab", "select_text", "type"] * 2
-        check_existing(output, 3)
+        check_existing(effects, 3)
         assert all(effects["empty"][3:]) and MARKER not in persisted
     elif case == "linebreak":
         assert result["code"] == "INVALID_OBSERVATION" and result["ok"] is False
