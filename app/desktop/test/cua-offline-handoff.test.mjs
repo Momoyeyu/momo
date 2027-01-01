@@ -103,6 +103,27 @@ test(
 );
 
 for (const engine of [chromium, webkit]) {
+  test("A missing neighbour ID prevents Tab in " + engine.name(), async (t) => {
+    const form = await openForm(engine, local?.review, { traversal: true });
+    t.after(() => form.close());
+    const { page } = form;
+    const { step, stop } = await bind(form, t);
+    await prefill(page);
+    await page
+      .locator("#slot-A2")
+      .evaluate((field) => field.removeAttribute("id"));
+    await step(select);
+    await step({ ...type(entries[0]), continueField: true });
+    await assert.rejects(step(key("tab")), /FOCUS_CHANGED/);
+    assert.equal(await page.locator("#slot-A1:focus").count(), 1);
+    await stop();
+    assert.deepEqual(await snapshot(page), {
+      values: [entries[0], ...originals.slice(1)],
+      edits: [1, 0, 0, 0, 0],
+      sends: 0,
+    });
+  });
+
   test(
     "A redirected Tab never writes to a different field in " + engine.name(),
     async (t) => {

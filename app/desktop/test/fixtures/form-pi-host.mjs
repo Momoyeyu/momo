@@ -89,8 +89,10 @@ async function start() {
       faults.afterNavigation = () => fields.first().focus();
     }
     if (scenario === "missingId") {
-      // The next input is visible and focused, but offers no stable ID.
-      await fields.nth(1).evaluate((field) => field.removeAttribute("id"));
+      // Navigation was possible. Drop the ID only once the key was sent
+      // to exercise loss of the required follow-up read, not preflight.
+      faults.afterNavigation = () =>
+        fields.nth(1).evaluate((field) => field.removeAttribute("id"));
     }
     if (scenario === "swap") {
       faults.afterSelection = async () => {
