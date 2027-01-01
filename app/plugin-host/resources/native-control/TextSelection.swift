@@ -147,7 +147,7 @@ private func editorName(_ item: AXUIElement, _ key: String) -> String? {
 // neighbour in AX order. Accept a direct sibling or a row consisting of
 // one field and static labels. Never inspect field values or label text.
 func adjacentField(to item: AXUIElement, in window: AXUIElement, pid: pid_t,
-                   reverse: Bool, available: () -> Bool) -> String? {
+                   reverse: Bool, available: () -> Bool) -> [String:String]? {
     func role(_ node: AXUIElement) -> String? {
         var owner: pid_t = 0
         guard available(), AXUIElementGetPid(node,&owner) == .success, owner == pid else { return nil }
@@ -202,8 +202,12 @@ func adjacentField(to item: AXUIElement, in window: AXUIElement, pid: pid_t,
                   let subrole = editorName(field,kAXSubroleAttribute),
                   let identifier = editorName(field,kAXIdentifierAttribute),
                   let dom = editorName(field,kAXDOMIdentifierAttribute), available(),
-                  safeFieldNames([identifier,dom]) else { return nil }
-            return traversalField(role:kAXTextFieldRole,subrole:subrole,identifier:identifier,dom:dom)
+                  safeFieldNames([identifier,dom]),
+                  let name = traversalField(role:kAXTextFieldRole,subrole:subrole,identifier:identifier,dom:dom),
+                  let bounds = axBounds(field), !bounds.isEmpty, available() else { return nil }
+            // A repeated DOM ID is not a unique destination. Require the
+            // same structural focus stamp as the post-key observation.
+            return ["field":name, "focus":ControlState.focusIdentity(kAXTextFieldRole,subrole,identifier,bounds)]
         }
     }
     return nil
@@ -229,7 +233,7 @@ struct FocusedEditor {
         self.focus = focus
     }
 
-    func destination(reverse: Bool, available: () -> Bool) -> String? {
+    func destination(reverse: Bool, available: () -> Bool) -> [String:String]? {
         guard available(), active() else { return nil }
         return adjacentField(to:item,in:window,pid:pid,reverse:reverse,available:available)
     }

@@ -1515,7 +1515,7 @@ else if action=="key" {
  else {fail("EVENT_FAILED")}
  down.flags=stroke.flags
  up.flags=stroke.flags
- var destination: String?
+ var destination: [String:String]?
  if input["fieldNavigation"] as? Bool == true {
   guard key=="tab" || key=="shiftTab" else {fail("ACTION_DENIED")}
   let (editor,stamp)=checkedEditor()
@@ -1523,7 +1523,7 @@ else if action=="key" {
   let available = { inputLease.open() && DispatchTime.now().uptimeNanoseconds < deadline &&
                     Date().timeIntervalSince1970*1000 < expires }
   guard let expected=editor.destination(reverse:key=="shiftTab",available:available),
-        expected != inputProof["field"] as? String, available(),
+        let field=expected["field"], field != inputProof["field"] as? String, available(),
         readSelection(editor)?.stamp(editor.focus)==stamp else {fail("FOCUS_CHANGED")}
   destination=expected
  }

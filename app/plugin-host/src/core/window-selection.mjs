@@ -33,7 +33,8 @@ export class WindowSelection {
       if (next.step==='select') {
         // A page can redirect Tab to a different eligible editor. Require
         // the neighbour identified before the key, and reject cycles.
-        if (!field || field!==next.destination || next.focus===proof.focus || this.#edited.has(field))
+        if (!field || field!==next.destination || proof.focus!==next.destinationFocus ||
+            next.focus===proof.focus || this.#edited.has(field))
           this.#refuse('FOCUS_CHANGED');
       } else if (next.focus!==proof.focus || next.editor!==proof.editor || next.field!==field) {
         this.#refuse('FOCUS_CHANGED');
@@ -103,8 +104,9 @@ export class WindowSelection {
       return {executed:true,verified:false};
     }
     if (input.fieldNavigation) {
-      if (result.executed!==true || !stamp(destination)) this.#refuse('SELECTION_UNCONFIRMED');
-      this.#next={...this.#current,at,step:'select',destination};
+      if (result.executed!==true || !stamp(destination?.field) || !stamp(destination?.focus))
+        this.#refuse('SELECTION_UNCONFIRMED');
+      this.#next={...this.#current,at,step:'select',destination:destination.field,destinationFocus:destination.focus};
       this.#current=undefined;
       return {executed:true,verified:false};
     }

@@ -32,7 +32,7 @@ async function setup(t, protocol=2) {
       case 'key':
         assert.ok(input.fieldNavigation);
         writes.push(input.key);
-        const fieldDestination=flags.omitDestination ? undefined : id(stamp+3);
+        const fieldDestination=flags.omitDestination ? undefined : {field:id(stamp+3),focus:id(stamp+1)};
         if (!flags.stuck) {
           fields.focus=id(++stamp);
           fields.editor=id(++stamp);
@@ -130,7 +130,7 @@ test('navigation must lead to a different, eligible, previously unedited field',
   lost.flags.omitDestination=true;
   await assert.rejects(lost.step(tab),/SELECTION_UNCONFIRMED/);
   await assert.rejects(lost.read(),/FOCUS_CHANGED/);
-  for(const kind of ['stuck','same-id','no-id','visited','redirect','skips-select','edited-after-navigation']){
+  for(const kind of ['stuck','same-id','no-id','visited','redirect','duplicate-id','skips-select','edited-after-navigation']){
     const {read,step,act,flags,fields,writes}=await setup(t);
     await step(select);
     await step(replace);
@@ -149,6 +149,7 @@ test('navigation must lead to a different, eligible, previously unedited field',
       fields.editor=id(779);
     }
     if(kind==='no-id')delete fields.field;
+    if(kind==='duplicate-id')fields.focus=id(999);
     if(kind==='skips-select'||kind==='edited-after-navigation'){
       const row=await read();
       const invalid=kind==='skips-select'?{action:'type',text:'oops'}:{...select,mode:'end'};

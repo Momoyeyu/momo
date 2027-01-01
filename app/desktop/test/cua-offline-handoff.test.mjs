@@ -124,40 +124,51 @@ for (const engine of [chromium, webkit]) {
     });
   });
 
-  test(
-    "A redirected Tab never writes to a different field in " + engine.name(),
-    async (t) => {
-      const form = await openForm(engine, local?.review, { traversal: true });
-      t.after(() => form.close());
-      const { page } = form;
-      const { step, read, act, stop } = await bind(form, t);
-      await prefill(page);
-      await step(select);
-      await step({ ...type(entries[0]), continueField: true });
-      const next = await read();
-      assert.equal(next.fieldStep, "navigate");
-      await page.evaluate(() => {
-        document
-          .getElementById("slot-A2")
-          .addEventListener(
+  for (const reuseId of [false, true])
+    test(
+      "A redirected Tab never writes to a different field in " +
+        engine.name() +
+        (reuseId ? " even with a duplicate ID" : ""),
+      async (t) => {
+        const form = await openForm(engine, local?.review, { traversal: true });
+        t.after(() => form.close());
+        const { page } = form;
+        const { step, read, act, stop } = await bind(form, t);
+        await prefill(page);
+        await step(select);
+        await step({ ...type(entries[0]), continueField: true });
+        const next = await read();
+        assert.equal(next.fieldStep, "navigate");
+        await page.evaluate((sameId) => {
+          document.getElementById("slot-A2").addEventListener(
             "focus",
-            () => document.getElementById("slot-B2").focus(),
+            () => {
+              const other = document.getElementById("slot-B2");
+              if (sameId) other.id = "slot-A2";
+              other.focus();
+            },
             { once: true },
           );
-      });
-      const moved = await act(next.version, key("tab"));
-      assert.equal(moved.fieldDestination, undefined);
-      assert.equal(await page.locator("#slot-B2:focus").count(), 1);
-      await assert.rejects(read(), /FOCUS_CHANGED/);
-      await assert.rejects(read(), /FOCUS_CHANGED/);
-      await stop();
-      assert.deepEqual(await snapshot(page), {
-        values: [entries[0], ...originals.slice(1)],
-        edits: [1, 0, 0, 0, 0],
-        sends: 0,
-      });
-    },
-  );
+        }, reuseId);
+        const moved = await act(next.version, key("tab"));
+        assert.equal(moved.fieldDestination, undefined);
+        assert.equal(
+          await page
+            .locator("#fields input")
+            .nth(4)
+            .evaluate((field) => field === document.activeElement),
+          true,
+        );
+        await assert.rejects(read(), /FOCUS_CHANGED/);
+        await assert.rejects(read(), /FOCUS_CHANGED/);
+        await stop();
+        assert.deepEqual(await snapshot(page), {
+          values: [entries[0], ...originals.slice(1)],
+          edits: [1, 0, 0, 0, 0],
+          sends: 0,
+        });
+      },
+    );
 
   test(
     "Consumed field receipts cannot replay or submit in " + engine.name(),

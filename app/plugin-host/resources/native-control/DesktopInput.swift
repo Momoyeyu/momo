@@ -53,7 +53,7 @@ struct DesktopProof {
         let identifier = axAttribute(item, kAXIdentifierAttribute) as? String ?? ""
         let rect = axBounds(item)
         guard !identifier.isEmpty || rect != nil else { return nil }
-        return ControlState.identity([role, subrole, identifier, String(describing: rect)])
+        return ControlState.focusIdentity(role, subrole, identifier, rect)
     }
 
     func evidence(until end: InputSample) -> [String: Any] {

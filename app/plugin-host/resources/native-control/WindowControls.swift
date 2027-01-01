@@ -23,6 +23,10 @@ struct ControlState {
         return result
     }
 
+    static func focusIdentity(_ role: String, _ subrole: String, _ identifier: String, _ rect: CGRect?) -> String {
+        identity([role, subrole, identifier, String(describing: rect)])
+    }
+
     static func identity(_ fields: [String]) -> String {
         var hash = SHA256()
         for field in fields {

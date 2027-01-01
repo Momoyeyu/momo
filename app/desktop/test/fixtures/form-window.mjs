@@ -202,7 +202,13 @@ export async function openForm(
             ? await page.locator("#fields input").evaluateAll(
                 (fields, step) => {
                   const i = fields.indexOf(document.activeElement);
-                  return i < 0 ? null : fields[i + step]?.id;
+                  const field = i < 0 ? null : fields[i + step];
+                  return field?.id
+                    ? {
+                        id: field.id,
+                        rect: field.getBoundingClientRect().toJSON(),
+                      }
+                    : null;
                 },
                 input.key === "tab" ? 1 : -1,
               )
@@ -212,7 +218,12 @@ export async function openForm(
           await faults.afterNavigation?.();
           return {
             executed: true,
-            ...(neighbour && { fieldDestination: stamp("field", neighbour) }),
+            ...(neighbour && {
+              fieldDestination: {
+                field: stamp("field", neighbour.id),
+                focus: stamp("AXTextField", neighbour.id, neighbour.rect),
+              },
+            }),
           };
         case "select_text": {
           assert.equal(input.mode, "all");

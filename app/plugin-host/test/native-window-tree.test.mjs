@@ -115,7 +115,7 @@ func checkNeighbours() {
         return container
     }
     func destination(_ node:AXUIElement,_ reverse:Bool=false) -> String? {
-        adjacentField(to:node,in:window,pid:7,reverse:reverse,available:{true})
+        adjacentField(to:node,in:window,pid:7,reverse:reverse,available:{true})?["field"]
     }
     let a=AXUIElement(role:kAXTextFieldRole), b=AXUIElement(role:kAXTextFieldRole)
     let la=AXUIElement(role:kAXStaticTextRole), lb=AXUIElement(role:kAXStaticTextRole)
@@ -123,6 +123,8 @@ func checkNeighbours() {
     let first=ControlState.identity(["field","first"]), second=ControlState.identity(["field","second"])
     let flat=group([la,a,lb,b])
     withExtendedLifetime(flat) {
+        let predicted=adjacentField(to:a,in:window,pid:7,reverse:false,available:{true})
+        precondition(predicted?["focus"] == ControlState.focusIdentity(kAXTextFieldRole,"","",axBounds(b)))
         precondition(destination(a)==second && destination(b,true)==first)
         precondition(destination(a,true)==nil && destination(b)==nil)
         precondition(adjacentField(to:a,in:window,pid:7,reverse:false,available:{false})==nil)
