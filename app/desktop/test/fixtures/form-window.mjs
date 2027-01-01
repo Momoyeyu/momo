@@ -17,6 +17,23 @@ const stamp = (...items) =>
   createHash("sha256").update(JSON.stringify(items)).digest("hex");
 
 export const entries = ["山茶", "BLUE-FORM-51", "モモ", "003091", "OK"];
+export const originals = ["旧值-A1", "OLD-A2", "変更前-A3", "", ""];
+
+// Prepare the page before any action. Initial values must not count as edits.
+export async function prefill(page) {
+  await page.locator("#fields input").evaluateAll((fields, values) => {
+    fields.forEach((field, i) => {
+      field.value = values[i];
+    });
+    fields[0].focus();
+    fields[0].setSelectionRange(fields[0].value.length, fields[0].value.length);
+  }, originals);
+  assert.deepEqual(await snapshot(page), {
+    values: originals,
+    edits: [0, 0, 0, 0, 0],
+    sends: 0,
+  });
+}
 
 // Receive an independent read of actual fields. These values never cross
 // the host connection, even when the provider has discarded its history.
@@ -157,6 +174,7 @@ export async function openForm(engine, review) {
         case "type": {
           // Never activate a shortcut or chase focus if the page changed.
           assert.equal(await page.locator("#fields input:focus").count(), 1);
+          if (before.selected) assert.equal(input.replaceSelection, true);
           if (input.replaceSelection)
             assert.equal(input.inputProof.editor, before.editor);
           await page.keyboard.insertText(

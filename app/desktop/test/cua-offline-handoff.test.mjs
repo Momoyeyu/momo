@@ -5,7 +5,13 @@ import { PluginHost } from "../../plugin-host/src/core/host.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium, webkit } from "@playwright/test";
-import { openForm, entries, snapshot } from "./fixtures/form-window.mjs";
+import {
+  openForm,
+  entries,
+  originals,
+  prefill,
+  snapshot,
+} from "./fixtures/form-window.mjs";
 import { formReview } from "./fixtures/form-review.mjs";
 
 let local;
@@ -180,6 +186,39 @@ for (const engine of [chromium, webkit]) {
           // would have noticed an accidental submission.
           await page.locator("#submit").click();
           assert.deepEqual(await snapshot(page), { ...filled, sends: 1 });
+        },
+      );
+
+      await t.test(
+        "Host only: replacing three existing fields needs three independent selection checks",
+        async () => {
+          // Direct host calls exercise a lower layer than a Pi reply. The
+          // latter closes its input grant after one replacement (cua_pi_form.py).
+          await page.reload();
+          await prefill(page);
+          await start();
+          const values = [...originals];
+          const edits = [0, 0, 0, 0, 0];
+          for (let i = 0; i < 3; ++i) {
+            if (i) await step(key("tab"));
+            assert.equal(await focus(), await fields.nth(i).getAttribute("id"));
+            const prior = await read();
+            assert.equal(prior.selectable, true);
+            const selected = await act(prior.version, select);
+            assert.equal(selected.verified, true);
+            assert.equal(selected.selected, true);
+            const checked = await read();
+            assert.notEqual(checked.version, prior.version);
+            assert.equal(checked.selectable, true);
+            assert.equal(
+              (await act(checked.version, type(entries[i]))).executed,
+              true,
+            );
+            values[i] = entries[i];
+            edits[i]++;
+            assert.deepEqual(await snapshot(page), { values, edits, sends: 0 });
+          }
+          await stop();
         },
       );
 

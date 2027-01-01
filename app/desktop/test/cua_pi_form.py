@@ -31,6 +31,7 @@ from app.services import pi_transport  # noqa: E402
 
 
 MARKER = "BLUE-FORM-51"
+VALUES = ["山茶", MARKER, "モモ", "003091", "OK"]
 REPLY = "Please check the form."
 
 
@@ -46,9 +47,13 @@ class FormHost(PluginHost):
             time.sleep(.025)
 
 
+def open_window():
+    return "computer_request", dict(application="Offline Form", permissions=["observe", "interact"], view="status")
+
+
 def script(case):
     # No value or control locator is read from the test DOM to plan an action.
-    values = ["山茶", MARKER, "モモ", "003091", "OK"]
+    values = VALUES.copy()
     if case == "partial":
         # Deliberately fail after the first 16 ASCII units. No OS input here.
         values[0] = "0123456789abcdef-not-replayed"
@@ -67,8 +72,7 @@ def script(case):
         nonlocal cursor
         step, cursor = cursor, cursor + 1
         if step == 0:
-            return "computer_request", dict(application="Offline Form", permissions=["observe", "interact"],
-                                            view="status")
+            return open_window()
         if previous.get("ok") is False:
             return REPLY
         if case == "replacement":
@@ -129,8 +133,8 @@ async def interrupt_after_write(output, lab):
     assert json.loads(output.read_text()) == {**before, "stage": "returned"}
 
 
-async def fill_and_show():
-    response = chat.chat(chat.ChatIn(**OWNER, messageId="fill", text="Fill the offline form, then let me review."))
+async def fill_and_show(text="Fill the offline form, then let me review.", message_id="fill"):
+    response = chat.chat(chat.ChatIn(**OWNER, messageId=message_id, text=text))
     events = [json.loads(row.removeprefix("data: ")) async for row in response.body_iterator]
     assert not [row for row in events if row["t"] == "error"], events
     assert [row["text"] for row in events if row["t"] == "sentence"] == [REPLY]
@@ -139,6 +143,53 @@ async def fill_and_show():
         **OWNER, runId=final["runId"], token=final["presentationToken"],
         generation=final["generation"], outcome="completed", text=REPLY,
     ))
+
+
+def check_existing(output, count):
+    report = json.loads(output.read_text())
+    assert report["sends"] == 0
+    assert report["edits"] == [1] * count + [0] * (5 - count)
+    assert report["expected"] == [True] * count + [False] * (5 - count)
+    assert report["unchanged"] == [False] * count + [True] * (5 - count)
+
+
+async def replace_one_per_request(lab, output):
+    """#164: without 'after', a verified selection permits exactly one edit this turn.
+
+    A tool receipt is not an independent read of the edited text. Never count
+    a scripted reply as a successful write. Read DOM effects between requests.
+    """
+    for index, value in enumerate(VALUES[:3]):
+        # The fixture keeps the same form and focus. Each new player request
+        # has to bind it again; the driver never moves focus on its own.
+        start = len(lab.requests)
+
+        def decide(_, previous):
+            step = len(lab.requests) - start - 1
+            if step == 0:
+                return open_window()
+            tools, _ = lab.requests[-1]
+            if not tools:
+                assert previous["executed"] and previous["verified"] is False
+                assert "version" not in previous
+                return REPLY
+            assert previous["view"] == "status" and previous["selectable"]
+            if step == 1 and index:
+                return "computer_action", dict(action="key", key="tab", version=previous["version"], after="status")
+            if not previous.get("selected"):
+                assert step == 1 + bool(index)
+                return "computer_action", dict(action="select_text", mode="all", version=previous["version"])
+            assert previous["verified"] and previous["version"] != lab.requests[-2][1]["version"]
+            return "computer_action", dict(action="type", text=value, version=previous["version"])
+
+        lab.decide = decide
+        text = "Replace all three existing fields." if not index else f"Now replace field {index + 1}."
+        await fill_and_show(text, f"edit-{index}")
+        assert not lab.requests[-1][0] and lab.control.target is None and lab.control.selection_run is None
+        assert lab.control.observation is None
+        assert len(lab.requests) - start == 4 + bool(index)
+        check_existing(output, index + 1)
+        print(f"Without after: {index + 1}/3 fields after {index + 1} player request(s), submits=0")
 
 
 async def inspect_history(lab, case):
@@ -170,7 +221,7 @@ async def inspect_history(lab, case):
 
 
 @pytest.mark.parametrize("engine", ["chromium", "webkit"])
-@pytest.mark.parametrize("case", ["handoff", "replacement", "partial", "interrupt"])
+@pytest.mark.parametrize("case", ["handoff", "replacement", "partial", "interrupt", "prefilled"])
 def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, reviewer):
     assert state.DATA_DIR == tmp_path
     runtime, control, *_ = local
@@ -200,11 +251,13 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         assert host.channel is None
         if case == "interrupt":
             asyncio.run(interrupt_after_write(output, pi_window))
+        elif case == "prefilled":
+            asyncio.run(replace_one_per_request(pi_window, output))
         else:
             asyncio.run(fill_and_show())
             tools, result = pi_window.requests[-1]
             assert not tools
-        if case != "replacement":
+        if case in ("handoff", "partial", "interrupt"):
             asyncio.run(inspect_history(pi_window, case))
         assert not failures
     finally:
@@ -218,7 +271,7 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
     # snapshot at shutdown. A late input cannot hide behind an earlier report.
     effects = json.loads(output.read_text())
     assert effects["stage"] == "closed" and effects["sends"] == 0
-    hidden = ("inputProof", "editorStamp", "controlToken", "slot-A")
+    hidden = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3")
     assert not any(key in str(row) for _, row in pi_window.requests for key in hidden)
     journal = [json.loads(row["body"]) for row in db.query("SELECT body FROM pi_harness_entries")]
     persisted = json.dumps([journal, pi_window.summaries], ensure_ascii=False)
@@ -237,6 +290,10 @@ def test_pi_offline_form(pi_window, local, monkeypatch, tmp_path, engine, case, 
         assert result["code"] == "FOCUS_CHANGED"
         assert effects["replaced"] and effects["edits"] == [0] * 5
         assert effects["actions"] == ["select_text"]
+    elif case == "prefilled":
+        assert effects["actions"] == ["select_text", "type"] + ["tab", "select_text", "type"] * 2
+        check_existing(output, 3)
+        assert all(effects["empty"][3:]) and MARKER not in persisted
     else:
         assert effects["actions"] == ["type"]
         assert effects["edits"] == [1, 0, 0, 0, 0] and all(effects["empty"][1:])

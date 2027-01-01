@@ -7,13 +7,21 @@ import { writeFileSync, renameSync } from "node:fs";
 import { chromium, webkit } from "@playwright/test";
 import { PluginHost } from "../../../plugin-host/src/core/host.mjs";
 import { NativeControl } from "../../../plugin-host/src/core/native-control.mjs";
-import { openForm, entries, snapshot } from "./form-window.mjs";
+import {
+  openForm,
+  entries,
+  originals,
+  prefill,
+  snapshot,
+} from "./form-window.mjs";
 
 const transport = { chromium, webkit }[process.env.FORM_ENGINE];
 const scenario = process.env.FORM_CASE;
 assert.ok(
   transport &&
-    ["handoff", "replacement", "partial", "interrupt"].includes(scenario),
+    ["handoff", "replacement", "partial", "interrupt", "prefilled"].includes(
+      scenario,
+    ),
 );
 const form = await openForm(
   transport,
@@ -36,6 +44,7 @@ const evidence = async (stage = "observed") => {
     edits,
     actions,
     expected: filled.map((v, i) => v === entries[i]),
+    unchanged: filled.map((v, i) => v === originals[i]),
     empty: filled.map((v) => !v),
     prefix: filled[0] === "0123456789abcdef",
     replaced: (await fields.nth(1).getAttribute("id")) !== "slot-A2",
@@ -46,6 +55,10 @@ const evidence = async (stage = "observed") => {
   renameSync(file + ".tmp", file);
 };
 async function start() {
+  if (scenario === "prefilled") {
+    await prefill(page);
+    faults.afterWrite = () => evidence("edited");
+  }
   if (scenario === "replacement") {
     await fields.nth(1).fill("private");
     faults.afterSelection = async () =>
