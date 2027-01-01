@@ -1274,14 +1274,27 @@ func visibleHit(_ point: CGPoint, in approved: AXUIElement? = nil) -> AXUIElemen
  return hit
 }
 
-func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil, activate: Bool = false) {
+func checkVisible(_ point:CGPoint, in approved: AXUIElement? = nil, click: ClickTarget? = nil) {
  if approved == nil { check() }
- guard let hit=visibleHit(point,in:approved) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
- if activate {
-  guard let row=selectedWindow(id,pid), let window=focusedWindow(row,initial).0 else { fail("FOCUS_CHANGED") }
-  if let review=ActionReview(pid:pid_t(pid),window:window).activation(hit) { fail(review.rawValue) }
-  guard let current=visibleHit(point,in:window), CFEqual(current,hit) else { fail("FOCUS_CHANGED") }
+ guard let hit=visibleHit(point,in:click?.window ?? approved) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+ if let click {
+  guard CFEqual(hit,click.hit) else { fail("FOCUS_CHANGED") }
+  if let review=ActionReview(pid:pid_t(pid),window:click.window).activation(hit) { fail(review.rawValue) }
+  guard let current=visibleHit(point,in:click.window), CFEqual(current,hit) else { fail("FOCUS_CHANGED") }
  }
+}
+
+// Resolve the window before sampling the final pixels. A slow AX lookup
+// used to age the sample while a moving target could leave the same canvas.
+// This local hit cannot grant a click. Recheck the window, hit, risk and
+// physical input after capture, including when the pixels are identical.
+typealias ClickTarget = (window: AXUIElement, hit: AXUIElement)
+func prepareClick(_ point: CGPoint?) -> ClickTarget? {
+ guard action == "click" else { return nil }
+ checkInput()
+ guard let point, let row=selectedWindow(id,pid), let window=focusedWindow(row,initial).0,
+       let hit=visibleHit(point,in:window) else { fail("TARGET_WINDOW_NOT_FOCUSED") }
+ return (window, hit)
 }
 func showPixelGuide(_ guide: PixelGuide, image: CGImage) -> Never {
     guard let proof = input["pointerProof"] as? [String: Any],
@@ -1385,7 +1398,7 @@ func performGesture(_ p: CGPoint, image: CGImage, capture: @escaping () async ->
     exit(0)
 }
 
-func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
+func performPixelAction(_ p: CGPoint, image: CGImage, click: ClickTarget?) -> Never {
     guard action == "click" || action == "scroll" || action == "scroll_horizontal" else { fail("ACTION_DENIED") }
     let local = CGPoint(x: p.x-initial.minX, y: p.y-initial.minY)
     guard let proof = input["pointerProof"] as? [String: Any],
@@ -1400,7 +1413,8 @@ func performPixelAction(_ p: CGPoint, image: CGImage) -> Never {
         else { fail("EVENT_FAILED") }
         down.setIntegerValueField(.mouseEventClickState, value: 1)
         up.setIntegerValueField(.mouseEventClickState, value: 1)
-        checkVisible(p,activate:true)
+        guard let click else { fail("FOCUS_CHANGED") }
+        checkVisible(p,click:click)
         checkInput()
         down.post(tap: .cghidEventTap)
         usleep(useconds_t(actionSpeed.clickDelay*1_000_000))
@@ -1449,12 +1463,13 @@ if action=="click" || action=="scroll" || action=="scroll_horizontal" || action=
   } else {
    capture = { legacyWindowImage() }
   }
+  let click = prepareClick(p)
   checkInput()
   guard let image = await capture() else { fail("CAPTURE_FAILED") }
   if let guide { showPixelGuide(guide,image:image) }
   guard let p else { fail("ACTION_DENIED") }
   if isGesture { await performGesture(p,image:image,capture:capture) }
-  performPixelAction(p,image:image)
+  performPixelAction(p,image:image,click:click)
  }
  dispatchMain()
 }
