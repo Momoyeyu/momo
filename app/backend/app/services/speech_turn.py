@@ -52,7 +52,7 @@ _EN_ADDRESS = re.compile(
     rf"(?:(?:{_GREETING}|(?:嘿|喂|你好)[ ,、。!]*)?(?:siri|alexa)\b|"
     rf"{_GREETING}(?:(?:mr|dr|mrs|ms|miss|professor)\.? +[a-z]{{2,24}}|"
     r"alex(?:a|ander|andra)?|alice|bob|charlie|emily|james|lucy|maria|michael|olivia|sarah|sophie|tom|"
-    r"mom|mum|dad|grandma|grandpa|sis|bro|google)\b)", re.I | re.ASCII,
+    r"mom|mum|dad|grandma|grandpa|sis|bro|google)\b)", re.IGNORECASE | re.ASCII,
 )
 _CJK_ADDRESS = re.compile(
     r"(?:(?:嘿|喂|你好|ねえ)[,、。!]*)?(?:爸爸|妈妈|爷爷|奶奶|哥哥|姐姐|お[父母]さん|皆さん|"
@@ -63,7 +63,8 @@ _ADDRESS_BREAK = re.compile(r"^[,、!:.。]+\s*")
 _REQUEST = re.compile(
     r"(?:please +)?(?:play|open|start|stop|pause|resume|call|turn on|turn off|set|send|check|click|"
     r"close|bring|go to|can you|could you|would you)\b|"
-    r"请|麻烦你|帮我把|你(?:能|可以)|(?:窓|ドア)?を?(?:閉じて|開けて|閉めて)|ちょっと来て", re.I | re.ASCII,
+    r"请(?:问|你|帮|把|给|开|关|打|停|发|来|稍等)|麻烦你|帮我把|你(?:能|可以)|"
+    r"(?:窓|ドア)?を?(?:閉じて|開けて|閉めて)|ちょっと来て", re.IGNORECASE | re.ASCII,
 )
 _DEVICE_COMMAND = re.compile(r"(?:小爱同学|小度小度|天猫精灵)(?:帮我)?(?:打开|关闭|播放|暂停|设置|拨打|发送|调高|调低)")
 _ASIDE = re.compile(
@@ -99,11 +100,11 @@ def addressed_elsewhere(text: str, *, previous: str = "") -> bool:
     if not tail:
         return False
     request = _ADDRESS_BREAK.sub("", tail)
-    if not request or re.match(r"(?:siri|alexa|dad|mom|mum)[ ,]+(?:and|or)\b", request, re.I):
+    if not request or re.match(r"(?:siri|alexa|dad|mom|mum)[ ,]+(?:and|or)\b", request, re.IGNORECASE):
         return False
     if request != tail:
         return True
-    if request.endswith(("了。", "了")) or "的功能" in request:
+    if request.rstrip("。.!…").endswith("了") or "的功能" in request:
         return False
     if _REQUEST.match(request):
         return True
@@ -249,9 +250,9 @@ def patience(text: str, *, desktop: bool) -> float:
 
 def unfinished_aside(text: str) -> bool:
     """Do not turn the remainder of a split aside into an independent order."""
-    return addressed_elsewhere(text) and not urgent(text) and (
-        open_tail(text) or not text.endswith(("。", "！", "？", "!", ".", "?"))
-    )
+    if text.endswith(("。", "！", "？", "!", ".", "?")) and not open_tail(text):
+        return False
+    return addressed_elsewhere(text) and not urgent(text)
 
 
 def revises(previous: str, following: str) -> bool:

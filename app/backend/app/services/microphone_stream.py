@@ -243,11 +243,12 @@ class TranscriptDelivery:
             delay = 0.
             if self._onsets and text:
                 combined = speech_turn.join_parts(self._parts)
-                if not self._interrupted:
+                # The greeting, name and request may each be a separate cut.
+                if speech_turn.unfinished_aside(combined):
+                    delay = speech_turn.CONTINUATION
+                elif not self._interrupted:
                     # A cut may fall between a negation and its verb.
                     delay = speech_turn.patience(combined, desktop=self._priority)
-                elif speech_turn.unfinished_aside(combined):
-                    delay = speech_turn.CONTINUATION
             self._deadline = cut.end + delay
             if self._audio_time is not None:
                 # Compare like the capture clock (whole audio samples).
