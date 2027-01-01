@@ -35,7 +35,7 @@ flowchart LR
 
 1. **玩家开口。** 已授权的桌面操作立即中断，按钮和双 Esc 也独立生效。普通对话中，只有模型已结束、当前句确有非静音输出且没有桌面授权或手机任务，才临时暂停语音和字幕。此时对陈述的「嗯」只留草稿，确认是应声或噪声后续播。问句、空闲时的「嗯」和「嗯，不对」照常处理。静音、离开、换人、超时都不续播旧音频。
 2. **确认撤回。** 明确停止跳过续句计时和拼写请求。跨标点保留否定词和成对引号。日语否定短语若出现已验证的同音误识，可对同一次访问的相邻音频做一次非排队本机复听，最多 6 秒素材。只有原句其余部分一致且复听完整识别出停止语义时才交还操作。失败或不确定只留草稿。
-3. **发起新一轮。** [本地断句](../../app/backend/app/services/speech_turn.py) 从确认分段算起。普通短答不额外等，明确的非动作问句等 80 ms，普通句等 320 ms，未说完的短语、可能的操作及其余桌面输入等 800 ms。计时按已采样时长，与解码并行。停顿中重新起音保留前文，取消等待中的纠错。旧回复的中断结算先于新请求。已在手机队列里的独立消息保持原顺序。
+3. **发起新一轮。** [本地断句](../../app/backend/app/services/speech_turn.py) 从确认分段算起。普通聊天的常见短答不额外等，明确的非动作问句等 80 ms，普通句等 320 ms，未说完的短语、可能的操作及其余桌面输入等 800 ms。计时按已采样时长，与解码并行。停顿中重新起音保留前文，取消等待中的纠错。旧回复的中断结算先于新请求。已在手机队列里的独立消息保持原顺序。
 
 ## 采集、识别和纠错
 
@@ -45,7 +45,7 @@ flowchart LR
 - [识别端](../../app/backend/app/services/asr.py) 边收帧边检测起音和停顿。SenseVoice 按语段解码。静音达到 256 ms 时可在本机试解短句，352 ms 处确认。仅当同一会话的音频逐字节相同时才复用结果。试解不发消息，也不调用语言模型。
 - [麦克风起音复核](../../app/backend/app/services/speech_window.py) 只检查检测器已经收到的音频。最近 128 ms 内至少有 16 个采样点的绝对值超过一个 16 位量化单位，才会打断。若检测器仍在报告说话，下一帧可立即重新验证。预解码与正式解码只看检测器划出的语段，防止上下文里的旧句替静音通过验证。原始 PCM、断句时钟与 QQ 录音路径保持不变。
 - [冷启动](../../app/frontend/src/chat/microphone.ts) 最多缓冲 8 秒。握手前和就绪后前 12 帧，若当前桌面访问采到确实有信号的音频，同期按回车的文字先留本地草稿。收到起音后按正常语音流程处理。若无起音，VAD 处理完信号及其后 192 ms 的音频后即可解除临时保护。旧服务省略进度时，握手前最多保留 8 秒，就绪后最后一帧信号只影响之后 750 ms 内的按键。过期只影响新按键，绝不补发。纯静音、仅申请麦克风权限、普通聊天、手机队列和明确停止不受影响。
-- [交付层](../../app/backend/app/services/microphone_stream.py) 按原声顺序处理，试解只能复用同会话逐字节一致且有内容的结果。对方称呼或背景声标签只是有限的本地线索，无法认证说话人。未确认的文字不发起聊天、工具或推测性模型预填。QQ 等完整录音沿用独立识别路径。
+- [交付层](../../app/backend/app/services/microphone_stream.py) 按原声顺序处理，试解只能复用同会话逐字节一致且有内容的结果。识别出在叫别人、明确说「我不是在跟你说话」或收到非语音标签时，文字只留本地草稿，跳过轻纠错和聊天。跨段保留称呼，引用或谈论人名时照常处理。未确认的文字不发起聊天、工具或推测性模型预填。QQ 等完整录音沿用独立识别路径。
 - [轻纠错](../../app/backend/app/services/dictation.py) 默认关闭。启用后只给现用模型转写和受限候选，返回值限候选编号。最多 12 次/分钟，每次最多 850 ms。限额、超时或失败用原文。不附带录音、历史或屏幕。普通对话中，[拼写提示](../../app/frontend/src/chat/recentSpellings.ts) 仅用本次见面最近三个已完成回合的手打词形，在最终稿本地恢复英文专名大小写。引文、标识符、歧义拼写和被改口的前文不改。关闭或换会话清空。
 
 ## 打断回执
@@ -60,6 +60,28 @@ flowchart LR
 播放证据最多 32 行。只接受同一所有者、会话、代次和回合内按顺序显示的句子。预取、暂停、无声和分包间短暂断流都不足以证明已听完。证据无效或写入失败时整批放弃，主中断和显示事务仍须成功。当前前台请求不重放历史，下一次本地提问只附加中断标记，详情按需查历史。
 
 ## 测量记录
+
+### 2027-01-01 受话者、预解和中断复核
+
+以 `fae0027` 为基线。35 条中英日合成录音送入本机 Silero 与 SenseVoice，再将识别事件送进聊天引擎。下表只统计新增的聊天请求，服务端和桌面均用替身，关闭轻纠错。普通附和的 5 条录音在三个时机复用。
+
+| 场景 | 修复前 | 修复后 |
+| --- | ---: | ---: |
+| 明确叫别人或其他设备 | 7/10 | 0/10 |
+| 表明没有在和 momo 说话 | 3/3 | 0/3 |
+| 播放陈述时随口附和 | 2/5 | 0/5 |
+| 同一句回答问句、空闲时开口 | 各 5/5 | 各 5/5 |
+| 没有称呼的背景话语 | 6/6 | 6/6 |
+
+**可判范围。** 「帮我把灯关上」对谁说，单靠转写无法区分。即使判定为旁白，起音时也已停止旧桌面操作，不能自动恢复。另外，向普通和桌面两条路径各注入 21 组明确称呼他人的转写，新增聊天请求由 32/42 降至 0/42，18 组正常对话合计仍交付 36/36 次。把指令文本附上 `BGM` 或 `Sing` 标签，在普通和桌面场景注入，前后均为 0/4 次新请求。语音夹噪、普通语音、无标签这三类对照均放行，不能据此推断真实音乐的检出率。
+
+**预解。** 复用下方 60 组录音，分别解码 97 份预解和 90 个确认段。每段最后一份预解的 PCM、文本和声音标签均与确认段相同，另 7 份被后续音频替代。合并确认段后，忽略大小写、空白与标点，首份预解有 36/60 与整句不同。停顿 300 ms 时，「点一下删除按钮」后面还有「不对，先别点删除」。因此只在本机复用同一段解码，不提前把片段传给聊天模型。
+
+**实时复核。** 三语各取改口和否定两组，分别停顿 300、900 ms，再各加直接停手和短答。按 32 ms 实时送入内存麦克风通道，25 个确认段均沿用了同一音频的预解任务，24 个在确认时已完成。接入停手解析器后，15 次撤回全部留在本地，3 次短答各提交一次。样本固定、模型已预热，不能外推满载时的命中率。
+
+**续句等待。** 900 ms 停顿下，最迟一次续说起音比前一段确认晚 704 ms。保留 800 ms 的改口窗口，用采样点比较到期时刻。重放 66 组时钟 × 两种场景，6 次免去浮点舍入造成的额外 32 ms，前后都没有提前提交。只有完整报时问句中的「点」不再按点击处理。三条中文问句各交替实测两次，末音到文字的中位数从 1198 降至 493 ms。两条点击对照仍等 800 ms，直接停手不等续句。这项局部改善不代表下方整体样本的 243 ms 增量已经消除。
+
+**中断证据。** [前端回归](../../app/frontend/src/chat/chatEngine.test.ts)分别模拟字幕未显示、只显示字幕、只显示前缀但音频已排空、缺少事件标识。四种状态都只回传已显示的原文，只有第三种能附加排空证据。[后端回归](../../app/backend/tests/test_spoken_interruption.py)另测归属、断连和证据写入失败。[交付边界测试](../../app/backend/tests/test_voice_boundaries.py)可离线重放称呼跨段、引用、背景标签和预解反例。
 
 ### 2026-12-30 断句与插话
 
@@ -137,7 +159,7 @@ flowchart LR
 
 ```sh
 (cd frontend && pnpm exec vitest run src/audio src/chat/microphone.test.ts src/chat/chatEngine.test.ts src/chat/desktopSpeech.test.ts src/chat/recentSpellings.test.ts src/chat/speech.test.ts src/services/asrClient.test.ts src/services/chatClient.test.ts)
-(cd backend && uv run --frozen pytest -q tests/test_asr.py tests/test_spoken_turns.py tests/test_spoken_recheck.py tests/test_spoken_interruption.py tests/test_microphone_stream.py tests/test_onset_cancel.py tests/test_dictation.py tests/test_spoken_language.py tests/test_pi_dictation_cancel.py)
+(cd backend && uv run --frozen pytest -q tests/test_asr.py tests/test_voice_boundaries.py tests/test_spoken_turns.py tests/test_spoken_recheck.py tests/test_spoken_interruption.py tests/test_microphone_stream.py tests/test_onset_cancel.py tests/test_dictation.py tests/test_spoken_language.py tests/test_pi_dictation_cancel.py)
 ```
 
 - [冷启动与桌面键盘输入](../../app/frontend/e2e/voice-cold-start.spec.ts) 复用下面的改口 WAV。设置 `MOMO_BARGE_IN_WAV` 后，在 `app` 下执行 `node scripts/browser-e2e.mjs --spec e2e/voice-cold-start.spec.ts`。测试分别延迟握手和起音通知，必须先采到声音、再按回车。请求只能出现在最终文字之后，键盘输入仍可取回。
