@@ -16,8 +16,10 @@ import assert from "node:assert/strict";
 const driver = String.raw`
 let args = CommandLine.arguments
 if args.count == 2 {
- let button=ControlState(role:kAXButtonRole,token:"offline",enabled:true,checked:nil,caption:args[1])
- print(namedReview(button)?.rawValue ?? "NO_REVIEW")
+ // This form has no modal. Attached sheets and owned AX defaults are
+ // exercised with the host's synthetic accessibility graph.
+ let button=CommitControl(role:kAXButtonRole,caption:args[1],enabled:true)
+ print(button?.kind.rawValue ?? "NO_REVIEW")
 } else if args.count == 3 && args[1] == "text" {
  print(textChunks(args[2]) == nil ? "INVALID_TEXT" : "VALID_TEXT")
 } else if args.count == 4 && args[1] == "enter" {

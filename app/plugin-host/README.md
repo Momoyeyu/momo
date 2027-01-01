@@ -62,6 +62,14 @@ MCP TypeScript SDK 锁定为 `1.32.2`。宿主按配置启动 MCP 和已安装�
 
 方法 ACK（例如活动开始的 `{commandId,started:true}`）不含 `status`，不能覆盖之前收到的完整回执。MCP 未知结果持久阻断内核恢复，反复 revoke、重新配置和重启均不能清除；即使已关闭 stdio 子进程，也不推定其已发生副作用被撤销。受信任后端恢复流程通过 `Coordinator.reconcile_command` 记录核对后的终态，再由新的见面转换显式恢复；该流程没有模型工具或 HTTP 入口。无法核对外部事实时保持暂停。
 
+### macOS 桌面提交前的交还
+
+在已授权的窗口中，原生助手遇到明确的发送、删除、付款操作时，会在本地停止并返回 `REVIEW_SEND`、`REVIEW_DELETE` 或 `REVIEW_PAYMENT`。由玩家亲自完成最后一步。模型不能通过参数批准，也不能复用这次观察。
+
+- 对 `OK`、`确定` 等通用按钮，检查它是否为当前对话框或附属面板的默认按钮，并只用简短标题确认具体操作。普通窗口、取消按钮和“付款方式”等标题不会单独触发交还。搜索、编辑和焦点移动沿用独立判断。
+- 检查使用系统提供的角色、归属、按钮标签及默认关系。不会为推断风险遍历正文、金额或收件人字段。图标若有明确的辅助功能标签可按标签判断，无标签的图标缺少动作含义。自绘画布若只暴露整块画布，就没有可核验的独立按钮。两类情况都不能凭图像相似度认定安全。
+- 在本目录执行 `node --test --test-concurrency=1 test/native-window-review*.test.mjs`。macOS 用[模拟窗口](test/native-window-review-paths.test.mjs)覆盖中、英、日、法、西、德、韩的正反例，并用[宿主测试](test/native-window-review.test.mjs)验证交还后不再派发。词表只覆盖已列出的明确表达。
+
 ## 插件配置
 
 虚拟插件：`{id:"virtual",type:"virtual",enabled:true}`。MCP 插件：

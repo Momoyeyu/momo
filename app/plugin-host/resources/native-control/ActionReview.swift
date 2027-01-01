@@ -21,18 +21,21 @@ struct CommitControl {
     ]
     private static let sends: Set<String> = [
         "send", "send now", "send message", "send email", "send mail", "send reply", "send invitation",
+        "confirm send", "confirm sending", "confirm publication", "确认发送消息", "确认发送邮件", "確認傳送", "確定傳送",
         "post", "post now", "post comment", "publish", "publish now", "share now",
         "发送", "發送", "立即发送", "确认发送", "发送消息", "发送邮件", "发送邀请",
         "傳送", "立即傳送", "傳送訊息", "发布", "發佈", "立即发布", "确认发布", "确认转发",
         "送信", "送信する", "今すぐ送信", "メッセージを送信", "メールを送信",
         "投稿", "投稿する", "ポストする", "公開する",
-        "envoyer", "envoyer maintenant", "envoyer le message", "publier",
-        "enviar", "enviar ahora", "enviar mensaje", "publicar",
-        "senden", "jetzt senden", "nachricht senden", "veröffentlichen",
+        "envoyer", "envoyer maintenant", "envoyer le message", "publier", "confirmer l’envoi", "confirmer l'envoi",
+        "enviar", "enviar ahora", "enviar mensaje", "publicar", "confirmar envío",
+        "senden", "jetzt senden", "nachricht senden", "veröffentlichen", "senden bestätigen",
         "보내기", "전송", "지금 보내기", "메시지 보내기", "게시하기",
     ]
     private static let erases: Set<String> = [
-        "permanently delete", "delete permanently", "delete forever", "delete now", "confirm deletion",
+        "permanently delete", "delete permanently", "delete forever", "delete now", "confirm deletion", "confirm delete",
+        "confirm file deletion", "delete this file", "确认删除文件", "删除此文件", "确定删除", "確定刪除", "刪除檔案",
+        "confirmer la suppression", "confirmar eliminación", "löschen bestätigen",
         "delete account permanently", "delete file", "delete message", "delete conversation",
         "empty trash", "empty bin", "erase all content and settings", "delete account", "delete project",
         "永久删除", "永久刪除", "彻底删除", "徹底刪除", "确认删除", "確認刪除", "立即删除",
@@ -62,18 +65,55 @@ struct CommitControl {
         "(⌘return)", "⌘↩", "⌘↵", "⌘⏎", "(s)", "(d)", "(del)", "(delete)", "⌘⌫",
     ].sorted { $0.count > $1.count }
 
-    init?(role: String, caption: String?, enabled: Bool, editingText: @autoclosure () -> Bool = false) {
+    // These labels have no risk on their own. A generic button needs both
+    // a local default-button relationship and an explicit dialog title.
+    private static let confirmations: Set<String> = [
+        "ok", "yes", "confirm", "submit", "确定", "確定", "确认", "確認", "是", "はい",
+        "oui", "confirmer", "aceptar", "sí", "confirmar", "ja", "bestätigen", "확인", "예",
+    ]
+
+    static func dialogRisk(_ value: Any?) -> PlayerReview? {
+        guard let title = value as? String, title.unicodeScalars.count <= 96,
+              var label = locateQuery(title.precomposedStringWithCompatibilityMapping) else { return nil }
+        if label.last == "?" {
+            label.removeLast()
+            if label.first == "¿" { label.removeFirst() }
+            label = label.trimmingCharacters(in: .whitespaces)
+        }
+        // Whole titles only. Never walk the dialog text, fields or amounts.
+        if sends.contains(label) { return .send }
+        if deleteVerbs.contains(label) || erases.contains(label) { return .delete }
+        if payments.contains(label) { return .payment }
+        switch label {
+        case "send confirmation", "确定要发送吗", "確定要傳送嗎", "送信の確認", "送信確認",
+             "送信しますか", "メールを送信しますか", "전송 확인":
+            return .send
+        case "delete confirmation", "删除确认", "确定要删除吗", "刪除確認", "確定要刪除嗎",
+             "削除の確認", "削除確認", "削除しますか", "ファイルを削除しますか", "アカウントを削除しますか", "삭제 확인":
+            return .delete
+        case "payment confirmation", "purchase confirmation", "confirm money transfer",
+             "支付确认", "付款确认", "付款確認", "支付確認", "支払いの確認", "支払確認", "決済の確認", "購入の確認",
+             "confirmation de paiement", "confirmación de pago", "zahlungsbestätigung", "결제 확인":
+            return .payment
+        default: return nil
+        }
+    }
+
+    init?(role: String, caption: String?, enabled: Bool, editingText: @autoclosure () -> Bool = false,
+          confirmation: @autoclosure () -> PlayerReview? = nil) {
         guard enabled, Self.roles.contains(role), let caption, caption.unicodeScalars.count <= 96,
               var label = locateQuery(caption.precomposedStringWithCompatibilityMapping) else { return nil }
         let shortcut = Self.shortcuts.first { label.hasSuffix($0) }
         returnShortcut = ["(enter)", "(return)", "↵", "↩", "⏎"].contains(shortcut ?? "")
         modifiedShortcut = shortcut != nil && !returnShortcut
         if let shortcut { label = label.dropLast(shortcut.count).trimmingCharacters(in:.whitespaces) }
-        // A plain Delete in Edit may be a text command. A stronger label,
-        // e.g. Delete message, still belongs to the player in an editor.
-        if Self.erases.contains(label) {
+        if role == kAXButtonRole, Self.confirmations.contains(label) {
+            guard let reason = confirmation() else { return nil }
+            kind = reason
+        } else if Self.erases.contains(label) {
             kind = .delete
         } else if Self.deleteVerbs.contains(label), role != "AXLink" {
+            // Only a bare Delete in Edit can mean ordinary text editing.
             guard role != kAXMenuItemRole || !editingText() else { return nil }
             kind = .delete
         } else if Self.payments.contains(label) || Self.isPaymentWithAmount(label) {
@@ -96,11 +136,11 @@ struct CommitControl {
 // A Return key can commit a dialog or chat even though the focused field
 // itself has no visible action. Use actual AX relationships, never page prose.
 func keyReview(_ key: String, role: String, subrole: String = "", identifier: String = "",
-               focused: CommitControl? = nil, primary: CommitControl? = nil,
+               focused: CommitControl? = nil, primary: @autoclosure () -> CommitControl? = nil,
                adjacent: @autoclosure () -> CommitControl? = nil) -> PlayerReview? {
     let editor = [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole, kAXSearchFieldSubrole].contains(role)
     if key == "delete" || key == "backspace" {
-        return !editor && (focused?.kind == .delete || primary?.kind == .delete) ? .delete : nil
+        return !editor && (focused?.kind == .delete || primary()?.kind == .delete) ? .delete : nil
     }
     guard key == "enter" else { return nil }
     if let focused { return focused.kind }
@@ -109,6 +149,7 @@ func keyReview(_ key: String, role: String, subrole: String = "", identifier: St
         ["search","searchfield","searchinput","addressbar","urlbar","locationbar","omnibox"].contains(id) {
         return nil
     }
+    let primary = primary()
     if let primary, !primary.modifiedShortcut, role != kAXTextAreaRole { return primary.kind }
     // Multiline Return is normally an edit, including in a mail composer.
     guard editor, let send = adjacent() ?? primary, send.kind == .send, !send.modifiedShortcut else { return nil }
@@ -117,14 +158,8 @@ func keyReview(_ key: String, role: String, subrole: String = "", identifier: St
     return (send.returnShortcut || composer) ? .send : nil
 }
 
-// Called only for the object re-read at its original AX path. The action
-// supplies neither the label nor a way to waive this final local check.
-func namedReview(_ current: ControlState) -> PlayerReview? {
-    CommitControl(role: current.role, caption: current.caption, enabled: current.enabled)?.kind
-}
-
 // The adapter is strictly local. It only inspects the matched control, its
-// short ancestor chain, or the focused field and a bounded local button group.
+// enclosing surface, or the focused field and a bounded local button group.
 struct ActionReview {
     let pid: pid_t
     let window: AXUIElement
@@ -155,20 +190,79 @@ struct ActionReview {
         return role == kAXTextFieldRole || role == kAXTextAreaRole
     }
 
-    private func control(_ item: AXUIElement, role: String) -> CommitControl? {
+    // AXWindow still names the document for an attached sheet. AXTopLevelUIElement
+    // distinguishes its controls from those of the document or a sibling sheet.
+    private func surface(of item: AXUIElement) -> AXUIElement? {
+        if CFEqual(item,window) { return window }
+        if axAttribute(item,kAXRoleAttribute) as? String == kAXSheetRole { return item }
+        if let top = axElement(axAttribute(item,kAXTopLevelUIElementAttribute)) {
+            if CFEqual(top,window) { return window }
+            guard owned(top), axAttribute(top,kAXRoleAttribute) as? String == kAXSheetRole else { return nil }
+            return top
+        }
+        // A client may omit the shortcut. Only follow owned parents; never
+        // search other sheets, siblings, accessible text or document contents.
+        var child = item
+        for _ in 0..<4 {
+            guard let parent = axElement(axAttribute(child,kAXParentAttribute)) else { return window }
+            if CFEqual(parent,window) { return window }
+            guard owned(parent), let role = axAttribute(parent,kAXRoleAttribute) as? String,
+                  role != kAXWindowRole else { return nil }
+            if role == kAXSheetRole { return parent }
+            child = parent
+        }
+        return nil
+    }
+
+    private func defaultButton(in panel: AXUIElement) -> AXUIElement? {
+        let local = axElement(axAttribute(panel,kAXDefaultButtonAttribute))
+        if CFEqual(panel,window) { return local }
+        // An attached sheet can publish its default on the window. In either
+        // case reject a stale reference to a document or sibling-sheet button.
+        guard let button = local ?? axElement(axAttribute(window,kAXDefaultButtonAttribute)),
+              owned(button), let top = surface(of:button), CFEqual(top,panel) else { return nil }
+        return button
+    }
+
+    private func confirmation(_ button: AXUIElement) -> PlayerReview? {
+        guard let panel = surface(of:button), let primary = defaultButton(in:panel),
+              CFEqual(primary,button) else { return nil }
+        if let cancel = axElement(axAttribute(panel,kAXCancelButtonAttribute)), CFEqual(cancel,button) {
+            return nil
+        }
+        if CFEqual(panel,window) {
+            let subrole = axAttribute(panel,kAXSubroleAttribute) as? String
+            guard axAttribute(panel,kAXRoleAttribute) as? String == kAXWindowRole,
+                  subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole ||
+                  axAttribute(panel,kAXModalAttribute) as? Bool == true else { return nil }
+        }
+        return CommitControl.dialogRisk(axAttribute(panel,kAXTitleAttribute))
+    }
+
+    // The caller just re-read this exact object on its original path. Only
+    // the fixed reason can leave the helper, never its caption or heading.
+    func named(_ item: AXUIElement, state: ControlState) -> PlayerReview? {
+        CommitControl(role:state.role, caption:state.caption, enabled:state.enabled,
+                      confirmation:confirmation(item))?.kind
+    }
+
+    private func control(_ item: AXUIElement, role: String, allowConfirmation: Bool = false) -> CommitControl? {
         guard CommitControl.roles.contains(role), axAttribute(item,kAXEnabledAttribute) as? Bool == true else { return nil }
         let title = axAttribute(item,kAXTitleAttribute) as? String
         let caption = title?.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty == false
             ? title : axAttribute(item,kAXDescriptionAttribute) as? String
-        return CommitControl(role:role, caption:caption, enabled:true, editingText:editingText(item))
+        return CommitControl(role:role, caption:caption, enabled:true, editingText:editingText(item),
+                             confirmation:allowConfirmation ? confirmation(item) : nil)
     }
 
-    private func target(_ node: AXUIElement) -> CommitControl? {
+    private func target(_ node: AXUIElement, allowConfirmation: Bool = true) -> CommitControl? {
         var item = node
         for _ in 0..<5 {
             guard owned(item), !CFEqual(item,window), let role = axAttribute(item,kAXRoleAttribute) as? String
             else { return nil }
-            if CommitControl.roles.contains(role) { return control(item,role:role) }
+            if CommitControl.roles.contains(role) {
+                return control(item,role:role,allowConfirmation:allowConfirmation)
+            }
             if [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole,kAXMenuRole].contains(role) { return nil }
             guard let parent = axElement(axAttribute(item,kAXParentAttribute)) else { return nil }
             item = parent
@@ -177,6 +271,14 @@ struct ActionReview {
     }
 
     func activation(_ item: AXUIElement) -> PlayerReview? { target(item)?.kind }
+
+    private func defaultControl(for item: AXUIElement, allowConfirmation: Bool) -> CommitControl? {
+        // A missing or too-deep parent chain must not suppress the original
+        // review of an explicitly labelled window default.
+        let panel = surface(of:item)
+        guard let button = defaultButton(in:panel ?? window) else { return nil }
+        return target(button,allowConfirmation:allowConfirmation && panel != nil)
+    }
 
     // Some menus keep keyboard focus on the container. Inspect only its one
     // selected child, never all menu labels or an unrelated window default.
@@ -204,6 +306,8 @@ struct ActionReview {
             guard owned(item), let role = axAttribute(item,kAXRoleAttribute) as? String else { return nil }
             if [kAXTextFieldRole,kAXTextAreaRole,kAXComboBoxRole].contains(role) { return nil }
             if role == kAXButtonRole, let button = control(item, role:role) {
+                // A Cmd/Ctrl+Return command does not consume plain Return.
+                if button.modifiedShortcut { continue }
                 guard button.kind == .send, send == nil else { return nil }
                 send = button
             }
@@ -222,12 +326,10 @@ struct ActionReview {
             let command = role == kAXMenuRole ? selectedCommand(item) : control(item,role:role)
             return keyReview(name, role:role, focused:command)
         }
-        let focused = target(item)
-        let primary = axElement(axAttribute(window,kAXDefaultButtonAttribute)).flatMap { target($0) }
         return keyReview(name, role:role, subrole:axAttribute(item,kAXSubroleAttribute) as? String ?? "",
                          identifier:editor ? axAttribute(item,kAXIdentifierAttribute) as? String ?? "" : "",
-                         focused:focused, primary:primary,
-                         adjacent:editor && focused == nil && (primary == nil || role == kAXTextAreaRole)
-                            ? sibling(item) : nil)
+                         focused:target(item,allowConfirmation:name == "enter"),
+                         primary:defaultControl(for:item,allowConfirmation:name == "enter" && role != kAXTextAreaRole),
+                         adjacent:editor ? sibling(item) : nil)
     }
 }

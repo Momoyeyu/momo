@@ -1177,7 +1177,9 @@ if writingControl {
   // applyControl has already returned for a verified no-op checkbox.
   guard let current=controls.readback(item,path:route,available:{inputLease.open()}),
         current.token==token, operation.needsPress(current) else { return false }
-  if let review=namedReview(current) { fail(review.rawValue) }
+  if let review=ActionReview(pid:pid_t(pid),window:controls.window).named(item,state:current) {
+   fail(review.rawValue)
+  }
   // AppKit may run the press animation synchronously. A timeout can arrive
   // even after the target has changed. Never issue a second AXPress.
   _ = AXUIElementSetMessagingTimeout(item,0.6)
