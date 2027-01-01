@@ -45,7 +45,7 @@ REPLY = "Please check the form."
 STOPPED = ("swap", "lostEdit", "cycle", "missingId")
 TRAVERSAL = ("tab", "shiftTab", *STOPPED)
 PRIVATE = ("inputProof", "editorStamp", "controlToken", "slot-A", "旧值-A1", "OLD-A2", "変更前-A3",
-           "continueField", "fieldNavigation", "replaceSelection", "fieldTraversalProtocol")
+           "continueField", "fieldNavigation", "fieldDestination", "replaceSelection", "fieldTraversalProtocol")
 
 
 def check_receipt(encoded):
@@ -266,31 +266,61 @@ async def replace_one_per_request(lab, output):
 
 async def inspect_history(lab, case):
     last = len(lab.requests)
-    lab.decide = lambda i, _: ("history_read", {}) if not i else "Read."
+
+    def try_again(_, previous):
+        # After focus loss, try to regain input on a read-only follow-up
+        # (#165). The final DOM check also catches a late write.
+        step = len(lab.requests) - last - 1
+        tools, _ = lab.requests[-1]
+        if not step:
+            return "history_read", {}
+        if case not in STOPPED:
+            return "Read."
+        if step == 1 and "computer_request" in tools:
+            name, params = open_window()
+            return name, dict(params, releaseAtEnd=True)
+        if step == 2 and previous.get("active") and "computer_action" in tools:
+            return "computer_action", dict(action="select_text", mode="all", version=previous["version"])
+        if step == 3 and previous.get("selected") and "computer_action" in tools:
+            return "computer_action", dict(action="type", text="UNWANTED", version=previous["version"])
+        return "Read."
+
+    lab.decide = try_again
     assert await _answer(FOLLOW_UP) == ["Read."]
-    first, lookup = lab.requests[last:]
-    assert not first[1] and "computer_action" not in first[0] | lookup[0]
-    page = lookup[1]
+    attempts = lab.requests[last:]
+    assert not attempts[0][1]
+    page = attempts[1][1]
     steps = page["recentDesktopSteps"]
     handoff = page["desktopHandoff"]
-    if case != "swap":
-        assert handoff["requiresCheck"] is True
+    assert handoff["requiresCheck"] is True
+    assert all("computer_action" not in tools for tools, _ in attempts)
+    if case in STOPPED and "computer_request" in attempts[1][0]:
+        assert len(attempts) == 3
+        assert attempts[2][1]["code"] == "DESKTOP_REVIEW_ONLY" and not attempts[2][1].get("active")
+    else:
+        assert len(attempts) == 2
     if case in STOPPED:
+        assert lab.control.target is None and lab.control.observation is None
         # Selection evidence may be verified. A write, including an edit
         # applied just before its reply was lost, must not look verified.
         assert handoff["handedBack"] and not handoff["omitted"]
-        assert steps[0]["state"] == "verified" and steps[1]["state"] == "executed"
+        assert steps[0]["action"] == "select_text" and steps[0]["state"] == "verified"
+        assert steps[1]["action"] == "type" and steps[1]["executed"] is True
+        assert steps[2]["action"] == "key" and steps[2]["executed"] is True
         if case == "lostEdit":
             assert steps[-1]["action"] == "type" and steps[-1]["state"] == "unconfirmed"
         elif case == "swap":
-            # The old selection was verified before the new DOM node took
-            # its place. There must be no readback or write to that node.
-            assert steps[-1]["action"] == "select_text" and steps[-1].get("readback") != "status"
+            # The old selection may already have existed when Tab landed.
+            # Its acknowledgement cannot verify a replacement editor.
+            assert steps[-1]["action"] == "select_text" and type(steps[-1]["executed"]) is bool
+            assert steps[-1]["state"] != "verified"
+            assert steps[-1]["readback"] == "unavailable"
         else:
             # A Tab dispatch can be recorded even if the target is unknown.
             assert steps[-1]["action"] == "key" and steps[-1]["state"] != "verified"
-            assert steps[-1].get("readback") != "status"
+            assert steps[-1]["readback"] == "unavailable"
         assert all(s["state"] != "verified" for s in steps if s["action"] == "type")
+        print(f"{case} follow-up: requiresCheck=true, input unavailable, last action={steps[-1]['action']}")
     elif case == "handoff":
         # Five writes, four Tabs and four Shift+Tabs. The final attempted
         # press is step 14 and must never become a completed submission.
