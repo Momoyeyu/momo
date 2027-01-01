@@ -73,12 +73,14 @@ func button(_ caption:String, role:String=kAXButtonRole, enabled:Bool=true) -> C
 let groups:[(PlayerReview,[String])] = [
   (.send,["Send","  SEND  ","Ｓｅｎｄ","Send message","Send (Enter)","Send  (Ctrl+Enter)",
           "Send email","Publish","Post comment","发送","发送(S)","发送（Ctrl+Enter）","立即发送","发布","傳送","确认转发",
-          "送信する","メッセージを送信","投稿する"]),
+          "送信する","メッセージを送信","投稿する","Envoyer maintenant","Enviar mensaje","Jetzt senden","메시지 보내기"]),
   (.delete,["Delete","Delete permanently","Permanently delete","Empty Trash","Delete forever",
-            "Delete account","永久删除","删除","清空废纸篓","彻底删除","完全に削除","ゴミ箱を空にする"]),
+            "Delete account","永久删除","删除","清空废纸篓","彻底删除","完全に削除","ゴミ箱を空にする",
+            "Supprimer définitivement","Eliminar archivo","Endgültig löschen","영구 삭제"]),
   (.payment,["Pay","Pay now","Place order","Confirm purchase","Send money","Confirm transfer",
              "Pay $19.99","Pay €1,099.95","Pay USD 24.50","确认支付","付款","立即支付 ￥88.00",
-             "确认付款 66 元","确认转账","提交订单","注文を確定する","支払う","1,250円を支払う"]),
+             "确认付款 66 元","确认转账","提交订单","注文を確定する","支払う","1,250円を支払う",
+             "Payer maintenant","Pagar ahora","Zahlung bestätigen","주문하기"]),
 ]
 for (kind,labels) in groups {
     for label in labels {

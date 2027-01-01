@@ -16,7 +16,9 @@ struct CommitControl {
     let modifiedShortcut: Bool
 
     static let roles = [kAXButtonRole, kAXMenuItemRole, kAXCheckBoxRole, "AXLink"]
-    private static let deleteVerbs: Set<String> = ["delete", "删除", "刪除", "削除", "削除する"]
+    private static let deleteVerbs: Set<String> = [
+        "delete", "删除", "刪除", "削除", "削除する", "supprimer", "eliminar", "löschen", "삭제", "삭제하기",
+    ]
     private static let sends: Set<String> = [
         "send", "send now", "send message", "send email", "send mail", "send reply", "send invitation",
         "post", "post now", "post comment", "publish", "publish now", "share now",
@@ -24,6 +26,10 @@ struct CommitControl {
         "傳送", "立即傳送", "傳送訊息", "发布", "發佈", "立即发布", "确认发布", "确认转发",
         "送信", "送信する", "今すぐ送信", "メッセージを送信", "メールを送信",
         "投稿", "投稿する", "ポストする", "公開する",
+        "envoyer", "envoyer maintenant", "envoyer le message", "publier",
+        "enviar", "enviar ahora", "enviar mensaje", "publicar",
+        "senden", "jetzt senden", "nachricht senden", "veröffentlichen",
+        "보내기", "전송", "지금 보내기", "메시지 보내기", "게시하기",
     ]
     private static let erases: Set<String> = [
         "permanently delete", "delete permanently", "delete forever", "delete now", "confirm deletion",
@@ -33,6 +39,10 @@ struct CommitControl {
         "清空废纸篓", "清空回收站", "清倒垃圾桶", "删除账号", "删除账户", "删除项目", "删除文件", "删除消息", "删除会话",
         "完全に削除", "完全に削除する", "永久に削除", "今すぐ削除", "ゴミ箱を空にする", "アカウントを削除",
         "メッセージを削除", "ファイルを削除", "会話を削除",
+        "supprimer définitivement", "supprimer le fichier", "supprimer le compte", "supprimer le message",
+        "eliminar permanentemente", "eliminar archivo", "eliminar cuenta", "eliminar mensaje",
+        "endgültig löschen", "datei löschen", "konto löschen", "nachricht löschen",
+        "영구 삭제", "파일 삭제", "계정 삭제", "메시지 삭제",
     ]
     private static let payments: Set<String> = [
         "pay", "pay now", "confirm payment", "submit payment", "complete payment", "pay invoice",
@@ -42,6 +52,10 @@ struct CommitControl {
         "确认购买", "確認購買", "立即购买", "提交订单", "提交訂單", "确认下单", "确认转账", "確認轉帳",
         "注文を確定", "注文を確定する", "購入を確定", "購入を確定する", "支払う",
         "今すぐ支払う", "支払いを確定", "決済する", "送金する", "送金を確定",
+        "payer", "payer maintenant", "confirmer le paiement", "passer la commande",
+        "pagar", "pagar ahora", "confirmar pago", "confirmar el pago", "realizar pedido",
+        "bezahlen", "jetzt bezahlen", "zahlung bestätigen", "zahlungspflichtig bestellen",
+        "결제", "결제하기", "지금 결제하기", "주문하기", "구매하기",
     ]
     private static let shortcuts = [
         "(enter)", "(return)", "↵", "↩", "⏎", "(ctrl+enter)", "(cmd+enter)", "(⌘enter)",
@@ -63,7 +77,8 @@ struct CommitControl {
             guard role != kAXMenuItemRole || !editingText() else { return nil }
             kind = .delete
         } else if Self.payments.contains(label) || Self.isPaymentWithAmount(label) {
-            guard role != "AXLink" || !["pay","付款","支付","buy now","立即购买"].contains(label) else { return nil }
+            guard role != "AXLink" || !["pay","付款","支付","buy now","立即购买",
+                                        "payer","pagar","bezahlen","결제","결제하기","구매하기"].contains(label) else { return nil }
             kind = .payment
         } else if Self.sends.contains(label), role != "AXLink" {
             kind = .send
@@ -134,7 +149,7 @@ struct ActionReview {
         guard let menu = axElement(axAttribute(item,kAXParentAttribute)), owned(menu),
               axAttribute(menu,kAXRoleAttribute) as? String == kAXMenuRole,
               let name = locateQuery(axAttribute(menu,kAXTitleAttribute)),
-              ["edit","编辑","編輯","編集"].contains(name),
+              ["edit","编辑","編輯","編集","édition","edición","bearbeiten","편집"].contains(name),
               let field = focusedItem(), let role = axAttribute(field,kAXRoleAttribute) as? String
         else { return false }
         return role == kAXTextFieldRole || role == kAXTextAreaRole

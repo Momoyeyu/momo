@@ -86,9 +86,10 @@ func expect(_ description:String, _ actual:PlayerReview?, _ expected:PlayerRevie
                                  "got", actual?.rawValue ?? "no review") }
 }
 let risks:[(PlayerReview,[String])] = [
-    (.send,["Send now","确认发送","メッセージを送信"]),
-    (.delete,["Delete","删除","削除","Delete permanently","永久删除","完全に削除"]),
-    (.payment,["Pay now","确认支付","注文を確定する"]),
+    (.send,["Send now","确认发送","メッセージを送信","Envoyer","Enviar","Senden","보내기"]),
+    (.delete,["Delete","删除","削除","Delete permanently","永久删除","完全に削除",
+              "Supprimer","Eliminar","Löschen","삭제"]),
+    (.payment,["Pay now","确认支付","注文を確定する","Payer","Pagar","Jetzt bezahlen","결제하기"]),
 ]
 for (reason,labels) in risks {
     for name in labels {
@@ -145,7 +146,11 @@ for (reason,labels) in risks {
 }
 for name in ["Save draft","Delete line","Move left","Submit","Review payment","Pay later","Delete…",
              "发送通知设置","确认","保存草稿","删除线","删除…","付款方式","查看订单","自动续费提醒",
-             "送信設定","削除…","支払い方法","下書きを保存","削除しない","OK","Continue"] {
+             "送信設定","削除…","支払い方法","下書きを保存","削除しない","OK","Continue",
+             "Enregistrer le brouillon","Ne pas supprimer","Mode de paiement","Envoyer…",
+             "Guardar borrador","No eliminar","Métodos de pago","Enviar…",
+             "Entwurf speichern","Nicht löschen","Zahlungsmethode","Senden…",
+             "임시 저장","삭제 취소","결제 수단","보내기…"] {
     for role in [kAXMenuItemRole,kAXCheckBoxRole,kAXButtonRole] {
         let item=AXUIElement(role,name)
         focused=item
@@ -153,7 +158,8 @@ for name in ["Save draft","Delete line","Move left","Submit","Review payment","P
         expect("ordinary Return "+name,review.key("enter"),nil)
     }
 }
-for (name,edit) in [("Delete","Edit"),("删除","编辑"),("削除","編集")] {
+for (name,edit) in [("Delete","Edit"),("删除","编辑"),("削除","編集"),("Supprimer","Édition"),
+                    ("Eliminar","Edición"),("Löschen","Bearbeiten"),("삭제","편집")] {
     let field=AXUIElement(kAXTextAreaRole,name)
     let menu=AXUIElement(kAXMenuRole,edit)
     let item=AXUIElement(kAXMenuItemRole,name,menu)
