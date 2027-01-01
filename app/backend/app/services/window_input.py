@@ -33,6 +33,13 @@ PLAYER_REVIEWS = {
 }
 
 
+def stale_pointer(*, refreshed=False):
+    instruction = ('Inspect the new overview before deciding what to do.' if refreshed
+                   else 'Inspect a fresh view.')
+    return {'ok': False, 'code': 'STALE_OBSERVATION', 'executed': False, 'verified': False,
+            'notice': f'No pointer input was sent. {instruction} Never reuse coordinates.'}
+
+
 def review_notice(code):
     return (f'Stopped before {PLAYER_REVIEWS[code]}. This final input was not sent. '
             'Ask the player to review and complete it directly in the application. '
@@ -137,7 +144,8 @@ def declaration(add, *, views, controls, text_only, point, guide=False, live=Fal
                    if live else 'Use after=changes for local visual feedback. ')
         evidence = changes + (
             'Use after=overview for a fresh whole-window image before the next click, '
-            'or after=status for focus without pixels. Inspect feedback before continuing. '
+            'or after=status for focus without pixels. A stale click or scroll can include a fresh '
+            'overview with executed=false. Locate the intended target again before acting. '
             'Dispatch or screen changes alone never prove success.')
     named = ['press', 'set_checked']
     point_hint = ''

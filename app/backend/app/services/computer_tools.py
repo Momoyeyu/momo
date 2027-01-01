@@ -546,7 +546,7 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     from . import game_window
     from .app_permissions import native_desktop
     from .computer import computer
-    from .native_control import observation_command
+    from .native_control import StalePointer, observation_command
 
     def check_visit():
         if native_desktop() and computer.pet_visit() != visit:
@@ -577,8 +577,16 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
     version = command.pop('version', None)
     with control.operation:
         check_visit()
+        rejected = False
         if name == 'computer_action':
-            result = control.execute(command, version, expected_generation=generation)
+            try:
+                result = control.execute(command, version, expected_generation=generation)
+            except StalePointer:
+                # Only use the single full read the caller already requested and budgeted.
+                # A guessed version, unknown outcome or interrupted gesture never arrives here.
+                if after != 'overview' or game or command['action'] not in ('click','scroll'):
+                    raise
+                rejected = True
             if not game and command['action'] == 'select_text':
                 # Require a second, independent read of the same editor. The
                 # follow-up status is pending until Pi receives this result.
@@ -601,7 +609,8 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                 if not game and command['action'] not in window_input.CONTROL_RECEIPTS:
                     return window_input.dispatch_receipt(result)
                 return result
-            window_input.dispatch_receipt(result)
+            if not rejected:
+                window_input.dispatch_receipt(result)
             command = {'action': 'observe', 'view': after}
         try:
             if after:
@@ -623,19 +632,30 @@ def _window_result(control, name, args, game, visit, *, bound_generation=None):
                         dimensions = stage(raw, validate)
                 result.update(control.bind_observation(generation, result.get('version'), dimensions))
                 result['pixelsFollow'] = True
-            if after:
+            if rejected:
+                # No input to settle. The new observation gets its own pending
+                # version and is actionable only once delivered like a normal read.
+                result.update(window_input.stale_pointer(refreshed=True))
+            elif after:
                 result.update(executed=True, verified=False)
                 control.record_readback(generation, result)
             return game_window.receipt(result) if game else result
-        except Exception:
+        except Exception as failure:
             if not after:
                 raise
             receipt = window_input.unconfirmed()
             with control.lock:
                 if generation == control.generation:
                     control.retire_input(desktop=True)
-                    control.record_readback(generation, receipt)
+                    if not rejected:
+                        control.record_readback(generation, receipt)
             _discard_window_capture(control, generation)
+            if rejected:
+                # A takeover, withdrawal or lost session during this separate
+                # read takes precedence over the original pointer refusal.
+                if not isinstance(failure, ValueError) or str(failure) != 'Observation mapping unavailable':
+                    raise
+                return window_input.stale_pointer()
             return receipt
 
 
@@ -896,8 +916,7 @@ def execute(name,args):
                         'Invalid observation coordinate':'INVALID_COORDINATE'}.get(str(error),code)
             if (name == 'computer_action' and code == 'STALE_OBSERVATION'
                     and args.get('action') in ('click', 'scroll')):
-                return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
-                                   'notice': 'No pointer input was sent. Inspect a fresh view. Never reuse coordinates.'})
+                return json.dumps(window_input.stale_pointer())
             if name == 'computer_action' and code in window_input.PLAYER_REVIEWS:
                 return json.dumps({'ok': False, 'code': code, 'executed': False, 'verified': False,
                                    'notice': window_input.review_notice(code)})

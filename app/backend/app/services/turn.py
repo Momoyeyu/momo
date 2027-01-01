@@ -623,6 +623,7 @@ def react(
                     game_yielded = True
             elif (name == "computer_action"
                   and (content.get("executed") is True
+                       or (content.get("code") == "STALE_OBSERVATION" and content.get("pixelsFollow") is True)
                        or (args.get("action") == "select_text" and content.get("verified") is True))
                   and (args.get("after") or "pixelsFollow" in content)):
                 # Even a no-op selection returns an independently rechecked

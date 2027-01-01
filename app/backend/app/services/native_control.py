@@ -20,6 +20,10 @@ LIVE_HANDOFF = frozenset({
 })
 
 
+class StalePointer(HostError):
+    """Only the local dispatcher can attest a rejected, never posted click or scroll."""
+
+
 def observation_command(args, *, game=None):
     """Translate only declared observation arguments, never helper or grant fields."""
     if game and "view" not in args:
@@ -1022,6 +1026,7 @@ class NativeControl:
                         owner = window_input.active_turn.get()
                         if owner and owner.run_id == self.desktop_run:
                             owner.input_sent = False
+                        raise StalePointer('STALE_OBSERVATION') from error
             if not game and method == 'native.action' and str(error) in window_input.PLAYER_REVIEWS:
                 # A review is a terminal refusal, not an input attempt. A
                 # future interaction must start from a fresh binding and image.

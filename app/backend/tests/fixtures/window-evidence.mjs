@@ -21,6 +21,7 @@ const host = new NativeControl(() => {}, async input => {
     return {...frame, signature:{w:640,h:480,tiles:["synthetic"]}, sourceWidth:640, sourceHeight:480};
   }
   if (!input.inputLease || input.inputProof !== proof) throw Error("STALE_OBSERVATION");
+  if (fixture.fault === "stale") throw Error("STALE_OBSERVATION");
   seen.push(input.action);
   if (fixture.fault === "partial") throw Error("FOCUS_CHANGED");
   if (fixture.fault === "unknown") throw Error("private helper diagnostic");
