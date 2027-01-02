@@ -37,7 +37,7 @@
     "category": "Game",
     "publisher": "Momoyeyu",
     "copyright": "© 2026 Momoyeyu",
-    "homepage": "https://momoyeyu.github.io/momo/",
+    "homepage": "https://momo.momoyeyu.com/",
     "windows": {
       "allowDowngrades": false,
       "nsis": {

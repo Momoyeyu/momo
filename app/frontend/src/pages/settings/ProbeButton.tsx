@@ -26,7 +26,7 @@ export default function ProbeButton({label, idleIcon, state, detail, showFeedbac
       data-tip-on-activate={showFeedback || undefined}
       aria-label={label} aria-describedby={result ? statusId : undefined}
       aria-disabled={blocked || undefined} aria-busy={state === 'running' || undefined}
-      sound={false} onClick={event => {if (!blocked) onClick(); else event.preventDefault();}}>
+      sound={false} onClick={onClick}>
       <Icon name={state === 'idle' ? idleIcon : icons[state]}/>
     </Button>
     <span className="probe-announcement" id={statusId} role="status">{result}</span>

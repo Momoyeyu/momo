@@ -97,6 +97,18 @@ test("all bundles carry the project license and separate third-party terms", asy
     "scheduler@",
   ])
     assert.ok(renderer.includes(name));
+  // A package can ship a license and a separate notice. Both must survive
+  // flattening into the offline renderer text without a node_modules lookup.
+  const ui = new URL(
+    "../../frontend/node_modules/@momoyeyu/momo-ui/",
+    import.meta.url,
+  );
+  for (const file of ["LICENSE", "NOTICE.md"]) {
+    assert.ok(
+      renderer.includes((await readFile(new URL(file, ui), "utf8")).trim()),
+      file,
+    );
+  }
   await assert.rejects(resources.verifyNotices(root), { code: "ENOENT" });
   const notices = await readFile(path.join(root, "RUST-NOTICES.txt"), "utf8");
   assert.match(notices, /LICENSE\.md/);

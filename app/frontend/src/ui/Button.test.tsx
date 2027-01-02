@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MouseEvent } from "react";
+import { Button as UiButton } from "@momoyeyu/momo-ui";
 import { ambient } from "../audio/ambient";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -13,10 +14,14 @@ describe("Button 的可操作状态", () => {
       const sound = vi.spyOn(ambient, "sound").mockImplementation(() => {});
       try {
         const onClick = vi.fn();
-        const button = Button({ "aria-disabled": disabled, onClick, children: "下一步" });
+        // Exercise both the sound adapter and the library's native event boundary.
+        const action = Button({ "aria-disabled": disabled, onClick, children: "下一步" });
+        const button = UiButton(action.props);
         expect(button.props.disabled).toBeUndefined();
         const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
-        button.props.onClick(event as unknown as MouseEvent<HTMLButtonElement>);
+        const click = event as unknown as MouseEvent<HTMLButtonElement>;
+        button.props.onClickCapture?.(click);
+        button.props.onClick?.(click);
         const inactive = disabled === true || disabled === "true";
         expect(onClick).toHaveBeenCalledTimes(inactive ? 0 : 1);
         expect(sound).toHaveBeenCalledTimes(inactive ? 0 : 1);

@@ -1,3 +1,4 @@
+import {useDisclosure} from "@momoyeyu/momo-ui";
 import {useId, useState, type FormEvent} from 'react';
 import type {IMAccount, IMProvider, IMRegistration} from '../../../../../contracts/im';
 import {connectionKey} from '../../../lib/socialDisplay';
@@ -6,14 +7,14 @@ import {imErrorKey, type IMChange} from '../../../services/imClient';
 import Button from '../../../ui/Button';
 import FieldRow from '../../../ui/FieldRow';
 import IconButton from '../../../ui/IconButton';
-import Hint, {HelpButton, useHelpDisclosure} from '../../../ui/Hint';
+import Hint, {HelpButton} from '../../../ui/Hint';
 import Confirm from '../../../ui/Confirm';
 
 export type ApplyChange = (change: IMChange) => Promise<boolean>;
 
 function SetupGuide() {
   const t = useT();
-  const {trigger, open, id} = useHelpDisclosure();
+  const {trigger, open, id} = useDisclosure();
   return <>
     <HelpButton {...trigger} aria-label={t('im.guide')}/>
     {open && <ol id={id} className="im-guide">

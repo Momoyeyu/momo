@@ -44,14 +44,20 @@ for (const lang of ['zh','en','ja'] as const) {
     await expect(sheet.locator('.qq-login,.qq-owner,.qq-more')).toHaveCount(0);
     await expect(sheet.locator('input[type=password]')).toHaveCount(1);
     await page.screenshot({path:info.outputPath('setup-'+lang+'.png')});
-    await button(sheet,im.guide).click();
+    const trigger = button(sheet,im.guide);
+    await trigger.click();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded','true');
     await expect(sheet.getByText('im.message.receive_v1',{exact:true})).toBeVisible();
     const guide = sheet.locator('.im-guide');
+    expect(await trigger.getAttribute('aria-controls')).toBe(await guide.getAttribute('id'));
     await expect(guide.locator('li')).toHaveText([
       im.prepare, im.scopes, im.local, im.events+' im.message.receive_v1', im.publish,
     ]);
     await page.keyboard.press('Escape');
     await expect(sheet.getByText('im.message.receive_v1',{exact:true})).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded','false');
     const key = randomUUID();
     let outside = false;
     page.on('console', message => {if (message.text().includes(key)) outside = true;});
@@ -376,7 +382,11 @@ for (const lang of ['zh','en','ja'] as const) {
     const pager = sheet.locator('.social-allowlist .qq-scope-pager');
     await button(pager,copy.common.nextPage).press('Enter');
     await button(pager,copy.common.nextPage).press('Enter');
-    await expect(button(pager,copy.common.prevPage)).toBeFocused();
+    const previous = button(pager,copy.common.prevPage);
+    await expect(previous).toBeFocused();
+    await previous.press('Space');
+    await previous.press('Space');
+    await expect(button(pager,copy.common.nextPage)).toBeFocused();
     await tab(sheet,copy.social.tabs.records).click();
     await expect(sheet.getByRole('alert')).toHaveText(copy.social.recordsError);
     await expect(sheet.getByText(copy.social.noRecords)).toHaveCount(0);

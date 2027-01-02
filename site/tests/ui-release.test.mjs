@@ -7,6 +7,23 @@ import { inputs, prepare } from '../scripts/prepare-ui.mjs'
 
 const live = JSON.parse(readFileSync(new URL('../ui-release.json',import.meta.url),'utf8'))
 
+test('the two clients agree on their downloaded component archive and its integrity',()=>{
+  // The next reference can go live before either client switches to the new tarball.
+  const pins = ['../','../../app/frontend/'].map(base=>{
+    const read = file=>readFileSync(new URL(base+file,import.meta.url),'utf8')
+    const url = JSON.parse(read('package.json')).dependencies['@momoyeyu/momo-ui']
+    const version = /^https:\/\/momo\.momoyeyu\.com\/ui\/packages\/momo-ui-(\d+\.\d+\.\d+)\.tgz$/.exec(url)?.[1]
+    assert.ok(live.packages[version],url)
+    // pnpm 9 can omit integrity when a tarball is installed directly.
+    const fields = read('pnpm-lock.yaml').split('\n').filter(line=>line.includes('tarball: '+url))
+    assert.equal(fields.length,1,url)
+    const integrity = fields[0].match(/integrity: (sha512-[A-Za-z0-9+/]{86}==)/)?.[1]
+    assert.ok(integrity,'Missing archive checksum in '+base+'pnpm-lock.yaml')
+    return {url,integrity}
+  })
+  assert.deepEqual(pins[0],pins[1])
+})
+
 test('both the reference and every package are immutable release assets',()=>{
   const entries=inputs(live)
   assert.equal(entries.length,1+Object.keys(live.packages).length)

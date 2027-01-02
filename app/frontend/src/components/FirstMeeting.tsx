@@ -1,3 +1,4 @@
+import {useDisclosure} from "@momoyeyu/momo-ui";
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { loadTranscript, getChatEngine, subscribeTranscript, transcriptVersion } from '../chat/engineInstance';
 import { getStage } from '../stage/stage';
@@ -9,7 +10,7 @@ import { navigate } from '../router';
 import { useT } from '../i18n';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
-import Hint, {HelpButton, useHelpDisclosure} from '../ui/Hint';
+import Hint, {HelpButton} from '../ui/Hint';
 import '../styles/onboarding.css';
 
 // This gate only cares about an idle transcript, never partial spoken text.
@@ -25,7 +26,7 @@ export default function FirstMeeting({connectionFailed = false}: {connectionFail
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const help = useHelpDisclosure();
+  const help = useDisclosure();
   const pending = useRef<AbortController | null>(null);
   useEffect(() => {
     const leave = () => { if (!/^#\/?chat$/.test(location.hash)) pending.current?.abort(); };
@@ -99,7 +100,7 @@ export default function FirstMeeting({connectionFailed = false}: {connectionFail
       <div id={help.id} className="first-meeting-help muted" hidden={!help.open}>
         <p>{t('meeting.connectBody')}</p>
         <p>{t('meeting.connectionHint')}</p>
-        <p className="first-meeting-provider">{t('meeting.providerLead')}<a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></p>
+        <p className="first-meeting-provider">{t('meeting.providerLead')}<a tabIndex={0} href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a></p>
       </div>
       <form onSubmit={e => {e.preventDefault(); void save();}}>
         {(['url', 'key', 'model'] as const).map(field => <div key={field} className="first-meeting-field">

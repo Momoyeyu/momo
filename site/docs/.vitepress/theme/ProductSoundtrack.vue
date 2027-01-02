@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button as UiButton } from '@momoyeyu/momo-ui/vue'
+import { Button as UiButton, Icon, PlaybackIndicator, Slider } from '@momoyeyu/momo-ui/vue'
 import { useData, withBase } from 'vitepress'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { copy } from './product-copy.mjs'
@@ -103,17 +103,16 @@ function syncTime() {
   elapsed.value = audio.currentTime
 }
 
-function seek(event: Event) {
+function seek(second: number) {
   const audio = player.value
   if (!audio) return
-  elapsed.value = (event.target as HTMLInputElement).valueAsNumber
+  elapsed.value = second
   audio.currentTime = elapsed.value
 }
 
-function setVolume(event: Event) {
+function setVolume(level: number) {
   const audio = player.value
   if (!audio) return
-  const level = (event.target as HTMLInputElement).valueAsNumber
   if (level > 0) audio.volume = level / 100
   audio.muted = level === 0
 }
@@ -186,14 +185,11 @@ onBeforeUnmount(() => {
           >
             <span class="track-number" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
             <span>{{ title(index) }}</span>
-            <span
+            <PlaybackIndicator
               v-if="selected === index && playing"
               class="equalizer"
-              :class="{ moving: animate }"
-              aria-hidden="true"
-            >
-              <i v-for="bar in 4" :key="bar"></i>
-            </span>
+              :active="animate"
+            />
             <svg v-else class="track-play" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
               <path d="M4 2L14 8L4 14Z" fill="currentColor" />
             </svg>
@@ -202,19 +198,16 @@ onBeforeUnmount(() => {
         </li>
       </ol>
 
-      <div class="momo-slider seek">
-        <input
-          type="range"
-          min="0"
-          :max="total"
-          step="1"
-          :value="Math.floor(elapsed)"
-          :aria-label="controls.seek"
-          :aria-valuetext="time(elapsed) + ' / ' + time(total)"
-          :style="{ '--fill': progress * 100 + '%' }"
-          @input="seek"
-        />
-      </div>
+      <Slider
+        class="seek"
+        variant="media"
+        hide-value
+        :label="controls.seek"
+        :max="total"
+        :model-value="Math.floor(elapsed)"
+        :value-text="time(elapsed) + ' / ' + time(total)"
+        @update:model-value="seek"
+      />
       <div class="transport">
         <UiButton
           variant="bare"
@@ -222,10 +215,7 @@ onBeforeUnmount(() => {
           :aria-label="playing ? controls.pause : controls.play"
           @click="select(selected)"
         >
-          <svg viewBox="0 0 24 24" width="23" height="23" fill="currentColor" aria-hidden="true">
-            <path v-if="playing" d="M6 4h4v16H6zm8 0h4v16h-4z" />
-            <path v-else d="M7 3.8a1 1 0 0 1 1.5-.86l13 8.2a1 1 0 0 1 0 1.72l-13 8.2A1 1 0 0 1 7 20.2Z" />
-          </svg>
+          <Icon :name="playing ? 'pause' : 'playFilled'" :size="23" />
         </UiButton>
         <div class="timing" aria-hidden="true">
           {{ time(elapsed) }} <span>/ &nbsp;{{ time(total) }}</span>
@@ -236,38 +226,16 @@ onBeforeUnmount(() => {
           :aria-label="muted ? controls.unmute : controls.mute"
           @click="toggleMute"
         >
-          <svg
-            viewBox="0 0 24 24"
-            width="21"
-            height="21"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 9h4l5-5v16l-5-5H3Z" />
-            <path v-if="muted" d="m16 9 6 6m0-6-6 6" />
-            <template v-else>
-              <path d="M16 8a6 6 0 0 1 0 8" />
-              <path v-if="volume > 50" d="M19 5a10 10 0 0 1 0 14" />
-            </template>
-          </svg>
+          <Icon :name="muted ? 'mute' : volume > 50 ? 'volume' : 'volumeLow'" :size="21" />
         </UiButton>
-        <div class="momo-slider volume">
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            :value="muted ? 0 : volume"
-            :aria-label="controls.volume"
-            :aria-valuetext="(muted ? 0 : volume) + '%'"
-            :style="{ '--fill': (muted ? 0 : volume) + '%' }"
-            @input="setVolume"
-          />
-        </div>
+        <Slider
+          class="volume"
+          variant="media"
+          hide-value
+          :label="controls.volume"
+          :model-value="muted ? 0 : volume"
+          @update:model-value="setVolume"
+        />
       </div>
       <audio
         ref="player"
@@ -377,39 +345,6 @@ onBeforeUnmount(() => {
 .track:is(:hover, :focus-visible) .track-play {
   opacity: 1;
 }
-.equalizer {
-  height: 1.125rem;
-  display: flex;
-  gap: 2px;
-  align-items: center;
-}
-.equalizer i {
-  background: currentColor;
-  width: 2px;
-  height: 100%;
-  border-radius: 1px;
-  transform: scaleY(0.35);
-}
-.equalizer i:nth-child(even) {
-  transform: scaleY(0.7);
-}
-.equalizer.moving i {
-  animation: pulse 0.64s ease-in-out infinite alternate;
-}
-.equalizer.moving i:nth-child(2) {
-  animation-delay: -0.52s;
-}
-.equalizer.moving i:nth-child(3) {
-  animation-delay: -0.28s;
-}
-.equalizer.moving i:nth-child(4) {
-  animation-delay: -0.12s;
-}
-@keyframes pulse {
-  to {
-    transform: scaleY(1);
-  }
-}
 .transport {
   display: flex;
   align-items: center;
@@ -460,15 +395,7 @@ onBeforeUnmount(() => {
 .volume {
   width: clamp(4rem, 9vw, 7.5rem);
 }
-.soundtrack .momo-slider input {
-  width: 100%;
-  height: 2.5rem;
-  block-size: 2.5rem;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--border) var(--fill)) center / 100%
-    3px no-repeat;
-}
-.soundtrack button:focus-visible,
-.soundtrack input:focus-visible {
+.soundtrack button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -530,9 +457,6 @@ onBeforeUnmount(() => {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .equalizer.moving i {
-    animation: none;
-  }
   .track,
   .track-play,
   .play,

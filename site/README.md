@@ -18,7 +18,7 @@ pnpm test:browser
 
 1. 在 [momo-ui](https://github.com/Momoyeyu/momo-ui) 仓库用 `pnpm bundle` 生成同一版本的组件包和文档包。发布前在本地设置 `MOMO_UI_RELEASE_DIR` 指向该仓库的 `release/`，用待发布文件的 SHA-256 验证官网构建。
 2. 在 `site/ui-release.json` 固定 GitHub Release 资产 ID 和 SHA-256，保留已有的安装包条目。构建时 `scripts/prepare-ui.mjs` 核验文件后，才将文档、原始安装包及版本清单放进 `docs/public/ui/`。首次构建需要联网和 `tar`。本地缓存位于 `node_modules/.cache/momo-ui/`。
-3. 先部署并确认 `/ui/packages/momo-ui-版本号.tgz` 与 Release 逐字节一致，再升级 `app/frontend` 和 `site` 两处依赖及锁文件。这样新安装不会请求尚未上线的文件。
+3. 先部署并确认 `/ui/packages/momo-ui-版本号.tgz` 与 Release 逐字节一致，再升级 `app/frontend` 和 `site` 两处依赖及锁文件。pnpm 9 有时只写入下载地址。请用实际归档计算 SHA-512，核对两个锁文件的 `integrity` 一致。
 
 旧 `/momo-ui/` 项目只为原有深链和 0.1.0 至 0.4.0 的历史下载提供兼容，不部署第二份文档。
 
