@@ -9,11 +9,11 @@
   <a href="README.md">简体中文</a> · <a href="README_EN.md">English</a> · <strong>日本語</strong>
 </p>
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/ja/">momoに会う</a> ·
+  <a href="https://momo.momoyeyu.com/ja/">momoに会う</a> ·
   <a href="docs/usage/ja/getting-started.md">はじめ方</a> ·
   <a href="https://github.com/Momoyeyu/momo/releases">リリース状況</a> ·
   <a href="CONTRIBUTING.md">一緒につくる</a> ·
-  <a href="https://momoyeyu.github.io/momo-ui/">momo-ui</a>
+  <a href="https://momo.momoyeyu.com/ui/">momo-ui</a>
 </p>
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="アプリの検証状況"></a>
@@ -32,9 +32,9 @@
 今日あったことを話したり、デスクトップの隅に居場所をつくったり、ちょっとした作業を手伝ってもらったり。ゲームを閉じたあとのことは、今度会ったときに聞かせてあげてください。
 
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/ja/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="夜の部屋で、土曜日に海を見に行く約束を思い出した momo。"></a>
+  <a href="https://momo.momoyeyu.com/ja/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="夜の部屋で、土曜日に海を見に行く約束を思い出した momo。"></a>
 </p>
-<p align="center"><a href="https://momoyeyu.github.io/momo/ja/">公式サイトでデモ映像を見る（音声なし）</a></p>
+<p align="center"><a href="https://momo.momoyeyu.com/ja/">公式サイトでデモ映像を見る（音声なし）</a></p>
 
 <sub>K1 と会話例。[素材の出典と説明](site/docs/public/media/asset-notice.txt)</sub>
 
@@ -52,7 +52,7 @@
 
 「設定 → カスタム → MOD 一覧」から音楽、背景、[立ち絵 MOD](docs/development/portraits.md) を追加できます。macOS ではデスクトップやブラウザの操作、[QQ と Minecraft の Fabric 拡張](https://github.com/Momoyeyu/momo-plugin/releases)も利用できます。
 
-[『Phase & Presence』を聴く](https://momoyeyu.github.io/momo/ja/#soundtrack)。全12曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
+[『Phase & Presence』を聴く](https://momo.momoyeyu.com/ja/#soundtrack)。全12曲のオリジナルインストゥルメンタルをアルバム版で公開しています。
 
 長く一緒に過ごす時間をより自然にし、共有した経験が会話に繊細な違いを生むことは、これからも磨いていく方向です。いま体験できる内容は、リリース説明をご確認ください。
 
@@ -77,7 +77,7 @@ Mac は macOS 14 以降が必要です。ローカル開発署名を使用し、
 | 記録の保存先、バックアップと移行 | [バックアップと移行](docs/usage/ja/data.md) |
 | ソースからの開発・実行・ビルド | [開発ガイド](docs/development/migration.md) · [実行時の設定](docs/development/configuration.md) |
 
-[使い方ガイド](https://momoyeyu.github.io/momo/ja/help/getting-started)は日本語・英語・中国語で読めます。開発者向けの資料は中国語です。
+[使い方ガイド](https://momo.momoyeyu.com/ja/help/getting-started)は日本語・英語・中国語で読めます。開発者向けの資料は中国語です。
 
 [Minecraft の遊び方](docs/usage/ja/game-observation.md) · ウィンドウ共有は複数の Java 版に対応し、必要なときだけ画面を確認します。継続的な追従、採集や建築には Java 1.21.1 向けの Fabric 拡張が使えます。全画面でもデスクトップの momo を表示できます。
 

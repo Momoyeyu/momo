@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { copy, localePath } from '../../docs/.vitepress/theme/product-copy.mjs'
 
-const names = { zh: ['首页', '使用帮助'], en: ['Home', 'Guides'], ja: ['ホーム', '使い方'] }
+const names = { zh: ['首页', '使用帮助', '开发者'], en: ['Home', 'Guides', 'Developers'], ja: ['ホーム', '使い方', '開発者'] }
 const headings = {
   zh: ['初次见面', '让 momo 开口说话', '备份与迁移', '和 momo 一起玩 Minecraft'],
   en: ['Meeting momo', 'Giving momo a voice', 'Backup and migration', 'Playing Minecraft with momo'],
@@ -101,12 +101,13 @@ test('desktop: changing guide articles drops the previous article hash from lang
   await expect(page.locator('.help-page article h1')).toBeInViewport()
 })
 
-test('mobile: both global routes and the language menu remain keyboard usable without overflow', async ({ page }) => {
+test('mobile: the global routes and language menu remain keyboard usable without overflow', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 760 })
   await page.goto('/')
   const nav = globalNav(page)
   await expect(nav.getByRole('link', { name: '首页', exact: true })).toBeVisible()
   await expect(nav.getByRole('link', { name: '使用帮助', exact: true })).toBeVisible()
+  await expect(nav.getByRole('link', { name: '开发者', exact: true })).toBeVisible()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: '跳到正文', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
@@ -141,18 +142,18 @@ test('mobile: both global routes and the language menu remain keyboard usable wi
   await noOverflow(page)
 })
 
-test('desktop: the momo-ui link opens its own Pages document on the same origin', async ({page}) => {
-  await page.goto(guidePath('voice'));
-  const link = page.getByRole('contentinfo').getByRole('link', {name: 'momo-ui'});
-  await expect(link).toHaveAttribute('href', 'https://momoyeyu.github.io/momo-ui/');
-  await page.route('**/momo-ui/', route => route.fulfill({
-    contentType: 'text/html',
-    body: '<!doctype html><title>momo-ui</title><h1>Separate Pages project</h1>',
-  }));
-  await link.evaluate(element => element.setAttribute('href', '/momo-ui/'));
-  await link.click();
-  await expect(page.getByRole('heading', {name: 'Separate Pages project'})).toBeVisible();
-});
+test('desktop: the developer reference opens from a guide and returns to the same product', async ({page}) => {
+  await page.goto(guidePath('voice'))
+  const link = page.getByRole('contentinfo').getByRole('link', {name:'momo-ui'})
+  await expect(link).toHaveAttribute('href', '/ui/')
+  await link.click()
+  await expect(page).toHaveURL('/ui/')
+  await expect(page.getByRole('heading',{name:'momo-ui',exact:true})).toBeVisible()
+  await expect(globalNav(page).getByRole('link')).toHaveText(names.zh)
+  await expect(globalNav(page).locator('a[aria-current]')).toHaveText('开发者')
+  await globalNav(page).getByRole('link',{name:'使用帮助'}).click()
+  await expect(page.locator('.help-page article h1')).toHaveText(headings.zh[0])
+})
 
 test('desktop: guides are available in each language before hydration', async ({ request }) => {
   for (const code of Object.keys(headings)) {

@@ -9,11 +9,11 @@
   <strong>简体中文</strong> · <a href="README_EN.md">English</a> · <a href="README_JA.md">日本語</a>
 </p>
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/">认识 momo</a> ·
+  <a href="https://momo.momoyeyu.com/">认识 momo</a> ·
   <a href="docs/usage/getting-started.md">开始指南</a> ·
   <a href="https://github.com/Momoyeyu/momo/releases">版本状态</a> ·
   <a href="CONTRIBUTING.md">一起参与</a> ·
-  <a href="https://momoyeyu.github.io/momo-ui/">momo-ui</a>
+  <a href="https://momo.momoyeyu.com/ui/">momo-ui</a>
 </p>
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="应用检查状态"></a>
@@ -32,9 +32,9 @@
 你可以和她聊聊今天，给她留个桌角，或让她帮你把一件小事做完。关掉游戏以后发生的事，她要等你回来才知道。
 
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="夜晚的房间里，momo 想起了周六一起去看海的约定。"></a>
+  <a href="https://momo.momoyeyu.com/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="夜晚的房间里，momo 想起了周六一起去看海的约定。"></a>
 </p>
-<p align="center"><a href="https://momoyeyu.github.io/momo/">在官网观看演示（无声）</a></p>
+<p align="center"><a href="https://momo.momoyeyu.com/">在官网观看演示（无声）</a></p>
 
 <sub>K1 与示例对白。[素材来源与说明](site/docs/public/media/asset-notice.txt)</sub>
 
@@ -52,7 +52,7 @@
 
 两端都能在「设置 → 定制 → 模组库」导入音乐、背景和[立绘模组](docs/development/portraits.md)。macOS 还支持桌面与浏览器操作，以及 [QQ 和 Minecraft 的 Fabric 增强模组](https://github.com/Momoyeyu/momo-plugin/releases)。在「设置 → 操作」管理权限。
 
-[在官网试听《Phase & Presence》](https://momoyeyu.github.io/momo/#soundtrack)，收录十二首完整的原创器乐曲。
+[在官网试听《Phase & Presence》](https://momo.momoyeyu.com/#soundtrack)，收录十二首完整的原创器乐曲。
 
 让长期相处更自然、让共同经历带来更细腻的回应，是接下来继续打磨的方向。当前可体验的能力以版本说明为准。
 

@@ -9,11 +9,11 @@
   <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="README_JA.md">日本語</a>
 </p>
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/en/">Meet momo</a> ·
+  <a href="https://momo.momoyeyu.com/en/">Meet momo</a> ·
   <a href="docs/usage/en/getting-started.md">Start guide</a> ·
   <a href="https://github.com/Momoyeyu/momo/releases">Release status</a> ·
   <a href="CONTRIBUTING.md">Join in</a> ·
-  <a href="https://momoyeyu.github.io/momo-ui/">momo-ui</a>
+  <a href="https://momo.momoyeyu.com/ui/">momo-ui</a>
 </p>
 <p align="center">
   <a href="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml"><img src="https://github.com/Momoyeyu/momo/actions/workflows/ci-app.yml/badge.svg?branch=master" alt="Application checks"></a>
@@ -32,9 +32,9 @@ She knows she’s a program. The first time you meet, she asks something no one 
 Tell her about your day, leave her a corner of your desktop or tackle a small task together. Once you close the game, only you can tell her what happened next.
 
 <p align="center">
-  <a href="https://momoyeyu.github.io/momo/en/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="In her room at night, momo remembers a promise to see the sea on Saturday."></a>
+  <a href="https://momo.momoyeyu.com/en/"><img src="site/docs/public/media/first-meeting.png" width="100%" alt="In her room at night, momo remembers a promise to see the sea on Saturday."></a>
 </p>
-<p align="center"><a href="https://momoyeyu.github.io/momo/en/">Watch the silent demo and explore a few moments together</a></p>
+<p align="center"><a href="https://momo.momoyeyu.com/en/">Watch the silent demo and explore a few moments together</a></p>
 
 <sub>K1 and scripted dialogue. [Material sources and notes](site/docs/public/media/asset-notice.txt)</sub>
 
@@ -52,7 +52,7 @@ Tell her about your day, leave her a corner of your desktop or tackle a small ta
 
 Import music, backgrounds and [portrait mods](docs/development/portraits.md) under **Settings → Customize → Mods**. On macOS you can also use desktop and browser tools, [QQ and the Minecraft Fabric integration](https://github.com/Momoyeyu/momo-plugin/releases). Manage permissions under **Settings → App access**.
 
-[Listen to Phase & Presence](https://momoyeyu.github.io/momo/en/#soundtrack), twelve original instrumentals in their full album arrangements.
+[Listen to Phase & Presence](https://momo.momoyeyu.com/en/#soundtrack), twelve original instrumentals in their full album arrangements.
 
 More natural long-term companionship, with shared experiences making a finer difference to your conversations, is a direction we are still working on. Release notes describe what you can experience now.
 
@@ -77,7 +77,7 @@ Your chat goes to the model provider you select. Listen to the Japanese samples 
 | Where records live, backups, and moving installations | [Backups and migration](docs/usage/en/data.md) |
 | Developing, running, and building from source | [Development guide](docs/development/migration.md) · [Runtime configuration](docs/development/configuration.md) |
 
-[Player guides](https://momoyeyu.github.io/momo/en/help/getting-started) are available in Chinese, English and Japanese. The developer documentation is in Chinese.
+[Player guides](https://momo.momoyeyu.com/en/help/getting-started) are available in Chinese, English and Japanese. The developer documentation is in Chinese.
 
 [Minecraft guide](docs/usage/en/game-observation.md) · Game window mode works across Java versions and looks only on request. The optional Fabric integration adds sustained following, gathering and building on Java 1.21.1. The desktop companion can stay visible in fullscreen.
 

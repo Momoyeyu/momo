@@ -10,7 +10,17 @@ pnpm exec playwright install chromium
 pnpm test:browser
 ```
 
-构建输出为 `docs/.vitepress/dist/`，保留 GitHub Pages `/momo/` 子路径。浏览器测试启动独立的生产预览服务，覆盖桌面、窄屏、键盘、字体失败、reduced-motion、素材及子路径。已有 Chrome 时可使用 `MOMO_SITE_BROWSER_CHANNEL=chrome pnpm test:browser`。
+构建输出为 `docs/.vitepress/dist/`，由同一个 Pages 工作流发布到 [momo 官网](https://momo.momoyeyu.com/)。浏览器测试启动独立的生产预览服务，覆盖桌面、窄屏、键盘、字体失败、reduced-motion、素材及子路径。已有 Chrome 时可使用 `MOMO_SITE_BROWSER_CHANNEL=chrome pnpm test:browser`。
+
+## 组件与开发者入口
+
+首页和帮助页的「开发者」入口打开 [组件文档与交互示例](https://momo.momoyeyu.com/ui/)。这里是同一官网下的静态文档，链接带 `target="_self"`，避免 VitePress 把组件深链当作站内 Markdown。文档使用中文。
+
+1. 在 [momo-ui](https://github.com/Momoyeyu/momo-ui) 仓库用 `pnpm bundle` 生成同一版本的组件包和文档包。发布前在本地设置 `MOMO_UI_RELEASE_DIR` 指向该仓库的 `release/`，用待发布文件的 SHA-256 验证官网构建。
+2. 在 `site/ui-release.json` 固定 GitHub Release 资产 ID 和 SHA-256，保留已有的安装包条目。构建时 `scripts/prepare-ui.mjs` 核验文件后，才将文档、原始安装包及版本清单放进 `docs/public/ui/`。首次构建需要联网和 `tar`。本地缓存位于 `node_modules/.cache/momo-ui/`。
+3. 先部署并确认 `/ui/packages/momo-ui-版本号.tgz` 与 Release 逐字节一致，再升级 `app/frontend` 和 `site` 两处依赖及锁文件。这样新安装不会请求尚未上线的文件。
+
+旧 `/momo-ui/` 项目只为原有深链和 0.1.0 至 0.4.0 的历史下载提供兼容，不部署第二份文档。
 
 主题颜色和字体沿用 `app/frontend/`。`docs/public/media/first-meeting.png` 来自默认形象、默认房间与示例对白的隔离演示截图，没有私人数据。素材及字体许可随网站提供。`tests/product.test.mjs` 检查本地字体、素材入口及文案边界。
 

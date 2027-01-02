@@ -22,9 +22,9 @@ function measureIndicator() {
 watch(() => [props.help, props.locale], () => { void nextTick(measureIndicator) })
 const t = computed(() => copy[props.locale])
 const navigation = computed(() => ({
-  zh: { home: '首页', label: '主导航' },
-  en: { home: 'Home', label: 'Main navigation' },
-  ja: { home: 'ホーム', label: 'メインナビゲーション' },
+  zh: { home: '首页', label: '主导航', developer: '开发者' },
+  en: { home: 'Home', label: 'Main navigation', developer: 'Developers' },
+  ja: { home: 'ホーム', label: 'メインナビゲーション', developer: '開発者' },
 }[props.locale]))
 const article = computed(() => pagePath(page.value.relativePath))
 function languageHref(code: string) {
@@ -65,6 +65,8 @@ onBeforeUnmount(() => {
       <span ref="indicator" class="nav-indicator" data-testid="nav-indicator" aria-hidden="true"></span>
       <UiLink variant="bare" :href="withBase(localePath(locale))" :aria-current="!help ? 'page' : undefined">{{ navigation.home }}</UiLink>
       <UiLink variant="bare" :href="withBase(guidePath(locale))" :aria-current="help ? (article === helpLinks.start ? 'page' : 'true') : undefined">{{ t.nav[3] }}</UiLink>
+      <!-- Load the static reference as a document, outside VitePress's client router. -->
+      <UiLink variant="bare" :href="withBase('/ui/')" target="_self" hreflang="zh-CN">{{ navigation.developer }}</UiLink>
     </nav>
     <div class="header-utilities">
       <details ref="menu" class="language-menu" @keydown="menuKey" data-testid="language-menu"><summary ref="summary" :aria-label="t.language"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 6h14M5 18h14"/></svg><span>{{ languages[locale] }}</span><span class="language-chevron" aria-hidden="true">⌄</span></summary><ul><li v-for="(label, code) in languages" :key="code"><a :href="languageHref(code)" :lang="copy[code].lang" :hreflang="copy[code].lang" :aria-current="locale === code ? 'true' : undefined" :data-testid="`locale-${code}`" @click="selectLanguage">{{ label }}<span v-if="locale === code" aria-hidden="true">✧</span></a></li></ul></details>
