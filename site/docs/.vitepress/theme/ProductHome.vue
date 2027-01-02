@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button as UiButton, Cluster, Container, Link as UiLink } from '@momoyeyu/momo-ui/vue'
+import { Button as UiButton, Cluster, Container, Link as UiLink, useDisclosure } from '@momoyeyu/momo-ui/vue'
 import { useData, withBase } from 'vitepress'
 import MeetingSky from './MeetingSky.vue'
 import ProductChapters from './ProductChapters.vue'
@@ -13,7 +13,7 @@ import { createMeetingPixels } from './meeting-pixels.mjs'
 import { createScrollFollow } from './scroll-follow.mjs'
 import { sceneProgress as sceneBeat } from './scroll-beats.mjs'
 
-const creditsOpen = ref(false)
+const { open: creditsOpen, trigger: creditsTrigger } = useDisclosure('credits')
 const active = ref(0)
 const { page } = useData()
 const locale = computed(() => pageLocale(page.value.relativePath))
@@ -332,5 +332,5 @@ onBeforeUnmount(() => {
     <ProductSoundtrack :locale="locale" />
     <ProductClosing :locale="locale" />
   </Container>
-  <footer class="site-footer"><div><a class="wordmark" :href="withBase(localePath(locale))" :aria-label="t.home"><img class="brand-mark" :src="withBase('/brand/momo-mark.svg')" alt=""><img class="brand-wordmark" :src="withBase('/brand/momo-wordmark.svg')" alt="momo"></a><p>{{ t.tagline }}</p></div><Cluster class="footer-links" align="start"><a :href="helpHref('start')">{{ t.nav[3] }}</a><a href="#soundtrack">{{ t.soundtrack.label }}</a><a href="https://github.com/Momoyeyu/momo">{{ t.source }}</a><UiLink variant="bare" href="https://momoyeyu.github.io/momo-ui/" target="_self">momo-ui</UiLink><UiButton variant="bare" type="button" :aria-expanded="creditsOpen" aria-controls="credits" @click="creditsOpen = !creditsOpen">{{ t.credits }}</UiButton></Cluster><div v-if="creditsOpen" id="credits" class="credits"><p>{{ t.creditsBody }}</p><p><a :href="withBase('/media/asset-notice.txt')">{{ t.assetSource }}</a> · <a :href="withBase('/brand/octicons-license.txt')">GitHub {{ t.license }}</a></p><p>{{ t.fonts }}</p><p><a :href="withBase('/fonts/notosanssc-OFL.txt')">Noto Sans SC {{ t.license }}</a> · <a :href="withBase('/fonts/notosansjp-OFL.txt')">Noto Sans JP {{ t.license }}</a> · <a :href="withBase('/fonts/nunito-OFL.txt')">Nunito {{ t.license }}</a></p></div><p class="copyright">© 2026 Momoyeyu · <a href="https://github.com/Momoyeyu/momo/blob/master/LICENSE.md">{{ t.copyright }}</a></p></footer>
+  <footer class="site-footer"><div><a class="wordmark" :href="withBase(localePath(locale))" :aria-label="t.home"><img class="brand-mark" :src="withBase('/brand/momo-mark.svg')" alt=""><img class="brand-wordmark" :src="withBase('/brand/momo-wordmark.svg')" alt="momo"></a><p>{{ t.tagline }}</p></div><Cluster class="footer-links" align="start"><a :href="helpHref('start')">{{ t.nav[3] }}</a><a href="#soundtrack">{{ t.soundtrack.label }}</a><a href="https://github.com/Momoyeyu/momo">{{ t.source }}</a><UiLink variant="bare" href="https://momoyeyu.github.io/momo-ui/" target="_self">momo-ui</UiLink><UiButton variant="bare" type="button" v-bind="creditsTrigger">{{ t.credits }}</UiButton></Cluster><div v-if="creditsOpen" id="credits" class="credits"><p>{{ t.creditsBody }}</p><p><a tabindex="0" :href="withBase('/media/asset-notice.txt')">{{ t.assetSource }}</a> · <a tabindex="0" :href="withBase('/brand/octicons-license.txt')">GitHub {{ t.license }}</a></p><p>{{ t.fonts }}</p><p><a tabindex="0" :href="withBase('/fonts/notosanssc-OFL.txt')">Noto Sans SC {{ t.license }}</a> · <a tabindex="0" :href="withBase('/fonts/notosansjp-OFL.txt')">Noto Sans JP {{ t.license }}</a> · <a tabindex="0" :href="withBase('/fonts/nunito-OFL.txt')">Nunito {{ t.license }}</a></p></div><p class="copyright">© 2026 Momoyeyu · <a href="https://github.com/Momoyeyu/momo/blob/master/LICENSE.md">{{ t.copyright }}</a></p></footer>
 </template>
