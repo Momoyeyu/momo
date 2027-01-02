@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vitepress dev docs",
-    "build": "vitepress build docs",
+    "dev": "node scripts/prepare-ui.mjs && vitepress dev docs",
+    "build": "node scripts/prepare-ui.mjs && vitepress build docs",
     "preview": "vitepress preview docs",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "playwright test"

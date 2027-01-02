@@ -41,6 +41,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: site/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Reuse verified UI archives
+        uses: actions/cache@v4
+        with:
+          path: site/node_modules/.cache/momo-ui
+          key: momo-ui-${{ hashFiles('site/ui-release.json') }}
       - run: pnpm test
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
