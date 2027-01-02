@@ -1,4 +1,5 @@
-import {HelpButton, useHelpDisclosure} from "../ui/Hint";
+import {useDisclosure} from "@momoyeyu/momo-ui";
+import {HelpButton} from "../ui/Hint";
 import {ambient} from '../audio/ambient';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useIntro,refreshIntro,confirmIntroLanguage,finishIntro,completeIntroTts,skipIntroTts,confirmIntroMemory,acknowledgeIntro} from '../services/introClient';
@@ -47,7 +48,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
  const intro=useIntro(),route=useRoute(),t=useT();
  const [guideHeight,setGuideHeight]=useState(140);
  const [box,setBox]=useState<Box|null>(null);
- const {open:helpOpen, setOpen:setHelpOpen, id:helpId, trigger:helpTrigger}=useHelpDisclosure();
+ const {open:helpOpen, setOpen:setHelpOpen, id:helpId, trigger:helpTrigger}=useDisclosure();
  const [models,setModels]=useState(false);
  const [dataTab,setDataTab]=useState(false);
  const [retryNote,setRetryNote]=useState(false);
@@ -276,7 +277,7 @@ export default function IntroGuide({ready}:{ready:boolean}){
        <HelpButton className="intro-help" aria-label={t('meeting.helpLabel')} {...helpTrigger}/>}
      {showHelp&&<div className="intro-model-help" id={helpId}>
        <p>{t('meeting.connectBody')}</p>
-       <a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a>
+       <a tabIndex={0} href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">{t('meeting.providerLink')}</a>
      </div>}
 
      {intro.readFailed ? <>

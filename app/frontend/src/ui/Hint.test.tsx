@@ -26,13 +26,13 @@ describe("Hint", () => {
 
   it("默认朝上弹；贴顶的元素传 side=\"down\" 才用 .tip-b", () => {
     const up = renderToStaticMarkup(createElement(Hint, { text: TEXT }));
-    expect(up).toContain('class="hint tip tip-l"');
+    expect(up).toContain('class="momo-help hint tip tip-l"');
     expect(up).not.toContain("tip-b");
 
     const down = renderToStaticMarkup(
       createElement(Hint, { text: TEXT, side: "down" }),
     );
-    expect(down).toContain('class="hint tip tip-l tip-b"');
+    expect(down).toContain('class="momo-help hint tip tip-l tip-b"');
   });
 
   it("问号是可从键盘操作且不会提交表单的按钮", () => {
