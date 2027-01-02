@@ -91,7 +91,7 @@ test('desktop: the last rapid tab selection wins before capture and during an ac
     links[1].click();links[0].click()
   })
   await settled(page)
-  await expect(page).toHaveURL(/\/momo\/$/)
+  await expect(page).toHaveURL(/\/$/)
   await expect(page.locator('#intro-title')).toBeVisible()
   await nav(page).getByRole('link',{name:'使用帮助',exact:true}).click()
   await expect.poll(() => page.evaluate(() => window.tabSlides.length)).toBeGreaterThan(0)

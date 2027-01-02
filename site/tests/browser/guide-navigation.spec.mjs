@@ -7,7 +7,7 @@ const headings = {
   en: ['Meeting momo', 'Giving momo a voice', 'Backup and migration', 'Playing Minecraft with momo'],
   ja: ['はじめての出会い', 'momo の声を聞く', 'バックアップと移行', 'momo と Minecraft で遊ぶ'],
 }
-const guidePath = (slug, code = 'zh') => `/momo${localePath(code)}help/${slug}`
+const guidePath = (slug, code = 'zh') => `${localePath(code)}help/${slug}`
 const globalNav = page => page.getByTestId('global-navigation')
 const guideNav = page => page.getByTestId('guide-navigation')
 const noOverflow = async page => {
@@ -17,7 +17,7 @@ const noOverflow = async page => {
 for (const code of ['zh', 'en', 'ja']) {
   test(`desktop: ${code} global navigation stays at the same level through the guide routes`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 })
-    await page.goto(`/momo${localePath(code)}`)
+    await page.goto(`${localePath(code)}`)
     const nav = globalNav(page)
     await expect(nav.getByRole('link')).toHaveText(names[code])
     await expect(nav.getByRole('link', { name: names[code][0], exact: true })).toHaveAttribute('aria-current', 'page')
@@ -51,11 +51,11 @@ for (const code of ['zh', 'en', 'ja']) {
     await expect(page).toHaveURL(guidePath('game-observation', code))
     await expect(page.locator('.help-page article h1')).toHaveText(headings[code][3])
     await expect(guideNav(page).locator('[aria-current="page"]')).toHaveText('04Minecraft')
-    await expect(page.locator('.wordmark')).toHaveAttribute('href', `/momo${localePath(code)}`)
+    await expect(page.locator('.wordmark')).toHaveAttribute('href', `${localePath(code)}`)
     await expect(page.locator('html')).toHaveAttribute('lang', copy[code].lang)
     await noOverflow(page)
     await nav.getByRole('link', { name: names[code][0], exact: true }).click()
-    await expect(page).toHaveURL(`/momo${localePath(code)}`)
+    await expect(page).toHaveURL(`${localePath(code)}`)
     await expect(nav.getByRole('link', { name: names[code][0], exact: true })).toHaveAttribute('aria-current', 'page')
   })
 }
@@ -84,26 +84,26 @@ test('desktop: guide index and long-form content fit a large desktop viewport', 
   const article = await page.locator('.help-page article').boundingBox()
   expect(index.x + index.width).toBeLessThan(article.x)
   expect(article.width).toBeLessThanOrEqual(760)
-  await expect(page.locator('.help-atmosphere img')).toHaveAttribute('src', '/momo/brand/momo-presence-v2.webp')
+  await expect(page.locator('.help-atmosphere img')).toHaveAttribute('src', '/brand/momo-presence-v2.webp')
   await noOverflow(page)
 })
 
 test('desktop: changing guide articles drops the previous article hash from language links', async ({ page }) => {
-  await page.goto('/momo/help/voice')
+  await page.goto('/help/voice')
   const heading = await page.locator('.help-page article h2').first().getAttribute('id')
-  await page.goto(`/momo/help/voice#${encodeURIComponent(heading)}`)
+  await page.goto(`/help/voice#${encodeURIComponent(heading)}`)
   await guideNav(page).getByRole('link', { name: '备份与迁移', exact: true }).click()
-  await expect(page).toHaveURL('/momo/help/data')
+  await expect(page).toHaveURL('/help/data')
   await page.getByTestId('language-menu').locator('summary').click()
-  await expect(page.getByTestId('locale-en')).toHaveAttribute('href', '/momo/en/help/data')
+  await expect(page.getByTestId('locale-en')).toHaveAttribute('href', '/en/help/data')
   await page.getByTestId('locale-en').click()
-  await expect(page).toHaveURL('/momo/en/help/data')
+  await expect(page).toHaveURL('/en/help/data')
   await expect(page.locator('.help-page article h1')).toBeInViewport()
 })
 
 test('mobile: both global routes and the language menu remain keyboard usable without overflow', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 760 })
-  await page.goto('/momo/')
+  await page.goto('/')
   const nav = globalNav(page)
   await expect(nav.getByRole('link', { name: '首页', exact: true })).toBeVisible()
   await expect(nav.getByRole('link', { name: '使用帮助', exact: true })).toBeVisible()
@@ -164,9 +164,9 @@ test('desktop: guides are available in each language before hydration', async ({
       expect(html).toContain(`<html lang="${copy[code].lang}"`)
       expect(html).toContain(`<article lang="${copy[code].lang}"`)
       expect(html).toContain(headings[code][index])
-      expect(html).toContain(`rel="canonical" href="https://momoyeyu.github.io${path}"`)
+      expect(html).toContain(`rel="canonical" href="https://momo.momoyeyu.com${path}"`)
       for (const other of Object.keys(headings)) {
-        expect(html).toContain(`hreflang="${copy[other].lang}" href="https://momoyeyu.github.io${guidePath(slug, other)}"`)
+        expect(html).toContain(`hreflang="${copy[other].lang}" href="https://momo.momoyeyu.com${guidePath(slug, other)}"`)
       }
     }
   }
@@ -175,7 +175,7 @@ test('desktop: guides are available in each language before hydration', async ({
 test('desktop: a legacy guide bookmark keeps its section on redirect and language change', async ({ page }) => {
   const anchor = '网页管理'
   const heading = page.locator('article h2[id="' + anchor + '"]')
-  await page.goto('/momo/help/voice?lang=en&from=setup#' + encodeURIComponent(anchor))
+  await page.goto('/help/voice?lang=en&from=setup#' + encodeURIComponent(anchor))
   await expect(page).toHaveURL(guidePath('voice', 'en') + '?from=setup#' + encodeURIComponent(anchor))
   await expect(heading).toContainText('Listen, switch and replay')
   await expect(heading).toBeInViewport()

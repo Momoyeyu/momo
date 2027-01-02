@@ -5,7 +5,7 @@ const evidence=process.env.MOMO_SITE_EVIDENCE||'.playwright-evidence'
 mkdirSync(evidence,{recursive:true})
 for (const code of ['zh','en','ja']) {
   test(`desktop: ${code} SSR language, full product content, menu and local guide`,async({page,request})=>{
-    const path=`/momo${localePath(code)}`
+    const path=`${localePath(code)}`
     const t=copy[code]
     const openDeck = async () => {
       await page.getByTestId('skip-meeting').click()
@@ -19,7 +19,7 @@ for (const code of ['zh','en','ja']) {
     expect(html).toContain(t.horizon.nowItems[0])
     expect(html).toContain('hreflang="en"')
     expect(html).toContain('hreflang="ja"')
-    expect(html).toContain(`rel="canonical" href="https://momoyeyu.github.io${path}"`)
+    expect(html).toContain(`rel="canonical" href="https://momo.momoyeyu.com${path}"`)
     await page.setViewportSize({width:1440,height:1000})
     const errors=[];page.on('pageerror',e=>errors.push(e.message))
     await page.goto(path)
@@ -58,7 +58,7 @@ for (const code of ['zh','en','ja']) {
     for(const href of links){
       const url=new URL(href)
       if(url.origin!==new URL(page.url()).origin)continue
-      expect(url.pathname.startsWith('/momo/')).toBe(true)
+      expect(url.pathname.startsWith('/')).toBe(true)
       // Fragments address sections of the same static document.
       if(!documents.has(url.pathname)){
         const result=await request.get(url.origin + url.pathname)
@@ -75,9 +75,9 @@ for (const code of ['zh','en','ja']) {
     await expect(page).toHaveURL(new RegExp(`${path}#memory$`))
     await menu.locator('summary').click()
     const next=code==='zh'?'en':code==='en'?'ja':'zh'
-    await expect(page.getByTestId(`locale-${next}`)).toHaveAttribute('href',`/momo${localePath(next)}#memory`)
+    await expect(page.getByTestId(`locale-${next}`)).toHaveAttribute('href',`${localePath(next)}#memory`)
     await page.getByTestId(`locale-${next}`).click()
-    await expect(page).toHaveURL(new RegExp(`/momo${localePath(next)}#memory$`))
+    await expect(page).toHaveURL(new RegExp(`${localePath(next)}#memory$`))
     await expect(page.locator('html')).toHaveAttribute('lang',copy[next].lang)
     await page.goto(path)
     await page.getByRole('link',{name:t.guide,exact:true}).click()
@@ -104,7 +104,7 @@ for (const code of ['zh', 'en', 'ja']) {
   test(`mobile: ${code} translated clip follows seeking without moving the picture`, async ({page}) => {
     const t = copy[code]
     await page.setViewportSize({width:320,height:740})
-    await page.goto('/momo' + localePath(code))
+    await page.goto(localePath(code))
     await page.evaluate(() => document.fonts.ready)
     const clip = page.getByTestId('hero-video')
     const subtitle = page.getByTestId('clip-subtitle')
@@ -132,7 +132,7 @@ for (const code of ['zh', 'en', 'ja']) {
 
   test(`mobile: ${code} voice guidance stays readable before configuring a service`, async ({page}) => {
     await page.setViewportSize({width:320,height:755})
-    await page.goto('/momo' + localePath(code) + '#voice')
+    await page.goto(localePath(code) + '#voice')
     await page.evaluate(() => document.fonts.ready)
     const voice = page.locator('#voice')
     const note = voice.locator('.response-footnote')
@@ -162,7 +162,7 @@ for (const code of ['zh', 'en', 'ja']) {
 for (const code of ['zh', 'en', 'ja']) {
   test(`reduced motion: ${code} cover keeps its line breaks and single-line action across widths`, async ({page}) => {
     await page.emulateMedia({reducedMotion:'reduce'})
-    await page.goto('/momo' + localePath(code))
+    await page.goto(localePath(code))
     await page.evaluate(() => document.fonts.ready)
     const intro = page.locator('.first-meeting .intro')
     for (const width of [320, 390, 600, 601, 801, 900, 1101, 1220, 1938]) {

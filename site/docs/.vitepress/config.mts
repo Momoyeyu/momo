@@ -6,7 +6,7 @@ import { helpLinks, pageLocale, pagePath } from './theme/product-content.mjs'
 import { prepareSoundtrack } from '../../scripts/prepare-soundtrack.mjs'
 prepareHelp()
 const soundtrackTracks = prepareSoundtrack()
-const origin = 'https://momoyeyu.github.io/momo'
+const origin = 'https://momo.momoyeyu.com'
 export default defineConfig({
   vite: { server: { fs: { allow: [
     fileURLToPath(new URL('../..',import.meta.url)),
@@ -17,7 +17,7 @@ export default defineConfig({
   title: copy.zh.title,
   description: copy.zh.description,
   scrollOffset: 0, // Our header scrolls with the page; the default theme’s fixed-header offset does not apply.
-  base: '/momo/', lang: 'zh-CN', cleanUrls: true, appearance: false,
+  base: '/', lang: 'zh-CN', cleanUrls: true, appearance: false,
   locales: {
     root: { label: '简体中文', lang: 'zh-CN', title: copy.zh.title, description: copy.zh.description },
     en: { label: 'English', lang: 'en', title: copy.en.title, description: copy.en.description },
@@ -25,8 +25,8 @@ export default defineConfig({
   },
   head: [
     ['meta', { name: 'theme-color', content: '#18151F' }],
-    ['link', { rel: 'icon', href: '/momo/favicon.svg', type: 'image/svg+xml' }],
-    ['link', { rel: 'stylesheet', href: '/momo/fonts/fonts.css' }],
+    ['link', { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' }],
+    ['link', { rel: 'stylesheet', href: '/fonts/fonts.css' }],
   ],
   transformHead({ pageData }) {
     const path = pagePath(pageData.relativePath)

@@ -6,7 +6,7 @@ import { copy } from '../../docs/.vitepress/theme/product-copy.mjs'
 // text overlays, desktop-only filters and a cropped autograph.
 async function checkInk(page) {
   const portrait = page.locator('.momo-character-proof img')
-  await expect(portrait).toHaveAttribute('src', '/momo/media/momo-k1-signed.webp')
+  await expect(portrait).toHaveAttribute('src', '/media/momo-k1-signed.webp')
   await portrait.evaluate(async (el) => {
     el.scrollIntoView({ block: 'center', behavior: 'instant' })
     await el.decode()

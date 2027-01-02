@@ -10,7 +10,7 @@ async function checkInternalLinks(page, request) {
   for (const href of links) {
     const url = new URL(href)
     if (url.origin !== origin) continue
-    expect(url.pathname.startsWith('/momo/'),href).toBe(true)
+    expect(url.pathname.startsWith('/'),href).toBe(true)
     const response = await request.get(url.href)
     expect(response.status(), href).toBe(200)
     if (url.hash) {
@@ -47,7 +47,7 @@ test('desktop: stacked cards, actual video, keyboard, help pages and every inter
   await page.getByTestId('video-toggle').click()
   await expect(video).toHaveJSProperty('paused',true)
   await page.getByRole('link',{name:'与 momo 相遇'}).click()
-  await expect(page).toHaveURL(/\/momo\/#start$/)
+  await expect(page).toHaveURL(/\/#start$/)
   await deck.scrollIntoViewIfNeeded()
   // Enter the conversation through its keyboard action after scrolling the sticky deck into view.
   await deck.press('Home')
@@ -84,7 +84,7 @@ test('desktop: stacked cards, actual video, keyboard, help pages and every inter
   await page.getByRole('button',{name:'素材与许可'}).click()
   await checkInternalLinks(page,request)
   await page.getByRole('link',{name:'初次见面'}).click()
-  await expect(page).toHaveURL(/\/momo\/help\/getting-started$/)
+  await expect(page).toHaveURL(/\/help\/getting-started$/)
   await expect(page.locator('.help-page article h1')).toBeVisible()
   await page.getByRole('link',{name:'momo 首页'}).click()
   await expect(page.getByTestId('moment-deck')).toBeVisible()
